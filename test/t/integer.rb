@@ -238,6 +238,31 @@ assert('Integer comparison of two values too wide to store inline') do
   end
 end
 
+assert('Integer equality of two equal values too wide to store inline') do
+  # Two equal Integers too wide to store inline are two objects, and the
+  # searches that go through mrb_equal() must still find them equal.
+  bases = [1 << 30]
+  begin
+    k = 62
+    bases << (1 << k)
+  rescue RangeError
+  end
+
+  bases.each do |base|
+    a = base + 1
+    b = base + 1
+    assert_equal(0, [a].index(b))
+    assert_equal(1, [0, a].index(b))
+    assert_nil([a].index(b + 1))
+    assert_equal(a, [0, a].delete(b))
+    assert_nil([a].delete(b + 1))
+    assert_true(a === b)
+    assert_false(a === b + 1)
+    assert_equal(:same, (case a when b then :same else :other end))
+    assert_equal(:other, (case a when b + 1 then :same else :other end))
+  end
+end
+
 assert('Integer#~', '15.2.8.3.8') do
   # Complement
   assert_equal(-1, ~0)
