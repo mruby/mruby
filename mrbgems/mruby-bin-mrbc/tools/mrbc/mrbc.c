@@ -13,7 +13,7 @@
 #include "mrc_pool.h"
 
 #if defined(MRC_TARGET_MRUBY)
-extern mrb_state *global_mrb; /* defined in mruby-compiler (ccontext.c) */
+extern MRC_THREAD_LOCAL mrb_state *global_mrb; /* defined in mruby-compiler (ccontext.c) */
 #else
 #define global_mrb NULL
 #endif
