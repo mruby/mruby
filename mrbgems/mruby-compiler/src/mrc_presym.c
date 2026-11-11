@@ -22,7 +22,15 @@ static mrc_sym_entry symTable[] = {
   {0, NULL} // sentinel
 };
 
-static uint32_t offset = 0;
+#ifndef MRC_THREAD_LOCAL
+/* a target that does not take it from mruby/common.h */
+# define MRC_THREAD_LOCAL
+#endif
+
+/* Where the preset symbols start in the constant pool of the parse under way.
+   Each parse sets it, so it is per thread under MRC_USE_THREAD_LOCAL, as the
+   rest of the compiler state is. */
+static MRC_THREAD_LOCAL uint32_t offset = 0;
 
 mrc_sym mrc_sym_offset(mrc_sym sym)
 {
