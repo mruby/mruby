@@ -279,3 +279,16 @@ assert('eval of a pattern deeper than the compiler walks') do
   assert_equal [1, 2], eval("q = [1, 2]; q => [a, b]; [a, b]")
   assert_true eval("({k: 1} in {k:})")
 end
+
+assert('symbol GC keeps the file names of live code') do
+  stress
+  # The file name of compiled code is a dynamic symbol held by the irep's
+  # debug info alone.
+  eval("def symbol_gc_file_name_method; raise 'x'; end", nil, "symbol-gc-live-file.rb", 1)
+
+  6000.times { |i| "gc-filler-file-name-#{i}".to_sym }
+  GC.start
+
+  bt = begin; symbol_gc_file_name_method; rescue => e; e.backtrace; end
+  assert_equal "symbol-gc-live-file.rb:1:in symbol_gc_file_name_method", bt[0]
+end
