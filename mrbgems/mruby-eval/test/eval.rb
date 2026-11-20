@@ -292,3 +292,18 @@ assert('symbol GC keeps the file names of live code') do
   bt = begin; symbol_gc_file_name_method; rescue => e; e.backtrace; end
   assert_equal "symbol-gc-live-file.rb:1:in symbol_gc_file_name_method", bt[0]
 end
+assert('symbol GC keeps the names in a backtrace') do
+  stress
+  # A backtrace keeps the method name and the irep of each location, and the
+  # irep keeps the file name. Once the method is removed, the backtrace is
+  # the only holder of both.
+  eval("def symbol_gc_backtrace_method; raise 'x'; end", nil, "symbol-gc-backtrace-file.rb", 1)
+  e = begin; symbol_gc_backtrace_method; rescue => e; e; end
+  Object.remove_method(:symbol_gc_backtrace_method)
+  GC.start
+
+  6000.times { |i| "gc-filler-backtrace-name-#{i}".to_sym }
+  GC.start
+
+  assert_equal "symbol-gc-backtrace-file.rb:1:in symbol_gc_backtrace_method", e.backtrace[0]
+end
