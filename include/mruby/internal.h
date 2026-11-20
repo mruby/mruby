@@ -181,6 +181,8 @@ int mrb_rational_mark(mrb_state *mrb, struct RBasic *rat);
 #endif
 #ifdef MRB_USE_SET
 size_t mrb_gc_mark_set(mrb_state *mrb, struct RBasic *set);
+/* calls `func` with each element of a Set, for the symbol GC */
+void mrb_set_foreach(mrb_state *mrb, struct RBasic *set, void (*func)(mrb_state*, mrb_value, void*), void *data);
 void mrb_gc_free_set(mrb_state *mrb, struct RBasic *set);
 size_t mrb_set_memsize(mrb_value);
 #endif

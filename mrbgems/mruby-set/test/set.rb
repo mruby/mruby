@@ -899,3 +899,12 @@ assert("Set#flatten keeps a nested set alive while an element's #hash runs") do
   e.outer = outer
   assert_equal 21, outer.flatten.size
 end
+
+assert('symbol GC keeps the symbols in a Set') do
+  s = Set["gc-set-element-#{1}".to_sym]
+
+  6000.times { |i| "gc-filler-set-element-#{i}".to_sym }
+  GC.start
+
+  assert_equal ["gc-set-element-1"], s.to_a.map(&:to_s)
+end
