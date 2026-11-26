@@ -571,3 +571,11 @@ assert('Regexp - a literal is found wherever the scan on its ends leaves it') do
   assert_equal 512, (weave + 'ab').index(/ab/)
   assert_equal 513, (weave + 'zab').index(/ab/)
 end
+
+assert('Regexp reads @flags only as an Integer') do
+  r = /a b/
+  skip unless r.respond_to?(:instance_variable_set)
+  r.instance_variable_set(:@flags, "x" * 3)
+  assert_raise(TypeError) { Regexp.new(r) }
+  assert_raise(TypeError) { r.options }
+end
