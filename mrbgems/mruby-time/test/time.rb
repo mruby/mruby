@@ -269,6 +269,20 @@ assert('Time#usec', '15.2.19.7.26') do
   assert_equal(0, Time.at(1300000000.0).usec)
 end
 
+assert('Time.utc with a year far from the epoch') do
+  # counted, not walked a year at a time (seconds for a billion years)
+  [1_000_000_000, -1_000_000_000].each do |year|
+    begin
+      t = Time.utc(year, 3, 1)
+    rescue ArgumentError
+      skip "time_t or the C library does not reach year #{year}"
+    end
+    assert_equal year, t.year
+    assert_equal 3, t.month
+    assert_equal 1, t.day
+  end
+end
+
 assert('Time#utc', '15.2.19.7.27') do
   t = Time.now
   assert_predicate(t.utc, :gmt?)

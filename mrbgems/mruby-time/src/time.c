@@ -181,43 +181,59 @@ gettimeofday(struct timeval *tv, void *tz)
 #ifndef USE_SYSTEM_TIMEGM
 #define timegm my_timgm
 
-/* Helper function to check for leap years. */
+/* Helper function to check for leap years; y may be negative. */
 static unsigned int
-is_leapyear(unsigned int y)
+is_leapyear(int64_t y)
 {
   return (y % LEAP_YEAR_DIVISOR) == 0 && ((y % LEAP_YEAR_NON_DIVISOR_CENTURY) != 0 || (y % LEAP_YEAR_DIVISOR_QUAD_CENTURY) == 0);
+}
+
+/* a / b rounded toward negative infinity, for b > 0 */
+static int64_t
+floor_div(int64_t a, int64_t b)
+{
+  return a >= 0 ? a / b : -((-a + b - 1) / b);
+}
+
+/* Days from 1970-01-01 to January 1st of year y, in the proleptic Gregorian
+   calendar.  Counted, not walked year by year: the year is as wide as an
+   int, and a walk over two billion of them takes seconds. */
+static int64_t
+days_before_year(int64_t y)
+{
+  int64_t p = y - 1;
+  int64_t leaps = floor_div(p, LEAP_YEAR_DIVISOR)
+                - floor_div(p, LEAP_YEAR_NON_DIVISOR_CENTURY)
+                + floor_div(p, LEAP_YEAR_DIVISOR_QUAD_CENTURY);
+
+  /* 477 leap years in years 1 to 1969 */
+  return (y - (TM_YEAR_BASE + EPOCH_YEAR_OFFSET)) * DAYS_PER_YEAR + leaps - 477;
 }
 
 static time_t
 timegm(struct tm *tm)
 {
-  static const unsigned int ndays[2][MONTHS_PER_YEAR] = {
+  static const unsigned char ndays[2][MONTHS_PER_YEAR] = {
     {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}, /* Non-leap year */
     {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}  /* Leap year */
   };
-  time_t r = 0; /* Accumulator for seconds since epoch */
-  int i;
-  /* Get a pointer to the array of days in each month for the given year (leap or non-leap) */
-  unsigned int *nday = (unsigned int*) ndays[is_leapyear(tm->tm_year+TM_YEAR_BASE)];
+  int64_t year = (int64_t)tm->tm_year + TM_YEAR_BASE;
+  const unsigned char *nday = ndays[is_leapyear(year)];
+  int64_t days = days_before_year(year);
 
-  /* Calculate seconds from years since epoch */
-  if (tm->tm_year >= EPOCH_YEAR_OFFSET) { /* Years from 1970 up to tm_year */
-    for (i = EPOCH_YEAR_OFFSET; i < tm->tm_year; ++i)
-      r += is_leapyear(i+TM_YEAR_BASE) ? (DAYS_PER_LEAP_YEAR*HOURS_PER_DAY*SECS_PER_MIN*MINS_PER_HOUR) : (DAYS_PER_YEAR*HOURS_PER_DAY*SECS_PER_MIN*MINS_PER_HOUR);
-  }
-  else { /* Years before 1970 down to tm_year */
-    for (i = tm->tm_year; i < EPOCH_YEAR_OFFSET; ++i)
-      r -= is_leapyear(i+TM_YEAR_BASE) ? (DAYS_PER_LEAP_YEAR*HOURS_PER_DAY*SECS_PER_MIN*MINS_PER_HOUR) : (DAYS_PER_YEAR*HOURS_PER_DAY*SECS_PER_MIN*MINS_PER_HOUR);
-  }
-  /* Add seconds from months in the current year */
-  for (i = 0; i < tm->tm_mon; ++i)
-    r += nday[i] * HOURS_PER_DAY * SECS_PER_MIN * MINS_PER_HOUR;
-  /* Add seconds from days in the current month */
-  r += (tm->tm_mday - 1) * HOURS_PER_DAY * SECS_PER_MIN * MINS_PER_HOUR;
-  /* Add seconds from hours, minutes, and seconds in the current day */
-  r += tm->tm_hour * SECS_PER_MIN * MINS_PER_HOUR;
-  r += tm->tm_min * SECS_PER_MIN;
-  r += tm->tm_sec;
+  for (int i = 0; i < tm->tm_mon; i++)
+    days += nday[i];
+  days += tm->tm_mday - 1;
+
+  /* at most 8e11 days, so the seconds fit in 64 bits */
+  int64_t secs = days * (HOURS_PER_DAY * MINS_PER_HOUR * SECS_PER_MIN)
+               + tm->tm_hour * (MINS_PER_HOUR * SECS_PER_MIN)
+               + tm->tm_min * SECS_PER_MIN
+               + tm->tm_sec;
+  time_t r = (time_t)secs;
+
+  /* a time_t that cannot hold the answer: fail as timegm(3) does */
+  if ((int64_t)r != secs || (r < 0) != (secs < 0)) return (time_t)-1;
   return r;
 }
 #endif
