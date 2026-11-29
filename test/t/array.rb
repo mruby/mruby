@@ -32,6 +32,8 @@ assert('Array#*', '15.2.12.5.2') do
   end
   assert_equal([1, 1, 1], [1].*(3))
   assert_equal([], [1].*(0))
+  # an empty receiver is not copied a billion times (seconds without -O2)
+  assert_equal([], [].*(1_000_000_000))
   assert_equal('abc', ['a', 'b', 'c'].*(''))
   assert_equal('0, 0, 1, {foo: 0}', [0, [0, 1], {foo: 0}].*(', '))
 end

@@ -723,12 +723,14 @@ mrb_ary_times(mrb_state *mrb, mrb_value self)
   if (times < 0) {
     mrb_raise(mrb, E_ARGUMENT_ERROR, "negative argument");
   }
-  if (times == 0) return mrb_ary_new(mrb);
-  if (ARY_MAX_SIZE / times < ARY_LEN(a1)) {
+  mrb_int len1 = ARY_LEN(a1);
+  /* an empty receiver too: the loop below would spin `times` times over
+     nothing */
+  if (times == 0 || len1 == 0) return mrb_ary_new(mrb);
+  if (ARY_MAX_SIZE / times < len1) {
     ary_too_big(mrb);
   }
 
-  mrb_int len1 = ARY_LEN(a1);
   struct RArray *a2 = ary_new_capa(mrb, len1 * times);
   ARY_SET_LEN(a2, len1 * times);
 
