@@ -274,7 +274,8 @@ assert('Time.utc with a year far from the epoch') do
   [1_000_000_000, -1_000_000_000].each do |year|
     begin
       t = Time.utc(year, 3, 1)
-    rescue ArgumentError
+    rescue ArgumentError, RangeError
+      # RangeError: gmtime() refuses the time, as on Windows
       skip "time_t or the C library does not reach year #{year}"
     end
     assert_equal year, t.year
