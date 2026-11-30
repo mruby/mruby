@@ -1861,6 +1861,26 @@ vis_error(mrb_state *mrb, mrb_sym mid, mrb_value args, mrb_value recv, mrb_bool 
   mrb_no_method_error_recv(mrb, mid, recv, args, "%s method '%n' called for %T", (priv ? "private" : "protected"), mid, recv);
 }
 
+/* is the method `send`, `__send__` or `public_send`? */
+static mrb_bool
+send_method_p(mrb_method_t m)
+{
+  mrb_func_t f;
+
+  if (MRB_METHOD_FUNC_P(m)) {
+    f = MRB_METHOD_FUNC(m);
+  }
+  else {
+    const struct RProc *p = MRB_METHOD_PROC(m);
+    while (MRB_PROC_ALIAS_P(p)) {
+      p = p->upper;
+    }
+    if (!MRB_PROC_CFUNC_P(p)) return FALSE;
+    f = MRB_PROC_CFUNC(p);
+  }
+  return f == mrb_f_send || f == mrb_f_public_send;
+}
+
 static mrb_value
 send_method(mrb_state *mrb, mrb_value self, mrb_bool pub)
 {
@@ -1911,6 +1931,11 @@ send_method(mrb_state *mrb, mrb_value self, mrb_bool pub)
     m = mrb_vm_find_method(mrb, c, &c, MRB_SYM(method_missing));
 #endif
     if (MRB_METHOD_UNDEF_P(m)) goto funcall;    /* just in case */
+    if (send_method_p(m)) {
+      /* `method_missing` is `send` itself: it would look the name up
+         again in this frame, without end */
+      mrb_exc_raise(mrb, mrb_obj_value(mrb->stack_err));
+    }
     if (n == 15) {      /* a copy: the array may be the caller's own */
       regs[0] = mrb_ary_new_from_values(mrb, RARRAY_LEN(regs[0]), RARRAY_PTR(regs[0]));
       mrb_ary_set(mrb, regs[0], 0, mrb_symbol_value(name));

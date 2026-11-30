@@ -424,6 +424,15 @@ assert('Kernel#__send__ to method_missing') do
   assert_equal :foo, args[0]
 end
 
+assert('Kernel#__send__ as method_missing') do
+  c = Class.new { alias method_missing __send__ }
+  assert_raise(SystemStackError) { c.new.no_such_method }
+  assert_raise(SystemStackError) { c.new.__send__(:no_such_method, 1, k: 2) }
+  args = [:no_such_method, *(1..15).to_a]
+  assert_raise(SystemStackError) { c.new.__send__(*args) }
+  assert_equal "1", c.new.__send__(:to_s) && 1.__send__(:to_s)
+end
+
 assert('Kernel#nil?', '15.3.1.3.32') do
   assert_false nil?
 end
