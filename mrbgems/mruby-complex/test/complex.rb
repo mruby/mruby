@@ -337,3 +337,15 @@ assert('Complex#/ by a divisor with a NaN real part and a zero imaginary part') 
   assert_true z.real.nan?
   assert_true z.imaginary.nan?
 end
+
+assert 'Complex#** with exact parts stops where Integer#** does' do
+  skip "no bigint in this build" unless complex_test_bigint
+  # the parts double in length at every squaring; unbounded, this never ends
+  assert_raise(RangeError) { Complex(1, 2) ** 1_000_000_000 }
+  assert_raise(RangeError) { Complex(1, 2) ** -1_000_000_000 }
+  # a result that stays small is not refused for its exponent
+  assert_equal Complex(1, 0), Complex(0, 1) ** 1_000_000_000
+  assert_equal Complex(0, 1), Complex(0, 1) ** 1_000_000_001
+  # float parts do not grow
+  assert_kind_of Complex, Complex(1.0, 2) ** 1_000_000_000
+end
