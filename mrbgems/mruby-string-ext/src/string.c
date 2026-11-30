@@ -1998,6 +1998,43 @@ str_chars_ary(mrb_state *mrb, mrb_value self)
   return result;
 }
 
+/* padstr repeated to nchars characters, the last copy cut short where it
+   has to be.  The buffer is sized before anything is written and filled by
+   doubling: a width nothing can hold fails in the allocation, where adding
+   one copy at a time took a loop turn per copy to get there. */
+static mrb_value
+str_padding(mrb_state *mrb, mrb_value padstr, mrb_int nchars, mrb_int pad_char_len)
+{
+  mrb_int pad_len = RSTRING_LEN(padstr);
+  mrb_int reps = nchars / pad_char_len;
+  mrb_int rest = nchars % pad_char_len;
+  mrb_int capa;
+
+  /* the cut copy is shorter than a whole one */
+  if (mrb_int_mul_overflow(reps, pad_len, &capa) ||
+      mrb_int_add_overflow(capa, rest > 0 ? pad_len : 0, &capa)) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "argument too big");
+  }
+
+  mrb_value padding = mrb_str_new_capa(mrb, capa);
+  if (reps > 0) {
+    mrb_int n = 1;
+
+    mrb_str_cat_str(mrb, padding, padstr);
+    while (n <= reps / 2) {
+      mrb_str_cat_str(mrb, padding, padding);
+      n *= 2;
+    }
+    if (n < reps) {
+      mrb_str_cat(mrb, padding, RSTRING_PTR(padding), (reps - n) * pad_len);
+    }
+  }
+  if (rest > 0) {
+    mrb_str_cat_str(mrb, padding, mrb_str_substr(mrb, padstr, 0, rest));
+  }
+  return padding;
+}
+
 /*
  *  call-seq:
  *     str.ljust(integer, padstr=' ')   -> new_str
@@ -2029,21 +2066,7 @@ str_ljust_core(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_ARGUMENT_ERROR, "zero width padding");
   }
 
-  /* Build padding string by repeating padstr */
-  mrb_value padding = mrb_str_new_lit(mrb, "");
-  mrb_int chars_needed = padsize;
-  while (chars_needed > 0) {
-    if (chars_needed >= pad_char_len) {
-      mrb_str_cat_str(mrb, padding, padstr);
-      chars_needed -= pad_char_len;
-    }
-    else {
-      /* Need partial padding - use substr to get exact characters */
-      mrb_value partial = mrb_str_substr(mrb, padstr, 0, chars_needed);
-      mrb_str_cat_str(mrb, padding, partial);
-      chars_needed = 0;
-    }
-  }
+  mrb_value padding = str_padding(mrb, padstr, padsize, pad_char_len);
 
   return mrb_str_cat_str(mrb, mrb_str_dup(mrb, self), padding);
 }
@@ -2079,21 +2102,7 @@ str_rjust_core(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_ARGUMENT_ERROR, "zero width padding");
   }
 
-  /* Build padding string by repeating padstr */
-  mrb_value padding = mrb_str_new_lit(mrb, "");
-  mrb_int chars_needed = padsize;
-  while (chars_needed > 0) {
-    if (chars_needed >= pad_char_len) {
-      mrb_str_cat_str(mrb, padding, padstr);
-      chars_needed -= pad_char_len;
-    }
-    else {
-      /* Need partial padding - use substr to get exact characters */
-      mrb_value partial = mrb_str_substr(mrb, padstr, 0, chars_needed);
-      mrb_str_cat_str(mrb, padding, partial);
-      chars_needed = 0;
-    }
-  }
+  mrb_value padding = str_padding(mrb, padstr, padsize, pad_char_len);
 
   mrb_value result = mrb_str_cat_str(mrb, padding, self);
   /* the padded string is the receiver's bytes in wider clothes, so it is
@@ -2138,35 +2147,9 @@ str_center_core(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_ARGUMENT_ERROR, "zero width padding");
   }
 
-  /* Build left padding */
-  mrb_value left_padding = mrb_str_new_lit(mrb, "");
-  mrb_int chars_needed = left_pad;
-  while (chars_needed > 0) {
-    if (chars_needed >= pad_char_len) {
-      mrb_str_cat_str(mrb, left_padding, padstr);
-      chars_needed -= pad_char_len;
-    }
-    else {
-      mrb_value partial = mrb_str_substr(mrb, padstr, 0, chars_needed);
-      mrb_str_cat_str(mrb, left_padding, partial);
-      chars_needed = 0;
-    }
-  }
+  mrb_value left_padding = str_padding(mrb, padstr, left_pad, pad_char_len);
 
-  /* Build right padding */
-  mrb_value right_padding = mrb_str_new_lit(mrb, "");
-  chars_needed = right_pad;
-  while (chars_needed > 0) {
-    if (chars_needed >= pad_char_len) {
-      mrb_str_cat_str(mrb, right_padding, padstr);
-      chars_needed -= pad_char_len;
-    }
-    else {
-      mrb_value partial = mrb_str_substr(mrb, padstr, 0, chars_needed);
-      mrb_str_cat_str(mrb, right_padding, partial);
-      chars_needed = 0;
-    }
-  }
+  mrb_value right_padding = str_padding(mrb, padstr, right_pad, pad_char_len);
 
   mrb_value result = mrb_str_cat_str(mrb, left_padding, self);
   result = mrb_str_cat_str(mrb, result, right_padding);

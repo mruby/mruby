@@ -1870,3 +1870,16 @@ assert('String.try_convert') do
   def obj.to_str; raise "not to be called"; end
   assert_nil String.try_convert(obj)
 end
+
+assert('String#ljust, #rjust, #center - padding of any length') do
+  # the padding is built by doubling; every count around a power of two
+  ["x", "ab", "abc", "12345"].each do |pad|
+    [1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 100].each do |n|
+      expect = (pad * n)[0, n]
+      assert_equal "s" + expect, "s".ljust(n + 1, pad)
+      assert_equal expect + "s", "s".rjust(n + 1, pad)
+      assert_equal expect + "s" + expect, "s".center(2 * n + 1, pad)
+    end
+  end
+  assert_equal 1_000_000, "s".ljust(1_000_000).size
+end
