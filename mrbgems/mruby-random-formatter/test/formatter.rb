@@ -104,3 +104,62 @@ assert("Random::Formatter#random_number with a big limit") do
   assert_equal 0, RandomFormatterTest.new("\x00").random_number(big)
   assert_include(0...big, Random.random_number(big))
 end
+
+# The draw for a Bignum limit asks #bytes for the bytes it needs, and #bytes
+# runs Ruby: a String the engine is holding a pointer into is one
+# ObjectSpace.each_object hands out, and clearing it frees the buffer.
+class RandomFormatterReach
+  include Random::Formatter
+
+  attr_reader :reached
+
+  def initialize
+    @reached = 0
+    @known = nil
+    @victim = nil
+  end
+
+  # Every String that is already there, so that the ones #bytes finds below
+  # are the ones the draw itself brought.
+  def watch
+    @known = []
+    ObjectSpace.each_object(String) {|s| @known << s.object_id}
+    self
+  end
+
+  def bytes(n)
+    if @known
+      known = @known
+      @known = nil
+      fresh = []
+      ObjectSpace.each_object(String) {|s|
+        fresh << s if s.bytesize == n && !known.include?(s.object_id)
+      }
+      @reached = fresh.size
+      fresh.each {|s| s.replace("")}
+      # the chunk just freed is what the next allocation of that size takes
+      @victim = "A" * n
+    end
+    "\xff" * n
+  end
+
+  def victim_intact?
+    @victim.nil? || @victim == "A" * @victim.size
+  end
+end
+
+assert("Random::Formatter#random_number holds no buffer across #bytes") do
+  # 41 bytes of value, past what a String embeds, so a buffer for it is on
+  # the heap and clearing the String frees it
+  shift = 328
+  big = begin
+    1 << shift
+  rescue RangeError
+    nil
+  end
+  skip unless big
+  r = RandomFormatterReach.new.watch
+  assert_include(0...big, r.random_number(big))
+  assert_equal 0, r.reached
+  assert_true r.victim_intact?
+end

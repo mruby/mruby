@@ -27,17 +27,27 @@ invalid_argument(mrb_state *mrb, mrb_value v)
   mrb_raisef(mrb, E_ARGUMENT_ERROR, "invalid argument - %v", v);
 }
 
-/* fills `len` random bytes at `p` */
-static void
-fmt_fill(mrb_state *mrb, mrb_value self, uint8_t *p, mrb_int len)
+/* the String of `len` random bytes #bytes answers. It runs Ruby, so a buffer
+   the caller means to write the bytes into must not be one that call can
+   reach: the bytes are read from the String it answered with instead. */
+static mrb_value
+fmt_bytes(mrb_state *mrb, mrb_value self, mrb_int len)
 {
-  int ai = mrb_gc_arena_save(mrb);
   mrb_value b = mrb_funcall_id(mrb, self, MRB_SYM(bytes), 1, mrb_int_value(mrb, len));
   b = mrb_ensure_string_type(mrb, b);
   if (RSTRING_LEN(b) != len) {
     mrb_raisef(mrb, E_RANGE_ERROR, "random data too %s %i",
                RSTRING_LEN(b) < len ? "short" : "long", RSTRING_LEN(b));
   }
+  return b;
+}
+
+/* fills `len` random bytes at `p`, the caller's own storage */
+static void
+fmt_fill(mrb_state *mrb, mrb_value self, uint8_t *p, mrb_int len)
+{
+  int ai = mrb_gc_arena_save(mrb);
+  mrb_value b = fmt_bytes(mrb, self, len);
   memcpy(p, RSTRING_PTR(b), len);
   mrb_gc_arena_restore(mrb, ai);
 }
@@ -165,13 +175,11 @@ fmt_rand(mrb_state *mrb, mrb_value self, mrb_value arg)
        biased tail; `limit` is at least `arg`, so a Bignum too */
     mrb_value span = mrb_bint_lshift(mrb, mrb_bint_new_int(mrb, 1), size * 8);
     mrb_value limit = mrb_bint_sub(mrb, span, mrb_bint_mod(mrb, span, arg));
-    mrb_value bytes = mrb_str_new(mrb, NULL, size);
-    uint8_t *p = (uint8_t*)RSTRING_PTR(bytes);
     int ai = mrb_gc_arena_save(mrb);
     mrb_value v;
     for (;;) {
-      fmt_fill(mrb, self, p, size);
-      v = mrb_bint_new_bytes(mrb, p, size);
+      mrb_value b = fmt_bytes(mrb, self, size);
+      v = mrb_bint_new_bytes(mrb, (const uint8_t*)RSTRING_PTR(b), size);
       if (mrb_bint_cmp(mrb, limit, v) > 0) break;
       mrb_gc_arena_restore(mrb, ai);
     }
