@@ -99,6 +99,21 @@ assert 'Float#to_r and Rational(Float) for a float below 2**-10' do
   assert_operator 0, :>, -0.00001.to_r
 end
 
+assert 'Float#to_r and Rational(Float) for a float past the range of float32' do
+  skip 'no Float in this build' unless RATIONAL_FLOAT
+  big = 2.0**200
+  skip 'Float is float32' if big == big * 2
+  begin
+    big.to_r
+  rescue RangeError
+    skip 'requires mruby-bigint'
+  end
+  assert_equal Rational(1 << 200), big.to_r
+  assert_equal Rational(-3 << 200), Rational(-3 * big)
+  assert_equal Rational(1, 1 << 200), (2.0**-200).to_r
+  assert_equal Rational(5, 1 << 200), Rational(5 * 2.0**-200)
+end
+
 assert 'Rational#to_i' do
   assert_equal(0, Rational(2, 3).to_i)
   assert_equal(3, Rational(3).to_i)

@@ -357,17 +357,18 @@ mrb_rational_canonicalize(mrb_state *mrb, mrb_value x)
 #ifndef MRB_NO_FLOAT
 
 #if defined(MRB_INT32) || defined(MRB_USE_FLOAT32)
-#define frexp_rat(x,exp) frexpf((float)x, exp)
-#define ldexp_rat(x,exp) ldexpf((float)x, exp)
+/* The numerator is an mrb_int, so the mantissa is taken at the width of a
+   float.  Only the mantissa is narrowed: the exponent is the value's own,
+   which a float may not reach. */
+static double
+frexp_rat(mrb_float x, int *exp)
+{
+  return (double)(float)frexp(x, exp);
+}
 #define RAT_MANT_DIG FLT_MANT_DIG
-#define RAT_INT_LIMIT 30
-#define RAT_HUGE_VAL HUGE_VALF
 #else
 #define frexp_rat frexp
-#define ldexp_rat ldexp
 #define RAT_MANT_DIG DBL_MANT_DIG
-#define RAT_INT_LIMIT 62
-#define RAT_HUGE_VAL HUGE_VAL
 #endif
 
 static mrb_value
