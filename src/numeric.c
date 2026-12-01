@@ -2079,11 +2079,13 @@ int_truncate(mrb_state *mrb, mrb_value x)
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(x)) {
     mrb_value m = mrb_bint_mod(mrb, x, f);
-    x = mrb_bint_sub_n(mrb, x, m);
+    if (mrb_integer_p(m) && mrb_integer(m) == 0) return x;
     if (mrb_bint_cmp(mrb, x, mrb_fixnum_value(0)) < 0) {
+      /* `m` is counted up from the multiple below; step to the one above */
+      x = mrb_bint_sub_n(mrb, x, m);
       return mrb_bint_add(mrb, x, f);
     }
-    return x;
+    return mrb_bint_sub(mrb, x, m);
   }
 #endif
   mrb_int a = mrb_integer(x);

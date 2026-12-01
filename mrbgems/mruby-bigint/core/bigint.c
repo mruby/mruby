@@ -5504,10 +5504,9 @@ mrb_bint_as_int64(mrb_state *mrb, mrb_value x)
   out_of_range:
     mrb_raise(mrb, E_RANGE_ERROR, "integer out of range");
   }
-  for (size_t i=len-1; ; i--) {
+  for (size_t i=len; i>0; i--) {
     u <<= DIG_SIZE;
-    u |= m.p[i];
-    if (i==0) break;
+    u |= m.p[i-1];
   }
   if (m.sn < 0) {
     /* The negative range reaches one further than the positive one, so the
@@ -5534,10 +5533,9 @@ mrb_bint_as_uint64(mrb_state *mrb, mrb_value x)
   if (m.sn < 0 || len*sizeof(mp_limb) > sizeof(uint64_t)) {
     mrb_raise(mrb, E_RANGE_ERROR, "integer out of range");
   }
-  for (size_t i=len-1; ; i--) {
+  for (size_t i=len; i>0; i--) {
     u <<= DIG_SIZE;
-    u |= m.p[i];
-    if (i==0) break;
+    u |= m.p[i-1];
   }
   return u;
 }

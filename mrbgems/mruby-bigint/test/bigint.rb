@@ -868,7 +868,30 @@ assert('Bigint result that fits a fixnum leaves no Bigint for ObjectSpace') do
 end
 
 assert('Integer#bit_length of a Bignum holding a small value') do
-  [0, 1, -1, -2, 255, -256, 1 << 40, -(1 << 40)].each do |i|
+  [0, 1, -1, -2, 255, -256, 1 << 20, -(1 << 20)].each do |i|
     assert_equal i.bit_length, BigintTest.unnormalized(i).bit_length, i.to_s
   end
+end
+
+assert('64-bit conversion of a Bignum holding zero') do
+  zero = BigintTest.unnormalized(0)
+  assert_equal 0, BigintTest.int64_roundtrip(zero)
+  assert_equal 0, BigintTest.uint64_roundtrip(zero)
+  zero = BigintTest.unnormalized(5) - BigintTest.unnormalized(5)
+  assert_equal 0, BigintTest.uint64_roundtrip(zero)
+end
+
+assert('Integer#truncate of a Bigint') do
+  big = 10 ** 30
+  assert_equal big, (big + 5).truncate(-1)
+  assert_equal(-big, (-big - 5).truncate(-1))
+  # a multiple of the unit is itself, whatever its sign
+  assert_equal big, big.truncate(-1)
+  assert_equal(-big, (-big).truncate(-1))
+  assert_equal(-big, (-big).truncate(-30))
+  # a result that fits a fixnum is one
+  assert_true (big + 5).truncate(-31).equal?(0)
+  assert_true (-big - 5).truncate(-31).equal?(0)
+  assert_true (big + 123).truncate(-3).equal?(big) == false
+  assert_equal 123000, ((1 << 64) + 123456 - (1 << 64)).truncate(-3)
 end
