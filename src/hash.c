@@ -2383,6 +2383,23 @@ mrb_hash_compare_by_identity_p(mrb_state *mrb, mrb_value self)
   return mrb_bool_value(h_identity_p(mrb_hash_ptr(self)));
 }
 
+/* Mark the buckets whose entry was deleted in place as deleted too.  It
+   walks the buckets rather than looking each key up, which would call its
+   #hash. */
+static void
+ib_delete_vacated(struct RHash *h)
+{
+  index_buckets_iter it = ib_it_init_code(h, 0);
+
+  for (uint32_t pos = 0; pos <= it.mask; pos++) {
+    it.pos = pos;
+    ib_it_next(&it);
+    if (ib_it_active_p(&it) && entry_deleted_p(ib_it_entry(&it))) {
+      ib_it_delete(&it);
+    }
+  }
+}
+
 static mrb_value
 mrb_hash_compact(mrb_state *mrb, mrb_value hash)
 {
@@ -2402,6 +2419,7 @@ mrb_hash_compact(mrb_state *mrb, mrb_value hash)
   size -= dec;
   if (ht_p) {
     ht_set_size(h, size);
+    ib_delete_vacated(h);
   }
   else {
     ar_set_size(h, size);
