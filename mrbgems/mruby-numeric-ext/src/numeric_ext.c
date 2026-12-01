@@ -26,8 +26,11 @@ int_bit_length(mrb_state *mrb, mrb_value self)
     if (sign == 0) return mrb_fixnum_value(0);
     mrb_value v = self;
     if (sign < 0) v = mrb_bint_rev(mrb, self); /* ~self = -self-1 */
-    mrb_value s = mrb_bint_to_s(mrb, v, 2);
-    return mrb_int_value(mrb, (mrb_int)RSTRING_LEN(s));
+    if (mrb_bigint_p(v)) {
+      mrb_value s = mrb_bint_to_s(mrb, v, 2);
+      return mrb_int_value(mrb, (mrb_int)RSTRING_LEN(s));
+    }
+    self = v;
   }
 #endif
   mrb_int x = mrb_integer(self);

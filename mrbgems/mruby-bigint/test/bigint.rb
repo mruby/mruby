@@ -849,3 +849,26 @@ assert('Bigint#remainder and #pow(e, m) with a negative operand and a mid-sized 
     end
   end
 end
+
+assert('Bigint result that fits a fixnum leaves no Bigint for ObjectSpace') do
+  skip unless Object.const_defined?(:ObjectSpace)
+  big = (1 << 100) + 1
+  seen = []
+  # each_object collects garbage first, which would take the Bigint away;
+  # what earlier operations left is collected here instead
+  GC.start
+  off = GC.disable
+  begin
+    v = big.pow(1, -2)
+    ObjectSpace.each_object(Integer) { |o| seen << o if o == v }
+  ensure
+    GC.enable unless off
+  end
+  assert_equal [], seen
+end
+
+assert('Integer#bit_length of a Bignum holding a small value') do
+  [0, 1, -1, -2, 255, -256, 1 << 40, -(1 << 40)].each do |i|
+    assert_equal i.bit_length, BigintTest.unnormalized(i).bit_length, i.to_s
+  end
+end

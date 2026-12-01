@@ -5339,8 +5339,10 @@ mrb_bint_new_uint64(mrb_state *mrb, uint64_t x)
   return mrb_obj_value(b);
 }
 
+/* the value of `b` as Ruby holds it: itself, or a fixnum when it fits one.
+   `b` may be an object Ruby already has. */
 static mrb_value
-bint_norm(mrb_state *mrb, struct RBigint *b)
+bint_norm_value(mrb_state *mrb, struct RBigint *b)
 {
   mrb_int i;
   mpz_t a;
@@ -5350,6 +5352,20 @@ bint_norm(mrb_state *mrb, struct RBigint *b)
     return mrb_int_value(mrb, i);
   }
   return mrb_obj_value(b);
+}
+
+/* the same for a `b` just made here.  When the value fits a fixnum, `b` is
+   dropped, and it must not be found again: a Bigint that small is not one
+   the rest of the code takes. */
+static mrb_value
+bint_norm(mrb_state *mrb, struct RBigint *b)
+{
+  mrb_value v = bint_norm_value(mrb, b);
+
+  if (!mrb_bigint_p(v)) {
+    b->c = NULL;                /* hide from ObjectSpace.each_object */
+  }
+  return v;
 }
 
 mrb_value
@@ -5675,7 +5691,7 @@ mrb_bint_mul(mrb_state *mrb, mrb_value x, mrb_value y)
 {
   if (mrb_integer_p(y)) {
     if (mrb_integer(y) == 0) return mrb_fixnum_value(0);
-    if (mrb_integer(y) == 1) return bint_norm(mrb, RBIGINT(x));
+    if (mrb_integer(y) == 1) return bint_norm_value(mrb, RBIGINT(x));
   }
 #ifndef MRB_NO_FLOAT
   if (mrb_float_p(y)) {
@@ -5699,7 +5715,7 @@ mrb_bint_div(mrb_state *mrb, mrb_value x, mrb_value y)
 {
   if (mrb_integer_p(y)) {
     if (mrb_integer(y) == 0) mrb_int_zerodiv(mrb);
-    if (mrb_integer(y) == 1) return bint_norm(mrb, RBIGINT(x));
+    if (mrb_integer(y) == 1) return bint_norm_value(mrb, RBIGINT(x));
   }
 #ifndef MRB_NO_FLOAT
   if (mrb_float_p(y)) {
