@@ -9,6 +9,8 @@
 #include <mruby.h>
 #include <mruby/class.h>
 #include <mruby/internal.h>
+#include <mruby/variable.h>
+#include <mruby/presym.h>
 #include "task.h"
 #include "task_hal.h"
 
@@ -85,6 +87,63 @@ thread_s_parkable_p(mrb_state *mrb, mrb_value self)
   return mrb_bool_value(mrb->task.scheduler_lock == 0 && !mrb_task_across_c_boundary(mrb));
 }
 
+/* Thread.__hold -> the raise mode in force, which is raised to "on
+   blocking" if it was lower: a Thread#raise or kill made from now on waits
+   until the thread waits. Code that changes several pieces of state
+   together runs between this and Thread.__restore, so an exception cannot
+   arrive between two of them. The root context is no task: its mode is the
+   gem's own, which Thread.__check_root reads where it takes a raise. */
+static mrb_value
+thread_s_hold(mrb_state *mrb, mrb_value self)
+{
+  mrb_task *t = mrb_task_running(mrb);
+  mrb_int old;
+
+  if (t) {
+    old = t->raise_mode;
+    if (old < MRB_TASK_RAISE_ON_BLOCKING) {
+      mrb_task_set_raise_mode(mrb, t, MRB_TASK_RAISE_ON_BLOCKING);
+    }
+  }
+  else {
+    mrb_value m = mrb_iv_get(mrb, self, MRB_IVSYM(root_mode));
+    old = mrb_integer_p(m) ? mrb_integer(m) : MRB_TASK_RAISE_IMMEDIATE;
+    if (old < MRB_TASK_RAISE_ON_BLOCKING) {
+      mrb_iv_set(mrb, self, MRB_IVSYM(root_mode), mrb_fixnum_value(MRB_TASK_RAISE_ON_BLOCKING));
+    }
+  }
+  return mrb_fixnum_value(old);
+}
+
+/* Thread.__restore(mode): set the raise mode, as Thread.__hold answered it */
+static mrb_value
+thread_s_restore(mrb_state *mrb, mrb_value self)
+{
+  mrb_int mode;
+  mrb_task *t;
+
+  mrb_get_args(mrb, "i", &mode);
+  if (mode < MRB_TASK_RAISE_IMMEDIATE || MRB_TASK_RAISE_NEVER < mode) {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "invalid raise mode %i", mode);
+  }
+  t = mrb_task_running(mrb);
+  if (t) {
+    mrb_task_set_raise_mode(mrb, t, (uint8_t)mode);
+  }
+  else {
+    mrb_iv_set(mrb, self, MRB_IVSYM(root_mode), mrb_fixnum_value(mode));
+  }
+  return mrb_nil_value();
+}
+
+/* Thread.__task_raise_pending? -> whether the current task holds a raise */
+static mrb_value
+thread_s_task_raise_pending_p(mrb_state *mrb, mrb_value self)
+{
+  mrb_task *t = mrb_task_running(mrb);
+  return mrb_bool_value(t && t->raise);
+}
+
 void
 mrb_mruby_task_thread_gem_init(mrb_state *mrb)
 {
@@ -93,6 +152,9 @@ mrb_mruby_task_thread_gem_init(mrb_state *mrb)
   mrb_define_class_method_id(mrb, th, MRB_SYM(__step), thread_s_step, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, th, MRB_SYM_Q(__schedulable), thread_s_schedulable_p, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, th, MRB_SYM_Q(__live_tasks), thread_s_live_tasks_p, MRB_ARGS_NONE());
+  mrb_define_class_method_id(mrb, th, MRB_SYM(__hold), thread_s_hold, MRB_ARGS_NONE());
+  mrb_define_class_method_id(mrb, th, MRB_SYM(__restore), thread_s_restore, MRB_ARGS_REQ(1));
+  mrb_define_class_method_id(mrb, th, MRB_SYM_Q(__task_raise_pending), thread_s_task_raise_pending_p, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, th, MRB_SYM_Q(__parkable), thread_s_parkable_p, MRB_ARGS_NONE());
 }
 

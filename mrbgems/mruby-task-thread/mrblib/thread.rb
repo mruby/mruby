@@ -12,6 +12,9 @@ class Thread
   # arithmetic is 32 bits wide, so a longer sleep is taken in pieces.
   SLEEP_SLICE_MS = 3_600_000
 
+  # The raise modes of Thread.handle_interrupt, as mruby-task numbers them
+  INTERRUPT_MODES = { immediate: 0, on_blocking: 1, never: 2 }.freeze
+
   @by_task = {}
   @finished = []
   @main = nil
@@ -21,6 +24,7 @@ class Thread
   @old_dogs = []
   @root_woken = false
   @root_raise = nil
+  @root_mode = 0                # the raise mode of the root context, see Thread.__hold
   @report_on_exception = true
   @abort_on_exception = false
 
@@ -66,7 +70,7 @@ class Thread
     # task left that could change anything, the wait would never end.
     def __wait_until(deadline = nil)
       while true
-        __check_root
+        __check_root(1)
         v = yield
         return v if v
         return nil if deadline && __expired?(deadline)
@@ -120,14 +124,18 @@ class Thread
 
     # Thread#raise on the main thread of a root-context program: the root
     # context is no task to raise in, and other threads only run while it
-    # steps the scheduler, so it takes the exception between two steps.
+    # steps the scheduler, so it takes the exception between two steps. The
+    # main thread raising itself takes it at once, unless its mode holds it.
     def __raise_root(exc)
+      raise exc if @root_mode == 0 && !__on_task?
       @root_raise = exc
     end
 
-    def __check_root
+    # Take a raise made to the root context, where its mode is at most
+    # `limit`: 1 at a wait, 0 at Thread.pass
+    def __check_root(limit)
       exc = @root_raise
-      return unless exc
+      return unless exc && @root_mode <= limit
       @root_raise = nil
       raise exc
     end
@@ -330,7 +338,7 @@ class Thread
       rescue RuntimeError
         nil
       end
-      __check_root unless __on_task?
+      __check_root(0) unless __on_task?
       nil
     end
 
@@ -343,12 +351,45 @@ class Thread
     end
     alias kill exit
 
-    def handle_interrupt(*)
-      yield
+    # The modes are CRuby's, for every class at once: the strictest the
+    # hash names applies to every exception.
+    def handle_interrupt(hash)
+      Kernel.raise ArgumentError, "block is needed." unless block_given?
+      unless hash.is_a?(Hash)
+        Kernel.raise TypeError, "wrong argument type #{hash.class} (expected Hash)"
+      end
+      Kernel.raise ArgumentError, "unknown mask signature" if hash.empty?
+      mode = 0
+      hash.each_value do |v|
+        m = INTERRUPT_MODES[v]
+        Kernel.raise ArgumentError, "unknown mask signature" unless m
+        mode = m if m > mode
+      end
+      held = __hold
+      begin
+        __with_mode(mode) { yield }
+      ensure
+        __restore(held)
+      end
+    end
+
+    # Run the block at a raise mode, from a held one. A raise that comes once
+    # the mode is set reaches the rescue clause, which holds raises again
+    # before anything else can run: no jump lies between.
+    def __with_mode(mode)
+      begin
+        __restore(mode)
+        r = yield
+        __hold
+      rescue Exception => e
+        __hold
+        Kernel.raise e
+      end
+      r
     end
 
     def pending_interrupt?(*)
-      false
+      __on_task? ? __task_raise_pending? : !@root_raise.nil?
     end
   end
 
@@ -359,26 +400,32 @@ class Thread
     unless Thread.__schedulable?
       Kernel.raise ThreadError, "cannot start a thread inside a synchronous execution"
     end
-    Thread.__sweep
-    __init(nil)
-    @owned = true
-    @report_on_exception = Thread.report_on_exception
-    @abort_on_exception = Thread.abort_on_exception
-    # a new thread starts from a copy of the storage of the fiber that makes it
-    storage = Fiber.current.storage
-    th = self
+    # a raise made meanwhile cannot leave a thread half recorded
+    mode = Thread.__hold
     begin
-      @task = Task.new { th.__run(args, block, storage) }
-    rescue RuntimeError => e
-      Kernel.raise e unless Thread.__unschedulable?(e)
-      Kernel.raise ThreadError, "cannot start a thread here (#{e.message})"
+      Thread.__sweep
+      __init(nil)
+      @owned = true
+      @report_on_exception = Thread.report_on_exception
+      @abort_on_exception = Thread.abort_on_exception
+      # a new thread starts from a copy of the storage of the fiber that makes it
+      storage = Fiber.current.storage
+      th = self
+      begin
+        @task = Task.new { th.__run(args, block, storage) }
+      rescue RuntimeError => e
+        Kernel.raise e unless Thread.__unschedulable?(e)
+        Kernel.raise ThreadError, "cannot start a thread here (#{e.message})"
+      end
+      # the main thread is adopted once a task could be made: a synchronous
+      # execution's temporary task must not become it
+      @program = Thread.__main!
+      # the new task may have run and ended before this line (a timeslice tick)
+      Thread.__by_task[@task] = self unless @done
+      Thread.__watch
+    ensure
+      Thread.__restore(mode)
     end
-    # the main thread is adopted once a task could be made: a synchronous
-    # execution's temporary task must not become it
-    @program = Thread.__main!
-    # the new task may have run and ended before this line (a timeslice tick)
-    Thread.__by_task[@task] = self unless @done
-    Thread.__watch
   end
 
   def __init(task)
@@ -408,7 +455,12 @@ class Thread
     @program
   end
 
+  # The block runs at the raise mode a new thread has, and the rest holds
+  # raises back: the bookkeeping on either side is not cut in half. A raise
+  # that comes before the first line ends the task before any of it, which
+  # __done? makes up for.
   def __run(args, block, storage)
+    Thread.__hold
     task = Task.current
     @task = task
     Thread.__by_task[task] = self
@@ -418,22 +470,32 @@ class Thread
     @fiber = fiber
     pending = @locals.delete(:pending)
     @locals[fiber] = pending if pending
+    # One rescue clause: a second one would be reached by a jump, where a
+    # task can switch while raises are not yet held again.
     begin
+      Thread.__restore(0)
       @value = block.call(*args)
-    rescue Kill
-      @killed = true
+      Thread.__hold
     rescue Exception => e
+      Thread.__hold
+      __ended_by(e)
+    end
+    @done = true
+    @done_q.close
+    Thread.__by_task.delete(task)
+    Thread.__finished.push(self)
+  end
+
+  def __ended_by(e)
+    if e.is_a?(Kill)
+      @killed = true
+    else
       @exception = e
       __report(e) if @report_on_exception
       if @abort_on_exception || Thread.abort_on_exception
         main = @program
         main.raise(e) if main && !main.equal?(self)
       end
-    ensure
-      @done = true
-      @done_q.close
-      Thread.__by_task.delete(task)
-      Thread.__finished.push(self)
     end
   end
 
@@ -471,9 +533,24 @@ class Thread
         true
       end
       if ended
-        @done = true
-        @done_q.close
-        Thread.__by_task.delete(task)
+        mode = Thread.__hold
+        begin
+          # a task ended by a raise before __run began, or one that ran on
+          # without our bookkeeping, holds its exception as its value
+          unless @killed || @exception
+            v = begin
+              task.value
+            rescue StandardError
+              nil
+            end
+            @exception = v if v.is_a?(Exception) && !v.is_a?(Kill)
+          end
+          @done = true
+          @done_q.close
+          Thread.__by_task.delete(task)
+        ensure
+          Thread.__restore(mode)
+        end
       end
     end
     __release if @done
@@ -487,8 +564,13 @@ class Thread
     task = @task
     return unless task && @owned
     return unless task.status == :DORMANT
-    task.close
-    @task = nil
+    mode = Thread.__hold
+    begin
+      @task = nil
+      task.close
+    ensure
+      Thread.__restore(mode)
+    end
   rescue RuntimeError
     # a synchronous execution cannot touch the scheduler; the next observer will
     nil
@@ -574,12 +656,22 @@ class Thread
   end
 
   # Ends the thread by raising Kill in it. Another thread dies when it next
-  # runs, as in CRuby: join it to wait for that.
+  # runs, as in CRuby: join it to wait for that. A thread dying already is
+  # not killed again, so its ensure clauses run once.
   def kill
-    return self if __done?
+    return self if @killed || __done?
     Kernel.raise ThreadError, "can't kill the main thread" if equal?(Thread.__main)
-    __raise_in(Kill.new("thread killed"))
-    @killed = true
+    if @task.equal?(Task.current)
+      @killed = true
+      Kernel.raise Kill.new("thread killed")    # at once, whatever the mode
+    end
+    mode = Thread.__hold
+    begin
+      __raise_in(Kill.new("thread killed"))
+      @killed = true
+    ensure
+      Thread.__restore(mode)
+    end
     self
   end
   alias terminate kill
@@ -596,6 +688,7 @@ class Thread
   # kept, as in CRuby.
   def __sleep_on_queue(ms)
     q = @wake_q
+    mode = Thread.__hold         # the flag and the wait go together
     begin
       q.pop(true)                # a token left from an earlier wakeup
     rescue Task::Error
@@ -615,6 +708,7 @@ class Thread
       end
     ensure
       @sleeping = false
+      Thread.__restore(mode)
     end
   end
 
@@ -636,7 +730,7 @@ class Thread
 
   # Raise an exception in the thread, where it stopped
   def raise(*args)
-    return nil if __done?
+    return nil if @killed || __done?
     __raise_in(Thread.__exception(args))
     nil
   end
@@ -648,11 +742,7 @@ class Thread
 
   def __raise_in(exc)
     task = @task
-    # asked of the task, not of Thread.current, which would adopt a raw Task
-    # (the watchdog) that only ends others
-    if task.equal?(Task.current)
-      Kernel.raise exc
-    elsif equal?(Thread.__main) && !Thread.__main_on_task?
+    if equal?(Thread.__main) && !Thread.__main_on_task?
       Thread.__raise_root(exc)
     else
       begin

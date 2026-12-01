@@ -13,6 +13,19 @@ class Mutex
   def lock
     me = Fiber.current
     raise ThreadError, "deadlock; recursive locking" if @owner.equal?(me)
+    mode = Thread.__hold
+    begin
+      __acquire(me)
+    ensure
+      Thread.__restore(mode)
+    end
+    self
+  end
+
+  # With raises held (Thread.__hold): take the token, waiting for it if need
+  # be, and record the owner. A raise that reaches the wait leaves the token
+  # where it was.
+  def __acquire(me)
     unless __take
       # another fiber of this thread holds it, and only this thread could
       # resume that fiber
@@ -27,7 +40,6 @@ class Mutex
     end
     @owner = me
     @owner_thread = Thread.current
-    self
   end
 
   # the token now, or not at all
@@ -38,11 +50,23 @@ class Mutex
     false
   end
 
+  # with raises held: give the token back
+  def __release
+    @owner = nil
+    @owner_thread = nil
+    @token.push(true)
+  end
+
   def try_lock
     return false if @owner
-    return false unless __take
-    @owner = Fiber.current
-    @owner_thread = Thread.current
+    mode = Thread.__hold
+    begin
+      return false unless __take
+      @owner = Fiber.current
+      @owner_thread = Thread.current
+    ensure
+      Thread.__restore(mode)
+    end
     true
   end
 
@@ -51,19 +75,33 @@ class Mutex
     unless @owner.equal?(Fiber.current)
       raise ThreadError, "Attempt to unlock a mutex which is locked by another thread/fiber"
     end
-    @owner = nil
-    @owner_thread = nil
-    @token.push(true)
+    mode = Thread.__hold
+    begin
+      __release
+    ensure
+      Thread.__restore(mode)
+    end
     self
   end
 
+  # The lock is taken and given back with raises held, and the block runs at
+  # the caller's mode inside the clause that gives it back: a Thread#raise or
+  # kill cannot come between taking the lock and the ensure.
   def synchronize
-    lock
+    me = Fiber.current
+    raise ThreadError, "deadlock; recursive locking" if @owner.equal?(me)
+    mode = Thread.__hold
     begin
-      yield
+      __acquire(me)
+      begin
+        r = Thread.__with_mode(mode) { yield }
+      ensure
+        __release if @owner.equal?(me)
+      end
     ensure
-      unlock
+      Thread.__restore(mode)
     end
+    r
   end
 
   def locked?
@@ -74,13 +112,19 @@ class Mutex
     @owner.equal?(Fiber.current)
   end
 
-  # Release the lock, sleep, take it back
+  # Release the lock, sleep, take it back. The lock is back whatever ends
+  # the sleep.
   def sleep(timeout = nil)
-    unlock
+    mode = Thread.__hold
     begin
-      Thread.__sleep(timeout)
+      unlock
+      begin
+        Thread.__sleep(timeout)
+      ensure
+        __acquire(Fiber.current)
+      end
     ensure
-      lock
+      Thread.__restore(mode)
     end
   end
 end

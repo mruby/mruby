@@ -98,7 +98,9 @@ end
 # max below the size takes away the free tokens and owes the rest, as debt
 # markers in a third queue that the next pops pay off instead of returning a
 # token. Every move is one Task::Queue call, so a task switch between two
-# statements cannot lose or double a token. Items travel in one-element
+# statements cannot lose or double a token, and the moves that go together
+# (a token and an item) run with raises held (Thread.__hold), so a
+# Thread#raise or kill cannot come between them. Items travel in one-element
 # arrays, so pop can tell an item from the nil of a timeout or a closed queue.
 class SizedQueue < Queue
   attr_reader :max
@@ -127,7 +129,14 @@ class SizedQueue < Queue
   # change from the same old value, so the setter holds a lock
   def max=(max)
     SizedQueue.__check_max(max)
-    @max_lock.synchronize { __set_max(max) }
+    @max_lock.synchronize do
+      mode = Thread.__hold
+      begin
+        __set_max(max)
+      ensure
+        Thread.__restore(mode)
+      end
+    end
     max
   end
 
@@ -159,20 +168,27 @@ class SizedQueue < Queue
 
   def push(obj, non_block = false, timeout: nil)
     raise ClosedQueueError, "queue closed" if closed?
-    if non_block
-      raise ArgumentError, "can't set a timeout if non_block is enabled" if timeout
-      begin
-        @room.pop(true)
-      rescue Task::Error
-        raise ThreadError, "queue full"
-      end
-    else
-      unless __take_room(timeout)
-        raise ClosedQueueError, "queue closed" if closed?
-        return nil             # the timeout passed
-      end
+    if non_block && timeout
+      raise ArgumentError, "can't set a timeout if non_block is enabled"
     end
-    super([obj])
+    mode = Thread.__hold
+    begin
+      if non_block
+        begin
+          @room.pop(true)
+        rescue Task::Error
+          raise ThreadError, "queue full"
+        end
+      else
+        unless __take_room(timeout)
+          raise ClosedQueueError, "queue closed" if closed?
+          return nil           # the timeout passed
+        end
+      end
+      super([obj])
+    ensure
+      Thread.__restore(mode)
+    end
   end
   alias << push
   alias enq push
@@ -195,10 +211,14 @@ class SizedQueue < Queue
   end
 
   def pop(non_block = false, timeout: nil)
-    cell = super
-    return nil unless cell       # the timeout passed, or closed and empty
-    __free_slot
-    cell[0]
+    mode = Thread.__hold
+    begin
+      cell = super
+      __free_slot if cell
+    ensure
+      Thread.__restore(mode)
+    end
+    cell ? cell[0] : nil         # nil: the timeout passed, or closed and empty
   end
   alias shift pop
   alias deq pop
@@ -217,16 +237,21 @@ class SizedQueue < Queue
   # Removes the items present when the call starts: each slot freed can wake
   # a pusher, whose new item then stays.
   def clear
-    n = @q.size
-    while n > 0
-      begin
-        cell = @q.pop(true)
-      rescue Task::Error
-        break
+    mode = Thread.__hold
+    begin
+      n = @q.size
+      while n > 0
+        begin
+          cell = @q.pop(true)
+        rescue Task::Error
+          break
+        end
+        break unless cell
+        __free_slot
+        n -= 1
       end
-      break unless cell
-      __free_slot
-      n -= 1
+    ensure
+      Thread.__restore(mode)
     end
     self
   end

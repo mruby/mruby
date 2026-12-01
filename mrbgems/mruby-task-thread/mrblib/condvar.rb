@@ -8,44 +8,60 @@ class ConditionVariable
   end
 
   # Release the mutex, wait to be signalled (or for the timeout, in seconds),
-  # take the mutex back
+  # take the mutex back. Raises are held but at the wait, so the waiter list
+  # and the mutex are never left half changed.
   def wait(mutex, timeout = nil)
     q = Task::Queue.new
     waiter = [q, Thread.current]
-    @waiters.push(waiter)
+    mode = Thread.__hold
     begin
-      mutex.unlock
-    rescue ThreadError
-      @waiters.delete(waiter)
-      raise
-    end
-    begin
-      if Thread.__on_task?
-        Thread.__pop(q, timeout ? Thread.__ms(timeout) : nil)
-      else
-        deadline = timeout ? Thread.__deadline(timeout) : nil
-        Thread.__wait_until(deadline) { !q.empty? }
+      @waiters.push(waiter)
+      begin
+        mutex.unlock
+      rescue ThreadError => e
+        @waiters.delete(waiter)
+        raise e
+      end
+      begin
+        if Thread.__on_task?
+          Thread.__pop(q, timeout ? Thread.__ms(timeout) : nil)
+        else
+          deadline = timeout ? Thread.__deadline(timeout) : nil
+          Thread.__wait_until(deadline) { !q.empty? }
+        end
+      ensure
+        @waiters.delete(waiter)
+        mutex.__acquire(Fiber.current)
       end
     ensure
-      @waiters.delete(waiter)
-      mutex.lock
+      Thread.__restore(mode)
     end
     self
   end
 
   def signal
-    while (waiter = @waiters.shift)
-      if waiter[1].__waiting?
-        waiter[0].push(true)
-        break
+    mode = Thread.__hold
+    begin
+      while (waiter = @waiters.shift)
+        if waiter[1].__waiting?
+          waiter[0].push(true)
+          break
+        end
       end
+    ensure
+      Thread.__restore(mode)
     end
     self
   end
 
   def broadcast
-    while (waiter = @waiters.shift)
-      waiter[0].push(true) if waiter[1].__waiting?
+    mode = Thread.__hold
+    begin
+      while (waiter = @waiters.shift)
+        waiter[0].push(true) if waiter[1].__waiting?
+      end
+    ensure
+      Thread.__restore(mode)
     end
     self
   end
