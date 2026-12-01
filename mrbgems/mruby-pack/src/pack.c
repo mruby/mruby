@@ -352,9 +352,13 @@ str_len_ensure(mrb_state *mrb, mrb_value str, mrb_int len)
   }
   if (len > n) {
     mrb_int was = n;
-    do {
+    while (len > n) {
+      if (n <= 0 || n > MRB_INT_MAX / 2) {      /* doubling would not get there */
+        n = len;
+        break;
+      }
       n *= 2;
-    } while (len > n);
+    }
     str = mrb_str_resize(mrb, str, n);
     memset(RSTRING_PTR(str) + was, 0, (size_t)(n - was));
   }
