@@ -8,6 +8,7 @@
 
 #include <mruby.h>
 #include <mruby/class.h>
+#include <mruby/internal.h>
 #include "task.h"
 #include "task_hal.h"
 
@@ -49,6 +50,41 @@ thread_s_schedulable_p(mrb_state *mrb, mrb_value self)
   return mrb_bool_value(mrb->task.scheduler_lock == 0);
 }
 
+/* Thread.__live_tasks? -> whether some task can still make progress on its
+   own: one is ready, or one waits for a tick (a sleep, or a timed wait on a
+   queue). A task parked on a queue or a join with no limit can only be woken
+   by another task. The scheduler's own next-wakeup tick is no answer: it is
+   a lower bound, and keeps the tick of a timed wait that was woken early. */
+static mrb_value
+thread_s_live_tasks_p(mrb_state *mrb, mrb_value self)
+{
+  mrb_bool live;
+
+  mrb_task_excl_enter(mrb);
+  live = (q_ready_ != NULL);
+  for (mrb_task *t = q_waiting_; t && !live; t = t->next) {
+    if (t->reason == MRB_TASK_REASON_SLEEP) {
+      live = TRUE;
+    }
+    else if (t->reason == MRB_TASK_REASON_QUEUE) {
+      live = (t->wait.queue.wakeup_tick != UINT32_MAX);
+    }
+  }
+  mrb_task_excl_exit(mrb);
+  return mrb_bool_value(live);
+}
+
+/* Thread.__parkable? -> whether a wait made here can give the CPU away: on
+   the root context always (the wait steps the scheduler), on a task unless
+   a C function or a synchronous execution lies between it and the
+   scheduler. */
+static mrb_value
+thread_s_parkable_p(mrb_state *mrb, mrb_value self)
+{
+  if (mrb_task_running(mrb) == NULL) return mrb_true_value();
+  return mrb_bool_value(mrb->task.scheduler_lock == 0 && !mrb_task_across_c_boundary(mrb));
+}
+
 void
 mrb_mruby_task_thread_gem_init(mrb_state *mrb)
 {
@@ -56,6 +92,8 @@ mrb_mruby_task_thread_gem_init(mrb_state *mrb)
   mrb_define_class_method_id(mrb, th, MRB_SYM_Q(__on_task), thread_s_on_task_p, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, th, MRB_SYM(__step), thread_s_step, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, th, MRB_SYM_Q(__schedulable), thread_s_schedulable_p, MRB_ARGS_NONE());
+  mrb_define_class_method_id(mrb, th, MRB_SYM_Q(__live_tasks), thread_s_live_tasks_p, MRB_ARGS_NONE());
+  mrb_define_class_method_id(mrb, th, MRB_SYM_Q(__parkable), thread_s_parkable_p, MRB_ARGS_NONE());
 }
 
 void

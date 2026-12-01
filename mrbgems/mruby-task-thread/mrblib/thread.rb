@@ -8,10 +8,6 @@
 # Task::Queue#pop). On the root context there is no task to park, so the
 # wait steps the scheduler (Thread.__step) until its condition holds.
 class Thread
-  # The scheduler's "no tick awaited" value, read here at load, when no task
-  # exists yet, so its width (a uint32 as an mrb_int) is whatever this build's is.
-  NO_WAKEUP = Task.stat[:wakeup_tick]
-
   # The longest single wait handed to the scheduler: its millisecond
   # arithmetic is 32 bits wide, so a longer sleep is taken in pieces.
   SLEEP_SLICE_MS = 3_600_000
@@ -64,16 +60,6 @@ class Thread
       m.include?("C function boundary") || m.include?("synchronous execution")
     end
 
-    # Whether some task can still make progress on its own: one is ready, or
-    # one waits for a tick (a sleep, or a timed wait). A task parked on a
-    # queue or a join with no timeout can only be woken by another task, so
-    # when none is ready and no tick is awaited, nothing will ever change.
-    # Task.stat answers the next awaited tick, or NO_WAKEUP when none is.
-    def __live_tasks?
-      stat = Task.stat
-      stat[:ready][:count] > 0 || stat[:wakeup_tick] != NO_WAKEUP
-    end
-
     # Root context: step the scheduler until the block answers truthy, or
     # until the deadline (from __deadline) passes. With no deadline and no
     # task left that could change anything, the wait would never end.
@@ -115,6 +101,19 @@ class Thread
         end
       end
       nil
+    end
+
+    # Kernel#sleep: the seconds slept, rounded. Where the thread cannot give
+    # the CPU away the sleep is mruby-task's own, which blocks.
+    def __kernel_sleep(args)
+      if args.size > 1
+        raise ArgumentError, "wrong number of arguments (given #{args.size}, expected 0..1)"
+      end
+      return Kernel.__task_sleep(*args) unless __parkable?
+      start = Task.tick
+      __sleep(args[0])
+      ms = Task.tick - start
+      ms < 0 ? 0 : (ms + 500) / 1000
     end
 
     # Thread#wakeup on the main thread of a root-context program
