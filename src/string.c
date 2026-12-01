@@ -553,14 +553,11 @@ search_nonascii(const char *p, const char *e)
 
 #endif  /* SIMPLE_SEARCH_NONASCII */
 
-/* Counts characters, and when `restp` is given also answers where the walk
-   stopped: at the end of the string when every byte spelled a character, and
-   at the first byte that spells none otherwise, the count reaching only that
-   far. A caller passing no `restp` is counting rather than asking, and the
-   walk reads a byte that spells no character as a character of its own and
-   carries on, which is what the count of a broken string has always been. */
-static mrb_int
-utf8_strlen_check(const char *str, mrb_int byte_len, const char **restp)
+/* Counts characters, reading a byte that spells no character as a character
+   of its own and carrying on, which is what the count of a broken string has
+   always been. */
+mrb_int
+mrb_utf8_strlen(const char *str, mrb_int byte_len)
 {
   const char *p = str;
   const char *e = str + byte_len;
@@ -573,27 +570,99 @@ utf8_strlen_check(const char *str, mrb_int byte_len, const char **restp)
     if (np == e) break;
     p = np;
     while (p < e && NOASCII(*p)) {
-      mrb_int clen = mrb_utf8len(p, e);
-
-      /* mrb_utf8len() answers 1 for a byte that leads no valid sequence. The
-         byte here is known to be non-ASCII, so a length of 1 means the string
-         carries a byte that stands for no character. */
-      if (restp && clen == 1) {
-        *restp = p;
-        return len;
-      }
-      p += clen;
+      p += mrb_utf8len(p, e);
       len++;
     }
   }
-  if (restp) *restp = e;
   return len;
 }
 
-mrb_int
-mrb_utf8_strlen(const char *str, mrb_int byte_len)
+/* Whether bytes read as UTF-8, by the bounds of utf8_rfc3629_bounds above,
+   as a shift DFA. Each state is a bit offset into a 64-bit word, and the word
+   for a byte holds, at the offset of every state, the offset of the state it
+   goes to. A step is then a shift by the state the last one left: the table
+   lookups depend on the bytes alone, so the chain from one byte to the next is
+   that shift and nothing else, where reading a character at a time branches
+   on each one. A state is a multiple of 6, and the error state is 0, whose
+   field of every word is 0, so an error stays one. A word is chosen by the
+   class of the byte, which keeps the tables to 256 bytes and 12 words. */
+enum {
+  U8_ERR = 0,
+  U8_ACC = 6,    /* between characters */
+  U8_C1  = 12,   /* one continuation byte to go */
+  U8_C2  = 18,   /* two */
+  U8_C3  = 24,   /* three */
+  U8_E0  = 30,   /* after E0: A0-BF to go on, below that is overlong */
+  U8_ED  = 36,   /* after ED: 80-9F, above that is a surrogate */
+  U8_F0  = 42,   /* after F0: 90-BF, below that is overlong */
+  U8_F4  = 48,   /* after F4: 80-8F, above that is past U+10FFFF */
+};
+
+#define U8T(from, to) ((uint64_t)(to) << (from))
+static const uint64_t utf8_dfa_word[12] = {
+  U8T(U8_ACC, U8_ACC),                                        /* 00-7F */
+  U8T(U8_C1, U8_ACC) | U8T(U8_C2, U8_C1) | U8T(U8_C3, U8_C2) |
+  U8T(U8_ED, U8_C1) | U8T(U8_F4, U8_C2),                      /* 80-8F */
+  U8T(U8_C1, U8_ACC) | U8T(U8_C2, U8_C1) | U8T(U8_C3, U8_C2) |
+  U8T(U8_ED, U8_C1) | U8T(U8_F0, U8_C2),                      /* 90-9F */
+  U8T(U8_C1, U8_ACC) | U8T(U8_C2, U8_C1) | U8T(U8_C3, U8_C2) |
+  U8T(U8_E0, U8_C1) | U8T(U8_F0, U8_C2),                      /* A0-BF */
+  0,                                                          /* C0 C1 F5-FF */
+  U8T(U8_ACC, U8_C1),                                         /* C2-DF */
+  U8T(U8_ACC, U8_E0),                                         /* E0 */
+  U8T(U8_ACC, U8_C2),                                         /* E1-EC EE EF */
+  U8T(U8_ACC, U8_ED),                                         /* ED */
+  U8T(U8_ACC, U8_F0),                                         /* F0 */
+  U8T(U8_ACC, U8_C3),                                         /* F1-F3 */
+  U8T(U8_ACC, U8_F4),                                         /* F4 */
+};
+#undef U8T
+
+#define U8R(k) k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k
+static const uint8_t utf8_dfa_class[256] = {
+  U8R(0), U8R(0), U8R(0), U8R(0), U8R(0), U8R(0), U8R(0), U8R(0),  /* 00-7F */
+  U8R(1), U8R(2), U8R(3), U8R(3),                                  /* 80-BF */
+  4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, U8R(5),          /* C0-DF */
+  6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 8, 7, 7,                  /* E0-EF */
+  9, 10, 10, 10, 11, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,              /* F0-FF */
+};
+#undef U8R
+
+/* Whether the bytes read as UTF-8, and if they do and `lenp` is given, how
+   many characters they are: one for each byte that is not a continuation
+   byte, counted on the way, off the chain the steps make. The count costs a
+   reader that does not want it, so each caller gets the loop it asks for. */
+static inline mrb_bool
+utf8_valid_count(const char *p, const char *e, mrb_int *lenp)
 {
-  return utf8_strlen_check(str, byte_len, NULL);
+  const unsigned char *q = (const unsigned char*)p;
+  const unsigned char *qe = (const unsigned char*)e;
+  uint64_t s = U8_ACC;
+  ptrdiff_t blk = 4;
+  mrb_int cont = 0;
+
+  while (q < qe) {
+    /* A run of ASCII between characters is crossed a word or more at once.
+       The bytes after it are stepped through in blocks, with the error state
+       looked for once a block rather than once a byte; a block starts short,
+       since a few characters before the next run of ASCII are the common case
+       in text that is mostly ASCII, and doubles while the run goes on. */
+    if ((s & 63) == U8_ACC && q[0] < 0x80) {
+      q = (const unsigned char*)search_nonascii((const char*)q, e);
+      if (q == qe) break;
+      blk = 4;
+    }
+    const unsigned char *be = qe - q > blk ? q + blk : qe;
+    for (; q < be; q++) {
+      s = utf8_dfa_word[utf8_dfa_class[*q]] >> (s & 63);
+      if (lenp) cont += (*q & 0xc0) == 0x80;
+    }
+    if ((s & 63) == U8_ERR) return FALSE;
+    if (blk < 64) blk *= 2;
+  }
+  if ((s & 63) != U8_ACC) return FALSE;
+  if (lenp) *lenp = (mrb_int)(e - p) - cont;
+  return TRUE;
 }
 
 /* A character of valid UTF-8 is one lead byte and the continuation bytes after
@@ -700,23 +769,21 @@ mrb_str_char_len(mrb_state *mrb, mrb_value str)
       return utf8_len;
     }
 
-    /* The walk that counts decodes every sequence on the way, which is the
-       whole of what asking whether the string reads as UTF-8 does. Recording
-       it here is what spares the next reader of the same string a second walk
-       of it: character indexing asks that question of every string it is
-       given, and a string counted first used to arrive with nothing recorded
-       and be read through again. The count carries past the byte the walk
-       stopped at, since the length of a broken string is what it has always
-       been, one character for each byte that spells none. */
-    const char *stop;
-    mrb_int utf8_len = (mrb_int)(np - p) + utf8_strlen_check(np, (mrb_int)(e - np), &stop);
+    /* Counting asks whether the string reads as UTF-8 on the way, and the
+       answer is recorded here, which spares the next reader of the same string
+       a second walk of it: character indexing asks that question of every
+       string it is given. A string that reads as UTF-8 is counted by its lead
+       bytes; a broken one by the walk that reads each byte spelling no
+       character as one, which is what its length has always been. */
+    mrb_int utf8_len;
 
-    if (stop == e) {
+    if (utf8_valid_count(np, e, &utf8_len)) {
       RSTR_CODERANGE_SET(s, MRB_STR_CODERANGE_VALID);
+      utf8_len += (mrb_int)(np - p);
     }
     else {
       RSTR_CODERANGE_SET(s, MRB_STR_CODERANGE_BROKEN);
-      utf8_len += mrb_utf8_strlen(stop, (mrb_int)(e - stop));
+      utf8_len = (mrb_int)(np - p) + mrb_utf8_strlen(np, (mrb_int)(e - np));
     }
     mrb_assert(utf8_len <= byte_len);
     return utf8_len;
@@ -741,17 +808,19 @@ mrb_str_valid_encoding_p(mrb_state *mrb, mrb_value str)
   if (cr == MRB_STR_CODERANGE_7BIT || cr == MRB_STR_CODERANGE_VALID) return TRUE;
   if (cr == MRB_STR_CODERANGE_BROKEN) return FALSE;
 
-  mrb_int byte_len = RSTR_LEN(s);
   const char *p = RSTR_PTR(s);
-  const char *stop;
-  mrb_int utf8_len = utf8_strlen_check(p, byte_len, &stop);
+  const char *e = p + RSTR_LEN(s);
+  const char *np = search_nonascii(p, e);
 
-  if (stop != p + byte_len) {
+  if (np == e) {
+    RSTR_CODERANGE_SET(s, MRB_STR_CODERANGE_7BIT);
+    return TRUE;
+  }
+  if (!utf8_valid_count(np, e, NULL)) {
     RSTR_CODERANGE_SET(s, MRB_STR_CODERANGE_BROKEN);
     return FALSE;
   }
-  RSTR_CODERANGE_SET(s, byte_len == utf8_len ? MRB_STR_CODERANGE_7BIT
-                                             : MRB_STR_CODERANGE_VALID);
+  RSTR_CODERANGE_SET(s, MRB_STR_CODERANGE_VALID);
   return TRUE;
 }
 

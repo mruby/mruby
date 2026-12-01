@@ -367,6 +367,36 @@ assert('String#valid_encoding? after a run of ASCII') do
   end
 end
 
+assert('String#valid_encoding? at the edges of every sequence length') do
+  # The reading goes a block of bytes at a time and looks for an error at the
+  # end of each, so each edge RFC 3629 draws is tried at every place in a
+  # block, after ASCII and after characters of three bytes.
+  if UTF8STRING
+    valid = ["\xC2\x80", "\xDF\xBF", "\xE0\xA0\x80", "\xED\x9F\xBF", "\xEE\x80\x80",
+             "\xEF\xBF\xBF", "\xF0\x90\x80\x80", "\xF1\x80\x80\x80", "\xF4\x8F\xBF\xBF"]
+    broken = ["\xC0\x80", "\xC1\xBF", "\xE0\x9F\xBF", "\xED\xA0\x80", "\xF0\x8F\xBF\xBF",
+              "\xF4\x90\x80\x80", "\xF5\x80\x80\x80", "\xFF", "\x80", "\xBF",
+              "\xC2", "\xE1\x80", "\xF1\x80\x80", "\xE1\x80a", "\xC2\x80\x80"]
+    fresh = ->(str) { str.b.force_encoding("UTF-8") }
+    ["a", "\u3042"].each do |pad|
+      [0, 1, 2, 3, 4, 9, 13, 29, 30, 31, 32, 33, 40, 41, 42].each do |n|
+        head = pad * n
+        ["", "z", "\u3042"].each do |tail|
+          valid.each do |seq|
+            str = head + seq + tail
+            where = [pad, n, seq, tail].inspect
+            assert_true fresh.(str).valid_encoding?, where
+            assert_equal n + 1 + tail.length, fresh.(str).length, where
+          end
+          broken.each do |seq|
+            assert_false fresh.(head + seq + tail).valid_encoding?, [pad, n, seq, tail].inspect
+          end
+        end
+      end
+    end
+  end
+end
+
 assert('String#valid_encoding? of a shared substring') do
   # A substring too long to embed shares the parent's buffer, so the walk has
   # to stop where the substring ends rather than where the parent's bytes do.
