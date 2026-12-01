@@ -1,0 +1,148 @@
+# Thread#kill and Thread#raise reach a thread where it stopped, so its
+# rescue and ensure clauses run.
+
+def kill_runs_ensure
+  m = Mutex.new
+  log = []
+  t = Thread.new do
+    m.synchronize do
+      begin
+        sleep
+      rescue => e
+        log << e.class             # Kill is no StandardError
+      ensure
+        log << :ensure
+      end
+    end
+  end
+  Thread.pass until t.stop?
+  assert_true m.locked?
+  assert_same t, t.kill
+  assert_equal ["aborting", true], [t.status, t.alive?]
+  assert_same t, t.join
+  assert_equal [:ensure], log
+  assert_equal [false, false], [t.status, m.locked?]
+  assert_same t, t.kill            # a dead thread takes no more
+end
+assert("Thread#kill runs the ensure clauses and gives the locks back (root)") { kill_runs_ensure }
+assert("Thread#kill runs the ensure clauses and gives the locks back (task)") { run_in_task { kill_runs_ensure } }
+
+def kill_while_waiting
+  m = Mutex.new
+  cv = ConditionVariable.new
+  q = Queue.new
+  held = Mutex.new
+  held.lock
+  threads = [
+    Thread.new { q.pop },
+    Thread.new { held.synchronize { } },
+    Thread.new { m.synchronize { cv.wait(m) } },
+  ]
+  Thread.pass until threads.all? { |t| t.stop? }
+  threads.each { |t| t.kill }
+  threads.each { |t| t.join }
+  held.unlock
+  assert_equal [false, false, false], threads.map { |t| t.status }
+  assert_equal [false, false, 0], [m.locked?, held.locked?, q.num_waiting]
+end
+assert("Thread#kill reaches a thread waiting on a queue, a lock or a condition (root)") { kill_while_waiting }
+assert("Thread#kill reaches a thread waiting on a queue, a lock or a condition (task)") { run_in_task { kill_while_waiting } }
+
+assert("Thread.exit runs the ensure clauses") do
+  log = []
+  t = Thread.new do
+    begin
+      Thread.exit
+      log << :no
+    ensure
+      log << :ensure
+    end
+  end
+  t.join
+  assert_equal [[:ensure], false], [log, t.status]
+end
+
+assert("Thread#kill reaches a thread that only computes") do
+  n = 0
+  t = Thread.new { n += 1 while true }
+  Thread.new { sleep_ms 20; t.kill }.join
+  t.join
+  assert_true n > 0
+  assert_equal false, t.status
+end
+
+def raise_is_rescued
+  q = Queue.new
+  seen = nil
+  t = Thread.new do
+    begin
+      q.pop
+    rescue ArgumentError => e
+      seen = e.message
+      :rescued
+    end
+  end
+  Thread.pass until t.stop?
+  assert_nil t.raise(ArgumentError, "stop")
+  assert_equal :rescued, t.value
+  assert_equal "stop", seen
+  assert_nil t.raise(ArgumentError)   # dead
+end
+assert("Thread#raise is rescued in the thread (root)") { raise_is_rescued }
+assert("Thread#raise is rescued in the thread (task)") { run_in_task { raise_is_rescued } }
+
+assert("Thread#raise unrescued ends the thread with the exception") do
+  prev = Thread.report_on_exception
+  Thread.report_on_exception = false
+  begin
+    a = Thread.new { sleep }
+    b = Thread.new { sleep }
+    c = Thread.new { sleep }
+    Thread.pass until a.stop? && b.stop? && c.stop?
+    a.raise
+    b.raise("text")
+    c.raise(RangeError.new("object"))
+    assert_raise_with_message(RuntimeError, "unhandled exception") { a.join }
+    assert_raise_with_message(RuntimeError, "text") { b.join }
+    assert_raise_with_message(RangeError, "object") { c.join }
+    assert_nil a.status
+    d = Thread.new { sleep }
+    assert_raise(TypeError) { d.raise(1) }
+    d.kill
+  ensure
+    Thread.report_on_exception = prev
+  end
+end
+
+assert("Thread#raise on the current thread") do
+  assert_raise_with_message(ArgumentError, "self") { Thread.current.raise(ArgumentError, "self") }
+end
+
+def raise_in_main
+  main = Thread.current
+  Thread.new { main.raise(ArgumentError, "to main") }
+  assert_raise_with_message(ArgumentError, "to main") { sleep 10 }
+end
+assert("Thread#raise reaches the main thread where it waits (root)") { raise_in_main }
+assert("Thread#raise reaches the main thread where it waits (task)") { run_in_task { raise_in_main } }
+
+def abort_on_exception_reaches_main
+  prev = Thread.report_on_exception
+  Thread.report_on_exception = false
+  begin
+    t = Thread.new { Thread.current.abort_on_exception = true; raise RangeError, "fatal" }
+    assert_raise_with_message(RangeError, "fatal") { sleep 10 }
+    assert_nil t.status
+  ensure
+    Thread.report_on_exception = prev
+  end
+end
+assert("abort_on_exception raises the exception in the main thread (root)") { abort_on_exception_reaches_main }
+assert("abort_on_exception raises the exception in the main thread (task)") do
+  prev = Thread.__set_main(nil)     # the task below is the main program
+  begin
+    run_in_task { abort_on_exception_reaches_main }
+  ensure
+    Thread.__set_main(prev)
+  end
+end

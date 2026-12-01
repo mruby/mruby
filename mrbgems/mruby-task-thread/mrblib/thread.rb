@@ -20,6 +20,7 @@ class Thread
   @watchdog_main = nil
   @old_dogs = []
   @root_woken = false
+  @root_raise = nil
   @report_on_exception = true
   @abort_on_exception = false
 
@@ -65,6 +66,7 @@ class Thread
     # task left that could change anything, the wait would never end.
     def __wait_until(deadline = nil)
       while true
+        __check_root
         v = yield
         return v if v
         return nil if deadline && __expired?(deadline)
@@ -114,6 +116,36 @@ class Thread
       __sleep(args[0])
       ms = Task.tick - start
       ms < 0 ? 0 : (ms + 500) / 1000
+    end
+
+    # Thread#raise on the main thread of a root-context program: the root
+    # context is no task to raise in, and other threads only run while it
+    # steps the scheduler, so it takes the exception between two steps.
+    def __raise_root(exc)
+      @root_raise = exc
+    end
+
+    def __check_root
+      exc = @root_raise
+      return unless exc
+      @root_raise = nil
+      raise exc
+    end
+
+    # The exception Kernel#raise would make of these arguments
+    def __exception(args)
+      exc, mesg = args
+      if args.empty?
+        RuntimeError.new("unhandled exception")
+      elsif args.size == 1 && exc.is_a?(String)
+        RuntimeError.new(exc)
+      elsif !exc.respond_to?(:exception)
+        raise TypeError, "exception class/object expected"
+      else
+        e = args.size == 1 ? exc.exception : exc.exception(mesg)
+        raise TypeError, "exception object expected" unless e.is_a?(Exception)
+        e
+      end
     end
 
     # Thread#wakeup on the main thread of a root-context program
@@ -293,9 +325,12 @@ class Thread
     # Give way: one scheduler step on the root context, a switch on a task.
     # Where the task cannot be switched, passing is a no-op.
     def pass
-      Task.pass
-      nil
-    rescue RuntimeError
+      begin
+        Task.pass
+      rescue RuntimeError
+        nil
+      end
+      __check_root unless __on_task?
       nil
     end
 
@@ -385,9 +420,15 @@ class Thread
     @locals[fiber] = pending if pending
     begin
       @value = block.call(*args)
+    rescue Kill
+      @killed = true
     rescue Exception => e
       @exception = e
       __report(e) if @report_on_exception
+      if @abort_on_exception || Thread.abort_on_exception
+        main = @program
+        main.raise(e) if main && !main.equal?(self)
+      end
     ensure
       @done = true
       @done_q.close
@@ -420,8 +461,9 @@ class Thread
     task = @task
     return @done unless task
     unless @done
-      # a Task can end without our ensure running (Task#terminate), or be gone
-      # altogether (a synchronous execution's temporary task, taken back)
+      # a Task can end without our ensure running (killed before its first
+      # slice, or Task#terminate), or be gone altogether (a synchronous
+      # execution's temporary task, taken back)
       ended = begin
         task.status == :DORMANT
       rescue ArgumentError
@@ -515,6 +557,8 @@ class Thread
       @exception && !@killed ? nil : false
     elsif equal?(Thread.current)
       "run"
+    elsif @killed
+      "aborting"
     elsif @sleeping
       "sleep"                 # on its wake queue (the root main thread has no task status to show it)
     else
@@ -524,34 +568,18 @@ class Thread
     end
   end
 
-  # Ends the task at once; its ensure clauses do not run (Task#terminate).
-  # The thread is marked dead only once the task is gone.
+  # What kill raises in the thread, so that its ensure clauses run. It is
+  # no StandardError: a plain rescue lets it pass.
+  class Kill < Exception
+  end
+
+  # Ends the thread by raising Kill in it. Another thread dies when it next
+  # runs, as in CRuby: join it to wait for that.
   def kill
     return self if __done?
     Kernel.raise ThreadError, "can't kill the main thread" if equal?(Thread.__main)
-    task = @task
-    if task.equal?(Task.current)
-      # ending itself: nothing after terminate runs, and the ensure that would
-      # put it on the sweep list is skipped, so the bookkeeping comes first
-      @killed = true
-      @done = true
-      @done_q.close
-      Thread.__by_task.delete(task)
-      Thread.__finished.push(self)
-      task.terminate
-      return self
-    end
-    begin
-      task.terminate
-    rescue RuntimeError => e
-      Kernel.raise e unless Thread.__unschedulable?(e)
-      Kernel.raise ThreadError, "cannot kill a thread here (#{e.message})"
-    end
+    __raise_in(Kill.new("thread killed"))
     @killed = true
-    @done = true
-    @done_q.close
-    Thread.__by_task.delete(task)
-    __release
     self
   end
   alias terminate kill
@@ -606,8 +634,34 @@ class Thread
   end
   alias run wakeup
 
-  def raise(*)
-    Kernel.raise NotImplementedError, "Thread#raise is not supported: a task cannot have an exception injected"
+  # Raise an exception in the thread, where it stopped
+  def raise(*args)
+    return nil if __done?
+    __raise_in(Thread.__exception(args))
+    nil
+  end
+
+  # alive and not about to die: a signal given to it is not wasted
+  def __waiting?
+    !@killed && !__done?
+  end
+
+  def __raise_in(exc)
+    task = @task
+    # asked of the task, not of Thread.current, which would adopt a raw Task
+    # (the watchdog) that only ends others
+    if task.equal?(Task.current)
+      Kernel.raise exc
+    elsif equal?(Thread.__main) && !Thread.__main_on_task?
+      Thread.__raise_root(exc)
+    else
+      begin
+        task.raise(exc)
+      rescue RuntimeError => e
+        Kernel.raise e unless Thread.__unschedulable?(e)
+        Kernel.raise ThreadError, "cannot interrupt a thread here (#{e.message})"
+      end
+    end
   end
 
   # Fiber-local variables, as CRuby's Thread#[] are: each fiber of the thread

@@ -1,7 +1,7 @@
 # Each waiter parks on a Task::Queue of its own; signal pushes to the
 # oldest live one, broadcast to all. A waiter is [queue, thread], so a
-# waiter whose thread was killed (kill skips the ensure that would remove
-# it) is passed over rather than given the signal.
+# waiter whose thread was killed and has not run its ensure yet, which
+# would remove it, is passed over rather than given the signal.
 class ConditionVariable
   def initialize
     @waiters = []
@@ -35,7 +35,7 @@ class ConditionVariable
 
   def signal
     while (waiter = @waiters.shift)
-      if waiter[1].alive?
+      if waiter[1].__waiting?
         waiter[0].push(true)
         break
       end
@@ -45,7 +45,7 @@ class ConditionVariable
 
   def broadcast
     while (waiter = @waiters.shift)
-      waiter[0].push(true) if waiter[1].alive?
+      waiter[0].push(true) if waiter[1].__waiting?
     end
     self
   end

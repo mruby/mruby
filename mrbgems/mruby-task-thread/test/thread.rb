@@ -201,7 +201,7 @@ assert("a thread made inside a thread") do
   assert_equal 2, r
 end
 
-assert("name, priority, inspect, raise") do
+assert("name, priority, inspect") do
   t = Thread.new { sleep }
   t.name = "w"
   assert_equal "w", t.name
@@ -209,7 +209,6 @@ assert("name, priority, inspect, raise") do
   t.priority = 2
   assert_equal 2, t.priority
   assert_include t.inspect, "@w"
-  assert_raise(NotImplementedError) { t.raise(RuntimeError) }
   t.kill
 end
 
