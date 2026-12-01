@@ -519,12 +519,17 @@ static mrb_value
 execute_task_vm(mrb_state *mrb, void *ud)
 {
   execute_task_vm_args *args = (execute_task_vm_args*)ud;
+  mrb_task *t = args->t;
 
   mrb->task.exception_as_result = TRUE;
   /* Task#raise: mrb_vm_exec() takes it and unwinds from where the task
-     stopped */
-  mrb->task.raise = args->t->raise;
-  args->t->raise = NULL;
+     stopped, if its mode lets it reach there; one that woke the task from a
+     wait reaches it at that wait */
+  if (t->raise && (t->raise_mode == MRB_TASK_RAISE_IMMEDIATE || t->raise_woken)) {
+    mrb->task.raise = t->raise;
+    t->raise = NULL;
+  }
+  t->raise_woken = FALSE;
   args->t->result = mrb_vm_exec(mrb, args->proc, args->pc);
   if (mrb->exc) {
     args->t->result = mrb_obj_value(mrb->exc);
@@ -924,6 +929,8 @@ sleep_us_impl(mrb_state *mrb, uint32_t usec)
     return;
   }
 
+  mrb_task_raise_at_wait(mrb, mrb_task_running(mrb));
+
   /* Across a C function the task cannot be parked: fall back to a blocking
      sleep without a context switch. */
   if (mrb_task_across_c_boundary(mrb)) {
@@ -1003,6 +1010,7 @@ mrb_f_sleep(mrb_state *mrb, mrb_value self)
        execution. */
     task_check_scheduler_lock(mrb);
     mrb_task *t = mrb_task_running(mrb);
+    mrb_task_raise_at_wait(mrb, t);
     mrb_task_excl_enter(mrb);
     mrb_task_q_delete(mrb, t);
     t->status = MRB_TASK_STATUS_SUSPENDED;
@@ -1492,11 +1500,32 @@ mrb_task_resume(mrb_state *mrb, mrb_value self)
   return self;
 }
 
+void
+mrb_task_raise_at_wait(mrb_state *mrb, mrb_task *t)
+{
+  if (t && t->raise && t->raise_mode != MRB_TASK_RAISE_NEVER) {
+    struct RObject *exc = t->raise;
+    t->raise = NULL;
+    mrb_exc_raise(mrb, mrb_obj_value(exc));
+  }
+}
+
+uint8_t
+mrb_task_set_raise_mode(mrb_state *mrb, mrb_task *t, uint8_t mode)
+{
+  uint8_t old = t->raise_mode;
+  t->raise_mode = mode;
+  /* a held raise now free to come is taken at the next switch */
+  if (t->raise && mode == MRB_TASK_RAISE_IMMEDIATE) switching_ = TRUE;
+  return old;
+}
+
 /*
  * Task#raise: raise an exception in the task, where it stopped. A task
  * that waits (a sleep, a join, a queue) or is suspended is made ready to
  * take it; the rescue and ensure clauses around the place it stopped run
- * as for an exception raised there.
+ * as for an exception raised there. Its raise mode (Task.__raise_mode=) can
+ * hold the exception back until it waits, or until the mode changes.
  */
 static mrb_value
 mrb_task_raise(mrb_state *mrb, mrb_value self)
@@ -1511,11 +1540,17 @@ mrb_task_raise(mrb_state *mrb, mrb_value self)
   }
   exc = mrb_make_exception(mrb, exc, mesg);
   if (t->status == MRB_TASK_STATUS_DORMANT) return mrb_nil_value();
-  if (t == mrb_task_running(mrb)) mrb_exc_raise(mrb, exc);
+  if (t == mrb_task_running(mrb)) {
+    if (t->raise_mode == MRB_TASK_RAISE_IMMEDIATE) mrb_exc_raise(mrb, exc);
+    t->raise = mrb_obj_ptr(exc);
+    return self;
+  }
   task_check_scheduler_lock(mrb);
 
   t->raise = mrb_obj_ptr(exc);
-  if (t->status == MRB_TASK_STATUS_WAITING || t->status == MRB_TASK_STATUS_SUSPENDED) {
+  if ((t->status == MRB_TASK_STATUS_WAITING || t->status == MRB_TASK_STATUS_SUSPENDED) &&
+      t->raise_mode != MRB_TASK_RAISE_NEVER) {
+    t->raise_woken = TRUE;
     if (t->reason == MRB_TASK_REASON_QUEUE) {
       t->wait.queue.target = NULL;
       t->wait.queue.wakeup_tick = UINT32_MAX;
@@ -1525,6 +1560,32 @@ mrb_task_raise(mrb_state *mrb, mrb_value self)
     MRB_TASK_TRACE(mrb, t, MRB_TASK_TRACE_STATE);
   }
   return self;
+}
+
+/*
+ * Task.__raise_mode -> the raise mode of the current task, nil on the root
+ * context. Task.__raise_mode = mode sets it (a no-op on the root context).
+ * The modes are those of CRuby's Thread.handle_interrupt: 0 immediate, 1 on
+ * blocking (a Task#raise waits for the task to wait), 2 never.
+ */
+static mrb_value
+mrb_task_s_raise_mode(mrb_state *mrb, mrb_value self)
+{
+  mrb_task *t = mrb_task_running(mrb);
+  return t ? mrb_fixnum_value(t->raise_mode) : mrb_nil_value();
+}
+
+static mrb_value
+mrb_task_s_set_raise_mode(mrb_state *mrb, mrb_value self)
+{
+  mrb_int mode;
+  mrb_get_args(mrb, "i", &mode);
+  if (mode < MRB_TASK_RAISE_IMMEDIATE || MRB_TASK_RAISE_NEVER < mode) {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "invalid raise mode %i", mode);
+  }
+  mrb_task *t = mrb_task_running(mrb);
+  if (t) mrb_task_set_raise_mode(mrb, t, (uint8_t)mode);
+  return mrb_fixnum_value(mode);
 }
 
 static mrb_value
@@ -1580,6 +1641,8 @@ mrb_task_join(mrb_state *mrb, mrb_value self)
   /* See sleep_us_impl: never park the temporary task of a synchronous
      execution. */
   task_check_scheduler_lock(mrb);
+
+  mrb_task_raise_at_wait(mrb, current);
 
   /* Wait for task to complete */
   mrb_task_excl_enter(mrb);
@@ -2163,6 +2226,8 @@ mrb_mruby_task_gem_init(mrb_state *mrb)
   mrb_define_class_method_id(mrb, task_class, MRB_SYM(get),     mrb_task_s_get,     MRB_ARGS_REQ(1));
   mrb_define_class_method_id(mrb, task_class, MRB_SYM(run),     mrb_task_s_run,     MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, task_class, MRB_SYM(tick),    mrb_task_s_tick,    MRB_ARGS_NONE());
+  mrb_define_class_method_id(mrb, task_class, MRB_SYM(__raise_mode),   mrb_task_s_raise_mode,     MRB_ARGS_NONE());
+  mrb_define_class_method_id(mrb, task_class, MRB_SYM_E(__raise_mode), mrb_task_s_set_raise_mode, MRB_ARGS_REQ(1));
 
   /* Instance methods */
   mrb_define_method_id(mrb, task_class, MRB_SYM(status),      mrb_task_status,       MRB_ARGS_NONE());

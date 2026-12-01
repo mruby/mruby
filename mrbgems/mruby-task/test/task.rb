@@ -1316,3 +1316,85 @@ assert("Task#raise on the current task and on a finished one") do
   assert_nil t.raise(TypeError, "late")
   assert_raise(TypeError) { Task.new { }.raise(1) }
 end
+
+assert("Task.__raise_mode on blocking holds a Task#raise until the task waits") do
+  log = []
+  t = Task.new do
+    Task.__raise_mode = 1
+    begin
+      Task.pass                     # the raise is made meanwhile
+      log << :passed
+      sleep_ms 1                    # and taken here
+      log << :slept
+    rescue ArgumentError
+      log << :rescued
+    end
+  end
+  Task.new { t.raise(ArgumentError) }
+  Task.run
+  assert_equal [:passed, :rescued], log
+end
+
+assert("Task.__raise_mode on blocking lets a Task#raise wake a waiting task") do
+  log = []
+  q = Task::Queue.new
+  t = Task.new do
+    Task.__raise_mode = 1
+    begin
+      q.pop
+    rescue ArgumentError
+      log << :rescued
+    end
+  end
+  Task.new { Task.pass; t.raise(ArgumentError) }
+  Task.run
+  assert_equal [:rescued], log
+  assert_equal 0, q.num_waiting
+end
+
+assert("Task.__raise_mode never holds a Task#raise past a wait") do
+  log = []
+  q = Task::Queue.new
+  t = Task.new do
+    Task.__raise_mode = 2
+    begin
+      q.pop                         # not woken by the raise
+      log << :popped
+      sleep_ms 1
+      log << :slept
+      Task.__raise_mode = 0         # taken at the next switch
+      i = 0
+      i += 1 while true
+    rescue ArgumentError
+      log << :rescued
+    end
+  end
+  Task.new { Task.pass; t.raise(ArgumentError); Task.pass; q.push(1) }
+  Task.run
+  assert_equal [:popped, :slept, :rescued], log
+end
+
+assert("Task#raise on the current task held by its raise mode") do
+  log = []
+  Task.new do
+    Task.__raise_mode = 1
+    begin
+      Task.current.raise(ArgumentError)
+      log << :held
+      sleep_ms 1
+    rescue ArgumentError
+      log << :rescued
+    end
+  end
+  Task.run
+  assert_equal [:held, :rescued], log
+end
+
+assert("Task.__raise_mode on the root context and its range") do
+  assert_nil Task.__raise_mode
+  assert_raise(ArgumentError) { Task.__raise_mode = 3 }
+  mode = nil
+  Task.new { mode = Task.__raise_mode }
+  Task.run
+  assert_equal 0, mode
+end

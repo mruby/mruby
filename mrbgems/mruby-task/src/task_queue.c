@@ -247,6 +247,7 @@ queue_pop_try(mrb_state *mrb, mrb_value self)
 
   /* Move current task to WAITING */
   mrb_task *current = mrb_task_running(mrb);
+  mrb_task_raise_at_wait(mrb, current);
   mrb_task_excl_enter(mrb);
   mrb_task_q_delete(mrb, current);
   current->status = MRB_TASK_STATUS_WAITING;

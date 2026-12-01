@@ -202,6 +202,13 @@ Task.run
   and `ensure` clauses around that place run. The arguments are those of
   `Kernel#raise`. A finished task ignores it.
 
+  A task can hold such an exception back with `Task.__raise_mode = mode`,
+  the modes of CRuby's `Thread.handle_interrupt`: `0` takes it wherever the
+  task stopped (the default), `1` only at a wait (a sleep, a join, a blocking
+  pop), and `2` not until the mode changes. Code that changes several pieces
+  of state together runs with `1`, so that an exception cannot arrive
+  between two of them.
+
   ```ruby
   task.raise(IOError, "connection lost")
   ```
