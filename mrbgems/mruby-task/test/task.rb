@@ -1237,3 +1237,82 @@ assert("a task that only calls methods gives way when its slice ends") do
   Task.run
   assert_false seen
 end
+
+# Task#raise
+
+# A task that runs the block under a rescue and an ensure, recording which
+# of them the exception reached
+def task_raise_target(log, name, &blk)
+  Task.new do
+    begin
+      blk.call
+      log << [name, :done]
+    rescue ArgumentError => e
+      log << [name, :rescue, e.message]
+    ensure
+      log << [name, :ensure]
+    end
+    log << [name, :after]
+  end
+end
+
+assert("Task#raise reaches a task where it waits") do
+  log = []
+  q = Task::Queue.new
+  other = Task.new { sleep 100 }
+  targets = {
+    sleep:   task_raise_target(log, :sleep)   { sleep 100 },
+    pop:     task_raise_target(log, :pop)     { q.pop },
+    suspend: task_raise_target(log, :suspend) { sleep },
+    join:    task_raise_target(log, :join)    { other.join },
+    fiber:   task_raise_target(log, :fiber)   { Fiber.new { sleep 100 }.resume },
+  }
+  Task.new do
+    Task.pass                       # every target reaches its wait
+    targets.each_value { |t| t.raise(ArgumentError, "stop") }
+    other.terminate
+  end
+  Task.run
+  targets.each_key do |name|
+    assert_equal [[name, :rescue, "stop"], [name, :ensure], [name, :after]],
+                 log.select { |entry| entry[0] == name }
+  end
+  assert_equal 0, q.num_waiting
+end
+
+assert("Task#raise reaches a task that only computes") do
+  log = []
+  t = task_raise_target(log, :spin) { i = 0; i += 1 while true }
+  Task.new { sleep_ms 20; t.raise(ArgumentError, "stop") }
+  Task.run
+  assert_equal [[:spin, :rescue, "stop"], [:spin, :ensure], [:spin, :after]], log
+end
+
+assert("Task#raise unrescued ends the task with the exception") do
+  ran = false
+  t = Task.new { ran = true }
+  assert_same t, t.raise(RangeError, "early")   # before its first slice
+  u = Task.new { sleep 100 }
+  Task.new { Task.pass; u.raise }
+  Task.run
+  assert_false ran
+  assert_equal :DORMANT, t.status
+  assert_kind_of RangeError, t.value
+  assert_kind_of RuntimeError, u.value
+  assert_equal "unhandled exception", u.value.message
+end
+
+assert("Task#raise on the current task and on a finished one") do
+  seen = nil
+  t = Task.new do
+    begin
+      Task.current.raise(TypeError, "self")
+    rescue TypeError => e
+      seen = e.message
+    end
+  end
+  Task.run
+  assert_equal "self", seen
+  assert_nil t.raise(TypeError, "late")
+  assert_raise(TypeError) { Task.new { }.raise(1) }
+end

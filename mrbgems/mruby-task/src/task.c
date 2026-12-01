@@ -232,6 +232,7 @@ mrb_task_mark_all(mrb_state *mrb)
       /* Mark task-specific values */
       mrb_gc_mark_value(mrb, t->self);
       mrb_gc_mark_value(mrb, t->result);
+      if (t->raise) mrb_gc_mark(mrb, (struct RBasic*)t->raise);
       mrb_gc_mark_value(mrb, t->name);
 
       t = t->next;
@@ -520,6 +521,10 @@ execute_task_vm(mrb_state *mrb, void *ud)
   execute_task_vm_args *args = (execute_task_vm_args*)ud;
 
   mrb->task.exception_as_result = TRUE;
+  /* Task#raise: mrb_vm_exec() takes it and unwinds from where the task
+     stopped */
+  mrb->task.raise = args->t->raise;
+  args->t->raise = NULL;
   args->t->result = mrb_vm_exec(mrb, args->proc, args->pc);
   if (mrb->exc) {
     args->t->result = mrb_obj_value(mrb->exc);
@@ -1487,6 +1492,41 @@ mrb_task_resume(mrb_state *mrb, mrb_value self)
   return self;
 }
 
+/*
+ * Task#raise: raise an exception in the task, where it stopped. A task
+ * that waits (a sleep, a join, a queue) or is suspended is made ready to
+ * take it; the rescue and ensure clauses around the place it stopped run
+ * as for an exception raised there.
+ */
+static mrb_value
+mrb_task_raise(mrb_state *mrb, mrb_value self)
+{
+  mrb_task *t;
+  mrb_value exc = mrb_obj_value(E_RUNTIME_ERROR);
+  mrb_value mesg = mrb_nil_value();
+
+  TASK_GET_PTR_OR_RAISE(t, self);
+  if (mrb_get_args(mrb, "|oo", &exc, &mesg) == 0) {
+    mesg = mrb_str_new_lit(mrb, "unhandled exception");
+  }
+  exc = mrb_make_exception(mrb, exc, mesg);
+  if (t->status == MRB_TASK_STATUS_DORMANT) return mrb_nil_value();
+  if (t == mrb_task_running(mrb)) mrb_exc_raise(mrb, exc);
+  task_check_scheduler_lock(mrb);
+
+  t->raise = mrb_obj_ptr(exc);
+  if (t->status == MRB_TASK_STATUS_WAITING || t->status == MRB_TASK_STATUS_SUSPENDED) {
+    if (t->reason == MRB_TASK_REASON_QUEUE) {
+      t->wait.queue.target = NULL;
+      t->wait.queue.wakeup_tick = UINT32_MAX;
+    }
+    t->reason = MRB_TASK_REASON_NONE;
+    task_change_state(mrb, t, MRB_TASK_STATUS_READY);
+    MRB_TASK_TRACE(mrb, t, MRB_TASK_TRACE_STATE);
+  }
+  return self;
+}
+
 static mrb_value
 mrb_task_terminate(mrb_state *mrb, mrb_value self)
 {
@@ -2134,6 +2174,7 @@ mrb_mruby_task_gem_init(mrb_state *mrb)
   mrb_define_method_id(mrb, task_class, MRB_SYM(suspend),     mrb_task_suspend,      MRB_ARGS_NONE());
   mrb_define_method_id(mrb, task_class, MRB_SYM(resume),      mrb_task_resume,       MRB_ARGS_NONE());
   mrb_define_method_id(mrb, task_class, MRB_SYM(terminate),   mrb_task_terminate,    MRB_ARGS_NONE());
+  mrb_define_method_id(mrb, task_class, MRB_SYM(raise),       mrb_task_raise,        MRB_ARGS_OPT(2));
   mrb_define_method_id(mrb, task_class, MRB_SYM(close),       mrb_task_close,        MRB_ARGS_NONE());
   mrb_define_method_id(mrb, task_class, MRB_SYM(join),        mrb_task_join,         MRB_ARGS_NONE());
   mrb_define_method_id(mrb, task_class, MRB_SYM(value),       mrb_task_value,        MRB_ARGS_NONE());

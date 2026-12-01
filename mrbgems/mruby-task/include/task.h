@@ -70,6 +70,7 @@ typedef struct mrb_task {
 
   struct mrb_context c;            /* Execution context (stack, callinfo, etc) */
   struct mrb_context *parked;      /* Fiber the last slice stopped in, else NULL */
+  struct RObject *raise;           /* Exception to raise when next resumed, else NULL */
 } mrb_task;
 
 /* Normalize a freshly computed wakeup deadline so it can never equal the

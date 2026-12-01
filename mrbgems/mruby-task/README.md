@@ -197,6 +197,15 @@ Task.run
   task.terminate
   ```
 
+- **`#raise`**: Raises an exception in the task, at the place it stopped. A
+  task that waits or is suspended is made ready to take it, and the `rescue`
+  and `ensure` clauses around that place run. The arguments are those of
+  `Kernel#raise`. A finished task ignores it.
+
+  ```ruby
+  task.raise(IOError, "connection lost")
+  ```
+
 - **`#join`**: Blocks the current task until the target task completes.
 
   ```ruby

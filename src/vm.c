@@ -3585,6 +3585,15 @@ RETRY_TRY_BLOCK:
   #endif
 #endif
 
+#ifdef MRB_USE_TASK_SCHEDULER
+  /* a task resumed to raise (Task#raise) unwinds from where it stopped */
+  if (mrb_unlikely(mrb->task.raise)) {
+    mrb->exc = mrb->task.raise;
+    mrb->task.raise = NULL;
+    goto L_RAISE;
+  }
+#endif
+
   INIT_DISPATCH {
     CASE(OP_NOP, Z) {
       /* do nothing */
