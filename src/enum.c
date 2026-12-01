@@ -16,7 +16,7 @@ enum_update_hash(mrb_state *mrb, mrb_value self)
   mrb_int hv;
 
   mrb_get_args(mrb, "iii", &hash, &index, &hv);
-  hash ^= ((uint32_t)hv << (index % 16));
+  hash ^= ((uint32_t)hv << (index & 15));
 
   return mrb_int_value(mrb, hash);
 }
