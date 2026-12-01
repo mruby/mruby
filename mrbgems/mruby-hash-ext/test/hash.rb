@@ -93,6 +93,39 @@ assert('Hash#compact!') do
   assert_nil(h.compact!)
 end
 
+assert('Hash#compact! on a hash large enough to be indexed') do
+  seen = []
+  c = Class.new do
+    define_method(:eql?) { |o| seen << o; equal?(o) }
+    def hash; 42; end
+  end
+  h = {}
+  40.times { |i| h[i] = (i % 3 == 0 ? nil : i) }
+  a = c.new
+  b = c.new
+  h[a] = nil
+  h[b] = 1
+  h.compact!
+  assert_equal 27, h.size
+  # a lookup compares with keys that are still there, not with one that is
+  # gone or with what its place holds now
+  seen.clear
+  assert_false h.key?(a)
+  assert_true seen.include?(b)
+  assert_true seen.all? { |o| o.equal?(b) || (o.is_a?(Integer) && o % 3 != 0) }
+  assert_true h.key?(b)
+  40.times { |i| assert_equal((i % 3 == 0 ? nil : i), h[i]); assert_equal(i % 3 != 0, h.key?(i)) }
+  # and its place can be taken again
+  40.times { |i| h[i] = -i }
+  h[a] = 2
+  assert_equal 42, h.size
+  40.times { |i| assert_equal(-i, h[i]) }
+  assert_equal 2, h[a]
+  assert_equal 1, h[b]
+  assert_equal 2, h.delete(a)
+  assert_equal 41, h.size
+end
+
 assert('Hash#fetch') do
   h = { "cat" => "feline", "dog" => "canine", "cow" => "bovine" }
   assert_equal "feline", h.fetch("cat")
