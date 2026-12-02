@@ -60,6 +60,8 @@ then dive into the subsystem you need:
 
 ## Release Notes
 
+- [mruby 4.1](mruby4.1.md)
+- [mruby 4.0](mruby4.0.md)
 - [mruby 3.4](mruby3.4.md)
 - [mruby 3.3](mruby3.3.md)
 - [mruby 3.2](mruby3.2.md)
