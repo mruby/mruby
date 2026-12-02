@@ -4419,26 +4419,27 @@ gen_match_ref(mrc_codegen_scope *s, mrc_sym meth, mrc_int n)
   push();
 }
 
+/* The flag letters of a regexp literal, as the second argument of
+ * Regexp.compile: "i", "x", "m" in that order, then the encoding flag
+ * (one of "n", "e", "s", "u") when the literal has one, or an empty
+ * string. The encoding flag is a letter in the same string because
+ * Regexp.compile takes no further argument for it (CRuby dropped its
+ * third argument in 3.3): a Regexp that reads patterns one way under
+ * "n" takes it from here, and one that has no encodings passes it over.
+ * The once flag (o) is left out, and so are the forced-encoding flags
+ * Prism sets from the pattern's own bytes. p2 holds at least 5 bytes. */
 static void
-regex_set_flags(pm_node_flags_t flags, char *p2, char *p3)
+regex_set_flags(pm_node_flags_t flags, char *p2)
 {
   int p2_len = 0;
   if (flags&PM_REGULAR_EXPRESSION_FLAGS_IGNORE_CASE) p2[p2_len++] = 'i';
   if (flags&PM_REGULAR_EXPRESSION_FLAGS_EXTENDED)    p2[p2_len++] = 'x';
   if (flags&PM_REGULAR_EXPRESSION_FLAGS_MULTI_LINE)  p2[p2_len++] = 'm';
-  // mruby does not support once-only subexpression
-  // if (flags|PM_REGULAR_EXPRESSION_FLAGS_ONCE)     p2[p2_len++] = 'o';
-  if (flags&PM_REGULAR_EXPRESSION_FLAGS_EUC_JP)           p3[0] = 'e';
-  else if (flags&PM_REGULAR_EXPRESSION_FLAGS_ASCII_8BIT)  p3[0] = 'n';
-  else if (flags&PM_REGULAR_EXPRESSION_FLAGS_WINDOWS_31J) p3[0] = 's';
-  else if (flags&PM_REGULAR_EXPRESSION_FLAGS_UTF_8)       p3[0] = 'u';
-  // TODO???
-  // /** internal bytes forced the encoding to UTF-8 */
-  // PM_REGULAR_EXPRESSION_FLAGS_FORCED_UTF8_ENCODING
-  // /** internal bytes forced the encoding to binary */
-  // PM_REGULAR_EXPRESSION_FLAGS_FORCED_BINARY_ENCODING
-  // /** internal bytes forced the encoding to US-ASCII */
-  // PM_REGULAR_EXPRESSION_FLAGS_FORCED_US_ASCII_ENCODING
+  if (flags&PM_REGULAR_EXPRESSION_FLAGS_ASCII_8BIT)       p2[p2_len++] = 'n';
+  else if (flags&PM_REGULAR_EXPRESSION_FLAGS_EUC_JP)      p2[p2_len++] = 'e';
+  else if (flags&PM_REGULAR_EXPRESSION_FLAGS_WINDOWS_31J) p2[p2_len++] = 's';
+  else if (flags&PM_REGULAR_EXPRESSION_FLAGS_UTF_8)       p2[p2_len++] = 'u';
+  p2[p2_len] = '\0';
 }
 
 static void
@@ -5956,9 +5957,8 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
       if (val) {
         CAST(regular_expression);
         char *p1 = (char *)cast->unescaped.source;
-        char p2[4] = {0, 0, 0, 0};
-        char p3[2] = {0, 0};
-        regex_set_flags(cast->base.flags, p2, p3);
+        char p2[5];
+        regex_set_flags(cast->base.flags, p2);
         int sym = new_sym(s, MRC_SYM_1(Regexp));
         int off = new_lit_str(s, p1, cast->unescaped.length);
         int argc = 1;
@@ -5968,22 +5968,11 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
         push();
         genop_2(s, OP_STRING, cursp(), off);
         push();
-        if (p2[0] || p3[0]) {
-          if (p2[0]) { /* opt */
-            off = new_lit_cstr(s, p2);
-            genop_2(s, OP_STRING, cursp(), off);
-          }
-          else {
-            genop_1(s, OP_LOADNIL, cursp());
-          }
+        if (p2[0]) { /* opt */
+          off = new_lit_cstr(s, p2);
+          genop_2(s, OP_STRING, cursp(), off);
           push();
           argc++;
-          if (p3[0]) { /* enc */
-            off = new_lit_str(s, p3, 1);
-            genop_2(s, OP_STRING, cursp(), off);
-            push();
-            argc++;
-          }
         }
         push(); /* space for a block */
         pop_n(argc+2);
@@ -6020,16 +6009,10 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
           push();
         }
 
-        char p2[4] = {0, 0, 0, 0};
-        char p3[2] = {0, 0};
-        regex_set_flags(cast->base.flags, p2, p3);
+        char p2[5];
+        regex_set_flags(cast->base.flags, p2);
         if (p2[0]) { /* opt */
           genop_2(s, OP_STRING, cursp(), new_lit_cstr(s, p2));
-          push();
-          argc++;
-        }
-        if (p3[0]) { /* enc */
-          genop_2(s, OP_STRING, cursp(), new_lit_cstr(s, p3));
           push();
           argc++;
         }
