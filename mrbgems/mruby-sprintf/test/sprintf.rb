@@ -195,6 +195,29 @@ assert("sprintf %g with high precision") do
   assert_equal "7",                                                "%.*g" % [1000, 7.0]
 end
 
+assert("sprintf with a prefix and an integer precision near INT_MAX") do
+  # The prefix takes the width below 0 before the precision comes off it,
+  # which once overflowed an int.  Where mrb_int is 32-bit the precision is
+  # then refused as too big; where it is wider the answer is a 2GB string,
+  # which is not something to build in a test (see the width test below for
+  # how the build is told).
+  assert_equal "0x001", sprintf("%#.3x", 1)
+  narrow =
+    begin
+      [][2 ** 31]
+      false
+    rescue RangeError
+      true
+    end
+  skip "mrb_int holds a precision of 2147483647" unless narrow
+  assert_raise(ArgumentError) { sprintf("%#.2147483647x", 1) }
+  assert_raise(ArgumentError) { sprintf("%+#.2147483647o", 1) }
+end
+
+assert("sprintf %s of String.allocate") do
+  assert_equal "[]", sprintf("[%s]", String.allocate)
+end
+
 assert("sprintf rejects an oversized float precision/width") do
   # A precision/width near INT_MAX used to allocate ~2GB and overflow the
   # formatter's int length into a negative memmove size, segfaulting on input

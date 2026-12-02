@@ -847,7 +847,9 @@ retry:
             if (!dots && !prefix && prec == 0 && len == 1 && *s == '0') len = 0;
             prec = len;
           }
-          width -= prec;
+          /* the sign and the prefix may have taken width below 0 already,
+             and prec may be as large as INT_MAX */
+          width = width > prec ? width - prec : 0;
         }
 
         if (!(flags&FMINUS) && width > 0) {
