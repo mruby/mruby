@@ -1539,6 +1539,9 @@ root_scan_phase(mrb_state *mrb, mrb_gc *gc)
   mrb_gc_mark(mrb, (struct RBasic*)mrb->top_self);
   /* mark exception */
   mrb_gc_mark(mrb, (struct RBasic*)mrb->exc);
+#ifdef MRB_USE_BIGINT
+  mrb_gc_mark(mrb, (struct RBasic*)mrb->bint_temps);
+#endif
 
   mark_context(mrb, mrb->c);
   if (mrb->root_c != mrb->c) {
@@ -1649,6 +1652,10 @@ final_marking_phase(mrb_state *mrb, mrb_gc *gc)
 #endif
 
   mrb_gc_mark(mrb, (struct RBasic*)mrb->exc);
+#ifdef MRB_USE_BIGINT
+  /* replaced without a write barrier, as mrb->exc is */
+  mrb_gc_mark(mrb, (struct RBasic*)mrb->bint_temps);
+#endif
 
   /* mark pre-allocated exception */
   clear_error_object(mrb, mrb->nomem_err);

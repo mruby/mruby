@@ -562,6 +562,10 @@ struct mrb_state {
   mrb_task_state task;                    /* Task scheduler state */
 #endif
 
+#ifdef MRB_USE_BIGINT
+  struct RData *bint_temps;               /* heap temporaries of bigint operations */
+#endif
+
 #ifdef MRB_USE_C_STACK_CHECK
   /* The address the machine stack may not pass while the VM runs, or
      NULL for no check. See mrb_c_stack_limit_set(). */

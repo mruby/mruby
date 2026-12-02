@@ -92,7 +92,7 @@ mrb_integer_from_bytes(mrb_state *mrb, const uint8_t *bytes, size_t len, int sig
   }
   nl = (len + sizeof(mp_limb) - 1) / sizeof(mp_limb);
 
-  z.p = (mp_limb*)mrb_calloc(mrb, nl, sizeof(mp_limb));
+  z.p = mrb_bint_limbs_new(ctx, nl);
   z.sz = nl;
   z.sn = (sign < 0) ? -1 : 1;
   /* Byte i counts for 8*(len-1-i), which names both the limb it lands in and

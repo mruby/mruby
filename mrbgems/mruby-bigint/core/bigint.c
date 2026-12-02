@@ -11,6 +11,7 @@
 #include <mruby/string.h>
 #include <mruby/error.h>
 #include <mruby/internal.h>
+#include <mruby/data.h>
 #include <string.h>
 #include "bigint.h"
 
@@ -77,6 +78,146 @@ mpz_init(mpz_ctx_t *ctx, mpz_t *s)
   s->sz = 0;
 }
 
+/*
+ * Heap temporaries
+ *
+ * An operation that allocates limbs on the heap and then allocates again
+ * can be abandoned by a raise in between (NoMemoryError above all), and
+ * nothing would free what it held.  So every heap buffer an operation
+ * allocates for an mpz_t is listed, from the start, in a Data object: the
+ * listing ends when the buffer is freed or handed to an RBigint, and the GC
+ * frees whatever an abandoned operation left listed.
+ *
+ * An operation that ends normally has emptied its list, so the list stays
+ * in mrb->bint_temps for the next one.  An operation that finds that list
+ * not empty cannot tell a live caller's buffers from an abandoned
+ * operation's, and starts a list of its own in its place; the old list is
+ * then kept alive by the arena of the operation that holds it, if one does,
+ * and otherwise goes to the GC with what it holds.  An operation whose limbs
+ * all fit in the pool touches no list.
+ */
+struct bint_temps {
+  size_t len;
+  size_t capa;
+  mp_limb **ptr;
+};
+
+static void
+bint_temps_free(mrb_state *mrb, void *p)
+{
+  struct bint_temps *t = (struct bint_temps*)p;
+
+  if (!t) return;
+  for (size_t i = 0; i < t->len; i++) {
+    mrb_free(mrb, t->ptr[i]);
+  }
+  mrb_free(mrb, t->ptr);
+  mrb_free(mrb, t);
+}
+
+static const struct mrb_data_type bint_temps_type = {
+  "bigint temporaries", bint_temps_free
+};
+
+/* The list of ctx with room for one more entry: made before the allocation
+   it will record, so that its own allocations cannot strand a buffer */
+static struct bint_temps*
+temps_reserve(mpz_ctx_t *ctx)
+{
+  mrb_state *mrb = MPZ_MRB(ctx);
+  struct bint_temps *t;
+
+  if (!ctx->temps) {
+    struct RData *d = mrb->bint_temps;
+    if (d && ((struct bint_temps*)d->data)->len == 0) {
+      mrb_gc_protect(mrb, mrb_obj_value(d));   /* this operation holds it */
+    }
+    else {
+      d = mrb_data_object_alloc(mrb, NULL, NULL, &bint_temps_type);
+      t = (struct bint_temps*)mrb_malloc(mrb, sizeof(struct bint_temps));
+      t->len = t->capa = 0;
+      t->ptr = NULL;
+      d->data = t;
+      mrb->bint_temps = d;
+    }
+    ctx->temps = d;
+  }
+  t = (struct bint_temps*)ctx->temps->data;
+  if (t->len == t->capa) {
+    size_t capa = t->capa ? t->capa * 2 : 8;
+    t->ptr = (mp_limb**)mrb_realloc(mrb, t->ptr, capa * sizeof(mp_limb*));
+    t->capa = capa;
+  }
+  return t;
+}
+
+/* the index of p in the list of ctx, or -1 when it is not listed (it
+   belongs to an RBigint, or ctx has no list) */
+static mrb_int
+temps_index(mpz_ctx_t *ctx, mp_limb *p)
+{
+  if (!ctx->temps || !p) return -1;
+  struct bint_temps *t = (struct bint_temps*)ctx->temps->data;
+  for (size_t i = t->len; i > 0; i--) {   /* the latest are the likeliest */
+    if (t->ptr[i-1] == p) return (mrb_int)(i-1);
+  }
+  return -1;
+}
+
+/* p resized to n limbs (allocated and listed when p is NULL), keeping its
+   listing: a buffer that is not listed stays so */
+static mp_limb*
+temp_alloc(mpz_ctx_t *ctx, mp_limb *p, size_t n)
+{
+  mrb_state *mrb = MPZ_MRB(ctx);
+
+  if (p) {
+    mrb_int i = temps_index(ctx, p);
+    p = (mp_limb*)mrb_realloc(mrb, p, n * sizeof(mp_limb));
+    if (i >= 0) {
+      ((struct bint_temps*)ctx->temps->data)->ptr[i] = p;
+    }
+    return p;
+  }
+
+  struct bint_temps *t = temps_reserve(ctx);
+  p = (mp_limb*)mrb_malloc(mrb, n * sizeof(mp_limb));
+  t->ptr[t->len++] = p;
+  return p;
+}
+
+/* p taken off the list: freed, or now owned by an RBigint */
+static void
+temp_forget(mpz_ctx_t *ctx, mp_limb *p)
+{
+  mrb_int i = temps_index(ctx, p);
+
+  if (i >= 0) {
+    struct bint_temps *t = (struct bint_temps*)ctx->temps->data;
+    t->ptr[i] = t->ptr[--t->len];
+  }
+}
+
+static void
+temp_free(mpz_ctx_t *ctx, mp_limb *p)
+{
+  temp_forget(ctx, p);
+  mrb_free(MPZ_MRB(ctx), p);
+}
+
+/* Shared with bigint_bytes.c; see bigint.h. */
+mp_limb*
+mrb_bint_limbs_new(mpz_ctx_t *ctx, size_t n)
+{
+  if (n > SIZE_MAX / sizeof(mp_limb)) {
+    mrb_state *mrb = MPZ_MRB(ctx);
+    mrb_raise(mrb, E_RUNTIME_ERROR, "bigint size too large");
+  }
+  mp_limb *p = temp_alloc(ctx, NULL, n);
+  mpn_zero(p, n);
+  return p;
+}
+
 /* Heap-preferred allocation */
 static void
 mpz_init_heap(mpz_ctx_t *ctx, mpz_t *s, size_t hint)
@@ -88,7 +229,7 @@ mpz_init_heap(mpz_ctx_t *ctx, mpz_t *s, size_t hint)
       mrb_state *mrb = MPZ_MRB(ctx);
       mrb_raise(mrb, E_RUNTIME_ERROR, "bigint size too large");
     }
-    s->p = (mp_limb*)mrb_malloc(MPZ_MRB(ctx), hint * sizeof(mp_limb));
+    s->p = temp_alloc(ctx, NULL, hint);
     mpn_zero(s->p, hint);
     s->sz = hint;
   }
@@ -150,7 +291,7 @@ mpz_realloc(mpz_ctx_t *ctx, mpz_t *x, size_t size)
     /* Pool memory cannot be reallocated - must use heap */
     if (MPZ_HAS_POOL(ctx) && is_pool_memory(x, MPZ_POOL(ctx))) {
       /* Allocate new heap memory and copy from pool */
-      mp_limb *new_p = (mp_limb*)mrb_malloc(MPZ_MRB(ctx), size * sizeof(mp_limb));
+      mp_limb *new_p = temp_alloc(ctx, NULL, size);
       if (x->p) {
         memcpy(new_p, x->p, old_sz * sizeof(mp_limb));
       }
@@ -159,7 +300,7 @@ mpz_realloc(mpz_ctx_t *ctx, mpz_t *x, size_t size)
     else {
 #endif
       /* Regular heap reallocation */
-      x->p = (mp_limb*)mrb_realloc(MPZ_MRB(ctx), x->p, size * sizeof(mp_limb));
+      x->p = temp_alloc(ctx, x->p, size);
 #if MRB_BIGINT_POOL_SIZE > 0
     }
 #endif
@@ -276,10 +417,10 @@ mpz_clear(mpz_ctx_t *ctx, mpz_t *s)
       /* Pool memory - don't free, just mark as unused */
     }
     else {
-      mrb_free(MPZ_MRB(ctx), s->p);
+      temp_free(ctx, s->p);
     }
 #else
-    mrb_free(MPZ_MRB(ctx), s->p);
+    temp_free(ctx, s->p);
 #endif
     s->p = NULL;
   }
@@ -2146,9 +2287,9 @@ mpz_sqr(mpz_ctx_t *ctx, mpz_t *ww, mpz_t *u)
     pool_restore(ctx, pool_state);
   }
   else {
-    scratch = (mp_limb*)mrb_malloc(MPZ_MRB(ctx), scratch_size * sizeof(mp_limb));
+    scratch = temp_alloc(ctx, NULL, scratch_size);
     mpz_sqr_toom3(ctx, ww->p, u->p, u->sz, scratch);
-    mrb_free(MPZ_MRB(ctx), scratch);
+    temp_free(ctx, scratch);
   }
 
   ww->sz = result_size;
@@ -2350,9 +2491,9 @@ mpz_mul(mpz_ctx_t *ctx, mpz_t *ww, mpz_t *u, mpz_t *v)
       pool_restore(ctx, pool_state);
     }
     else {
-      scratch = (mp_limb*)mrb_malloc(MPZ_MRB(ctx), scratch_size * sizeof(mp_limb));
+      scratch = temp_alloc(ctx, NULL, scratch_size);
       mpz_mul_karatsuba_limbs(ww->p, u->p, u->sz, v->p, v->sz, scratch);
-      mrb_free(MPZ_MRB(ctx), scratch);
+      temp_free(ctx, scratch);
     }
 
     ww->sz = result_size;
@@ -2385,9 +2526,9 @@ mpz_mul(mpz_ctx_t *ctx, mpz_t *ww, mpz_t *u, mpz_t *v)
   }
   else {
     /* Fallback to heap allocation for scratch space if pool fails */
-    scratch = (mp_limb*)mrb_malloc(MPZ_MRB(ctx), scratch_size * sizeof(mp_limb));
+    scratch = temp_alloc(ctx, NULL, scratch_size);
     mpz_mul_toom3(ctx, ww->p, u->p, u->sz, v->p, v->sz, scratch);
-    mrb_free(MPZ_MRB(ctx), scratch);
+    temp_free(ctx, scratch);
   }
 
   ww->sz = result_size;
@@ -3212,7 +3353,7 @@ mpz_init_set_str(mpz_ctx_t *ctx, mpz_t *x, const char *s, mrb_int len, mrb_int b
       mp_limb *decimal = pool_alloc(MPZ_POOL(ctx), decimal_alloc);
       mrb_bool use_heap = (decimal == NULL);
       if (use_heap) {
-        decimal = (mp_limb*)mrb_malloc(MPZ_MRB(ctx), decimal_alloc * sizeof(mp_limb));
+        decimal = temp_alloc(ctx, NULL, decimal_alloc);
       }
 
       mrb_int effective_len;
@@ -3222,7 +3363,7 @@ mpz_init_set_str(mpz_ctx_t *ctx, mpz_t *x, const char *s, mrb_int len, mrb_int b
         /* Estimate binary limbs needed: roughly (effective_len * 10) / (32 * 3) limbs */
         size_t limb_alloc = (size_t)((effective_len * 4 + 9) / 10) + 2;
         /* Use realloc to reuse x->p buffer, avoiding extra malloc+free */
-        x->p = (mp_limb*)mrb_realloc(MPZ_MRB(ctx), x->p, limb_alloc * sizeof(mp_limb));
+        x->p = temp_alloc(ctx, x->p, limb_alloc);
         memset(x->p, 0, limb_alloc * sizeof(mp_limb));
 
         size_t limb_size = mpz_decimal_to_binary(decimal, decimal_size, x->p);
@@ -3232,7 +3373,7 @@ mpz_init_set_str(mpz_ctx_t *ctx, mpz_t *x, const char *s, mrb_int len, mrb_int b
       }
 
       if (use_heap) {
-        mrb_free(MPZ_MRB(ctx), decimal);
+        temp_free(ctx, decimal);
       }
       else {
         pool_restore(ctx, pool_state);
@@ -3940,17 +4081,17 @@ mpz_get_str(mpz_ctx_t *ctx, char *s, mrb_int sz, mrb_int base, mpz_t *x)
     if (base == 10) {
       /* Use CPython-style base conversion for decimal (faster) */
       size_t decimal_alloc = (size_t)xlen * 2 + 2;
-      mp_limb *decimal = (mp_limb*)mrb_malloc(mrb, decimal_alloc * sizeof(mp_limb));
+      mp_limb *decimal = temp_alloc(ctx, NULL, decimal_alloc);
       memset(decimal, 0, decimal_alloc * sizeof(mp_limb));
 
       size_t dsz = mpz_base_convert_decimal(x->p, (size_t)xlen, decimal);
       s = mpz_decimal_to_str(decimal, dsz, s);
 
-      mrb_free(mrb, decimal);
+      temp_free(ctx, decimal);
     }
     else {
       /* Use division-style for other bases */
-      mp_limb *t = (mp_limb*)mrb_malloc(mrb, xlen * sizeof(mp_limb));
+      mp_limb *t = temp_alloc(ctx, NULL, xlen);
 
       mp_limb *tend = t + xlen;
       memcpy(t, x->p, xlen * sizeof(mp_limb));
@@ -3982,7 +4123,7 @@ mpz_get_str(mpz_ctx_t *ctx, char *s, mrb_int sz, mrb_int base, mpz_t *x)
         }
         if (d == tend) break;
       }
-      mrb_free(mrb, t);
+      temp_free(ctx, t);
     }
   }
 
@@ -5117,7 +5258,7 @@ mpz_montgomery_reduce(mpz_ctx_t *ctx, mpz_t *result,
   }
   mrb_bool heap_alloc = (work == NULL);
   if (heap_alloc) {
-    work = (mp_limb*)mrb_malloc(MPZ_MRB(ctx), work_size * sizeof(mp_limb));
+    work = temp_alloc(ctx, NULL, work_size);
   }
 
   /* Copy x to work buffer, zero-extend if necessary */
@@ -5158,7 +5299,7 @@ mpz_montgomery_reduce(mpz_ctx_t *ctx, mpz_t *result,
 
   /* Cleanup */
   if (heap_alloc) {
-    mrb_free(MPZ_MRB(ctx), work);
+    temp_free(ctx, work);
   }
   pool_restore(ctx, pool_state);
 }
@@ -5282,6 +5423,7 @@ bint_set(mpz_ctx_t *ctx, struct RBigint *b, mpz_t *x)
     RBIGINT_SET_HEAP(b);
     mpz_init(ctx, &b->as.heap);  /* Initialize before mpz_move */
     mpz_move(ctx, &b->as.heap, x);
+    temp_forget(ctx, b->as.heap.p);  /* the RBigint owns it now */
   }
 }
 
@@ -5647,41 +5789,19 @@ mrb_bint_sub(mrb_state *mrb, mrb_value x, mrb_value y)
   return bint_norm(mrb, RBIGINT(x));
 }
 
-struct bint_mul_data {
-  mpz_ctx_t *ctx;
-  mpz_t *a;
-  mpz_t *b;
-  mpz_t z;  /* cleanup target */
-};
-
-static mrb_value
-bint_mul_body(mrb_state *mrb, void *userdata)
-{
-  struct bint_mul_data *d = (struct bint_mul_data *)userdata;
-  mpz_init(d->ctx, &d->z);
-  mpz_mul(d->ctx, &d->z, d->a, d->b);
-  return mrb_nil_value();
-}
-
 static struct RBigint*
 bint_mul(mrb_state *mrb, mrb_value x, mrb_value y)
 {
-  mpz_t a, b;
+  mpz_t a, b, z;
 
   y = mrb_as_bint(mrb, y);
   bint_as_mpz(RBIGINT(x), &a);
   bint_as_mpz(RBIGINT(y), &b);
 
   MPZ_CTX_INIT(mrb, ctx, pool);
-  struct bint_mul_data d = {ctx, &a, &b, {0,0,0}};
-  mrb_value exc;
-  MRB_ENSURE(mrb, exc, bint_mul_body, &d) {
-    /* On exception, cleanup z (mpz_clear is safe on zero-initialized mpz_t) */
-    if (mrb->exc) {
-      mpz_clear(ctx, &d.z);
-    }
-  }
-  return bint_new(ctx, &d.z);
+  mpz_init(ctx, &z);
+  mpz_mul(ctx, &z, &a, &b);   /* a raise leaves z to the GC (temp_alloc) */
+  return bint_new(ctx, &z);
 }
 
 mrb_value

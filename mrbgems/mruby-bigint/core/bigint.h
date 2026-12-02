@@ -118,10 +118,18 @@ struct RBigint {
 
 /* Scoped Memory Pool Infrastructure */
 #if MRB_BIGINT_POOL_SIZE == 0
-#define mpz_ctx_t mrb_state
-#define MPZ_MRB(ctx) (ctx)
+/* MPZ Context: the mrb_state and the heap temporaries of one operation */
+typedef struct mpz_context {
+  mrb_state *mrb;
+  struct RData *temps;  /* see temp_alloc() in bigint.c; NULL until needed */
+} mpz_ctx_t;
+
+#define MPZ_CTX_INIT(mrb_ptr, ctx, pool_ptr) \
+  mpz_ctx_t ctx ## _struct = { (mrb_ptr), NULL }; \
+  mpz_ctx_t *ctx = &(ctx ## _struct);
+
+#define MPZ_MRB(ctx) ((ctx)->mrb)
 #define MPZ_HAS_POOL(ctx) (0)
-#define MPZ_CTX_INIT(mrb_ptr, ctx, pool_ptr) mrb_state *ctx = (mrb_ptr);
 #define pool_save(ctx) 0
 #define pool_restore(ctx, state) (void)state
 #define pool_alloc(pool, limbs) NULL
@@ -135,6 +143,7 @@ typedef struct mpz_pool {
 typedef struct mpz_context {
   mrb_state *mrb;
   mpz_pool_t *pool;  /* NULL for heap-only operations */
+  struct RData *temps;  /* see temp_alloc() in bigint.c; NULL until needed */
 } mpz_ctx_t;
 
 /* Convenience macros for context creation.
@@ -145,7 +154,7 @@ typedef struct mpz_context {
 #define MPZ_CTX_INIT(mrb_ptr, ctx, pool_ptr) \
   mpz_pool_t pool ## _storage = {{0}};\
   mpz_pool_t *pool_ptr = &pool ## _storage;\
-  mpz_ctx_t ctx ## _struct = { (mrb_ptr), (pool_ptr) }; \
+  mpz_ctx_t ctx ## _struct = { (mrb_ptr), (pool_ptr), NULL }; \
   mpz_ctx_t *ctx = &(ctx ## _struct);
 
 /* Access macros for readability */
@@ -166,6 +175,10 @@ typedef struct mpz_context {
 /* The Integer an mpz_t spells, taking the limbs with it: a Fixnum where the
    value fits one, a Bignum otherwise.  The mpz_t must not be used after. */
 mrb_value mrb_bint_new_mpz(mpz_ctx_t *ctx, mpz_t *z);
+
+/* n zeroed limbs for an mpz_t of this operation, freed by the GC if a raise
+   abandons the operation before the mpz_t is cleared or handed on */
+mp_limb *mrb_bint_limbs_new(mpz_ctx_t *ctx, size_t n);
 
 mrb_static_assert_object_size(struct RBigint);
 
