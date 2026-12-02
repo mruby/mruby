@@ -9,10 +9,13 @@ class ConditionVariable
 
   # Release the mutex, wait to be signalled (or for the timeout, in seconds),
   # take the mutex back. Raises are held but at the wait, so the waiter list
-  # and the mutex are never left half changed.
+  # and the mutex are never left half changed, and held off while the mutex
+  # is taken back, as in CRuby. Answers what Mutex#sleep does: the seconds
+  # waited, or nil when the timeout ran out.
   def wait(mutex, timeout = nil)
     q = Task::Queue.new
     waiter = [q, Thread.current]
+    start = Task.tick
     mode = Thread.__hold
     begin
       @waiters.push(waiter)
@@ -24,19 +27,20 @@ class ConditionVariable
       end
       begin
         if Thread.__on_task?
-          Thread.__pop(q, timeout ? Thread.__ms(timeout) : nil)
+          woken = Thread.__pop(q, timeout ? Thread.__ms(timeout) : nil)
         else
           deadline = timeout ? Thread.__deadline(timeout) : nil
-          Thread.__wait_until(deadline) { !q.empty? }
+          woken = Thread.__wait_until(deadline) { !q.empty? }
         end
       ensure
         @waiters.delete(waiter)
+        Thread.__restore(Thread::INTERRUPT_MODES[:never])
         mutex.__acquire(Fiber.current)
       end
     ensure
       Thread.__restore(mode)
     end
-    self
+    woken ? Thread.__seconds_since(start) : nil
   end
 
   def signal

@@ -18,13 +18,27 @@ assert("ConditionVariable wait and signal (task)") { run_in_task { cv_signal_ord
 def cv_wait_timeout
   m = Mutex.new
   cv = ConditionVariable.new
-  owned = m.synchronize { assert_same cv, cv.wait(m, 0.01); m.owned? }
+  owned = m.synchronize { assert_nil cv.wait(m, 0.01); m.owned? }     # nil: the timeout ran out
   assert_true owned
   assert_false m.locked?
 end
 
 assert("ConditionVariable wait with a timeout takes the lock back (root)") { cv_wait_timeout }
 assert("ConditionVariable wait with a timeout takes the lock back (task)") { run_in_task { cv_wait_timeout } }
+
+def cv_wait_signalled
+  m = Mutex.new
+  cv = ConditionVariable.new
+  r = :none
+  t = Thread.new { m.synchronize { r = cv.wait(m, 10) } }
+  Thread.pass until t.stop?
+  m.synchronize { cv.signal }
+  t.join
+  assert_equal 0, r                      # the seconds waited, as Mutex#sleep answers
+end
+
+assert("ConditionVariable wait answers the seconds waited when signalled (root)") { cv_wait_signalled }
+assert("ConditionVariable wait answers the seconds waited when signalled (task)") { run_in_task { cv_wait_signalled } }
 
 def cv_broadcast
   m = Mutex.new

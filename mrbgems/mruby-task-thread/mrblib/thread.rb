@@ -90,6 +90,7 @@ class Thread
     # its own wake queue (a push is the wakeup, with the timeout as the limit);
     # on the root context it steps the scheduler until woken or out of time.
     # No duration means until woken, or until nothing is left to run.
+    # Answers true when woken, nil when the duration ran out.
     def __sleep(seconds = nil)
       ms = seconds && __ms(seconds)
       if __on_task?
@@ -106,7 +107,12 @@ class Thread
           main.__sleeping = false
         end
       end
-      nil
+    end
+
+    # the whole seconds since a Task.tick, rounded, as Kernel#sleep answers
+    def __seconds_since(start)
+      ms = Task.tick - start
+      ms < 0 ? 0 : (ms + 500) / 1000
     end
 
     # Kernel#sleep: the seconds slept, rounded. Where the thread cannot give
@@ -118,8 +124,7 @@ class Thread
       return Kernel.__task_sleep(*args) unless __parkable?
       start = Task.tick
       __sleep(args[0])
-      ms = Task.tick - start
-      ms < 0 ? 0 : (ms + 500) / 1000
+      __seconds_since(start)
     end
 
     # Thread#raise on the main thread of a root-context program: the root
@@ -700,11 +705,13 @@ class Thread
         Thread.pass if ms == 0   # sleep(0) gives way once, as in CRuby
         while ms > 0
           slice = ms < Thread::SLEEP_SLICE_MS ? ms : Thread::SLEEP_SLICE_MS
-          return if Thread.__pop(q, slice)
+          return true if Thread.__pop(q, slice)
           ms -= slice
         end
+        nil
       else
         Thread.__pop(q)
+        true
       end
     ensure
       @sleeping = false

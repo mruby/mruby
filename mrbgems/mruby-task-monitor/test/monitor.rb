@@ -142,9 +142,8 @@ def cond_wait_times_out
   m = Monitor.new
   c = m.new_cond
   r = m.synchronize { m.enter; x = c.wait(0.01); [x, m.mon_owned?] }   # count 2 while waiting
-  # true at the deadline too: ConditionVariable#wait returns itself there (CRuby: false)
   m.exit
-  assert_equal [true, true], r
+  assert_equal [false, true], r          # false: the timeout ran out
   assert_false m.mon_locked?
 end
 assert("Monitor cond wait with a timeout returns and restores the count (root)") { cond_wait_times_out }

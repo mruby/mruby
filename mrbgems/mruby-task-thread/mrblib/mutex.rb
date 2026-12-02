@@ -113,19 +113,24 @@ class Mutex
   end
 
   # Release the lock, sleep, take it back. The lock is back whatever ends
-  # the sleep.
+  # the sleep: as in CRuby it is taken back with raises held off, so a
+  # Thread#raise or kill made meanwhile arrives once it is. Answers the
+  # seconds slept, or nil when the timeout ran out.
   def sleep(timeout = nil)
+    start = Task.tick
     mode = Thread.__hold
     begin
       unlock
       begin
-        Thread.__sleep(timeout)
+        woken = Thread.__sleep(timeout)
       ensure
+        Thread.__restore(Thread::INTERRUPT_MODES[:never])
         __acquire(Fiber.current)
       end
     ensure
       Thread.__restore(mode)
     end
+    woken ? Thread.__seconds_since(start) : nil
   end
 end
 

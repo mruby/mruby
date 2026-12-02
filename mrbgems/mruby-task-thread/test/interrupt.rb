@@ -286,3 +286,37 @@ assert("a dying thread is not killed again") do
   t.join
   assert_equal [[:ensure], false], [log, t.status]
 end
+
+# A raise made while a woken wait takes its mutex back arrives once it has:
+# the mutex is the thread's again when the exception reaches it, as in CRuby
+class RelockError < StandardError; end
+
+def relock_holds_raise(kind)
+  m = Mutex.new
+  cv = ConditionVariable.new
+  owned = nil
+  t = Thread.new do
+    m.synchronize do
+      begin
+        kind == :cv ? cv.wait(m) : m.sleep
+      rescue RelockError
+        owned = m.owned?
+      end
+    end
+  end
+  Thread.pass until t.stop?
+  token = m.instance_eval { @token }
+  m.synchronize do
+    kind == :cv ? cv.signal : t.wakeup
+    Thread.pass until token.num_waiting > 0   # woken, it waits for the mutex
+    t.raise(RelockError)
+  end
+  t.join
+  assert_true owned
+  assert_false m.locked?
+end
+
+assert("a raise waits for ConditionVariable#wait to take the mutex back (root)") { relock_holds_raise(:cv) }
+assert("a raise waits for ConditionVariable#wait to take the mutex back (task)") { run_in_task { relock_holds_raise(:cv) } }
+assert("a raise waits for Mutex#sleep to take the mutex back (root)") { relock_holds_raise(:sleep) }
+assert("a raise waits for Mutex#sleep to take the mutex back (task)") { run_in_task { relock_holds_raise(:sleep) } }

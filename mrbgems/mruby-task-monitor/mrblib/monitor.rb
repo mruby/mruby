@@ -107,8 +107,7 @@ class Monitor
           __exit_held
         elsif done
           # the block left the monitor itself: as CRuby, an error. After an
-          # exception (or a raise that cut a condition wait as it took the
-          # monitor back) the block's exception is the one to pass on.
+          # exception the block's exception is the one to pass on.
           raise ThreadError, "current fiber not owner"
         end
       end
@@ -136,11 +135,11 @@ class Monitor
   end
 
   # Give up every level of the lock while cond waits on the mutex, then take
-  # them back. ConditionVariable#wait relocks the mutex in its own ensure
-  # before this one runs, so the owner and the count it restores are true
-  # even when the wait ends by an exception. A raise can also cut that relock
-  # at its wait (CRuby relocks with interrupts off; mruby-task-thread does
-  # not); then the mutex is not ours and the monitor is left to others.
+  # them back. ConditionVariable#wait relocks the mutex in its own ensure,
+  # with raises held off as in CRuby, before this one runs, so the owner and
+  # the count it restores are true even when the wait ends by an exception.
+  # Only a wait that cannot be made at all (inside a block called from C)
+  # leaves the mutex not ours, and the monitor then to others.
   def wait_for_cond(cond, timeout)
     mode = Thread.__hold
     begin

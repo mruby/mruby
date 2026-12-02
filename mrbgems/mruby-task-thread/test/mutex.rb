@@ -62,12 +62,14 @@ def mutex_sleep_releases
   m = Mutex.new
   log = []
   t = Thread.new { m.synchronize { log << :t } }
+  r = :none
   m.synchronize do
-    m.sleep(0.01)
+    r = m.sleep(0.01)
     log << :main
   end
   t.join
   assert_equal [:t, :main], log
+  assert_nil r                           # nil: the timeout ran out
   assert_false m.locked?
 end
 
@@ -122,9 +124,10 @@ def mutex_sleep_woken_early
   sleeper = Thread.current
   waker = Thread.new { Thread.pass until sleeper.stop?; sleeper.wakeup }
   start = Task.tick
-  m.synchronize { m.sleep(10) }          # ten seconds, unless woken
+  r = m.synchronize { m.sleep(10) }      # ten seconds, unless woken
   waker.join
   assert_true Task.tick - start < 5000
+  assert_equal 0, r                      # the seconds slept
   assert_false m.locked?
 end
 
