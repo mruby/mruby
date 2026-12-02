@@ -67,6 +67,13 @@ assert 'eval names the line a generator error is on' do
   end
 end
 
+assert 'eval from a negative line' do
+  # a code block with no line entries left its line map without a buffer,
+  # which the dump and the load then copied from and to
+  assert_equal 1, eval("\n1", nil, "", -1)
+  assert_raise(NoMethodError) { eval("\nno_such_method_here", nil, "", -1) }
+end
+
 assert 'eval deeply nested input does not crash the parser' do
   # The recursive-descent parser must hit its nesting cap and report an error
   # rather than overflowing the C stack on pathologically nested source.

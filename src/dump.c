@@ -562,7 +562,10 @@ write_debug_record_1(mrb_state *mrb, const mrb_irep *irep, uint8_t *bin, mrb_sym
       } break;
 
       case mrb_debug_line_packed_map: {
-        memcpy(cur, file->lines.packed_map, file->line_entry_count);
+        /* an empty map may have no buffer at all */
+        if (file->line_entry_count > 0) {
+          memcpy(cur, file->lines.packed_map, file->line_entry_count);
+        }
         cur += file->line_entry_count;
       } break;
 
