@@ -3196,6 +3196,11 @@ mrb_instance_alloc(mrb_state *mrb, mrb_value cv)
   }
 
   struct RObject *o = (struct RObject*)mrb_obj_alloc(mrb, ttype, c);
+  if (ttype == MRB_TT_STRING) {
+    /* an empty embedded string, so the pointer of an instance that
+       initialize never filled is the embedded buffer, not NULL */
+    RSTR_SET_TYPE((struct RString*)o, EMBED);
+  }
   return mrb_obj_value(o);
 }
 

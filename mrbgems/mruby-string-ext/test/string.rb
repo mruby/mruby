@@ -595,6 +595,10 @@ assert('String#clear') do
   assert_not_equal("", a)      # a should not be affected
 end
 
+assert('String#slice! of String.allocate') do
+  assert_equal "", String.allocate.slice!(0, 1)
+end
+
 assert('String#slice!') do
   a = "AooBar"
   b = a.dup

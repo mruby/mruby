@@ -1559,3 +1559,17 @@ assert('String#bytesplice on a shared buffer') do
   assert_equal 2000, d.bytesize
   assert_equal "0123456789012345678901234567890123456789", d.byteslice(-40, 40)
 end
+
+assert('String.allocate is an empty String') do
+  # an instance that initialize never filled holds no buffer; every method
+  # must still read it as ""
+  assert_equal "", String.allocate
+  assert_true String.allocate == ""
+  assert_equal "", String.allocate + ""
+  assert_equal "", "" + String.allocate
+  assert_equal 0, String.allocate.size
+  assert_equal :"", String.allocate.to_sym
+  s = String.allocate
+  s.replace("abc")
+  assert_equal "abc", s
+end
