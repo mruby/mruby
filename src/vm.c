@@ -2803,6 +2803,14 @@ mrb_vm_run(mrb_state *mrb, const struct RProc *proc, mrb_value self, mrb_int sta
   if (!c->stbase) {
     stack_init(mrb);
   }
+
+  /* A raise before mrb_vm_exec() runs (no room for the stack, no C stack
+     left) lands in the VM that called the C code that got here. Under
+     CINFO_SKIP that VM would take the frame for one it never entered and
+     throw past its own handlers, to a jmp that may be NULL; as a frame
+     called from C, it is popped and the raise is the caller's. */
+  uint8_t cci = c->ci->cci;
+  if (cci == CINFO_SKIP) c->ci->cci = CINFO_DIRECT;
   c_stack_check(mrb);
   if (stack_keep > nregs)
     nregs = stack_keep;
@@ -2816,6 +2824,7 @@ mrb_vm_run(mrb_state *mrb, const struct RProc *proc, mrb_value self, mrb_int sta
   stack_extend(mrb, nregs);
   stack_clear(c->ci->stack + stack_keep, nregs - stack_keep);
   c->ci->stack[0] = self;
+  c->ci->cci = cci;
   mrb_value result = mrb_vm_exec(mrb, proc, irep->iseq);
   mrb_assert(mrb->c == c);      /* do not switch fibers via mrb_vm_run(), unlike mrb_vm_exec() */
   mrb_assert(c->ci == c->cibase || (c->ci - c->cibase) == cioff - 1);
