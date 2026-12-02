@@ -1895,7 +1895,9 @@ incremental_gc_finish(mrb_state *mrb, mrb_gc *gc)
 static size_t
 incremental_gc_step(mrb_state *mrb, mrb_gc *gc)
 {
-  size_t limit = (GC_STEP_SIZE/100) * gc->step_ratio;
+  /* step_ratio may be anything up to INT_MAX: multiply as size_t, saturating */
+  size_t ratio = (size_t)gc->step_ratio;
+  size_t limit = ratio > SIZE_MAX / (GC_STEP_SIZE/100) ? SIZE_MAX : (GC_STEP_SIZE/100) * ratio;
   size_t result;
   if (gc->step_limit > 0 && limit > gc->step_limit) {
     limit = gc->step_limit;

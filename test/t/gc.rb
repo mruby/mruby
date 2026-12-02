@@ -43,6 +43,19 @@ assert('GC.step_ratio=') do
   end
 end
 
+assert('GC.step_ratio= takes a ratio whose step budget passes an int') do
+  # the step budget is the ratio times a constant; it once overflowed an int
+  origin = GC.step_ratio
+  begin
+    GC.step_ratio = 500_000_000
+    a = nil
+    2000.times { a = Array.new(100) }
+    assert_equal 100, a.size
+  ensure
+    GC.step_ratio = origin
+  end
+end
+
 assert('GC.step_ratio= / GC.interval_ratio= reject an out-of-int-range value') do
   # The ratios are stored in a C int. A value past its range must be rejected,
   # not truncated: truncating 2**32 to 0 leaves the incremental collector with
