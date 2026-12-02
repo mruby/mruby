@@ -963,3 +963,11 @@ assert('Kernel module functions') do
   # and unrelated modules do not gain them
   assert_raise(NoMethodError) { Comparable.raise ArgumentError }
 end
+
+assert('an instance variable read on true, false or nil') do
+  # under word boxing with a 2-bit tag, false, true and undef carry no tag
+  # bit and were taken for object pointers
+  assert_nil true.instance_eval { @a }
+  assert_nil false.instance_eval { @a }
+  assert_nil nil.instance_eval { @a }
+end

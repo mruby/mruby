@@ -64,6 +64,12 @@ assert('Kernel#instance_variable_set', '15.3.1.3.22') do
   assert_raise(FrozenError) { "frozen".freeze.instance_variable_set(:@a, 2) }
   assert_raise(FrozenError, ArgumentError) { 1.instance_variable_set(:@a, 2) }
   assert_raise(FrozenError, ArgumentError) { :sym.instance_variable_set(:@a, 2) }
+  [true, false].each do |v|
+    assert_raise(FrozenError, ArgumentError) { v.instance_variable_set(:@a, 2) }
+    assert_nil v.instance_variable_get(:@a)
+    assert_false v.instance_variable_defined?(:@a)
+    assert_equal [], v.instance_variables
+  end
 end
 
 assert('Kernel#instance_variables', '15.3.1.3.23') do

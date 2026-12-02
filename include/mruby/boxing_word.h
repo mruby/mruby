@@ -296,15 +296,12 @@ MRB_INLINE enum mrb_vtype mrb_type(mrb_value o) {
 MRB_INLINE enum mrb_vtype
 mrb_unboxed_type(mrb_value o)
 {
-  if (mrb_nil_p(o)) {
+  /* false, true and undef have no tag bit under a 2-bit mask; ask
+     mrb_immediate_p(), which knows each layout */
+  if (mrb_immediate_p(o)) {
     return MRB_TT_FALSE;
   }
-  else if ((o.w & WORDBOX_IMMEDIATE_MASK) == 0) {
-    return mrb_val_union(o).bp->tt;
-  }
-  else {
-    return MRB_TT_FALSE;
-  }
+  return mrb_val_union(o).bp->tt;
 }
 
 
