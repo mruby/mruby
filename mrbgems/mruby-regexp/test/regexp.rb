@@ -558,6 +558,24 @@ assert("Regexp literal /regex/") do
   assert_true /hello/i.match?("HELLO")
 end
 
+assert("Regexp literal - an encoding flag") do
+  # n, e, s and u name an encoding, which this Regexp has none of; the
+  # literal compiles as if the flag were not there, in every shape it comes in
+  tail = "bc"
+  assert_true /abc/n.match?("abc")
+  assert_true /abc/u.match?("abc")
+  assert_true /a#{tail}/n.match?("abc")
+  assert_true /a#{tail}/e.match?("abc")
+  assert_true /a#{tail}/s.match?("abc")
+  assert_equal 0, /abc/n.options
+  assert_equal 0, /a#{tail}/u.options
+  # the flags that are not an encoding stay in effect beside one
+  assert_true /abc/in.match?("ABC")
+  assert_true /a#{tail}/ni.match?("ABC")
+  assert_equal Regexp::IGNORECASE, /abc/ui.options
+  assert_equal Regexp::IGNORECASE | Regexp::MULTILINE, /a#{tail}/nim.options
+end
+
 assert('Regexp - a literal is found wherever the scan on its ends leaves it') do
   # The search scans for the literal's first byte, and where the last byte is
   # not at the offset it would then stand at, for that byte instead. These put
