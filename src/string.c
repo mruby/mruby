@@ -1318,12 +1318,17 @@ str_replace(mrb_state *mrb, struct RString *s1, struct RString *s2)
 {
   mrb_check_frozen(mrb, s1);
   if (s1 == s2) return mrb_obj_value(s1);
-  RSTR_ENC_CR_COPY(s1, s2);
+
+  /* The old buffer is let go only after str_share(), which can raise
+     NoMemoryError: freed before, it would still be s1's when the GC frees
+     s1, and be freed twice. */
+  mrb_shared_string *shared = NULL;
+  char *buf = NULL;
   if (RSTR_SHARED_P(s1)) {
-    str_decref(mrb, s1->as.heap.aux.shared);
+    shared = s1->as.heap.aux.shared;
   }
   else if (!RSTR_EMBED_P(s1) && !RSTR_NOFREE_P(s1) && !RSTR_FSHARED_P(s1)) {
-    mrb_free(mrb, s1->as.heap.ptr);
+    buf = s1->as.heap.ptr;
   }
 
   size_t len = (size_t)RSTR_LEN(s2);
@@ -1333,6 +1338,9 @@ str_replace(mrb_state *mrb, struct RString *s1, struct RString *s2)
   else {
     str_share(mrb, s2, s1);
   }
+  RSTR_ENC_CR_COPY(s1, s2);
+  if (shared) str_decref(mrb, shared);
+  mrb_free(mrb, buf);
 
   return mrb_obj_value(s1);
 }
