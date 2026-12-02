@@ -141,9 +141,11 @@ method_entry_i(mrb_state *mrb, mrb_sym mid, mrb_method_t m, void *p)
 {
   struct mt_set *s = (struct mt_set*)p;
 
-  if (vicheck(m.flags, s->visibility) && kh_get(st, mrb, s->set, mid) == kh_end(s->set)) {
+  /* the nearest definition decides, whatever its visibility: a method
+     redefined public hides a private one of the same name further up */
+  if (kh_get(st, mrb, s->set, mid) == kh_end(s->set)) {
     khint_t k = kh_put(st, mrb, s->set, mid);
-    kh_val(st, s->set, k) = !MRB_METHOD_UNDEF_P(m);
+    kh_val(st, s->set, k) = vicheck(m.flags, s->visibility) && !MRB_METHOD_UNDEF_P(m);
   }
   return 0;
 }
@@ -293,7 +295,9 @@ mrb_obj_singleton_methods(mrb_state *mrb, mrb_bool recur, mrb_value obj)
 
   ary = mrb_ary_new(mrb);
   KHASH_FOREACH(st, set, k) {
-    mrb_ary_push(mrb, ary, mrb_symbol_value(kh_key(st, set, k)));
+    if (kh_val(st, set, k)) {
+      mrb_ary_push(mrb, ary, mrb_symbol_value(kh_key(st, set, k)));
+    }
   }
   kh_destroy(st, mrb, set);
 
@@ -341,12 +345,30 @@ mrb_obj_singleton_methods_m(mrb_state *mrb, mrb_value self)
   return mrb_obj_singleton_methods(mrb, recur, self);
 }
 
-mrb_value mrb_mod_define_method_m(mrb_state *mrb, struct RClass *c);
-
+/*
+ *  call-seq:
+ *     obj.define_singleton_method(symbol, method) -> symbol
+ *     obj.define_singleton_method(symbol) { block } -> symbol
+ *
+ *  Defines a singleton method on obj, as the singleton class's
+ *  define_method would: the body is a Proc, the block, or with
+ *  mruby-method a Method or an UnboundMethod.
+ */
 static mrb_value
 mod_define_singleton_method(mrb_state *mrb, mrb_value self)
 {
-  return mrb_mod_define_method_m(mrb, mrb_class_ptr(mrb_singleton_class(mrb, self)));
+  mrb_value sclass = mrb_singleton_class(mrb, self);
+  struct RClass *c = mrb->module_class;
+  mrb_method_t m = mrb_method_search_vm(mrb, &c, MRB_SYM(define_method));
+
+  /* The one Module holds, so that a gem that widens it (mruby-method) widens
+     this one too.  Not a call on the singleton class: a class method of the
+     object's class named define_method answers there.  It reads its arguments
+     from this frame. */
+  if (MRB_METHOD_CFUNC_P(m)) {
+    return MRB_METHOD_CFUNC(m)(mrb, sclass);
+  }
+  return mrb_mod_define_method_m(mrb, mrb_class_ptr(sclass));
 }
 
 static mrb_bool
@@ -573,6 +595,45 @@ mrb_mod_protected_instance_methods(mrb_state *mrb, mrb_value mod)
   return mod_instance_methods(mrb, mod, MT_PROTECTED);
 }
 
+/*
+ *  call-seq:
+ *     mod.public_method_defined?(symbol, inherit=true)    -> true or false
+ *
+ *  Returns `true` if the named public method is defined by _mod_.  If
+ *  _inherit_ is set, the lookup will also search _mod_'s ancestors.
+ */
+static mrb_value
+mrb_mod_public_method_defined(mrb_state *mrb, mrb_value mod)
+{
+  return mrb_bool_value(mrb_mod_method_visibility(mrb, mod) == MRB_METHOD_PUBLIC_FL);
+}
+
+/*
+ *  call-seq:
+ *     mod.private_method_defined?(symbol, inherit=true)    -> true or false
+ *
+ *  Returns `true` if the named private method is defined by _mod_.  If
+ *  _inherit_ is set, the lookup will also search _mod_'s ancestors.
+ */
+static mrb_value
+mrb_mod_private_method_defined(mrb_state *mrb, mrb_value mod)
+{
+  return mrb_bool_value(mrb_mod_method_visibility(mrb, mod) == MRB_METHOD_PRIVATE_FL);
+}
+
+/*
+ *  call-seq:
+ *     mod.protected_method_defined?(symbol, inherit=true)    -> true or false
+ *
+ *  Returns `true` if the named protected method is defined by _mod_.  If
+ *  _inherit_ is set, the lookup will also search _mod_'s ancestors.
+ */
+static mrb_value
+mrb_mod_protected_method_defined(mrb_state *mrb, mrb_value mod)
+{
+  return mrb_bool_value(mrb_mod_method_visibility(mrb, mod) == MT_PROTECTED);
+}
+
 static int
 undefined_method_i(mrb_state *mrb, mrb_sym mid, mrb_method_t m, void *p)
 {
@@ -641,18 +702,19 @@ mrb_mod_s_constants(mrb_state *mrb, mrb_value mod)
   }
 
   const struct RProc *proc = mrb->c->ci[-1].proc;
-  struct RClass *c = MRB_PROC_TARGET_CLASS(proc);
+  struct RClass *c = NULL;
   mrb_value ary = mrb_ary_new(mrb);
 
-  if (!c) c = mrb->object_class;
-  mrb_mod_const_at(mrb, c, ary);
-  proc = proc->upper;
-  while (proc) {
+  /* A method given its class carries that class for a `def`, not as a scope
+     constants are read from: passed over, wherever it is on the chain. */
+  for (; proc; proc = proc->upper) {
+    if (MRB_PROC_GIVEN_P(proc)) continue;
     struct RClass *c2 = MRB_PROC_TARGET_CLASS(proc);
     if (!c2) c2 = mrb->object_class;
+    if (!c) c = c2;
     mrb_mod_const_at(mrb, c2, ary);
-    proc = proc->upper;
   }
+  if (!c) c = mrb->object_class;
   while (c) {
     mrb_mod_const_at(mrb, c, ary);
     c = c->super;
@@ -671,7 +733,9 @@ mrb_mod_s_nesting(mrb_state *mrb, mrb_value mod)
   ary = mrb_ary_new(mrb);
   proc = mrb->c->ci[-1].proc;   /* callee proc */
   while (proc && !MRB_PROC_CFUNC_P(proc)) {
-    if (MRB_PROC_SCOPE_P(proc)) {
+    /* A method given its class is not in the nesting: CRuby leaves out the
+       cref the giving block pushed. */
+    if (MRB_PROC_SCOPE_P(proc) && !MRB_PROC_GIVEN_P(proc)) {
       struct RClass *c2 = MRB_PROC_TARGET_CLASS(proc);
 
       if (c2 != c) {
@@ -698,7 +762,7 @@ static const mrb_mt_entry metaprog_krn_rom_entries[] = {
   MRB_MT_ENTRY(mrb_obj_protected_methods, MRB_SYM(protected_methods), MRB_ARGS_OPT(1)),  /* 15.3.1.3.37 */
   MRB_MT_ENTRY(mrb_obj_public_methods,    MRB_SYM(public_methods), MRB_ARGS_OPT(1)),  /* 15.3.1.3.38 */
   MRB_MT_ENTRY(mrb_obj_singleton_methods_m, MRB_SYM(singleton_methods), MRB_ARGS_OPT(1)),  /* 15.3.1.3.45 */
-  MRB_MT_ENTRY(mod_define_singleton_method, MRB_SYM(define_singleton_method), MRB_ARGS_REQ(1)|MRB_ARGS_BLOCK()),
+  MRB_MT_ENTRY(mod_define_singleton_method, MRB_SYM(define_singleton_method), MRB_ARGS_ARG(1,1)|MRB_ARGS_BLOCK()),
   MRB_MT_ENTRY(mrb_f_send,               MRB_SYM(send), MRB_ARGS_REQ(1)|MRB_ARGS_REST()|MRB_ARGS_BLOCK()),  /* 15.3.1.3.44 */
   MRB_MT_ENTRY(mrb_f_public_send,        MRB_SYM(public_send), MRB_ARGS_REQ(1)|MRB_ARGS_REST()|MRB_ARGS_BLOCK()),
 };
@@ -721,6 +785,9 @@ static const mrb_mt_entry metaprog_mod_rom_entries[] = {
   MRB_MT_ENTRY(mrb_mod_public_instance_methods,  MRB_SYM(public_instance_methods), MRB_ARGS_OPT(1)),
   MRB_MT_ENTRY(mrb_mod_private_instance_methods, MRB_SYM(private_instance_methods), MRB_ARGS_OPT(1)),
   MRB_MT_ENTRY(mrb_mod_protected_instance_methods, MRB_SYM(protected_instance_methods), MRB_ARGS_OPT(1)),
+  MRB_MT_ENTRY(mrb_mod_public_method_defined,    MRB_SYM_Q(public_method_defined), MRB_ARGS_ARG(1,1)),
+  MRB_MT_ENTRY(mrb_mod_private_method_defined,   MRB_SYM_Q(private_method_defined), MRB_ARGS_ARG(1,1)),
+  MRB_MT_ENTRY(mrb_mod_protected_method_defined, MRB_SYM_Q(protected_method_defined), MRB_ARGS_ARG(1,1)),
   MRB_MT_ENTRY(mrb_mod_undefined_methods,        MRB_SYM(undefined_instance_methods), MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_mod_remove_method,            MRB_SYM(remove_method),  MRB_ARGS_ANY()),  /* 15.2.2.4.41 */
   MRB_MT_ENTRY(mrb_f_nil,                        MRB_SYM(method_removed), MRB_ARGS_REQ(1)),

@@ -13,13 +13,29 @@
 #include <mruby/string.h>
 #include <string.h>
 
-/* Class IDs are stored in re_inst.a (uint8_t), so at most 256 distinct
-   character classes can be encoded.  Without this cap, class_capa
-   (uint16_t) overflows on doubling past 32768 (8 -> 16 -> ... -> 32768
-   -> 0), mrb_realloc with size 0 returns NULL, and the next memset
-   crashes; even before that, the (uint8_t)id cast at emit sites would
-   silently alias different classes. */
-#define RE_MAX_CLASSES 256
+#ifdef RE_UNICODE_CTYPE
+#include "re_prop.h"
+#endif
+
+/* A class instruction (RE_CLASS, RE_NCLASS) names its class by id in
+   re_inst.offset, and the pattern counts its classes in a uint16_t
+   (num_classes), so a pattern holds at most 65535 distinct character
+   classes; the table grows to what the pattern needs. */
+#define RE_MAX_CLASSES 65535
+/* the literal record (literal_cp) a compile keeps in its own frame before
+   it moves to the GC arena */
+#define RE_LITERAL_CP_INLINE 256
+/* the chains literal_class() finds a codepoint's class through, by its low
+   bits */
+#define RE_LITERAL_BUCKETS 256
+
+/* A class's entry in the literal record: the codepoint whose /i literal it
+   stands for (0 for a class made by anything else), and the class before it
+   in that codepoint's bucket chain (its id + 1, 0 for none). */
+typedef struct re_literal {
+  uint32_t cp;
+  uint16_t next;
+} re_literal;
 
 /* What opened a nesting level of the parse; see re_level. */
 enum {
@@ -67,6 +83,51 @@ typedef struct {
    frame's worth of C stack once, not per level. */
 #define RE_LEVELS_INLINE 8
 
+/* What ended the operand of a character class parse_class_operand() was
+   reading. The ']' and the '&&' are consumed there; the '[' is left standing,
+   since what follows it is read as a level of its own. */
+enum {
+  RE_CLASS_END,    /* the ']' that closes the class */
+  RE_CLASS_MORE,   /* the '&&' that stands before the next operand */
+  RE_CLASS_NEST    /* the '[' of a class written inside this one */
+};
+
+/* One character class the parse has open: the class a '[' began, the operand
+   of it being read, and what its ']' closes with. A class written inside a
+   class is one of these too, so what a pattern nests is a stack the parse
+   keeps of its own rather than frames on the C stack, as the levels the
+   pattern itself nests are; see parse_class_levels(). */
+typedef struct {
+  uint16_t id;       /* the class the body is read into: the operands come to
+                        an intersection here, and this is what joins the level
+                        below once the class closes */
+  uint16_t cur_id;   /* the class the operand being read goes into: `id` for
+                        the first, there being nothing yet to intersect it
+                        with, and one of its own after each `&&` */
+  mrb_bool negated;  /* the '[^' of a nest opened the level, so what joins the
+                        level below is the complement of what it holds. The
+                        outermost class carries its own negation in the class
+                        (RE_NCLASS) instead */
+  mrb_bool first;    /* the operand opens the class and nothing has been read
+                        into it, where a ']' is a member rather than the
+                        close; only the first operand does, so [a&&]a] is the
+                        empty class followed by the two characters `a]` */
+  uint8_t cross[RE_CLASS_BITMAP_SIZE];  /* the ASCII members the class holds
+                        in its own right, as against the ones an ASCII-only
+                        set brought, narrowed by each operand in step; see
+                        close_class_operand() */
+  re_charclass ascii_set;  /* the operand's ASCII-only sets, held beside the
+                        class until the operand ends; see compile_charclass()
+                        for what is held there and why */
+} re_class_level;
+
+/* Class levels the compiler keeps inline before it spills to the heap: a
+   class takes one and a class written inside it the other, which is as deep
+   as a written pattern goes. What the array costs is one frame's worth of C
+   stack once, not per level, and a class deeper than this pays an allocation
+   rather than the stack it used to descend. */
+#define RE_CLASS_LEVELS_INLINE 2
+
 /* Compiler state.
 
    Everything the compile allocates and the finished pattern goes on owning
@@ -88,7 +149,7 @@ typedef struct {
   const char *p;       /* current position */
   uint32_t code_len;
   uint32_t code_capa;
-  uint16_t class_capa;
+  uint32_t class_capa;
   uint16_t num_captures;
   uint32_t flags;
   uint32_t orig_flags;  /* flags as passed to mrb_re_compile(), for error
@@ -120,9 +181,16 @@ typedef struct {
                                before the atom, and a `\u{...}` list moves it
                                forward so the quantifier repeats the last
                                codepoint alone */
-  uint32_t literal_cp[RE_MAX_CLASSES];  /* by class id: the codepoint whose
-                               /i literal the class stands for, 0 for a class
-                               made by anything else; see literal_class() */
+  re_literal *literal_cp;   /* by class id: the codepoint whose /i literal
+                               the class stands for, 0 for a class made by
+                               anything else; see literal_class(). In
+                               literal_cp_inline, then a String the GC arena
+                               keeps for the compile once it outgrows that */
+  uint32_t literal_capa;
+  mrb_value literal_store;  /* nil while the record is inline */
+  re_literal literal_cp_inline[RE_LITERAL_CP_INLINE];
+  uint16_t literal_head[RE_LITERAL_BUCKETS];  /* by cp % RE_LITERAL_BUCKETS: the
+                               newest literal class of the bucket, id + 1 */
   uint32_t depth;           /* nesting levels open at the parse point: the
                                levels on the stack below and the character
                                classes open inside one another; bounded by
@@ -136,6 +204,17 @@ typedef struct {
   uint32_t level_capa;
   mrb_value level_store;    /* nil while the levels are inline */
   re_level levels_inline[RE_LEVELS_INLINE];
+  /* The character classes the parse has open, innermost last; see
+     re_class_level. They are held as the levels above are, and are the same
+     answer to the same question: a class written inside a class is a level
+     rather than a descent, so no pattern's classes reach the C stack. The
+     stack is empty between one class and the next, so a pattern pays for the
+     deepest class it writes and not for the sum of them. */
+  re_class_level *class_levels;
+  uint32_t class_level_count;
+  uint32_t class_level_capa;
+  mrb_value class_level_store;  /* nil while the class levels are inline */
+  re_class_level class_levels_inline[RE_CLASS_LEVELS_INLINE];
   /* The alternation that finished last, as the span it covers and how many
      branches it has. The lookbehind arm reads it to tell a body that *is*
      an alternation from one that merely holds one: only the first may give
@@ -154,6 +233,8 @@ typedef struct {
   uint32_t alt_from;        /* code index of the alternation's first SPLIT */
   uint32_t alt_to;          /* code index just past its last branch */
   mrb_bool has_call;        /* a \g call was emitted: resolve_calls() runs */
+  mrb_bool has_keep;        /* a \K was emitted, as an RE_SAVE to
+                               RE_KEEP_PENDING until the groups are counted */
   mrb_value pending_calls;  /* the \g references the parse could not resolve,
                                as re_pending_call records in a String the GC
                                arena keeps for the compile; nil until the
@@ -192,16 +273,20 @@ compile_error(re_compiler *c, const char *msg)
 }
 
 /* Maximum number of instructions in a compiled pattern. Every jump target
-   lives in re_inst.offset (uint16_t) and a target may be one past the last
-   instruction, so the whole program has to be addressable by that field.
-   Without the cap the targets wrap on the way in and the engine jumps to an
-   unrelated instruction: no exception, no memory error, just a pattern that
-   stops matching text it describes. The check sits in emit(), the one place
+   lives in re_inst.offset (32 bits) and a target may be one past the last
+   instruction, so the whole program has to be addressable by that field;
+   the cap sits far below that, at 16M instructions (128 MB of code), where
+   a pattern is a runaway rather than a table of a few thousand words
+   (more than 65535). The check sits in emit(), the one place
    code_len grows, so it covers every producer including insert_inst(). */
-#define RE_MAX_CODE_LEN 0xffff
+#define RE_MAX_CODE_LEN 0x00ffffff
+
+/* The slot a \K's RE_SAVE carries until the groups are counted and its own
+   pair is known; no group's slot is this high (RE_MAX_CAPTURES). */
+#define RE_KEEP_PENDING 0xffff
 
 static uint32_t
-emit(re_compiler *c, uint8_t op, uint8_t a, uint16_t offset)
+emit(re_compiler *c, uint8_t op, uint8_t a, uint32_t offset)
 {
   if (c->code_len >= RE_MAX_CODE_LEN) compile_error(c, "regexp too large");
   if (c->code_len >= c->code_capa) {
@@ -216,7 +301,7 @@ emit(re_compiler *c, uint8_t op, uint8_t a, uint16_t offset)
 }
 
 static void
-patch(re_compiler *c, uint32_t pos, uint16_t offset)
+patch(re_compiler *c, uint32_t pos, uint32_t offset)
 {
   c->pat->code[pos].offset = offset;
 }
@@ -290,14 +375,14 @@ insert_insts(re_compiler *c, uint32_t pos, uint32_t count)
     if (i >= pos && i < pos + count) continue;
     if (op_holds_code_index(c->pat->code[i].op) &&
         (c->pat->code[i].offset > pos || (c->pat->code[i].offset == pos && i >= pos + count))) {
-      c->pat->code[i].offset = (uint16_t)(c->pat->code[i].offset + count);
+      c->pat->code[i].offset = (uint32_t)(c->pat->code[i].offset + count);
     }
   }
 }
 
 /* Insert one instruction at position `pos`; see insert_insts(). */
 static void
-insert_inst(re_compiler *c, uint32_t pos, uint8_t op, uint8_t a, uint16_t offset)
+insert_inst(re_compiler *c, uint32_t pos, uint8_t op, uint8_t a, uint32_t offset)
 {
   insert_insts(c, pos, 1);
   c->pat->code[pos].op = op;
@@ -357,6 +442,22 @@ add_class(re_compiler *c)
      out of, so the slot is cleared before it is counted rather than after. */
   uint16_t id = c->pat->num_classes;
   memset(&c->pat->classes[id], 0, sizeof(re_charclass));
+  if (id >= c->literal_capa) {
+    /* outgrown: the record moves to a String the GC arena holds for the
+       compile, as the levels do (open_level()), and doubles from there */
+    uint32_t capa = c->literal_capa * 2;
+    size_t bytes = sizeof(re_literal) * capa;
+    if (mrb_nil_p(c->literal_store)) {
+      c->literal_store = mrb_str_new(c->mrb, NULL, bytes);
+      memcpy(RSTRING_PTR(c->literal_store), c->literal_cp, sizeof(re_literal) * c->literal_capa);
+    }
+    else {
+      mrb_str_resize(c->mrb, c->literal_store, (mrb_int)bytes);
+    }
+    c->literal_cp = (re_literal*)RSTRING_PTR(c->literal_store);
+    c->literal_capa = capa;
+  }
+  c->literal_cp[id].cp = 0;
   c->pat->num_classes = id + 1;
   return id;
 }
@@ -373,7 +474,10 @@ drop_class(re_compiler *c, uint16_t id)
   mrb_assert(id + 1 == c->pat->num_classes);
   mrb_free(c->mrb, c->pat->classes[id].ranges);
   memset(&c->pat->classes[id], 0, sizeof(re_charclass));
-  c->literal_cp[id] = 0;
+  /* the newest class is its bucket's head */
+  if (c->literal_cp[id].cp)
+    c->literal_head[c->literal_cp[id].cp % RE_LITERAL_BUCKETS] = c->literal_cp[id].next;
+  c->literal_cp[id].cp = 0;
   c->pat->num_classes = id;
 }
 
@@ -389,7 +493,9 @@ drop_class(re_compiler *c, uint16_t id)
    classes it needed were as many as its distinct letters.
 
    Every class is recorded by id, which keeps the record the size of the id
-   space and lets it be searched to `num_classes` alone. It sits in the
+   space, and the literal ones are chained by the codepoint's low bits, so a
+   lookup reads the classes of its bucket alone rather than every class of
+   the pattern. It sits in the
    compiler's own frame rather than behind `pat`, since nothing outlives the
    compile that would want it. Zero marks a class that stands for no literal:
    it cannot be mistaken for one, since U+0000 has no case and neither caller
@@ -399,14 +505,17 @@ drop_class(re_compiler *c, uint16_t id)
 static uint16_t
 literal_class(re_compiler *c, uint32_t cp, mrb_bool *found)
 {
-  for (uint16_t id = 0; id < c->pat->num_classes; id++) {
-    if (c->literal_cp[id] == cp) {
+  uint16_t *head = &c->literal_head[cp % RE_LITERAL_BUCKETS];
+  for (uint16_t e = *head; e; e = c->literal_cp[e - 1].next) {
+    if (c->literal_cp[e - 1].cp == cp) {
       *found = TRUE;
-      return id;
+      return (uint16_t)(e - 1);
     }
   }
   uint16_t id = add_class(c);
-  c->literal_cp[id] = cp;
+  c->literal_cp[id].cp = cp;
+  c->literal_cp[id].next = *head;
+  *head = (uint16_t)(id + 1);
   *found = FALSE;
   return id;
 }
@@ -981,18 +1090,14 @@ class_complement(re_compiler *c, re_charclass *cc)
   cc->range_capa = capa;
 }
 
-/* TRUE when every character the class can match is ASCII, so it always
-   consumes exactly one byte. Non-ASCII codepoint ranges, a type read off the
-   table and the utf8_any catch-all (set by \D, \W, \S, \H and [[:^ascii:]])
-   all admit multibyte characters, whose width is not known until match
-   time. */
-static mrb_bool
-class_is_ascii_only(const re_charclass *cc)
+/* The byte UTF-8 begins the character `cp` with. */
+static uint32_t
+utf8_lead_byte(uint32_t cp)
 {
-#ifdef RE_UNICODE_CTYPE
-  if (RE_CLASS_HAS_CTYPE(cc)) return FALSE;
-#endif
-  return cc->num_ranges == 0 && !cc->utf8_any;
+  if (cp < 0x80) return cp;
+  if (cp < 0x800) return 0xC0 | (cp >> 6);
+  if (cp < 0x10000) return 0xE0 | (cp >> 12);
+  return 0xF0 | (cp >> 18);
 }
 
 /* Set ASCII bits for a POSIX class name (e.g. "alpha") into a 128-bit map.
@@ -1370,6 +1475,338 @@ at_shorthand_class(const char *src, const char *end)
   }
 }
 
+/* Put the POSIX type `name` into the operand being read, or its complement
+   where `neg` says so: the members of [:name:] or [:^name:]. The ASCII of a
+   set ASCII defines goes to `ascii_set` rather than into the class; see
+   compile_charclass(). `drop`, where given, is ASCII the type is to hold
+   without, taken out before any complement is. FALSE where there is no type
+   of that name. */
+static mrb_bool
+class_add_posix(re_compiler *c, re_charclass *cc, re_charclass *ascii_set,
+                const char *name, size_t len, mrb_bool neg, const char *drop)
+{
+  uint8_t bits[16] = {0};
+  mrb_bool by_ascii;
+  uint16_t ctype;
+  if (!posix_class_bits(bits, name, len, &by_ascii, &ctype)) return FALSE;
+  for (; drop && *drop; drop++) {
+    bits[(uint8_t)*drop >> 3] &= (uint8_t)~(1u << (*drop & 7));
+  }
+  re_charclass *dst = by_ascii ? ascii_set : cc;
+  for (int i = 0; i < 128; i++) {
+    mrb_bool in = (bits[i >> 3] >> (i & 7)) & 1;
+    if (in != neg) class_set_bit(dst, (uint8_t)i);
+  }
+  /* Above ASCII a type is read off the table at match time, in either
+     polarity. A set ASCII defines holds nothing there, so its negation
+     holds everything there: [:^ascii:] is every character above ASCII
+     and every byte that is no character. Without the table, every
+     bracket is such a set. */
+#ifdef RE_UNICODE_CTYPE
+  if (ctype) {
+    /* The bracket joins as a union, which is another type the class
+       admits, and a class already holding an intersection of brackets
+       has no room to say that. */
+    if (cc->ctype_all | cc->ctype_none) {
+      compile_error(c, "this character class union is not supported");
+    }
+    if (neg) cc->ctype_no |= ctype;
+    else cc->ctype_yes |= ctype;
+  }
+  else if (neg) dst->utf8_any = TRUE;
+#else
+  (void)c;
+  if (neg) dst->utf8_any = TRUE;
+#endif
+  return TRUE;
+}
+
+/* ---- character properties ------------------------------------------------
+   \p{name}, and its complement \P{name} or \p{^name}. The POSIX names are
+   the brackets under another spelling and read as them, types and all. The
+   general categories and the emoji properties are spelled out as the ranges
+   re_prop.h holds for them, so the class that holds one is an ordinary list
+   of members by the time it is matched, and folds under /i as one. Those
+   need the table, which only a build classifying characters by Unicode has;
+   anywhere else they are refused, as every other property is. */
+
+/* Room for the longest name looked up, once normalized. */
+#define RE_PROP_NAME_MAX 24
+
+enum { RE_PROP_NONE, RE_PROP_POSIX, RE_PROP_GC, RE_PROP_EMOJI, RE_PROP_RANGE };
+
+/* The POSIX names, as [:name:] spells them and as a property name normalizes
+   to: \p{Alpha} is [[:alpha:]] and \p{XDigit} [[:xdigit:]]. */
+static const char *const prop_posix_names[] = {
+  "alpha", "alnum", "word", "space", "upper", "lower", "digit",
+  "punct", "graph", "print", "blank", "cntrl", "xdigit", "ascii",
+};
+
+#ifdef RE_UNICODE_CTYPE
+/* The long names of the general categories, normalized, with the short ones
+   each stands for: \p{Letter} is \p{L} and \p{Uppercase_Letter} \p{Lu}.
+   LC, a cased letter, has no category of its own and is the three it lists.
+   CRuby reads all of these. Digit, Cntrl and Punct are long names too, but
+   the POSIX names come first and hold the same characters. */
+static const struct {
+  const char *name;
+  char codes[3][3];
+} prop_gc_long_names[] = {
+  {"lc", {"Lu", "Ll", "Lt"}},
+  {"casedletter", {"Lu", "Ll", "Lt"}},
+  {"letter", {"L"}},
+  {"uppercaseletter", {"Lu"}},
+  {"lowercaseletter", {"Ll"}},
+  {"titlecaseletter", {"Lt"}},
+  {"modifierletter", {"Lm"}},
+  {"otherletter", {"Lo"}},
+  {"mark", {"M"}},
+  {"combiningmark", {"M"}},
+  {"nonspacingmark", {"Mn"}},
+  {"spacingmark", {"Mc"}},
+  {"enclosingmark", {"Me"}},
+  {"number", {"N"}},
+  {"decimalnumber", {"Nd"}},
+  {"letternumber", {"Nl"}},
+  {"othernumber", {"No"}},
+  {"punctuation", {"P"}},
+  {"connectorpunctuation", {"Pc"}},
+  {"dashpunctuation", {"Pd"}},
+  {"openpunctuation", {"Ps"}},
+  {"closepunctuation", {"Pe"}},
+  {"initialpunctuation", {"Pi"}},
+  {"finalpunctuation", {"Pf"}},
+  {"otherpunctuation", {"Po"}},
+  {"symbol", {"S"}},
+  {"mathsymbol", {"Sm"}},
+  {"currencysymbol", {"Sc"}},
+  {"modifiersymbol", {"Sk"}},
+  {"othersymbol", {"So"}},
+  {"separator", {"Z"}},
+  {"spaceseparator", {"Zs"}},
+  {"lineseparator", {"Zl"}},
+  {"paragraphseparator", {"Zp"}},
+  {"other", {"C"}},
+  {"control", {"Cc"}},
+  {"format", {"Cf"}},
+  {"privateuse", {"Co"}},
+  {"surrogate", {"Cs"}},
+  {"unassigned", {"Cn"}},
+};
+
+/* The categories the short name `code`, `n` letters long and in either case,
+   holds as a mask: a letter alone stands for every category it begins. */
+static uint32_t
+prop_gc_mask(const char *code, size_t n)
+{
+  uint32_t m = 0;
+  for (int i = 0; i < RE_PROP_GC_COUNT; i++) {
+    const char *gc = re_prop_gc_names[i];
+    if ((gc[0] | 32) == (code[0] | 32) && (n == 1 || gc[1] == (code[1] | 32))) {
+      m |= (uint32_t)1 << i;
+    }
+  }
+  return m;
+}
+
+/* The binary properties that are one run of codepoints, by their normalized
+   names: \p{RI} (Regional_Indicator), the flags' letters. */
+static const struct {
+  const char *name;
+  uint32_t lo, hi;
+} prop_range_names[] = {
+  {"ri", 0x1F1E6, 0x1F1FF},
+  {"regionalindicator", 0x1F1E6, 0x1F1FF},
+};
+
+/* TRUE where `raw`, normalized, is `norm`. */
+static mrb_bool
+prop_name_is(const char *norm, const char *raw)
+{
+  for (; *raw; raw++) {
+    char ch = *raw;
+    if (ch == '_') continue;
+    if (ch >= 'A' && ch <= 'Z') ch += 32;
+    if (*norm++ != ch) return FALSE;
+  }
+  return *norm == '\0';
+}
+#endif
+
+/* What the property `name` is, with its name normalized into `norm`: CRuby
+   reads one without regard to case or to '_', '-' and ' ', and so does this.
+   For a category the members are `*want` as a mask of the categories it
+   holds, a letter standing for every category it begins and a long name for
+   the ones prop_gc_long_names lists; for an emoji property they are its
+   bit, and for a property of one run its row in prop_range_names. */
+static int
+prop_lookup(const char *name, size_t len, char *norm, uint32_t *want)
+{
+  size_t n = 0;
+  for (size_t i = 0; i < len; i++) {
+    char ch = name[i];
+    if (ch == '_' || ch == '-' || ch == ' ') continue;
+    if (n == RE_PROP_NAME_MAX) return RE_PROP_NONE;
+    norm[n++] = (ch >= 'A' && ch <= 'Z') ? (char)(ch + 32) : ch;
+  }
+  norm[n] = '\0';
+  for (size_t i = 0; i < sizeof(prop_posix_names) / sizeof(prop_posix_names[0]); i++) {
+    if (strcmp(norm, prop_posix_names[i]) == 0) return RE_PROP_POSIX;
+  }
+#ifdef RE_UNICODE_CTYPE
+  if (n == 1 || n == 2) {
+    uint32_t m = prop_gc_mask(norm, n);
+    if (m) {
+      *want = m;
+      return RE_PROP_GC;
+    }
+  }
+  for (size_t i = 0; i < sizeof(prop_gc_long_names) / sizeof(prop_gc_long_names[0]); i++) {
+    if (strcmp(norm, prop_gc_long_names[i].name) != 0) continue;
+    uint32_t m = 0;
+    for (int j = 0; j < 3 && prop_gc_long_names[i].codes[j][0]; j++) {
+      const char *code = prop_gc_long_names[i].codes[j];
+      m |= prop_gc_mask(code, strlen(code));
+    }
+    *want = m;
+    return RE_PROP_GC;
+  }
+  for (int i = 0; i < RE_PROP_EMOJI_COUNT; i++) {
+    if (prop_name_is(norm, re_prop_emoji_names[i])) {
+      *want = (uint32_t)1 << i;
+      return RE_PROP_EMOJI;
+    }
+  }
+  for (size_t i = 0; i < sizeof(prop_range_names) / sizeof(prop_range_names[0]); i++) {
+    if (strcmp(norm, prop_range_names[i].name) == 0) {
+      *want = (uint32_t)i;
+      return RE_PROP_RANGE;
+    }
+  }
+#else
+  (void)want;
+#endif
+  return RE_PROP_NONE;
+}
+
+#ifdef RE_UNICODE_CTYPE
+/* The codepoints lo to hi join the class: the ASCII among them in the bitmap,
+   the rest as a range. The surrogates spell no character, so they are left
+   out of whatever holds them. */
+static void
+class_add_span(re_compiler *c, re_charclass *cc, uint32_t lo, uint32_t hi)
+{
+  if (lo < 128) {
+    class_set_range(cc, (uint8_t)lo, (uint8_t)(hi < 128 ? hi : 127));
+    if (hi < 128) return;
+    lo = 128;
+  }
+  if (lo <= 0xDFFF && hi >= 0xD800) {
+    if (lo < 0xD800) class_add_range(c, cc, lo, 0xD7FF);
+    if (hi > 0xDFFF) class_add_range(c, cc, 0xE000, hi);
+    return;
+  }
+  class_add_range(c, cc, lo, hi);
+}
+
+/* The runs of one of re_prop.h's tables that `want` admits join the class.
+   A run's value is one category where `set` is FALSE, which `want` holds as a
+   bit, and a set of properties where it is TRUE, any of which will do. The
+   runs ascend, so every range lands at the end of the list. */
+static void
+class_add_runs(re_compiler *c, re_charclass *cc, const uint32_t *runs, size_t count,
+               int bits, uint32_t want, mrb_bool set)
+{
+  for (size_t i = 0; i < count; i++) {
+    uint32_t v = runs[i] & (((uint32_t)1 << bits) - 1);
+    if (set ? (v & want) == 0 : ((want >> v) & 1) == 0) continue;
+    uint32_t lo = runs[i] >> bits;
+    uint32_t hi = i + 1 < count ? (runs[i + 1] >> bits) - 1 : 0x10FFFF;
+    class_add_span(c, cc, lo, hi);
+  }
+}
+#endif
+
+/* Read the property at c->p, which stands on the 'p' or 'P' of the escape,
+   into the operand whose class is `id`: the members a nested class holding
+   the property alone would bring, [\p{Lu}] joining as [[:upper:]]-like types
+   or ranges and \P{Lu} as the complement [^\p{Lu}] is. The ASCII of a set
+   ASCII defines goes to `ascii_set`, as the bracket's does.
+
+   With `negated` given, a complement is not taken but answered there, and
+   the property joins as written: a property outside a class is its own
+   class, which negates at match time as [^\p{Lu}] does. That is what makes
+   \P{Lu} under /i reject every cased letter, as it does in CRuby, where
+   [\P{Lu}] under /i closes the complement and accepts them all.
+
+   A category or an emoji property is spelled out in a class of its own, added
+   to the table for the time it takes, so that an error or a refused
+   allocation leaves nothing the pattern's release would not find. That can
+   move the table: a caller holding a pointer into it takes it again. */
+static void
+class_add_property(re_compiler *c, uint16_t id, re_charclass *ascii_set,
+                   mrb_bool *negated)
+{
+  mrb_bool neg = next_char(c) == 'P';
+  next_char(c);  /* '{' */
+  if (peek(c) == '^') {
+    next_char(c);
+    neg = !neg;
+  }
+  const char *name = c->p;
+  while (peek(c) >= 0 && peek(c) != '}') next_char(c);
+  if (peek(c) < 0) compile_error(c, "invalid character property name");
+  size_t len = (size_t)(c->p - name);
+  next_char(c);  /* '}' */
+  if (negated) {
+    *negated = neg;
+    neg = FALSE;
+  }
+
+  char norm[RE_PROP_NAME_MAX + 1];
+  uint32_t want = 0;
+  int kind = prop_lookup(name, len, norm, &want);
+  if (kind == RE_PROP_POSIX) {
+    /* \p{Punct} is the punctuation categories, where [[:punct:]] holds the
+       ASCII symbols as well, in CRuby as here. Above ASCII the two agree. */
+    const char *drop = strcmp(norm, "punct") == 0 ? "$+<=>^`|~" : NULL;
+    class_add_posix(c, &c->pat->classes[id], ascii_set, norm, strlen(norm), neg, drop);
+    return;
+  }
+#ifdef RE_UNICODE_CTYPE
+  if (kind != RE_PROP_NONE) {
+    uint16_t tmp = add_class(c);
+    re_charclass *set = &c->pat->classes[tmp];
+    if (kind == RE_PROP_GC) {
+      class_add_runs(c, set, re_prop_gc_runs, RE_PROP_GC_RUN_COUNT,
+                     RE_PROP_GC_BITS, want, FALSE);
+    }
+    else if (kind == RE_PROP_RANGE) {
+      class_add_range(c, set, prop_range_names[want].lo, prop_range_names[want].hi);
+    }
+    else {
+      class_add_runs(c, set, re_prop_emoji_runs, RE_PROP_EMOJI_RUN_COUNT,
+                     RE_PROP_EMOJI_BITS, want, TRUE);
+    }
+    if (neg) class_complement(c, set);
+    class_union(c, &c->pat->classes[id], set);
+    drop_class(c, tmp);
+    return;
+  }
+#endif
+  compile_error_str(c, mrb_format(c->mrb, "character property {%l} is not supported",
+                                  name, len));
+}
+
+/* TRUE where the text at `src` is a braced property escape, \p{...} or
+   \P{...}. A bare \p is the letter, in CRuby as here. */
+static mrb_bool
+at_property(const char *src, const char *end)
+{
+  return end - src > 2 && src[0] == '\\' && (src[1] == 'p' || src[1] == 'P') &&
+         src[2] == '{';
+}
+
 /* A shorthand and a POSIX bracket each name a set, so neither can be an end
    of a range. Called where one has just been folded in: a '-' after it opens
    a range this class cannot have, and CRuby reports that '-' rather than
@@ -1382,8 +1819,6 @@ reject_set_as_range_start(re_compiler *c)
   }
 }
 
-static void parse_class_expr(re_compiler *c, uint16_t id, uint8_t *cross);
-
 /* Everything an ASCII-only set brought joins the class it was written in. */
 static void
 class_join_ascii_set(re_charclass *cc, const re_charclass *ascii_set)
@@ -1392,22 +1827,53 @@ class_join_ascii_set(re_charclass *cc, const re_charclass *ascii_set)
   if (ascii_set->utf8_any) cc->utf8_any = TRUE;
 }
 
-/* One nested class, from its '[' through its ']', joined to class `id`.
+/* Open a level for a class body to be read into; see re_class_level. */
+static re_class_level*
+open_class_level(re_compiler *c, uint16_t id, mrb_bool negated)
+{
+  if (c->class_level_count == c->class_level_capa) {
+    /* Outgrown: the levels move to a String the GC arena holds for the
+       compile, as the levels the pattern nests do (see open_level()), and
+       double from there. */
+    uint32_t capa = c->class_level_capa * 2;
+    size_t bytes = sizeof(re_class_level) * capa;
+    if (mrb_nil_p(c->class_level_store)) {
+      c->class_level_store = mrb_str_new(c->mrb, NULL, bytes);
+      memcpy(RSTRING_PTR(c->class_level_store), c->class_levels,
+             sizeof(re_class_level) * c->class_level_count);
+    }
+    else {
+      mrb_str_resize(c->mrb, c->class_level_store, (mrb_int)bytes);
+    }
+    c->class_levels = (re_class_level*)RSTRING_PTR(c->class_level_store);
+    c->class_level_capa = capa;
+  }
+  re_class_level *lv = &c->class_levels[c->class_level_count++];
+  memset(lv, 0, sizeof(*lv));
+  lv->id = lv->cur_id = id;
+  lv->negated = negated;
+  lv->first = TRUE;
+  return lv;
+}
+
+/* The ']' of a nested class: the level closes, what it holds joins the
+   operand the level below has open, and the class it was read into goes
+   back.
 
    It is read into a class of its own rather than into the same one, because
    what it names is a set: a `&&` inside it takes the intersection of what is
    written there and of nothing around it, so [x[a&&b]] holds `x` and whatever
-   `a` and `b` have in common. A class that is not negated then joins this one
-   as a union, which is the same set reading [xab] gives, and a negated one
+   `a` and `b` have in common. A class that is not negated then joins the outer
+   one as a union, which is the same set reading [xab] gives, and a negated one
    joins it as the complement of what it holds, a set being able to join a
    union only once it is written out as members. The class goes back
    afterwards, so a pattern's nests cost one id at a time rather than one each.
 
    The ASCII members a nest holds only through an ASCII-only set of its own go
-   to the caller's `ascii_set` rather than into the class, which is how the
-   fold at the end can still tell a `\w` written in a nest from one written
-   here. A complement is a set of members like any other, so all of one goes
-   into the class.
+   to the outer level's `ascii_set` rather than into the class, which is how
+   the fold at the end can still tell a `\w` written in a nest from one written
+   beside it. A complement is a set of members like any other, so all of one
+   goes into the class.
 
    Neither is closed under folding here. /i closes the union once at the end,
    which is where the counterparts of what a complement let in are picked up:
@@ -1415,35 +1881,33 @@ class_join_ascii_set(re_charclass *cc, const re_charclass *ascii_set)
    well, so the class accepts what it was written to reject. CRuby reads it
    the same way, and reads [[^[:upper:]]x] under /i as [[:^upper:]x]. */
 static void
-parse_nested_class(re_compiler *c, uint16_t id, re_charclass *ascii_set)
+close_nested_class(re_compiler *c)
 {
-  if (++c->depth > (uint32_t)MRB_REGEXP_PARSE_DEPTH_LIMIT) {
-    compile_error(c, "parse depth limit over");
-  }
-  next_char(c);  /* '[' */
-  mrb_bool negated = FALSE;
-  if (peek(c) == '^') {
-    next_char(c);
-    negated = TRUE;
-  }
-  /* The table can move here, so nothing above holds a pointer into it across
-     this call; the class is named by id throughout. */
-  uint8_t sub_cross[RE_CLASS_BITMAP_SIZE];
-  uint16_t sub_id = add_class(c);
-  parse_class_expr(c, sub_id, sub_cross);
-  re_charclass *sub = &c->pat->classes[sub_id];
-  if (negated) {
+  re_class_level *lv = &c->class_levels[c->class_level_count - 1];
+  re_class_level *outer = lv - 1;
+  re_charclass *sub = &c->pat->classes[lv->id];
+  if (lv->negated) {
     class_complement(c, sub);
   }
   else {
     for (int i = 0; i < RE_CLASS_BITMAP_SIZE; i++) {
-      ascii_set->bitmap[i] |= sub->bitmap[i] & ~sub_cross[i];
-      sub->bitmap[i] &= sub_cross[i];
+      outer->ascii_set.bitmap[i] |= sub->bitmap[i] & ~lv->cross[i];
+      sub->bitmap[i] &= lv->cross[i];
     }
   }
-  class_union(c, &c->pat->classes[id], sub);
-  drop_class(c, sub_id);
+  class_union(c, &c->pat->classes[outer->cur_id], sub);
+  drop_class(c, lv->id);
+  c->class_level_count--;
   c->depth--;
+
+  /* A nested class names a set, and CRuby opens no range on one: the '-'
+     after it is a member, where the '-' after a POSIX bracket or a shorthand
+     is the error reject_set_as_range_start() reports. So [[a]-z] holds `a`,
+     `-` and `z`, and [[:alpha:]-z] raises. */
+  if (peek(c) == '-') {
+    next_char(c);
+    class_set_bit(&c->pat->classes[outer->cur_id], '-');
+  }
 }
 
 /* TRUE where the two characters are the `&&` that separates one operand of a
@@ -1454,25 +1918,33 @@ at_intersection(const char *p, const char *end)
   return p + 1 < end && p[0] == '&' && p[1] == '&';
 }
 
-/* Read one operand of a class into class `id`: the members written between
-   the `&&` before it and the `&&` or `]` after it. TRUE where a `&&` ended
-   it, which is consumed. `first` says the operand opens the class, where a
-   ']' is a member rather than the end; only the first one does, so [a&&]a]
-   is the empty class followed by the two characters `a]`. `ascii_set` is the
-   operand's own; see compile_charclass() for what is held there and why. */
-static mrb_bool
-parse_class_operand(re_compiler *c, uint16_t id, re_charclass *ascii_set, mrb_bool first)
-{
-  re_charclass *cc = &c->pat->classes[id];
+/* Read the operand `lv` has open: the members written between the `&&` before
+   it and the `&&`, the ']' or the nested '[' after it, which is what the
+   return says; see RE_CLASS_END. The members go into the class the level is
+   reading into, and the ASCII-only sets among them into the level's own
+   `ascii_set`; see compile_charclass() for what is held there and why.
 
-  while (peek(c) != ']' || first) {
+   A nest is reported rather than read here, so a class inside a class costs
+   the level parse_class_levels() pushes and no C frame; the operand is read
+   on from here once that level has closed. */
+static int
+parse_class_operand(re_compiler *c, re_class_level *lv)
+{
+  /* A nest is reported before its class is opened, and the one thing an
+     operand holds that adds a class, a property, gives it back before it
+     returns and has this pointer taken afresh after it, so the table does not
+     move under it while the operand is read. */
+  re_charclass *cc = &c->pat->classes[lv->cur_id];
+  re_charclass *ascii_set = &lv->ascii_set;
+
+  while (peek(c) != ']' || lv->first) {
     if (peek(c) < 0) compile_error(c, "premature end of char-class");
-    first = FALSE;
+    lv->first = FALSE;
 
     if (at_intersection(c->p, c->src_end)) {
       next_char(c);
       next_char(c);
-      return TRUE;
+      return RE_CLASS_MORE;
     }
 
     /* A '[' inside a class opens something in CRuby rather than standing for
@@ -1486,19 +1958,7 @@ parse_class_operand(re_compiler *c, uint16_t id, re_charclass *ascii_set, mrb_bo
     if (peek(c) == '[' && c->p + 1 < c->src_end) {
       if (c->p[1] == '.') compile_error(c, "POSIX collating element is not supported");
       if (c->p[1] == '=') compile_error(c, "POSIX equivalence class is not supported");
-      if (c->p[1] != ':') {
-        parse_nested_class(c, id, ascii_set);
-        cc = &c->pat->classes[id];  /* a negated nest moves the table */
-        /* A nested class names a set, and CRuby opens no range on one: the
-           '-' after it is a member, where the '-' after a POSIX bracket or a
-           shorthand is the error reject_set_as_range_start() reports. So
-           [[a]-z] holds `a`, `-` and `z`, and [[:alpha:]-z] raises. */
-        if (peek(c) == '-') {
-          next_char(c);
-          class_set_bit(cc, '-');
-        }
-        continue;
-      }
+      if (c->p[1] != ':') return RE_CLASS_NEST;
     }
 
     /* POSIX bracket class: [:name:] or negated [:^name:] inside [...]. */
@@ -1511,39 +1971,11 @@ parse_class_operand(re_compiler *c, uint16_t id, re_charclass *ascii_set, mrb_bo
       const char *name = c->p;
       while (peek(c) >= 0 && peek(c) != ':' && peek(c) != ']') next_char(c);
       if (peek(c) == ':' && c->p + 1 < c->src_end && c->p[1] == ']') {
-        uint8_t bits[16] = {0};
-        mrb_bool by_ascii;
-        uint16_t ctype;
-        if (!posix_class_bits(bits, name, (size_t)(c->p - name), &by_ascii, &ctype)) {
+        if (!class_add_posix(c, cc, ascii_set, name, (size_t)(c->p - name), neg, NULL)) {
           compile_error(c, "invalid POSIX bracket type");
         }
         next_char(c);  /* ':' */
         next_char(c);  /* ']' */
-        re_charclass *dst = by_ascii ? ascii_set : cc;
-        for (int i = 0; i < 128; i++) {
-          mrb_bool in = (bits[i >> 3] >> (i & 7)) & 1;
-          if (in != neg) class_set_bit(dst, (uint8_t)i);
-        }
-        /* Above ASCII a type is read off the table at match time, in either
-           polarity. A set ASCII defines holds nothing there, so its negation
-           holds everything there: [:^ascii:] is every character above ASCII
-           and every byte that is no character. Without the table, every
-           bracket is such a set. */
-#ifdef RE_UNICODE_CTYPE
-        if (ctype) {
-          /* The bracket joins as a union, which is another type the class
-             admits, and a class already holding an intersection of brackets
-             has no room to say that. */
-          if (cc->ctype_all | cc->ctype_none) {
-            compile_error(c, "this character class union is not supported");
-          }
-          if (neg) cc->ctype_no |= ctype;
-          else cc->ctype_yes |= ctype;
-        }
-        else if (neg) dst->utf8_any = TRUE;
-#else
-        if (neg) dst->utf8_any = TRUE;
-#endif
         reject_set_as_range_start(c);
         continue;
       }
@@ -1561,11 +1993,12 @@ parse_class_operand(re_compiler *c, uint16_t id, re_charclass *ascii_set, mrb_bo
        stay intact. */
     if (peek(c) == '\\') {
       int esc = (c->p + 1 < c->src_end) ? (uint8_t)c->p[1] : -1;
-      /* The engine reads no character property, and the members below would
-         make one of every letter of the name: [\p{Han}] would hold H, a and
-         n. Refused rather than answered with the text of the request. */
-      if ((esc == 'p' || esc == 'P') && c->p + 2 < c->src_end && c->p[2] == '{') {
-        compile_error(c, "character property is not supported");
+      if (at_property(c->p, c->src_end)) {
+        next_char(c);  /* '\\' */
+        class_add_property(c, lv->cur_id, ascii_set, NULL);
+        cc = &c->pat->classes[lv->cur_id];
+        reject_set_as_range_start(c);
+        continue;
       }
       if (esc == 'd' || esc == 'D' || esc == 'w' || esc == 'W' ||
           esc == 's' || esc == 'S' || esc == 'h' || esc == 'H') {
@@ -1590,7 +2023,7 @@ parse_class_operand(re_compiler *c, uint16_t id, re_charclass *ascii_set, mrb_bo
          letter, so [a-\d] was [a-d], a class of four letters rather than the
          error CRuby reports. A POSIX bracket in that place is caught by the
          backwards-range check below, since its '[' sorts under every letter. */
-      if (at_shorthand_class(c->p, c->src_end)) {
+      if (at_shorthand_class(c->p, c->src_end) || at_property(c->p, c->src_end)) {
         compile_error(c, "char-class value at end of range");
       }
       /* A nested class names a set too, and CRuby answers one in that place
@@ -1630,49 +2063,106 @@ parse_class_operand(re_compiler *c, uint16_t id, re_charclass *ascii_set, mrb_bo
     }
   }
   next_char(c);  /* skip ']' */
-  return FALSE;
+  return RE_CLASS_END;
+}
+
+/* The operand ends: what it holds joins the class the level is reading into.
+
+   The ASCII-only sets join before the intersection is taken, since the
+   intersection is of what the operands hold and not of how they were written,
+   and `cross` is narrowed by each operand in step: a member both sides put
+   there in their own right is one the class holds in its own right. */
+static void
+close_class_operand(re_compiler *c, re_class_level *lv)
+{
+  re_charclass *cc = &c->pat->classes[lv->cur_id];
+
+  if (lv->cur_id == lv->id) {
+    for (int i = 0; i < RE_CLASS_BITMAP_SIZE; i++) lv->cross[i] = cc->bitmap[i];
+    class_join_ascii_set(cc, &lv->ascii_set);
+    return;
+  }
+  for (int i = 0; i < RE_CLASS_BITMAP_SIZE; i++) lv->cross[i] &= cc->bitmap[i];
+  class_join_ascii_set(cc, &lv->ascii_set);
+  class_intersect(c, lv->id, lv->cur_id);
+  drop_class(c, lv->cur_id);
+  lv->cur_id = lv->id;
+}
+
+/* The `&&` opens the next operand, which is read beside the class rather than
+   into it, there being no way back from a union to the members it was made
+   of. Only the bitmap and utf8_any are ever written to an ASCII-only set. */
+static void
+open_class_operand(re_compiler *c, re_class_level *lv)
+{
+  lv->cur_id = add_class(c);
+  memset(&lv->ascii_set, 0, sizeof(lv->ascii_set));
 }
 
 /* Read a class body into class `id`, from just after its '[' (and its '^')
    through its ']': the intersection of the operands `&&` separates, each of
-   them the union of what is written in it.
+   them the union of what is written in it, and each of them able to hold a
+   class written inside this one.
+
+   A nest opens a level here rather than a C frame, as a '(' opens one in
+   compile_levels(): the operand loop reports the '[' it stopped at, what
+   follows is read by the same loop one level in, and the ']' pops the level
+   into the operand the level below has open. So the classes a pattern nests
+   cost the levels and no stack, at any depth, on any build.
+
+   Two things bound the depth and the shallower answers: the class table,
+   every open level holding an entry in it until it closes, and
+   MRB_REGEXP_PARSE_DEPTH_LIMIT, which a nest counts against beside the
+   levels the pattern has open. At the default limit, below RE_MAX_CLASSES,
+   the limit is the one a pattern meets; a build that sets it above the
+   table meets the table here first.
 
    `cross` receives the ASCII members the class holds in its own right, which
    is what the caller needs to tell them from the ones an ASCII-only set is
-   the whole reason for; compile_charclass() says what the difference decides.
-   An operand's ASCII-only sets join it before the intersection is taken,
-   since the intersection is of what the operands hold and not of how they
-   were written, and `cross` is narrowed by each operand in step: a member
-   both sides put there in their own right is one this class holds in its
-   own right. */
+   the whole reason for; compile_charclass() says what the difference
+   decides. */
 static void
-parse_class_expr(re_compiler *c, uint16_t id, uint8_t *cross)
+parse_class_levels(re_compiler *c, uint16_t id, uint8_t *cross)
 {
-  /* Only the bitmap and utf8_any are ever written to an ASCII-only set. */
-  re_charclass ascii_set;
-  memset(&ascii_set, 0, sizeof(ascii_set));
+  open_class_level(c, id, FALSE);
 
-  mrb_bool more = parse_class_operand(c, id, &ascii_set, TRUE);
-  {
-    re_charclass *cc = &c->pat->classes[id];
-    for (int i = 0; i < RE_CLASS_BITMAP_SIZE; i++) cross[i] = cc->bitmap[i];
-    class_join_ascii_set(cc, &ascii_set);
-  }
+  for (;;) {
+    /* A push can move the levels, so the one being read is taken afresh. */
+    re_class_level *lv = &c->class_levels[c->class_level_count - 1];
+    int ended = parse_class_operand(c, lv);
 
-  while (more) {
-    /* The operand is read beside this class rather than into it, there being
-       no way back from a union to the members it was made of. */
-    uint16_t sub_id = add_class(c);
-    re_charclass sub_ascii;
-    memset(&sub_ascii, 0, sizeof(sub_ascii));
-    more = parse_class_operand(c, sub_id, &sub_ascii, FALSE);
-    re_charclass *sub = &c->pat->classes[sub_id];
-    for (int i = 0; i < RE_CLASS_BITMAP_SIZE; i++) cross[i] &= sub->bitmap[i];
-    class_join_ascii_set(sub, &sub_ascii);
-    class_intersect(c, id, sub_id);
-    drop_class(c, sub_id);
+    if (ended == RE_CLASS_NEST) {
+      /* The limit is met at the level that crosses it, as open_level() meets
+         it, rather than at the bottom of a descent. */
+      if (++c->depth > (uint32_t)MRB_REGEXP_PARSE_DEPTH_LIMIT) {
+        compile_error(c, "parse depth limit over");
+      }
+      next_char(c);  /* '[' */
+      mrb_bool negated = FALSE;
+      if (peek(c) == '^') {
+        next_char(c);
+        negated = TRUE;
+      }
+      open_class_level(c, add_class(c), negated);
+      continue;
+    }
+
+    close_class_operand(c, lv);
+    if (ended == RE_CLASS_MORE) {
+      open_class_operand(c, lv);
+      continue;
+    }
+    if (c->class_level_count > 1) {
+      close_nested_class(c);
+      continue;
+    }
+    memcpy(cross, lv->cross, RE_CLASS_BITMAP_SIZE);
+    c->class_level_count--;
+    return;
   }
 }
+
+static void finish_charclass(re_compiler *c, uint16_t id, uint8_t *cross, mrb_bool negated);
 
 /* Parse [...] character class */
 static void
@@ -1695,11 +2185,20 @@ compile_charclass(re_compiler *c)
      that is a union this adds nothing, and an intersection is where it tells:
      the letters left in [b-z&&\w] are cased like any others. */
   uint8_t cross[RE_CLASS_BITMAP_SIZE];
-  parse_class_expr(c, id, cross);
+  parse_class_levels(c, id, cross);
+  finish_charclass(c, id, cross, negated);
+}
+
+/* Close class `id` under /i and emit it: the class a bracket expression or a
+   property outside one compiles to, once everything written in it is there.
+   `cross` is the ASCII it holds in its own right; see compile_charclass(). */
+static void
+finish_charclass(re_compiler *c, uint16_t id, uint8_t *cross, mrb_bool negated)
+{
   re_charclass *cc = &c->pat->classes[id];
 
   /* Close the class under case folding for /i. This runs once the class is
-     complete, so it covers every form parse_class_expr() reads in: POSIX
+     complete, so it covers every form parse_class_levels() reads in: POSIX
      brackets, ranges, single literals and the nested classes whose union the
      class is. Negation is applied at match time against the same class
      (RE_NCLASS), so closing the positive set is also what keeps [^a-c] and
@@ -1830,7 +2329,25 @@ compile_charclass(re_compiler *c)
 #endif
 
   cc->negated = negated;
-  emit(c, negated ? RE_NCLASS : RE_CLASS, (uint8_t)id, 0);
+  emit(c, negated ? RE_NCLASS : RE_CLASS, 0, id);
+}
+
+/* A property outside a class, at c->p on its 'p' or 'P': the class holding it
+   alone, which is what \p{Lu} and [\p{Lu}] both compile to, and \P{Lu} what
+   [^\p{Lu}] does. */
+static void
+compile_property(re_compiler *c)
+{
+  uint16_t id = add_class(c);
+  re_charclass ascii_set;
+  mrb_bool negated;
+  memset(&ascii_set, 0, sizeof(ascii_set));
+  class_add_property(c, id, &ascii_set, &negated);
+  re_charclass *cc = &c->pat->classes[id];
+  uint8_t cross[RE_CLASS_BITMAP_SIZE];
+  memcpy(cross, cc->bitmap, RE_CLASS_BITMAP_SIZE);
+  class_join_ascii_set(cc, &ascii_set);
+  finish_charclass(c, id, cross, negated);
 }
 
 /* Maximum value for {n}/{n,m} quantifiers. Each unit becomes (min-1) +
@@ -1905,44 +2422,67 @@ typedef struct {
 #define RE_FLEN_BUSY (-2)   /* being measured: reaching it again is a cycle,
                                and a cycle is a body of no fixed width */
 
-static int fixed_len_walk(re_compiler *c, uint32_t start, uint32_t end,
-                          int *chars_out, int depth,
-                          re_flen_memo *memo, uint32_t memo_base,
-                          uint32_t memo_len);
 static int fixed_len_span(re_compiler *c, uint32_t start, uint32_t end,
                           int *chars_out, int depth);
 
-/* The measure from `pc` to `end`, remembered under the table when `pc` is one
-   the table covers. Without it a chain of forks is measured once per path
-   through it, both arms of every fork walking the whole tail, and `(?:a|b)`
-   thirty times over is 2^30 walks of a pattern a hundred bytes long. */
-static int
-fixed_len_at(re_compiler *c, uint32_t pc, uint32_t end, int *chars_out,
-             int depth, re_flen_memo *memo, uint32_t memo_base,
-             uint32_t memo_len)
+/* A measure the walk left standing while it takes another. A fork is two
+   measures of its own and the walk can only answer once both are in, so what
+   it had taken before the fork waits here, with what the first arm answered
+   once that is known, and a pc the table covers waits here to be filled from
+   the measure it asked for. */
+#define FLEN_MEMO  0   /* fill this pc's slot with what comes back */
+#define FLEN_ARM_A 1   /* the fork's first arm is being measured */
+#define FLEN_ARM_B 2   /* its second, with the first's measure in hand */
+
+typedef struct {
+  uint32_t pc;      /* MEMO: the pc measured. ARM_A: the fork itself. */
+  int32_t len;      /* the arms: the measure taken before the fork */
+  int32_t chars;
+  int32_t a_len;    /* ARM_B: what the first arm answered */
+  int32_t a_chars;
+  uint8_t kind;
+} flen_frame;
+
+typedef struct {
+  flen_frame *at;      /* `given` until the walk outgrows it, the heap after */
+  flen_frame *given;   /* the room the caller carved out, and never freed */
+  uint32_t top;
+  uint32_t capa;
+} flen_stack;
+
+/* Room for one more measure, once the room the caller gave is all in use.
+   FALSE is the allocator having refused it, which the walk reports as a body
+   of no fixed width, the answer it gives for everything else it cannot
+   measure (see fixed_len_span()). */
+static mrb_bool
+flen_grow(mrb_state *mrb, flen_stack *s)
 {
-  if (!memo || pc < memo_base || pc - memo_base >= memo_len) {
-    return fixed_len_walk(c, pc, end, chars_out, depth, memo, memo_base, memo_len);
+  uint32_t capa = s->capa ? s->capa * 2 : 8;
+  flen_frame *p;
+  if (s->at == s->given) {
+    p = (flen_frame*)mrb_malloc_simple(mrb, sizeof(flen_frame) * capa);
+    /* A span the caller found no fork in is given no room at all, and a walk
+       that leaves the span by a jump can still want some: there is nothing to
+       carry over, and memcpy() is owed a pointer whatever the length is. */
+    if (p && s->capa) memcpy(p, s->given, sizeof(flen_frame) * s->capa);
   }
-  re_flen_memo *slot = &memo[pc - memo_base];
-  if (slot->len == RE_FLEN_BUSY) return -1;
-  if (slot->len != RE_FLEN_NEW) {
-    *chars_out = slot->chars;
-    return slot->len;
+  else {
+    p = (flen_frame*)mrb_realloc_simple(mrb, s->at, sizeof(flen_frame) * capa);
   }
-  slot->len = RE_FLEN_BUSY;
-  int chars = 0;
-  int len = fixed_len_walk(c, pc, end, &chars, depth, memo, memo_base, memo_len);
-  if (len < 0) {
-    /* Leave the slot BUSY: a body with one unmeasurable path has no fixed
-       width at all, so no later question about this pc has a different
-       answer, and the compile is about to be refused either way. */
-    return -1;
-  }
-  slot->len = len;
-  slot->chars = chars;
-  *chars_out = chars;
-  return len;
+  if (!p) return FALSE;
+  s->at = p;
+  s->capa = capa;
+  return TRUE;
+}
+
+/* Leave a measure standing. Inline: this stands where the recursive call it
+   replaced stood, in the walk's own loop. */
+static inline mrb_bool
+flen_push(mrb_state *mrb, flen_stack *s, const flen_frame *f)
+{
+  if (s->top == s->capa && !flen_grow(mrb, s)) return FALSE;
+  s->at[s->top++] = *f;
+  return TRUE;
 }
 
 /*
@@ -1952,23 +2492,64 @@ fixed_len_at(re_compiler *c, uint32_t pc, uint32_t end, int *chars_out,
  * advances one byte whatever the instruction is, and stores in *chars_out
  * the character count a UTF-8 subject needs. Returns -1 if the sub-pattern
  * has no fixed width (a quantifier, or a fork whose arms disagree).
+ *
+ * A measure the walk cannot finish before taking another stands on `stack`
+ * rather than in a C frame of its own, so a body forking as often as it is
+ * long is measured on the stack any build has: a body of 1,500 `(?:a|a)`
+ * used to need more than 256 KiB of one and 3,000 more than 512 KiB.
+ * What a pc is worth is remembered in the
+ * table `memo` covers, without which a chain of forks is measured once per
+ * path through it, both arms of every fork walking the whole tail, and
+ * `(?:a|b)` thirty times over is 2^30 walks of a pattern a hundred bytes
+ * long.
  */
 static int
 fixed_len_walk(re_compiler *c, uint32_t start, uint32_t end, int *chars_out,
                int depth, re_flen_memo *memo, uint32_t memo_base,
-               uint32_t memo_len)
+               uint32_t memo_len, flen_frame *room, uint32_t room_capa)
 {
   int len = 0;
   int chars = 0;
   uint32_t pc = start;
+  int r_len = 0, r_chars = 0;  /* the measure being handed back */
+  int ret = -1;
+  flen_stack stack;
+  stack.at = stack.given = room;
+  stack.top = 0;
+  stack.capa = room_capa;
 
   /* The walk runs to `end` rather than while it is below it, because a call
      steps outside the span: an inline occurrence of a called group is a jump
      to the trampoline after the pattern and a jump back. The bound below is
      what keeps a walk that misses `end` finite; a cycle without RE_SPLIT does
      not exist, and RE_SPLIT answers -1. */
+  goto walk;  /* the measure asked for here is not one the table holds */
+
+ enter:
+  /* Measure from `pc` to `end`, through the table where it covers this pc:
+     a measure already taken is the answer, one being taken is a cycle and no
+     fixed width, and one not taken yet is left to fill on the way back. */
+  if (memo && pc >= memo_base && pc - memo_base < memo_len) {
+    re_flen_memo *slot = &memo[pc - memo_base];
+    if (slot->len == RE_FLEN_BUSY) goto fail;
+    if (slot->len != RE_FLEN_NEW) {
+      r_len = slot->len;
+      r_chars = slot->chars;
+      goto unwind;
+    }
+    slot->len = RE_FLEN_BUSY;
+    flen_frame f;
+    f.kind = FLEN_MEMO;
+    f.pc = pc;
+    f.len = f.chars = f.a_len = f.a_chars = 0;
+    if (!flen_push(c->mrb, &stack, &f)) goto fail;
+  }
+  len = 0;
+  chars = 0;
+
+ walk:
   while (pc != end) {
-    if (pc >= c->code_len) return -1;
+    if (pc >= c->code_len) goto fail;
     re_inst inst = c->pat->code[pc];
     switch (inst.op) {
     case RE_CHAR: {
@@ -2010,7 +2591,7 @@ fixed_len_walk(re_compiler *c, uint32_t start, uint32_t end, int *chars_out,
     case RE_SAVE:
       pc++;
       break;  /* zero-width */
-    case RE_BOL: case RE_EOL: case RE_BOT: case RE_EOT: case RE_EOTNL:
+    case RE_BOL: case RE_EOL: case RE_BOT: case RE_EOT: case RE_EOTNL: case RE_GPOS:
     case RE_WBOUND: case RE_NWBOUND:
       pc++;
       break;  /* zero-width assertions */
@@ -2038,25 +2619,27 @@ fixed_len_walk(re_compiler *c, uint32_t start, uint32_t end, int *chars_out,
          A loop closes with a backward fork, so this is also where a body
          that repeats is refused: the memo marks the pc it is measuring and
          reaching it again answers -1. */
-      int a_chars = 0, b_chars = 0;
-      int a = fixed_len_at(c, pc + 1, end, &a_chars, depth, memo, memo_base, memo_len);
-      if (a < 0) return -1;
-      int b = fixed_len_at(c, inst.offset, end, &b_chars, depth, memo, memo_base, memo_len);
-      if (b < 0) return -1;
-      if (a != b || a_chars != b_chars) return -1;
-      *chars_out = chars + a_chars;
-      return len + a;
+      flen_frame f;
+      f.kind = FLEN_ARM_A;
+      f.pc = pc;
+      f.len = len;
+      f.chars = chars;
+      f.a_len = f.a_chars = 0;
+      if (!flen_push(c->mrb, &stack, &f)) goto fail;
+      pc = pc + 1;
+      goto enter;
     }
     case RE_LOOK_END:
-      *chars_out = chars;
-      return len;
+      r_len = len;
+      r_chars = chars;
+      goto unwind;
     case RE_CALL: {
       /* The call runs the body it points at, so the body's measure is this
          instruction's. The depth bound is what answers a recursive call:
          distinct groups nest no deeper than there are groups, so a walk
          past that is going round a cycle, which no fixed length fits --
          CRuby refuses recursion in a lookbehind the same way. */
-      if (depth > RE_MAX_CAPTURES) return -1;
+      if (depth > RE_MAX_CAPTURES) goto fail;
       uint32_t body = inst.offset;
       uint32_t close = body;
       while (close < c->code_len &&
@@ -2064,23 +2647,76 @@ fixed_len_walk(re_compiler *c, uint32_t start, uint32_t end, int *chars_out,
                c->pat->code[close].a == inst.a)) {
         close++;
       }
-      if (close >= c->code_len) return -1;
+      if (close >= c->code_len) goto fail;
       int sub_chars = 0;
       /* The body is measured to its own end, so it gets a table of its own:
-         what a pc is worth is its distance to the end being asked about. */
+         what a pc is worth is its distance to the end being asked about. The
+         depth bound above is what keeps this a call and not a walk of its
+         own: a body nests no deeper than there are groups. */
       int sub_len = fixed_len_span(c, body, close, &sub_chars, depth + 1);
-      if (sub_len < 0) return -1;
+      if (sub_len < 0) goto fail;
       len += sub_len;
       chars += sub_chars;
       pc++;
       break;
     }
     default:
-      return -1;  /* unknown/variable-length instruction */
+      goto fail;  /* unknown/variable-length instruction */
     }
   }
-  *chars_out = chars;
-  return len;
+  r_len = len;
+  r_chars = chars;
+
+ unwind:
+  /* Hand the measure to whatever was left standing for it. */
+  if (stack.top == 0) {
+    *chars_out = r_chars;
+    ret = r_len;
+    goto done;
+  }
+  {
+    flen_frame *f = &stack.at[--stack.top];
+    switch (f->kind) {
+    case FLEN_MEMO: {
+      re_flen_memo *slot = &memo[f->pc - memo_base];
+      slot->len = r_len;
+      slot->chars = r_chars;
+      goto unwind;
+    }
+    case FLEN_ARM_A: {
+      /* The first arm is measured; keep it and measure the second, which the
+         fork's offset opens. */
+      flen_frame b;
+      b.kind = FLEN_ARM_B;
+      b.pc = f->pc;
+      b.len = f->len;
+      b.chars = f->chars;
+      b.a_len = r_len;
+      b.a_chars = r_chars;
+      uint32_t arm = c->pat->code[f->pc].offset;
+      if (!flen_push(c->mrb, &stack, &b)) goto fail;
+      pc = arm;
+      goto enter;
+    }
+    default: {  /* FLEN_ARM_B */
+      if (r_len != f->a_len || r_chars != f->a_chars) goto fail;
+      r_len = f->len + f->a_len;
+      r_chars = f->chars + f->a_chars;
+      goto unwind;
+    }
+    }
+  }
+
+ fail:
+  /* A slot left BUSY is one whose measure was refused: a body with one
+     unmeasurable path has no fixed width at all, so no later question about
+     that pc has a different answer, and the compile is about to be refused
+     either way. */
+  ret = -1;
+
+ done:
+  if (stack.at != room) mrb_free(c->mrb, stack.at);
+  return ret;
 }
 
 /* Measure [start, end) with whatever table the span needs. A span holding no
@@ -2102,17 +2738,32 @@ fixed_len_span(re_compiler *c, uint32_t start, uint32_t end, int *chars_out,
       break;
     }
   }
-  if (!needs_memo) return fixed_len_walk(c, start, end, chars_out, depth, NULL, 0, 0);
+  /* A span with no fork and no table has nothing to leave standing either:
+     what the walk keeps is a fork's other arm and a pc whose slot is to be
+     filled, and this span holds neither. */
+  if (!needs_memo) {
+    return fixed_len_walk(c, start, end, chars_out, depth, NULL, 0, 0, NULL, 0);
+  }
 
   uint32_t span = end > start ? end - start : 0;
-  /* mrb_malloc_simple(), not mrb_malloc(): a raise here would longjmp past
+  uint32_t slots = span ? span : 1;
+  /* The measures the walk leaves standing are carved out of the same block
+     as the table, so measuring a span asks the allocator once: a slot to
+     fill and an arm to take are one apiece per pc the walk stands on, and
+     the walk grows its own stack where a path it did not expect wants more.
+
+     mrb_malloc_simple(), not mrb_malloc(): a raise here would longjmp past
      the frees of the spans measuring around this one. A refusal is reported
      as a body of no fixed width, which is what the caller does with every
      other answer it cannot use. */
-  re_flen_memo *memo = (re_flen_memo*)mrb_malloc_simple(c->mrb, sizeof(re_flen_memo) * (span ? span : 1));
+  uint32_t room = slots + 8;
+  if (room > 1024) room = 1024;  /* past a body of this size, let it grow */
+  re_flen_memo *memo = (re_flen_memo*)mrb_malloc_simple(
+      c->mrb, sizeof(re_flen_memo) * slots + sizeof(flen_frame) * room);
   if (!memo) return -1;
   for (uint32_t i = 0; i < span; i++) memo[i].len = RE_FLEN_NEW;
-  int len = fixed_len_walk(c, start, end, chars_out, depth, memo, start, span);
+  int len = fixed_len_walk(c, start, end, chars_out, depth, memo, start, span,
+                           (flen_frame*)(memo + slots), room);
   mrb_free(c->mrb, memo);
   return len;
 }
@@ -2266,7 +2917,7 @@ emit_char(re_compiler *c, uint8_t ch)
       class_set_bit(&c->pat->classes[id], (uint8_t)(ch ^ 0x20));  /* the other case */
       class_add_fold_counterparts(c, id, ch);
     }
-    emit(c, RE_CLASS, (uint8_t)id, 0);
+    emit(c, RE_CLASS, 0, id);
     return;
   }
   emit(c, RE_CHAR, ch, 0);
@@ -2397,7 +3048,7 @@ emit_cp_folded(re_compiler *c, uint32_t cp)
       class_add_member(c, &c->pat->classes[id], alt[i], FALSE);
     }
   }
-  emit(c, RE_CLASS, (uint8_t)id, 0);
+  emit(c, RE_CLASS, 0, id);
   return TRUE;
 }
 
@@ -2487,16 +3138,28 @@ typedef struct {
   uint8_t kind;
 } re_pending_call;
 
+/* The number the next atomic group or lookaround takes; see num_cuts. The
+   numbers are carried in 16 bits, which a program of more than 65535
+   instructions could outrun, so one past them is refused. */
+static uint16_t
+next_cut(re_compiler *c)
+{
+  if (c->num_cuts >= 0xffff) compile_error(c, "too many atomic groups and lookarounds");
+  return (uint16_t)++c->num_cuts;
+}
+
 /* Park one reference. The records live in a String rather than a buffer this
    frame owns, because the parse raises through longjmp and a raise must not
    strand them: the GC arena holds the String for the length of the compile
-   and no longer, which is exactly the records' life. The count is bounded by
-   the instructions emitted, so it fits the uint16_t field that carries it. */
+   and no longer, which is exactly the records' life. The count is carried
+   in 16 bits, and a program of more than 65535 instructions could outrun
+   them, so one past them is refused. */
 static uint16_t
 add_pending_call(re_compiler *c, uint8_t kind, const char *at, uint32_t len,
                  uint32_t resolved)
 {
   re_pending_call rec;
+  if (c->num_pending >= 0xffff) compile_error(c, "too many subexpression calls");
   if (mrb_nil_p(c->pending_calls)) {
     c->pending_calls = mrb_str_new(c->mrb, NULL, 0);
   }
@@ -2516,10 +3179,18 @@ add_pending_call(re_compiler *c, uint8_t kind, const char *at, uint32_t len,
    group written later may still satisfy, `-n` counts back over the groups
    already open, and a nest level is refused. A number that names no group
    is caught by mrb_re_compile() once the whole pattern is read; see
-   `max_backref`. */
+   `max_backref`.
+
+   A name the pattern has given to several groups answers the first of them,
+   which is the group a conditional tests, and `set` collects all of them,
+   one bit per group number, for the backreference that reads them all (see
+   emit_multi_backref()). A caller with no use for the set passes NULL, and
+   the numeric spellings leave it empty: those name one group, which the
+   answer carries, and the group a forward `\k<n>` names is not open yet. */
 static int
-parse_group_ref(re_compiler *c)
+parse_group_ref(re_compiler *c, uint32_t *set)
 {
+  if (set) *set = 0;
   int close = (peek(c) == '<') ? '>' : '\'';
   next_char(c);  /* skip < or ' */
   const char *name = c->p;
@@ -2650,8 +3321,9 @@ parse_group_ref(re_compiler *c)
     for (uint16_t i = 0; i < c->num_named; i++) {
       if (c->pat->named_captures[i].name_len == name_len &&
           memcmp(c->pat->named_captures[i].name, name, name_len) == 0) {
-        group = c->pat->named_captures[i].group;
-        break;
+        uint16_t g = c->pat->named_captures[i].group;
+        if (group < 0) group = g;
+        if (set) *set |= (uint32_t)1 << g;
       }
     }
     if (group < 1) {
@@ -2736,7 +3408,7 @@ open_group(re_compiler *c, uint32_t begin, uint32_t outer_atom_start)
       uint32_t la_pos = emit(c, negative ? RE_NEG_LOOKAHEAD : RE_LOOKAHEAD, 0, 0);
       re_level *lv = open_level(c, RE_LEVEL_LOOKAHEAD, begin, outer_atom_start);
       lv->state = negative;
-      lv->num = (uint16_t)++c->num_cuts;
+      lv->num = next_cut(c);
       lv->head = la_pos;
       return;
     }
@@ -2748,7 +3420,7 @@ open_group(re_compiler *c, uint32_t begin, uint32_t outer_atom_start)
       c->alt_count = 0;  /* the record is this body's own; see there */
       re_level *lv = open_level(c, RE_LEVEL_LOOKBEHIND, begin, outer_atom_start);
       lv->state = negative;
-      lv->num = (uint16_t)++c->num_cuts;
+      lv->num = next_cut(c);
       lv->head = lb_pos;
       lv->aux = lv->alt_start;  /* where the body's code begins */
       return;
@@ -2764,10 +3436,9 @@ open_group(re_compiler *c, uint32_t begin, uint32_t outer_atom_start)
          already emitted, and with depths that wrapper and a group inside
          it, compiled with the same groups open around them, shared a
          depth, so a cut of the wrapper was read as the inner group's.
-         Every numbered group emits two instructions, so the number fits
-         the field. */
+         next_cut() bounds the number to the 16 bits that carry it. */
       next_char(c); next_char(c);  /* skip ?> */
-      uint16_t cut = (uint16_t)++c->num_cuts;
+      uint16_t cut = next_cut(c);
       emit(c, RE_ATOMIC, 0, cut);
       re_level *lv = open_level(c, RE_LEVEL_ATOMIC, begin, outer_atom_start);
       lv->num = cut;
@@ -2918,7 +3589,12 @@ open_group(re_compiler *c, uint32_t begin, uint32_t outer_atom_start)
         compile_error(c, "undefined group option");
       }
       if (cond == '<' || cond == '\'') {
-        group = parse_group_ref(c);
+        /* A name given to several groups tests the first of them, as in
+           CRuby: `(?<x>a)?(?<x>b)(?(<x>)y|z)` reads `z` against "b", the
+           group that matched not being the one the condition names. That
+           is where the condition parts from the backreference, which
+           reads every group of the name. */
+        group = parse_group_ref(c, NULL);
         /* A name closed by its delimiter and then something other than
            the ')': CRuby's answer is the prefix's, as above. */
         if (peek(c) != ')') compile_error(c, "undefined group option");
@@ -3028,11 +3704,62 @@ open_group(re_compiler *c, uint32_t begin, uint32_t outer_atom_start)
   lv->num = group;
 }
 
+/* Emit the backreference to a name the pattern has given to several groups:
+   `set` holds them, one bit per group number, and the reference matches
+   where any of them does. CRuby reads such a name that way and this engine
+   used to read one group of it, so a subject only another group could vouch
+   for did not match.
+
+   The groups are tried from the last defined to the first, which is the
+   order CRuby takes them in: `(?<x>ab)(?<x>a)\k<x>` matches "abaa" rather
+   than the "abaab" the first group would reach. A group that took no part
+   in the match holds no text and matches nothing, so it falls through to
+   the next like a group whose text is not there; where none of them
+   matches, the whole reference fails, as `(?:(?<x>a))?\k<x>` does against
+   "".
+
+   The first group that matches is the one the reference takes, and a
+   failure after it does not come back for another: CRuby refuses
+   `\A(?<x>a)(?<x>ab)\k<x>b\z` against "aabab", where taking "a" instead of
+   "ab" would have matched. That is what the atomic group around the
+   alternatives says, and it is why this is not the plain alternation the
+   same groups would spell. */
+static void
+emit_multi_backref(re_compiler *c, uint32_t set, uint8_t fold)
+{
+  uint32_t taken[RE_MAX_CAPTURES];  /* the arms' jumps to the join point */
+  uint32_t num_taken = 0;
+  uint16_t cut = next_cut(c);
+
+  emit(c, RE_ATOMIC, 0, cut);
+  for (int g = RE_MAX_CAPTURES - 1; g > 0; g--) {
+    if (!((set >> g) & 1)) continue;
+    set &= ~((uint32_t)1 << g);
+    if (set == 0) {
+      /* The last arm: nothing follows it to fall through to, so it fails
+         the reference itself rather than forking first. */
+      emit(c, RE_BACKREF, (uint8_t)g, fold);
+      break;
+    }
+    uint32_t fork = emit(c, RE_SPLIT, 0, 0);
+    emit(c, RE_BACKREF, (uint8_t)g, fold);
+    taken[num_taken++] = emit(c, RE_JMP, 0, 0);
+    patch(c, fork, (uint32_t)c->code_len);
+  }
+  for (uint32_t i = 0; i < num_taken; i++) {
+    patch(c, taken[i], (uint32_t)c->code_len);
+  }
+  emit(c, RE_ATOMIC_END, 0, cut);
+  c->needs_backtrack = TRUE;  /* the Pike VM cannot cut a thread */
+}
+
 /* Compile a single atom (character, class, anchor, escape). Returns whether
    one was read: FALSE when what stands at the parse point is not an atom,
    either a quantifier metacharacter or the end of the sequence, neither of
    them consumed. A '(' is not read here: it opens a level, which is
    compile_levels()'s to push, through open_group(). */
+static void compile_levels(re_compiler *c);
+
 static mrb_bool
 compile_atom(re_compiler *c)
 {
@@ -3104,7 +3831,7 @@ compile_atom(re_compiler *c)
          uppercase forms (\D, \W, \S include utf8_any), so always emit
          RE_CLASS. Emitting RE_NCLASS here would negate a second time and
          make \D/\W/\S behave like \d/\w/\s (issue: negated shorthands). */
-      emit(c, RE_CLASS, (uint8_t)id, 0);
+      emit(c, RE_CLASS, 0, id);
     }
     else if (ch == 'h' || ch == 'H') {
       /* \h / \H both carry their full positive set (hex digits /
@@ -3113,7 +3840,7 @@ compile_atom(re_compiler *c)
       next_char(c);
       uint16_t id = add_class(c);
       class_add_shorthand(&c->pat->classes[id], ch);
-      emit(c, RE_CLASS, (uint8_t)id, 0);
+      emit(c, RE_CLASS, 0, id);
     }
     else if (ch == 'A') {
       next_char(c);
@@ -3139,10 +3866,19 @@ compile_atom(re_compiler *c)
              (c->p[1] == '<' || c->p[1] == '\'')) {
       /* \k<name> / \k'name': backreference to a named group. Numeric forms
          \k<2> (absolute) and \k<-1> (relative to the groups seen so far) are
-         also accepted, like the \g/\k family in Onigmo. */
+         also accepted, like the \g/\k family in Onigmo. A name the pattern
+         has given to several groups reaches every one of them, which takes
+         more than the one instruction; see emit_multi_backref(). */
       next_char(c);  /* skip k */
-      int group = parse_group_ref(c);
-      emit(c, RE_BACKREF, (uint8_t)group, (c->flags & RE_FLAG_IGNORECASE) ? 1 : 0);
+      uint32_t set;
+      int group = parse_group_ref(c, &set);
+      uint8_t fold = (c->flags & RE_FLAG_IGNORECASE) ? 1 : 0;
+      if (set & (set - 1)) {
+        emit_multi_backref(c, set, fold);
+      }
+      else {
+        emit(c, RE_BACKREF, (uint8_t)group, fold);
+      }
       c->has_backref = TRUE;
     }
     else if (ch == 'g' && c->p + 1 < c->src_end &&
@@ -3280,24 +4016,62 @@ compile_atom(re_compiler *c)
         c->needs_backtrack = TRUE;  /* the Pike VM has no call stack */
       }
     }
-    else if (ch == 'G' || ch == 'K' || ch == 'R' || ch == 'X') {
-      /* Each of these means something in CRuby that this engine does not do:
-         `\G` anchors at where the search began, `\K` drops what was matched
-         before it, `\R` is any linebreak and `\X` is a whole grapheme
-         cluster. Left to the fall-through each was simply its own letter, so
-         /\R/ matched an R rather than a newline. Inside a character class
-         CRuby reads them as the letter too, which is what the class parser
-         already does, so only the escape outside one is refused here. */
+    else if (ch == 'G') {
+      /* \G, the position the search started from: the string start for a
+         plain match, the end of the previous match for a scan or gsub step.
+         Only the backtracking engine keeps that position. */
+      next_char(c);
+      emit(c, RE_GPOS, 0, 0);
+      c->needs_backtrack = TRUE;
+    }
+    else if (ch == 'K') {
+      /* \K, keep: what was matched before it stays out of the match, so $&
+         and group 0 begin where it stood and the pre-match takes the rest.
+         It records its position in a pair of slots past the groups, which a
+         backtrack past it puts back as it does any capture; keep_apply()
+         moves the position into group 0 once the match is made. Inside a
+         lookaround CRuby's reading of it is not one this follows, so it is
+         refused there. */
+      for (uint32_t i = 0; i < c->level_count; i++) {
+        uint8_t k = c->levels[i].kind;
+        if (k == RE_LEVEL_LOOKAHEAD || k == RE_LEVEL_LOOKBEHIND || k == RE_LEVEL_ABSENT)
+          compile_error(c, "\\K inside a look-around or an absent operator is not supported");
+      }
+      next_char(c);
+      emit(c, RE_SAVE, 0, RE_KEEP_PENDING);
+      c->has_keep = TRUE;
+    }
+    else if (ch == 'R') {
+      /* `\R`, any linebreak: CRuby's (?>\r\n|[\n\v\f\r\u{85}\u{2028}\u{2029}]),
+         and for a byte-indexed pattern (?>\r\n|[\n\v\f\r]). It is read from
+         that spelling in its place, the parse cursor moved onto it and back,
+         so the quantifiers after it bind the group. Inside a character class
+         CRuby reads it as the letter, which the class parser does. CRuby
+         refuses it in a look-behind, whose width an atomic group leaves
+         open. */
+      static const char lb_utf8[] = "(?>\\r\\n|[\\n\\v\\f\\r\\u0085\\u2028\\u2029])";
+      static const char lb_bytes[] = "(?>\\r\\n|[\\n\\v\\f\\r])";
+      for (uint32_t i = 0; i < c->level_count; i++)
+        if (c->levels[i].kind == RE_LEVEL_LOOKBEHIND) compile_error(c, "invalid pattern in look-behind");
+      next_char(c);
+      const char *sub = c->binary ? lb_bytes : lb_utf8;
+      const char *sv_p = c->p, *sv_end = c->src_end;
+      c->p = sub;
+      c->src_end = sub + strlen(sub);
+      compile_levels(c);
+      c->p = sv_p;
+      c->src_end = sv_end;
+    }
+    else if (ch == 'X') {
+      /* `\X` is a whole grapheme cluster in CRuby, which this engine does
+         not do. Left to the fall-through it was simply its own letter, so
+         only the escape outside a character class is refused here. */
       compile_error_str(c, mrb_format(c->mrb, "\\\\%c is not supported", (char)ch));
     }
     else if ((ch == 'p' || ch == 'P') && c->p + 1 < c->src_end && c->p[1] == '{') {
-      /* The engine reads no character property. Without this the escape is
-         the letter it names and the braces are literal too, so /\p{Alpha}/
-         would answer a pattern that asked for a letter with the text of the
-         request. `[[:alpha:]]` is how to ask for one; see README.md.
-         Only the braced spelling is a property: CRuby reads a bare `\p`, and
+      /* Only the braced spelling is a property: CRuby reads a bare `\p`, and
          `\pL` as well, as the letter, and so does the fall-through below. */
-      compile_error(c, "character property is not supported");
+      compile_property(c);
     }
     else if (ch == 'u') {
       next_char(c);  /* skip u */
@@ -3383,7 +4157,7 @@ emit_atom_copy(re_compiler *c, uint32_t start, uint32_t size)
   for (uint32_t j = 0; j < size; j++) {
     re_inst in = c->pat->code[start + j];
     if (op_holds_code_index(in.op) && in.offset >= start && in.offset <= atom_end) {
-      in.offset = (uint16_t)((int32_t)in.offset + delta);
+      in.offset = (uint32_t)((int64_t)in.offset + delta);
     }
     emit(c, in.op, in.a, in.offset);
   }
@@ -3425,7 +4199,7 @@ idempotent_assertion(const re_inst *code, uint32_t start, uint32_t end)
 {
   if (end == start + 1) {
     switch (code[start].op) {
-    case RE_BOL: case RE_EOL: case RE_BOT: case RE_EOT: case RE_EOTNL:
+    case RE_BOL: case RE_EOL: case RE_BOT: case RE_EOT: case RE_EOTNL: case RE_GPOS:
     case RE_WBOUND: case RE_NWBOUND:
       return TRUE;
     default:
@@ -3498,7 +4272,7 @@ compile_quantifiers(re_compiler *c, uint32_t begin, uint32_t start)
       /* Possessive: what stands emitted becomes an atomic group of its own,
          numbered after every group inside it, since those are emitted. */
       next_char(c);
-      uint16_t cut = (uint16_t)++c->num_cuts;
+      uint16_t cut = next_cut(c);
       insert_inst(c, begin, RE_ATOMIC, 0, cut);
       emit(c, RE_ATOMIC_END, 0, cut);
       c->needs_backtrack = TRUE;  /* the Pike VM cannot cut a thread */
@@ -3536,7 +4310,7 @@ compile_quantifiers(re_compiler *c, uint32_t begin, uint32_t start)
            SPLIT offset = end (after JMP), patched after JMP is emitted */
         insert_inst(c, start, nongreedy ? RE_SPLITNG : RE_SPLIT, 0, 0);
         emit(c, RE_JMP, 0, start);
-        c->pat->code[start].offset = (uint16_t)c->code_len;  /* patch: skip to end */
+        c->pat->code[start].offset = (uint32_t)c->code_len;  /* patch: skip to end */
       }
       else if (ch == '+') {
         /* e+ -> body; SPLIT/SPLITNG(start)
@@ -3547,7 +4321,7 @@ compile_quantifiers(re_compiler *c, uint32_t begin, uint32_t start)
       else { /* ? */
         /* e? -> SPLIT(body, end); body; end: */
         insert_inst(c, start, nongreedy ? RE_SPLITNG : RE_SPLIT, 0, 0);
-        c->pat->code[start].offset = (uint16_t)c->code_len;  /* patch: skip to end */
+        c->pat->code[start].offset = (uint32_t)c->code_len;  /* patch: skip to end */
       }
       greedy_rep = !nongreedy;
       start = begin;
@@ -3600,7 +4374,7 @@ compile_quantifiers(re_compiler *c, uint32_t begin, uint32_t start)
       }
       if (has_group) {
         insert_inst(c, start, RE_JMP, 0, 0);
-        patch(c, start, (uint16_t)c->code_len);
+        patch(c, start, (uint32_t)c->code_len);
       }
       else {
         c->code_len = start;
@@ -3637,7 +4411,7 @@ compile_quantifiers(re_compiler *c, uint32_t begin, uint32_t start)
       if (wrap_optional) {
         /* Make the whole {1,m}/{1,} body skippable so it matches zero times. */
         insert_inst(c, start, nongreedy ? RE_SPLITNG : RE_SPLIT, 0, 0);
-        c->pat->code[start].offset = (uint16_t)c->code_len;
+        c->pat->code[start].offset = (uint32_t)c->code_len;
       }
     }
     greedy_rep = FALSE;
@@ -3691,11 +4465,11 @@ close_alternation(re_compiler *c, re_level *lv)
     re_inst *in = &c->pat->code[pc];
     if (in->op != RE_JMP || in->a != RE_JMP_BRANCH) continue;
     in->a = 0;
-    in->offset = (uint16_t)end;
+    in->offset = (uint32_t)end;
     k++;  /* branch k begins right after the exit of branch k - 1 */
     c->pat->code[first - k].op = RE_SPLIT;
     c->pat->code[first - k].a = 0;
-    c->pat->code[first - k].offset = (uint16_t)(pc + 1);
+    c->pat->code[first - k].offset = (uint32_t)(pc + 1);
   }
   mrb_assert(k == split_count);
 
@@ -3740,7 +4514,7 @@ close_level(re_compiler *c)
        groups use, so that a cut aimed at this lookaround is told from one
        aimed at a group around or inside it; see bt_match(). */
     emit(c, RE_LOOK_END, lv->state ? RE_LOOK_NEGATED : 0, lv->num);
-    c->pat->code[lv->head].offset = (uint16_t)c->code_len;  /* patch: skip past sub-pattern */
+    c->pat->code[lv->head].offset = (uint32_t)c->code_len;  /* patch: skip past sub-pattern */
     close_paren(c);
     c->needs_backtrack = TRUE;  /* needs backtracking engine */
     break;
@@ -3758,10 +4532,25 @@ close_level(re_compiler *c)
        measure_deferred_lookbehinds() fills that in once the calls are
        wired. The landing bit is not set on the end here either: whether it
        is needed is known only once the body is measured, and
-       add_lookbehind_widths() sets it. */
+       add_lookbehind_widths() sets it.
+
+       The same walk answers what a negative lookbehind may hold. One of
+       those holds only where its body did not match, so a capture written
+       inside it claims a slot that can never be set and shifts the
+       numbering of every group after it. CRuby refuses such a pattern,
+       wherever in the body the capture stands and however deep, with the
+       message this gem already refuses a lookbehind body with. A group the
+       body reaches by \g is another matter: the capture is written outside
+       the assertion, and CRuby takes it. */
     mrb_bool deferred = FALSE;
     for (uint32_t i = sub_start; i < body_end; i++) {
-      if (c->pat->code[i].op == RE_CALL) { deferred = TRUE; break; }
+      uint8_t op = c->pat->code[i].op;
+      if (op == RE_CALL) {
+        deferred = TRUE;
+      }
+      else if (op == RE_SAVE && lv->state) {
+        compile_error(c, "invalid pattern in look-behind");
+      }
     }
     if (deferred) {
       insert_inst(c, sub_start, RE_LB_WIDTH, 0, 0);
@@ -3769,7 +4558,7 @@ close_level(re_compiler *c)
     else {
       add_lookbehind_widths(c, lv->head, sub_start, body_end);
     }
-    c->pat->code[lv->head].offset = (uint16_t)c->code_len;
+    c->pat->code[lv->head].offset = (uint32_t)c->code_len;
     close_paren(c);
     c->needs_backtrack = TRUE;  /* needs backtracking engine */
     break;
@@ -3784,7 +4573,7 @@ close_level(re_compiler *c)
   case RE_LEVEL_ABSENT:
     emit(c, RE_ABSENT_END, 0, 0);
     close_paren(c);
-    c->pat->code[lv->head].offset = (uint16_t)c->code_len;
+    c->pat->code[lv->head].offset = (uint32_t)c->code_len;
     c->needs_backtrack = TRUE;  /* the Pike VM has no scan of its own */
     break;
 
@@ -3800,7 +4589,7 @@ close_level(re_compiler *c)
   case RE_LEVEL_COND:
     /* With no `no`, the head's offset is the text after the group; with
        one, the jump that ends `yes` goes there. */
-    c->pat->code[lv->state ? lv->aux : lv->head].offset = (uint16_t)c->code_len;
+    c->pat->code[lv->state ? lv->aux : lv->head].offset = (uint32_t)c->code_len;
     close_paren(c);
     c->needs_backtrack = TRUE;  /* the Pike VM's threads carry no test of their captures */
     break;
@@ -3843,7 +4632,7 @@ compile_levels(re_compiler *c)
            at `no` where the group has not matched. */
         if (lv->state) compile_error(c, "invalid conditional pattern");
         lv->aux = emit(c, RE_JMP, 0, 0);
-        c->pat->code[lv->head].offset = (uint16_t)c->code_len;
+        c->pat->code[lv->head].offset = (uint32_t)c->code_len;
         lv->state = TRUE;
         continue;
       }
@@ -3988,7 +4777,7 @@ skip_uninterpreted(const char *src, const char *end, uint32_t *class_depth, int 
     }
     /* A '[' that opens no bracket opens a class of its own, whose ']' closes
        that one and not this. Counting the levels is what keeps this pass
-       reading the same span as parse_nested_class(): with a flag, the ']' of
+       reading the same span as the class levels do: with a flag, the ']' of
        [[a]b#c] would end the class here and leave `#c]` a comment under /x
        where the parser has it as members. */
     if (ch != '[') return src + 1;
@@ -4224,79 +5013,140 @@ has_named_group(const char *src, mrb_int len)
   return FALSE;
 }
 
+/* Instructions the anchor and first-byte walks mark and keep pcs for without
+   asking the allocator for room. A program this long or shorter is scanned
+   from the frame of the scan that calls them, which is most of what a pattern
+   spells: the marks and the pcs are five bytes an instruction. */
+#define RE_WALK_INLINE 128
+
+/* A walk's marks and the pcs it has yet to take, one apiece per instruction,
+   in one block: the pcs come first, since the marks are bytes and would leave
+   them unaligned. NULL is the allocator having refused, which leaves the scan
+   that asked unbuilt. What these walks answer moves a search along and is
+   nothing a pattern's answer depends on, so a build with nothing left
+   compiles the pattern and scans it the long way. */
+static uint32_t*
+walk_room(mrb_state *mrb, uint32_t n)
+{
+  return (uint32_t*)mrb_malloc_simple(mrb, (size_t)n * (sizeof(uint32_t) + 1));
+}
+
+/* Put the bytes a character of the class can begin with into `bm`, all 256
+   of them. A codepoint member begins with the lead byte UTF-8 spells it with,
+   which rises with the codepoint, so a range's leads are the run between its
+   ends'; a byte member (RE_CLASS_BYTE) is the byte itself. The set is only
+   ever a superset: a lead of a codepoint the subject cannot hold (a
+   byte-indexed one) costs a proposal and nothing more, and a byte the scan
+   finds inside a character is refused by the search's interior test. FALSE
+   where the class answers by type, which has no range to read. */
+static mrb_bool
+class_first_bytes(const re_charclass *cc, uint8_t *bm)
+{
+  for (int i = 0; i < 16; i++) bm[i] |= cc->bitmap[i];
+#ifdef RE_UNICODE_CTYPE
+  if (RE_CLASS_HAS_CTYPE(cc)) return FALSE;
+#endif
+  if (cc->utf8_any) {
+    memset(bm + 16, 0xff, 16);
+    return TRUE;
+  }
+  for (uint32_t i = 0; i < cc->num_ranges; i++) {
+    uint32_t lo = cc->ranges[2*i], hi = cc->ranges[2*i + 1];
+    uint32_t b, e;
+    if (lo & RE_CLASS_BYTE) {
+      b = lo & 0xff;
+      e = hi & 0xff;
+    }
+    else {
+      b = utf8_lead_byte(lo);
+      e = utf8_lead_byte(hi > 0x10FFFF ? 0x10FFFF : hi);
+    }
+    for (; b <= e; b++) bm[b >> 3] |= (uint8_t)(1 << (b & 7));
+  }
+  return TRUE;
+}
+
 /*
  * Compute the set of bytes that could be the first consumed byte of a match.
  * Walks bytecode from pc=0, following epsilon transitions (SAVE, JMP, SPLIT).
  * Returns TRUE if the set is narrower than "any byte" (i.e., useful for skip).
+ * `bm` covers all 256 bytes; see class_first_bytes() for why a byte above
+ * 127 in it is safe to scan for.
+ *
+ * Every path has to answer TRUE for the set to be one, so a path that
+ * answers FALSE ends the walk there; the others put their bytes in `bm` and
+ * hand the walk back the branch a fork left on `stack`, newest first, which
+ * is the order taking one in a call of its own gave.
  */
 static mrb_bool
 first_set_walk(const re_inst *code, uint32_t code_len,
                const re_charclass *classes, uint32_t pc,
-               uint8_t *bm, uint8_t *seen)
+               uint8_t *bm, uint8_t *seen, uint32_t *stack)
 {
-  while (pc < code_len) {
-    if (seen[pc]) return TRUE;  /* already visited */
-    seen[pc] = 1;
-    switch (code[pc].op) {
-    case RE_SAVE:
-    case RE_BOL: case RE_EOL: case RE_BOT: case RE_EOT: case RE_EOTNL:
-    case RE_WBOUND: case RE_NWBOUND:
-    case RE_ATOMIC: case RE_ATOMIC_END:
-      pc++;
-      continue;  /* zero-width, keep walking */
-    case RE_JMP:
-      pc = code[pc].offset;
-      continue;
-    case RE_CALL:
-      /* The body runs where the call stands, so its first bytes are the
-         call's. What follows a body that can complete without consuming is
-         unknown to this walk, which has no call stack; that path ends at
-         the body's RE_RETURN, whose default below answers FALSE. */
-      pc = code[pc].offset;
-      continue;
-    case RE_SPLIT:
-    case RE_COND:  /* either body may run first; the walk cannot know which */
-      /* both branches: pc+1 and offset */
-      if (!first_set_walk(code, code_len, classes, code[pc].offset, bm, seen))
+  uint32_t top = 0;
+
+  for (;;) {
+    while (pc < code_len) {
+      if (seen[pc]) goto next;  /* already visited */
+      seen[pc] = 1;
+      switch (code[pc].op) {
+      case RE_SAVE:
+      case RE_BOL: case RE_EOL: case RE_BOT: case RE_EOT: case RE_EOTNL: case RE_GPOS:
+      case RE_WBOUND: case RE_NWBOUND:
+      case RE_ATOMIC: case RE_ATOMIC_END:
+        pc++;
+        continue;  /* zero-width, keep walking */
+      case RE_JMP:
+        pc = code[pc].offset;
+        continue;
+      case RE_CALL:
+        /* The body runs where the call stands, so its first bytes are the
+           call's. What follows a body that can complete without consuming is
+           unknown to this walk, which has no call stack; that path ends at
+           the body's RE_RETURN, whose default below answers FALSE. */
+        pc = code[pc].offset;
+        continue;
+      case RE_SPLIT:
+      case RE_COND:  /* either body may run first; the walk cannot know which */
+        /* both branches: pc+1 and offset */
+        stack[top++] = pc + 1;
+        pc = code[pc].offset;
+        continue;
+      case RE_SPLITNG:
+        stack[top++] = code[pc].offset;
+        pc = pc + 1;
+        continue;
+      case RE_BYTE:
+      case RE_CHAR:
+        bm[code[pc].a >> 3] |= (uint8_t)(1 << (code[pc].a & 7));
+        goto next;
+      case RE_CLASS:
+        if (!class_first_bytes(&classes[code[pc].offset], bm)) return FALSE;
+        goto next;
+      case RE_NCLASS: {
+        /* negated class: complement of bitmap. Too many bits; not useful. */
         return FALSE;
-      pc++;
-      continue;
-    case RE_SPLITNG:
-      if (!first_set_walk(code, code_len, classes, pc + 1, bm, seen))
+      }
+      case RE_ANY: case RE_ANY_NL:
+        return FALSE;  /* any byte possible */
+      case RE_MATCH:
+        /* Reaching MATCH via epsilon transitions means the regex can match
+           zero characters at any position. Skipping bytes that aren't in the
+           first-byte set would skip past valid empty-match positions, so the
+           optimization isn't safe -- bail out and accept any starting byte. */
         return FALSE;
-      pc = code[pc].offset;
-      continue;
-    case RE_BYTE:
-      return FALSE;  /* always non-ASCII: bm covers ASCII only */
-    case RE_CHAR:
-      if (code[pc].a >= 128) return FALSE;  /* non-ASCII: bm covers ASCII only */
-      bm[code[pc].a >> 3] |= (1 << (code[pc].a & 7));
-      return TRUE;
-    case RE_CLASS: {
-      const re_charclass *cc = &classes[code[pc].a];
-      for (int i = 0; i < 16; i++) bm[i] |= cc->bitmap[i];
-      if (!class_is_ascii_only(cc)) return FALSE;  /* non-ASCII possible */
-      return TRUE;
+      default:
+        return FALSE;
+      }
     }
-    case RE_NCLASS: {
-      /* negated class: complement of bitmap. Too many bits; not useful. */
-      return FALSE;
-    }
-    case RE_ANY: case RE_ANY_NL:
-      return FALSE;  /* any byte possible */
-    case RE_MATCH:
-      /* Reaching MATCH via epsilon transitions means the regex can match
-         zero characters at any position. Skipping bytes that aren't in the
-         first-byte set would skip past valid empty-match positions, so the
-         optimization isn't safe -- bail out and accept any starting byte. */
-      return FALSE;
-    default:
-      return FALSE;
-    }
+    /* Walked off the end without hitting MATCH or a consuming op. Treat as
+       empty-matchable, same as RE_MATCH. */
+    return FALSE;
+
+  next:
+    if (top == 0) return TRUE;
+    pc = stack[--top];
   }
-  /* Walked off the end without hitting MATCH or a consuming op. Treat as
-     empty-matchable, same as RE_MATCH. */
-  return FALSE;
 }
 
 /*
@@ -4310,46 +5160,85 @@ first_set_walk(const re_inst *code, uint32_t code_len,
  * own before the join (one before it would have been the walk's answer
  * already), so its value is the join's, which the visit that explored the
  * join contributed.
+ *
+ * The branch of a fork the walk has yet to take waits on `stack`, newest
+ * first, and every branch that ends folds its value into the answer. NONE
+ * ends the whole walk where the recursion returned it up: what it says is
+ * that a path asserts nothing, and no other path can make up for it.
  */
 static uint8_t
-anchor_walk(const re_inst *code, uint32_t code_len, uint32_t pc, uint8_t *seen)
+anchor_walk(const re_inst *code, uint32_t code_len, uint32_t pc, uint8_t *seen,
+            uint32_t *stack)
 {
-  while (pc < code_len) {
-    if (seen[pc]) return RE_ANCHOR_BOT;
-    seen[pc] = 1;
-    switch (code[pc].op) {
-    case RE_BOT:
-      return RE_ANCHOR_BOT;
-    case RE_BOL:
-      return RE_ANCHOR_BOL;
-    case RE_SAVE:
-    case RE_EOL: case RE_EOT: case RE_EOTNL:
-    case RE_WBOUND: case RE_NWBOUND:
-    case RE_ATOMIC: case RE_ATOMIC_END:
-      pc++;
-      continue;
-    case RE_JMP:
-      pc = code[pc].offset;
-      continue;
-    case RE_CALL:
-      /* The body runs where the call stands, as in first_set_walk(); a body
-         that completes without consuming ends at its RE_RETURN, whose
-         default answers NONE. */
-      pc = code[pc].offset;
-      continue;
-    case RE_SPLIT:
-    case RE_SPLITNG:
-    case RE_COND: {  /* a fork to this walk: both bodies are paths */
-      uint8_t other = anchor_walk(code, code_len, code[pc].offset, seen);
-      if (other == RE_ANCHOR_NONE) return RE_ANCHOR_NONE;
-      uint8_t mine = anchor_walk(code, code_len, pc + 1, seen);
-      return mine < other ? mine : other;
+  uint8_t best = RE_ANCHOR_BOT;  /* the neutral value for the min */
+  uint32_t top = 0;
+  uint8_t here;
+
+  for (;;) {
+    while (pc < code_len) {
+      if (seen[pc]) { here = RE_ANCHOR_BOT; goto joined; }
+      seen[pc] = 1;
+      switch (code[pc].op) {
+      case RE_BOT:
+        here = RE_ANCHOR_BOT;
+        goto joined;
+      case RE_BOL:
+        here = RE_ANCHOR_BOL;
+        goto joined;
+      case RE_SAVE:
+      case RE_EOL: case RE_EOT: case RE_EOTNL:
+      case RE_WBOUND: case RE_NWBOUND:
+      case RE_ATOMIC: case RE_ATOMIC_END:
+        pc++;
+        continue;
+      case RE_JMP:
+        pc = code[pc].offset;
+        continue;
+      case RE_CALL:
+        /* The body runs where the call stands, as in first_set_walk(); a body
+           that completes without consuming ends at its RE_RETURN, whose
+           default answers NONE. */
+        pc = code[pc].offset;
+        continue;
+      case RE_SPLIT:
+      case RE_SPLITNG:
+      case RE_COND:  /* a fork to this walk: both bodies are paths */
+        stack[top++] = pc + 1;
+        pc = code[pc].offset;
+        continue;
+      default:
+        return RE_ANCHOR_NONE;
+      }
     }
-    default:
-      return RE_ANCHOR_NONE;
-    }
+    return RE_ANCHOR_NONE;
+
+  joined:
+    if (here < best) best = here;
+    if (top == 0) return best;
+    pc = stack[--top];
   }
-  return RE_ANCHOR_NONE;
+}
+
+/* The anchor of the program, with the room anchor_walk() needs. */
+static uint8_t
+compute_anchor(mrb_state *mrb, const re_inst *code, uint32_t code_len)
+{
+  uint32_t n = code_len + 1;
+  uint32_t pcs[RE_WALK_INLINE];
+  uint8_t marks[RE_WALK_INLINE];
+  uint32_t *heap = NULL;
+  uint32_t *stack = pcs;
+  uint8_t *seen = marks;
+  if (n > RE_WALK_INLINE) {
+    heap = walk_room(mrb, n);
+    if (!heap) return RE_ANCHOR_NONE;
+    stack = heap;
+    seen = (uint8_t*)(heap + n);
+  }
+  memset(seen, 0, n);
+  uint8_t anchor = anchor_walk(code, code_len, 0, seen, stack);
+  mrb_free(mrb, heap);
+  return anchor;
 }
 
 /* TRUE when a path that need not consume runs from pc to goal, so the
@@ -4366,46 +5255,59 @@ anchor_walk(const re_inst *code, uint32_t code_len, uint32_t pc, uint8_t *seen)
    finite, and the answer stays conservative: what a stray path can add is a
    mark on a loop whose body cannot in fact match empty, and a marked loop
    whose iterations all consume never triggers the handling the mark turns
-   on. */
+   on.
+
+   `stack` holds the branch of each fork the walk has still to take, newest
+   first, which is the order following one in a call of its own gave. A pc
+   goes on it only where the walk marked a fork, and a mark is made once,
+   so the caller's code_len entries are room enough for any pattern. */
 static mrb_bool
 epsilon_path(const re_inst *code, uint32_t code_len, uint32_t pc, uint32_t goal,
-             uint32_t *seen, uint32_t mark)
+             uint32_t *seen, uint32_t mark, uint32_t *stack)
 {
-  while (pc != goal) {
-    if (pc >= code_len || seen[pc] == mark) return FALSE;
-    seen[pc] = mark;
-    switch (code[pc].op) {
-    case RE_SAVE:
-    case RE_BOL: case RE_EOL: case RE_BOT: case RE_EOT: case RE_EOTNL:
-    case RE_WBOUND: case RE_NWBOUND:
-    case RE_ATOMIC: case RE_ATOMIC_END:
-    case RE_BACKREF:
-    case RE_CALL:
-    case RE_ABSENT_START:
-      pc++;
-      break;
-    case RE_JMP:
-    case RE_LOOKAHEAD: case RE_NEG_LOOKAHEAD:
-    case RE_LOOKBEHIND: case RE_NEG_LOOKBEHIND:
-    /* An absent repeater takes no text where its body matches at the
-       position it began at, so a repetition around one has a body that can
-       match empty and needs the handling this pass turns on. The body of
-       the absent is not on the path: it is a test the scan runs, not text
-       the search passes through. */
-    case RE_ABSENT:
-      pc = code[pc].offset;
-      break;
-    case RE_SPLIT:
-    case RE_SPLITNG:
-    case RE_COND:  /* either body may be the one that runs */
-      if (epsilon_path(code, code_len, code[pc].offset, goal, seen, mark)) return TRUE;
-      pc++;
-      break;
-    default:
-      return FALSE;  /* consumes input */
+  uint32_t top = 0;
+
+  for (;;) {
+    while (pc != goal) {
+      if (pc >= code_len || seen[pc] == mark) goto next;
+      seen[pc] = mark;
+      switch (code[pc].op) {
+      case RE_SAVE:
+      case RE_BOL: case RE_EOL: case RE_BOT: case RE_EOT: case RE_EOTNL:
+      case RE_WBOUND: case RE_NWBOUND:
+      case RE_ATOMIC: case RE_ATOMIC_END:
+      case RE_BACKREF:
+      case RE_CALL:
+      case RE_ABSENT_START:
+        pc++;
+        break;
+      case RE_JMP:
+      case RE_LOOKAHEAD: case RE_NEG_LOOKAHEAD:
+      case RE_LOOKBEHIND: case RE_NEG_LOOKBEHIND:
+      /* An absent repeater takes no text where its body matches at the
+         position it began at, so a repetition around one has a body that can
+         match empty and needs the handling this pass turns on. The body of
+         the absent is not on the path: it is a test the scan runs, not text
+         the search passes through. */
+      case RE_ABSENT:
+        pc = code[pc].offset;
+        break;
+      case RE_SPLIT:
+      case RE_SPLITNG:
+      case RE_COND:  /* either body may be the one that runs */
+        stack[top++] = pc + 1;
+        pc = code[pc].offset;
+        break;
+      default:
+        goto next;  /* consumes input */
+      }
     }
+    return TRUE;
+
+  next:
+    if (top == 0) return FALSE;
+    pc = stack[--top];
   }
-  return TRUE;
 }
 
 /* Find the repetitions whose body can match empty and mark the backward edge
@@ -4421,14 +5323,15 @@ epsilon_path(const re_inst *code, uint32_t code_len, uint32_t pc, uint32_t goal,
 static uint8_t
 mark_empty_loops(mrb_state *mrb, re_inst *code, uint32_t code_len)
 {
-  /* One block holds both arrays. Asking twice puts a raising call between the
-     first allocation and anything that could free it: mrb_calloc() raises
-     when it cannot answer, and this frame is the only owner `delta` has.
-     code_len is capped at RE_MAX_CODE_LEN, so the doubled element count stays
+  /* One block holds all three arrays. Asking three times puts a raising call
+     between the first allocation and anything that could free it: mrb_calloc()
+     raises when it cannot answer, and this frame is the only owner `delta` has.
+     code_len is capped at RE_MAX_CODE_LEN, so the tripled element count stays
      well inside the overflow check mrb_calloc() makes. */
   uint32_t n = code_len + 1;
-  int32_t *delta = (int32_t*)mrb_calloc(mrb, 2 * (size_t)n, sizeof(int32_t));
+  int32_t *delta = (int32_t*)mrb_calloc(mrb, 3 * (size_t)n, sizeof(int32_t));
   uint32_t *seen = (uint32_t*)(delta + n);
+  uint32_t *stack = seen + n;  /* the forks epsilon_path() has yet to take */
   uint32_t mark = 0;
 
   for (uint32_t pc = 0; pc < code_len; pc++) {
@@ -4446,7 +5349,7 @@ mark_empty_loops(mrb_state *mrb, re_inst *code, uint32_t code_len)
     if (in.op != RE_JMP && in.op != RE_SPLIT && in.op != RE_SPLITNG) continue;
     code[pc].a = 0;                /* this pass owns `a` on the edge opcodes */
     if (in.offset > pc) continue;  /* forward edge: alternation, not a loop */
-    if (!epsilon_path(code, code_len, in.offset, pc, seen, ++mark)) continue;
+    if (!epsilon_path(code, code_len, in.offset, pc, seen, ++mark, stack)) continue;
     code[pc].a = 1;
     if (in.op == RE_JMP) {
       /* The head was passed earlier in this scan, so its mark stays. */
@@ -4467,22 +5370,311 @@ mark_empty_loops(mrb_state *mrb, re_inst *code, uint32_t code_len)
 }
 
 static mrb_bool
-compute_first_set(const re_inst *code, uint32_t code_len,
+compute_first_set(mrb_state *mrb, const re_inst *code, uint32_t code_len,
                   const re_charclass *classes, uint8_t *bm)
 {
-  uint8_t seen[4096];
-  if (code_len >= sizeof(seen)) return FALSE;  /* pattern too large */
-  memset(seen, 0, code_len + 1);
-  if (!first_set_walk(code, code_len, classes, 0, bm, seen))
-    return FALSE;
+  uint32_t n = code_len + 1;
+  uint32_t pcs[RE_WALK_INLINE];
+  uint8_t marks[RE_WALK_INLINE];
+  uint32_t *heap = NULL;
+  uint32_t *stack = pcs;
+  uint8_t *seen = marks;
+  if (n > RE_WALK_INLINE) {
+    heap = walk_room(mrb, n);
+    if (!heap) return FALSE;
+    stack = heap;
+    seen = (uint8_t*)(heap + n);
+  }
+  memset(seen, 0, n);
+  mrb_bool narrow = first_set_walk(code, code_len, classes, 0, bm, seen, stack);
+  mrb_free(mrb, heap);
+  if (!narrow) return FALSE;
   /* Check if bitmap is all-ones (no benefit to skip) */
   int set_bits = 0;
-  for (int i = 0; i < 16; i++) {
+  for (int i = 0; i < 32; i++) {
     for (int b = 0; b < 8; b++) {
       if (bm[i] & (1 << b)) set_bits++;
     }
   }
-  return set_bits < 96;  /* useful only if fewer than 75% of bytes match */
+  return set_bits < 192;  /* useful only if fewer than 75% of bytes match */
+}
+
+/* The most bytes one step of the class can take: one where every member is
+   ASCII, and otherwise the widest character UTF-8 spells. A byte member
+   (RE_CLASS_BYTE) is one byte, but a range list or a bracket says nothing
+   cheap about which of the two it holds, so either is read as the wide one. */
+static uint32_t
+class_max_width(const re_charclass *cc)
+{
+#ifdef RE_UNICODE_CTYPE
+  if (RE_CLASS_HAS_CTYPE(cc)) return 4;
+#endif
+  return (cc->num_ranges == 0 && !cc->utf8_any) ? 1 : 4;
+}
+
+/*
+ * The end assertion every path from pc 0 to RE_MATCH passes, the weakest
+ * across them, and the most bytes a path consumes before passing it; see
+ * mrb_regexp_pattern::end_anchor. RE_END_NONE where any path reaches the
+ * match without one, or where what a path consumes first has no bound.
+ *
+ * A path is followed only up to its first end assertion: whatever it
+ * consumes after one, the assertion has fixed where it stood. So the walk
+ * covers a prefix of the program in which every edge it takes has to run
+ * forward, and a backward edge -- a repetition, which is what leaves the
+ * count unbounded -- ends the analysis. Taken in program order, every pc is
+ * then reached from below only, and the most a path consumes to reach it is
+ * known by the time the scan comes to it.
+ *
+ * A lookaround is zero-width, so the path goes on past it as if the
+ * sub-pattern were not there: what the sub-pattern reads is no part of the
+ * span between the attempt's start and the assertion. A lookbehind reads the
+ * text before the position it stands at, and that text stays in the subject
+ * whatever position the attempt begins at; the engines read it there, not
+ * from where the search was asked to start. What the walk cannot measure --
+ * a backreference, a call, an absent repeater -- ends it.
+ */
+static uint8_t
+compute_end_anchor(mrb_state *mrb, const re_inst *code, uint32_t code_len,
+                   const re_charclass *classes, uint32_t *reach_out)
+{
+  int32_t inline_dist[RE_WALK_INLINE];
+  int32_t *dist = inline_dist;
+  if (code_len > RE_WALK_INLINE) {
+    dist = (int32_t*)mrb_malloc_simple(mrb, sizeof(int32_t) * code_len);
+    if (!dist) return RE_END_NONE;
+  }
+  for (uint32_t i = 0; i < code_len; i++) dist[i] = -1;
+  if (code_len > 0) dist[0] = 0;
+
+  uint8_t kind = RE_END_NONE;
+  uint32_t reach = 0;
+  mrb_bool ok = TRUE;
+  for (uint32_t pc = 0; ok && pc < code_len; pc++) {
+    int32_t d = dist[pc];
+    if (d < 0) continue;
+    re_inst in = code[pc];
+    uint32_t succ[2];
+    int nsucc = 0;
+    uint32_t width = 0;
+    uint8_t here = RE_END_NONE;
+    switch (in.op) {
+    case RE_EOT:   here = RE_END_EOT; break;
+    case RE_EOTNL: here = RE_END_EOTNL; break;
+    case RE_EOL:   here = RE_END_EOL; break;
+    case RE_SAVE:
+    case RE_BOL: case RE_BOT: case RE_GPOS:
+    case RE_WBOUND: case RE_NWBOUND:
+    case RE_ATOMIC: case RE_ATOMIC_END:
+      succ[nsucc++] = pc + 1;
+      break;
+    case RE_CHAR: case RE_BYTE:
+      width = 1;
+      succ[nsucc++] = pc + 1;
+      break;
+    case RE_ANY: case RE_ANY_NL: case RE_NCLASS:
+      width = 4;
+      succ[nsucc++] = pc + 1;
+      break;
+    case RE_CLASS:
+      width = class_max_width(&classes[in.offset]);
+      succ[nsucc++] = pc + 1;
+      break;
+    case RE_JMP:
+    case RE_LOOKAHEAD: case RE_NEG_LOOKAHEAD:
+    case RE_LOOKBEHIND: case RE_NEG_LOOKBEHIND:
+      succ[nsucc++] = in.offset;
+      break;
+    case RE_SPLIT: case RE_SPLITNG: case RE_COND:
+      succ[nsucc++] = pc + 1;
+      succ[nsucc++] = in.offset;
+      break;
+    default:
+      /* RE_MATCH reached with no end assertion on the way, or something the
+         walk cannot measure. */
+      ok = FALSE;
+      continue;
+    }
+    if (here != RE_END_NONE) {
+      if (here > kind) kind = here;
+      if ((uint32_t)d > reach) reach = (uint32_t)d;
+      continue;
+    }
+    for (int i = 0; i < nsucc; i++) {
+      if (succ[i] <= pc || succ[i] >= code_len) { ok = FALSE; break; }
+      int32_t nd = d + (int32_t)width;
+      if (nd > dist[succ[i]]) dist[succ[i]] = nd;
+    }
+  }
+  if (dist != inline_dist) mrb_free(mrb, dist);
+  if (!ok) return RE_END_NONE;
+  *reach_out = reach;
+  return kind;
+}
+
+/* Whether some path from pc 0 reaches RE_MATCH without passing a pc that
+   `seen` already marks; the walk marks what it passes. Every edge an
+   instruction has is followed, which can only add paths: a path the search
+   could never take makes the answer TRUE where it might have been FALSE,
+   and FALSE is the answer anything is built on. A lookaround's sub-pattern
+   is stepped over, since no pc inside one is ever marked beforehand. */
+static mrb_bool
+match_reachable(const re_inst *code, uint32_t code_len, uint8_t *seen,
+                uint32_t *stack)
+{
+  uint32_t top = 0;
+  uint32_t pc = 0;
+  for (;;) {
+    while (pc < code_len && !seen[pc]) {
+      seen[pc] = 1;
+      re_inst in = code[pc];
+      if (in.op == RE_MATCH) return TRUE;
+      switch (in.op) {
+      case RE_JMP:
+      case RE_LOOKAHEAD: case RE_NEG_LOOKAHEAD:
+      case RE_LOOKBEHIND: case RE_NEG_LOOKBEHIND:
+        pc = in.offset;
+        break;
+      case RE_SPLIT: case RE_SPLITNG: case RE_COND:
+        stack[top++] = in.offset;
+        pc++;
+        break;
+      default:
+        pc++;
+        break;
+      }
+    }
+    if (top == 0) return FALSE;
+    pc = stack[--top];
+  }
+}
+
+/* Whether `needle` stands anywhere in `hay`. */
+static mrb_bool
+bytes_contain(const uint8_t *hay, uint32_t hay_len,
+              const uint8_t *needle, uint32_t needle_len)
+{
+  for (uint32_t i = 0; i + needle_len <= hay_len; i++) {
+    if (memcmp(hay + i, needle, needle_len) == 0) return TRUE;
+  }
+  return FALSE;
+}
+
+/* How many runs of literal bytes compute_required() tries as the answer. */
+#define RE_REQUIRED_TRIES 16
+
+/*
+ * A run of literal bytes every match holds, for mrb_regexp_pattern::required.
+ *
+ * A run is a stretch of RE_CHAR at consecutive pcs. Each of those has the
+ * next pc as its only way on, so a path that passes the run's first pc and
+ * goes on to match has matched the whole run, at a position at or after
+ * where its attempt began. A run inside a lookaround is left out: a
+ * lookbehind reads text before the attempt's start, and a negative
+ * lookaround matches where its sub-pattern does not.
+ *
+ * The runs are tried longest first. A run is the answer when every path to
+ * RE_MATCH passes the first pc of a run that holds its bytes: marking those
+ * pcs and walking from pc 0 is that question, a path entering a run partway
+ * through being one the marks do not stop. This is how `#<Class:` is found
+ * in `x(.*)#<Class:|#<Class:y`, which no one fork or run decides: it stands
+ * in both branches, at a different distance from the start in each.
+ *
+ * A run the literal prefix already holds is nothing to add: the prefix
+ * search answers the same question at every attempt, and does it first.
+ */
+static void
+compute_required(mrb_state *mrb, mrb_regexp_pattern *pat, uint32_t code_len)
+{
+  const re_inst *code = pat->code;
+  uint32_t n = code_len + 1;
+
+  /* A call jumps out to a trampoline and back, and an absent repeater's body
+     is a test the scan runs rather than text a match passes through; neither
+     is a shape this walk reads. */
+  for (uint32_t pc = 0; pc < code_len; pc++) {
+    uint8_t op = code[pc].op;
+    if (op == RE_CALL || op == RE_RETURN || op == RE_ABSENT_START ||
+        op == RE_ABSENT || op == RE_ABSENT_END) {
+      return;
+    }
+  }
+
+  /* One block: the walk's stack, the length of the run starting at each pc
+     (0 where none does), the walk's marks, and each pc's literal byte. */
+  uint32_t *stack = (uint32_t*)mrb_malloc_simple(
+      mrb, (size_t)n * (2 * sizeof(uint32_t) + 2));
+  if (!stack) return;
+  uint32_t *run = stack + n;
+  uint8_t *seen = (uint8_t*)(run + n);
+  uint8_t *bytes = seen + n;
+  memset(run, 0, sizeof(uint32_t) * n);
+  memset(bytes, 0, n);
+  for (uint32_t pc = 0; pc < code_len; pc++) {
+    uint8_t op = code[pc].op;
+    if (op == RE_MATCH) break;
+    if (op == RE_LOOKAHEAD || op == RE_NEG_LOOKAHEAD ||
+        op == RE_LOOKBEHIND || op == RE_NEG_LOOKBEHIND) {
+      pc = code[pc].offset - 1;  /* past the sub-pattern */
+      continue;
+    }
+    if (op != RE_CHAR) continue;
+    uint32_t start = pc;
+    bytes[pc] = code[pc].a;
+    while (pc + 1 < code_len && code[pc + 1].op == RE_CHAR) {
+      pc++;
+      bytes[pc] = code[pc].a;
+    }
+    run[start] = pc - start + 1;
+  }
+
+  /* The longest runs, as (start, length), longest first; at most
+     RE_REQUIRED_TRIES of them, each costing a walk. A run longer than the
+     field holds is tried by its first 255 bytes, which every match holding
+     the run holds too. */
+  uint32_t try_at[RE_REQUIRED_TRIES];
+  uint32_t try_len[RE_REQUIRED_TRIES];
+  int ntries = 0;
+  for (uint32_t pc = 0; pc < code_len; pc++) {
+    uint32_t len = run[pc];
+    if (len == 0) continue;
+    if (len > 255) len = 255;
+    int at;
+    if (ntries < RE_REQUIRED_TRIES) at = ntries++;
+    else if (try_len[ntries - 1] >= len) continue;
+    else at = ntries - 1;
+    while (at > 0 && try_len[at - 1] < len) {
+      try_at[at] = try_at[at - 1];
+      try_len[at] = try_len[at - 1];
+      at--;
+    }
+    try_at[at] = pc;
+    try_len[at] = len;
+  }
+
+  for (int t = 0; t < ntries; t++) {
+    const uint8_t *lit = bytes + try_at[t];
+    uint32_t len = try_len[t];
+    if (pat->prefix_len > 0 &&
+        bytes_contain(pat->prefix, pat->prefix_len, lit, len)) {
+      continue;
+    }
+    /* Mark the first pc of every run holding the bytes, then ask whether a
+       path to the match goes around all of them. */
+    memset(seen, 0, n);
+    for (uint32_t pc = 0; pc < code_len; pc++) {
+      if (run[pc] && bytes_contain(bytes + pc, run[pc], lit, len)) seen[pc] = 1;
+    }
+    if (match_reachable(code, code_len, seen, stack)) continue;
+    uint8_t *req = (uint8_t*)mrb_malloc_simple(mrb, len);
+    if (req) {
+      memcpy(req, lit, len);
+      pat->required = req;
+      pat->required_len = (uint8_t)len;
+    }
+    break;
+  }
+  mrb_free(mrb, stack);
 }
 
 /* ---- subexpression calls -------------------------------------------------
@@ -4811,10 +6003,10 @@ resolve_calls(re_compiler *c)
     {
       uint32_t tramp = c->code_len;
       emit(c, RE_CALL, (uint8_t)k, 0);  /* the entry index lands below */
-      emit(c, RE_JMP, 0, (uint16_t)(close + 1));
+      emit(c, RE_JMP, 0, (uint32_t)(close + 1));
       c->pat->code[pc].op = RE_JMP;
       c->pat->code[pc].a = 0;
-      c->pat->code[pc].offset = (uint16_t)tramp;
+      c->pat->code[pc].offset = (uint32_t)tramp;
       c->pat->code[close].op = RE_RETURN;
       c->pat->code[close].a = (uint8_t)k;
       c->pat->code[close].offset = 0;
@@ -4826,7 +6018,7 @@ resolve_calls(re_compiler *c)
   for (uint32_t pc = 0; pc < c->code_len; pc++) {
     if (c->pat->code[pc].op != RE_CALL) continue;
     mrb_assert(entry[c->pat->code[pc].a] != 0);
-    c->pat->code[pc].offset = (uint16_t)entry[c->pat->code[pc].a];
+    c->pat->code[pc].offset = (uint32_t)entry[c->pat->code[pc].a];
   }
 
   never_ending_check(c, called, entry);
@@ -4850,6 +6042,12 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
   c.level_store = mrb_nil_value();
   c.levels = c.levels_inline;
   c.level_capa = RE_LEVELS_INLINE;
+  c.class_level_store = mrb_nil_value();
+  c.class_levels = c.class_levels_inline;
+  c.class_level_capa = RE_CLASS_LEVELS_INLINE;
+  c.literal_store = mrb_nil_value();
+  c.literal_cp = c.literal_cp_inline;
+  c.literal_capa = RE_LITERAL_CP_INLINE;
 
   /* Both things the pre-pass removes, a (?#...) group and a `#` comment,
      are spelled with a '#', so a pattern without one is parsed as written.
@@ -4889,6 +6087,21 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
      references a pattern accepts. */
   if (c.max_backref > c.num_groups) {
     compile_error(&c, "invalid backref number/name");
+  }
+
+  /* \K: its slots are the pair after the last group, known only now that
+     every group is counted (at most RE_MAX_CAPTURES, so the pair still fits
+     the array re_exec_attempt() searches into); a quantifier that copied
+     one copied the placeholder too. A group a \g call runs again may hold the \K, and
+     whether its position then counts is CRuby's question this does not
+     answer, so the two are not taken together. */
+  if (c.has_keep) {
+    if (c.has_call) compile_error(&c, "\\K in a pattern that calls a group (\\g) is not supported");
+    for (uint32_t i = 0; i < c.code_len; i++) {
+      if (pat->code[i].op == RE_SAVE && pat->code[i].offset == RE_KEEP_PENDING)
+        pat->code[i].offset = (uint16_t)(c.num_captures * 2);
+    }
+    pat->keep_slot = (uint16_t)(c.num_captures * 2);
   }
 
   /* group 0 end */
@@ -4939,14 +6152,7 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
      skip_to_line_start(). Under \A the string is never scanned at all, which
      is why a pattern carrying it leaves the prefix and the first-byte set
      below unbuilt: they exist to move a scan along, and there is none. */
-  pat->anchor = RE_ANCHOR_NONE;
-  {
-    uint8_t seen[4096];
-    if (code_len < sizeof(seen)) {
-      memset(seen, 0, code_len + 1);
-      pat->anchor = anchor_walk(pat->code, code_len, 0, seen);
-    }
-  }
+  pat->anchor = compute_anchor(mrb, pat->code, code_len);
 
   /* Extract literal prefix for fast search skip.
      Walk bytecode from the start, skipping zero-width instructions,
@@ -4999,18 +6205,20 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
      Used when prefix is empty (e.g. alternation, character class patterns). */
   pat->has_first_bytes = FALSE;
   if (pat->anchor != RE_ANCHOR_BOT) {
-    uint8_t bm[16];
+    uint8_t bm[32];
     memset(bm, 0, sizeof(bm));
-    pat->has_first_bytes = compute_first_set(pat->code, code_len, pat->classes, bm);
+    pat->has_first_bytes = compute_first_set(mrb, pat->code, code_len,
+                                             pat->classes, bm);
     if (pat->has_first_bytes) {
-      memcpy(pat->first_bytes, bm, 16);
+      memcpy(pat->first_bytes, bm, sizeof(bm));
       /* A set of up to three bytes is also kept enumerated, so the skip can
          ask memchr for each member instead of walking the subject a byte at
          a time; see skip_to_first_byte(). Three covers the common shapes: an
-         alternation on one letter is one byte and a case-folded letter under
-         /i is two. */
+         alternation on one letter is one byte, a case-folded letter under /i
+         is two, and three with the lead of a counterpart outside ASCII ('k'
+         and U+212A KELVIN SIGN). */
       int n = 0;
-      for (int b = 0; b < 128; b++) {
+      for (int b = 0; b < 256; b++) {
         if (bm[b >> 3] & (1 << (b & 7))) {
           if (n == 3) { n = 0; break; }
           pat->first_byte[n++] = (uint8_t)b;
@@ -5018,6 +6226,16 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
       }
       pat->first_byte_count = (uint8_t)n;
     }
+  }
+
+  /* Where every match has to end, and what every match has to hold: two
+     more ways for a search to leave positions untried, answered once here.
+     Under \A there is one position to try and no scan to shorten, and a
+     literal pattern's search is the prefix search alone. */
+  pat->end_anchor = compute_end_anchor(mrb, pat->code, code_len, pat->classes,
+                                       &pat->end_reach);
+  if (!pat->is_literal && pat->anchor != RE_ANCHOR_BOT) {
+    compute_required(mrb, pat, code_len);
   }
 
   pat->loop_depth = mark_empty_loops(mrb, pat->code, code_len);
@@ -5051,6 +6269,7 @@ mrb_re_free(mrb_state *mrb, mrb_regexp_pattern *pat)
     mrb_free(mrb, pat->named_captures);
     mrb_free(mrb, pat->named_arena);
     mrb_free(mrb, pat->prefix);
+    mrb_free(mrb, pat->required);
     mrb_free(mrb, pat->cached_visited);
     mrb_free(mrb, pat->cached_threads[0]);
     mrb_free(mrb, pat->cached_threads[1]);

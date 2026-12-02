@@ -19,6 +19,19 @@
 
 #include <fcntl.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/syscall.h>
+/* struct statx and STATX_BTIME, for the creation time; the call goes
+   through syscall(2) so that no glibc version is assumed */
+# include <linux/stat.h>
+# if defined(SYS_statx) && defined(STATX_BTIME)
+#  define MRB_IO_STATX_BIRTHTIME
+/* <fcntl.h> has this only under _GNU_SOURCE; the kernel's value is fixed */
+#  ifndef AT_EMPTY_PATH
+#   define AT_EMPTY_PATH 0x1000
+#  endif
+# endif
+#endif
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -122,8 +135,8 @@ convert_stat(const struct stat *src, mrb_io_stat *dst)
 #undef st_mtime
 #undef st_ctime
 
-  dst->st_dev = (mrb_int)src->st_dev;
-  dst->st_ino = (mrb_int)src->st_ino;
+  dst->st_dev = (uint64_t)src->st_dev;
+  dst->st_ino = (uint64_t)src->st_ino;
   /* The kind is written in the HAL's terms.  What the gem may read of it
      is the port's declaration; where the kinds are mapped one by one, a
      kind the port does not declare is not written either. */
@@ -223,11 +236,137 @@ mrb_hal_io_lstat(mrb_state *mrb, const char *path, mrb_io_stat *st)
   return 0;
 }
 
+#ifdef MRB_HAL_IO_HAS_BIRTHTIME
+int
+mrb_hal_io_birthtime(mrb_state *mrb, const char *path, int fd, mrb_int *t)
+{
+  (void)mrb;
+#ifdef MRB_IO_STATX_BIRTHTIME
+  /* stat(2) does not carry the creation time on Linux; statx(2) does, with
+     STATX_BTIME in stx_mask saying whether this file has one */
+  struct statx stx;
+  int ret = path ? syscall(SYS_statx, AT_FDCWD, path, 0, STATX_BTIME, &stx)
+                 : syscall(SYS_statx, fd, "", AT_EMPTY_PATH, STATX_BTIME, &stx);
+
+  if (ret == 0) {
+    if (!(stx.stx_mask & STATX_BTIME)) return 1;
+    *t = (mrb_int)stx.stx_btime.tv_sec;
+    return 0;
+  }
+  /* a kernel without statx (before 4.11) or a sandbox that refuses it:
+     the time is unknown, but a missing file is still reported as such */
+  if (errno != ENOSYS && errno != EPERM) return -1;
+#endif
+  {
+    struct stat s;
+
+    if ((path ? stat(path, &s) : fstat(fd, &s)) == -1) return -1;
+#if defined(__APPLE__)
+    *t = (mrb_int)s.st_birthtimespec.tv_sec;
+    return 0;
+#elif defined(__FreeBSD__) || defined(__NetBSD__)
+    *t = (mrb_int)s.st_birthtim.tv_sec;
+    return 0;
+#else
+    return 1;
+#endif
+  }
+}
+#endif /* MRB_HAL_IO_HAS_BIRTHTIME */
+
 int
 mrb_hal_io_chmod(mrb_state *mrb, const char *path, mrb_int mode)
 {
   (void)mrb;
   return chmod(path, perm_from_hal(mode));
+}
+
+int
+mrb_hal_io_access(mrb_state *mrb, const char *path, int mode)
+{
+  int amode = 0;
+
+  (void)mrb;
+  if (mode & MRB_IO_ACCESS_R) amode |= R_OK;
+  if (mode & MRB_IO_ACCESS_W) amode |= W_OK;
+  if (mode & MRB_IO_ACCESS_X) amode |= X_OK;
+#ifdef AT_EACCESS
+  /* by the effective IDs, as CRuby's File.readable? and the rest ask;
+     access(2) asks by the real ones, for File.readable_real? and the rest */
+  if (!(mode & MRB_IO_ACCESS_REAL)) {
+    return faccessat(AT_FDCWD, path, amode, AT_EACCESS);
+  }
+#endif
+  return access(path, amode);
+}
+
+int
+mrb_hal_io_owner(mrb_state *mrb, const mrb_io_stat *st)
+{
+  int owner = 0;
+
+  (void)mrb;
+  if ((uid_t)st->st_uid == geteuid()) owner |= MRB_IO_OWNER_USER;
+  if ((gid_t)st->st_gid == getegid()) {
+    owner |= MRB_IO_OWNER_GROUP;
+  }
+  else {
+    int n = getgroups(0, NULL);
+    if (n > 0) {
+      gid_t *groups = (gid_t*)malloc(sizeof(gid_t) * n);
+      if (groups) {
+        n = getgroups(n, groups);
+        for (int i = 0; i < n; i++) {
+          if (groups[i] == (gid_t)st->st_gid) {
+            owner |= MRB_IO_OWNER_GROUP;
+            break;
+          }
+        }
+        free(groups);
+      }
+    }
+  }
+  return owner;
+}
+
+int
+mrb_hal_io_utime(mrb_state *mrb, const char *path,
+                 const mrb_io_timeval *atime,
+                 const mrb_io_timeval *mtime)
+{
+  (void)mrb;
+#ifdef UTIME_NOW
+  struct timespec ts[2];
+  const mrb_io_timeval *tv[2] = { atime, mtime };
+
+  for (int i = 0; i < 2; i++) {
+    if (tv[i]) {
+      ts[i].tv_sec = (time_t)tv[i]->tv_sec;
+      ts[i].tv_nsec = (long)tv[i]->tv_usec * 1000;
+    }
+    else {
+      ts[i].tv_sec = 0;
+      ts[i].tv_nsec = UTIME_NOW;
+    }
+  }
+  return utimensat(AT_FDCWD, path, ts, 0);
+#else
+  struct timeval tv[2], now;
+
+  if (!atime && !mtime) return utimes(path, NULL);
+  gettimeofday(&now, NULL);
+  tv[0] = now;
+  tv[1] = now;
+  if (atime) {
+    tv[0].tv_sec = (time_t)atime->tv_sec;
+    tv[0].tv_usec = (suseconds_t)atime->tv_usec;
+  }
+  if (mtime) {
+    tv[1].tv_sec = (time_t)mtime->tv_sec;
+    tv[1].tv_usec = (suseconds_t)mtime->tv_usec;
+  }
+  return utimes(path, tv);
+#endif
 }
 
 mrb_int
@@ -482,6 +621,32 @@ mrb_hal_io_pipe(mrb_state *mrb, int fds[2])
  */
 
 #ifdef MRB_HAL_IO_HAS_SPAWN_PROCESS
+/* Close every descriptor from lowfd up, in the child between fork and exec.
+   Asking the kernel to do it in one call matters more than it looks: the
+   fallback walks up to the descriptor limit, which is 1048576 on a current
+   Linux (systemd raises the soft limit to the hard one), so a popen paid a
+   million close() calls, about a quarter of a second, before the shell even
+   started. Only async-signal-safe calls belong here. */
+static void
+close_from(int lowfd)
+{
+#if defined(__linux__) && defined(SYS_close_range)
+  /* Linux 5.9; called through syscall() so a libc that predates the wrapper
+     still builds. An older kernel answers ENOSYS and the walk below takes
+     over. */
+  if (syscall(SYS_close_range, (unsigned int)lowfd, ~0U, 0) == 0) return;
+#elif defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || \
+      defined(__DragonFly__) || defined(__sun)
+  closefrom(lowfd);
+  return;
+#endif
+  int max_fd = (int)sysconf(_SC_OPEN_MAX);
+  if (max_fd == -1) max_fd = 1024;
+  for (int i = lowfd; i < max_fd; i++) {
+    close(i);
+  }
+}
+
 int
 mrb_hal_io_spawn_process(mrb_state *mrb, const char *cmd,
                           int stdin_fd, int stdout_fd, int stderr_fd,
@@ -528,11 +693,7 @@ mrb_hal_io_spawn_process(mrb_state *mrb, const char *cmd,
     }
 
     /* Close all other file descriptors */
-    int max_fd = sysconf(_SC_OPEN_MAX);
-    if (max_fd == -1) max_fd = 1024;
-    for (int i = 3; i < max_fd; i++) {
-      close(i);
-    }
+    close_from(3);
 
     /* Execute command via shell */
     execl("/bin/sh", "sh", "-c", cmd, (char*)NULL);

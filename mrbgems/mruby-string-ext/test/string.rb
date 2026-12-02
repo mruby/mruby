@@ -100,6 +100,15 @@ assert('String#rstrip') do
   assert_equal("abc", "abc  ".rstrip)
 end
 
+assert('String#strip, #lstrip and #rstrip around a multibyte character') do
+  assert_equal("あ", "  あ  ".strip)
+  assert_equal("あ  ", "  あ  ".lstrip)
+  assert_equal("  あ", "  あ  ".rstrip)
+  assert_equal("あ", "あ\t\n".strip)
+  assert_equal("あ", "あ\t\n".rstrip)
+  assert_equal("あい", " あい ".strip)
+end
+
 assert('String#strip!') do
   s = "  abc  "
   t = "abc"
@@ -504,6 +513,148 @@ assert('String#delete!') do
   assert_nil s.delete!("lz")
 end
 
+assert('String character patterns include range endpoints and escapes') do
+  assert_equal '', 'az'.delete('a-z')
+  assert_equal 2, 'az'.count('a-z')
+  assert_equal 'az', 'aazz'.squeeze('a-z')
+  assert_equal '-^', '-^a'.delete('a')
+  assert_equal 'a', '-^a'.delete('\\-\\^')
+  assert_equal 2, '-^a'.count('\\-\\^')
+  assert_equal 'xxa', '-^a'.tr('\\-\\^', 'x')
+  assert_equal 'a', 'a\\'.delete('\\')
+  assert_equal 'zxz', 'axa'.tr_s('a', 'z')
+  assert_equal 'zy', 'aab'.tr_s('ab', 'zy')
+  assert_equal 'yz', 'ab'.tr('aab', 'xyz')
+  assert_equal "a\x00", "aa\x00\x00".squeeze
+  [:delete, :count, :squeeze].each do |method|
+    assert_raise(ArgumentError) { 'abc'.__send__(method, 'z-a') }
+  end
+  assert_raise(ArgumentError) { 'abc'.tr('a-z', 'z-a') }
+end
+
+assert('String character ranges treat a backslash endpoint literally') do
+  pattern = "A-\\z"
+  assert_equal 'abcxy*', 'abcxyz'.tr(pattern, '*')
+  assert_equal 'abcxy*', 'abcxyz'.tr!(pattern, '*')
+  assert_equal 'abcxy*', 'abcxyzz'.tr_s(pattern, '*')
+  assert_equal 'abcxy*', 'abcxyzz'.tr_s!(pattern, '*')
+  assert_equal 'abcxy', 'abcxyz'.delete(pattern)
+  assert_equal 'abcxy', 'abcxyz'.delete!(pattern)
+  assert_equal 1, 'abcxyz'.count(pattern)
+  assert_equal 'aabbz', 'aabbzz'.squeeze(pattern)
+  assert_equal 'aabbz', 'aabbzz'.squeeze!(pattern)
+  assert_equal 'ABC', 'abc'.tr('a-c', pattern)
+  assert_equal '**z', "A\\z".tr("A-\\", '*')
+end
+
+assert('String character patterns handle long offsets and receiver aliases') do
+  # A pattern is capped at 65535 ranges. Within the cap a high offset resolves;
+  # over it the pattern is refused, the same way on every platform.
+  assert_equal 'y', 'z'.tr('a' * 65534 + 'z', 'x' * 65534 + 'y')
+  assert_raise(ArgumentError) { 'z'.tr('a' * 65536 + 'z', 'x' * 65536 + 'y') }
+  s = 'abc'
+  assert_same s, s.tr!(s, 'xyz')
+  assert_equal 'xyz', s
+  s = 'abc'
+  assert_same s, s.tr!('cba', s)
+  assert_equal 'cba', s
+  s = 'aabb'
+  assert_same s, s.squeeze!(s)
+  assert_equal 'ab', s
+  s = 'abc'
+  assert_same s, s.delete!(s)
+  assert_equal '', s
+  [:delete!, :squeeze!].each do |method|
+    assert_nil 'abc'.__send__(method, 'x')
+    assert_raise(FrozenError) { 'abc'.freeze.__send__(method, 'x') }
+  end
+  assert_raise(FrozenError) { 'abc'.freeze.tr!('x', 'y') }
+end
+
+assert('String character patterns with binary bytes') do
+  assert_equal "\xFF\x80".b, "\x80\xFF".b.tr("\x80\xFF".b, "\xFF\x80".b)
+  assert_equal 2, "\x80\xFF".b.count("\x80-\xFF".b)
+  assert_equal ''.b, "\x80\xFF".b.delete("\x80-\xFF".b)
+  assert_equal "\xFF".b, "\xFF\xFF".b.squeeze
+end
+
+if UTF8STRING
+  assert('String#tr translates Unicode characters and ranges') do
+    assert_equal '１２３', '123'.tr('123', '１２３')
+    assert_equal '１２３', '123'.tr('1-3', '１-３')
+    assert_equal '123', '１２３'.tr('１-３', '1-3')
+    assert_equal '123', '１２３'.tr('０-９', '0-9')
+    assert_equal 'xxx', 'あいう'.tr('あ-う', 'x')
+    assert_equal 'アイウエオ', 'あいうえお'.tr('あ-お', 'ア-オ')
+    assert_equal '日本日本日', 'ababa'.tr_s('ab', '日本')
+    assert_equal '日日日', '123'.tr('123', '日')
+    assert_equal '日あ日', '1あ2'.tr('^あ', '日')
+    assert_equal 'あ', '日あ本'.tr('日本', '')
+    assert_equal '😀😁😂', '123'.tr('1-3', '😀-😂')
+    assert_equal '123', '😀😁😂'.tr('😀-😂', '1-3')
+    s = '123'
+    copy = s.dup
+    assert_same s, s.tr!('1-3', '１-３')
+    assert_equal '１２３', s
+    assert_equal 3, s.length
+    assert_equal '123', copy
+    assert_nil s.tr!('a', 'あ')
+    assert_same s, s.tr!('１-３', '1-3')
+    assert_equal '123', s
+  end
+
+  assert('String#tr_s squeezes only adjacent translated characters') do
+    assert_equal '☆', 'ああいい'.tr_s('あい', '☆')
+    assert_equal '日あ日', '11あ22'.tr_s('12', '日')
+    assert_equal '日あ日', '日日あ日日'.tr_s('日', '日')
+    assert_equal '日日', '日11'.tr_s('1', '日')
+    assert_equal '日', '1122'.tr_s('12', '日')
+    s = 'ああいい'
+    assert_same s, s.tr_s!('あい', '日本')
+    assert_equal '日本', s
+    assert_nil s.tr_s!('あい', '日本')
+  end
+
+  assert('String#delete, #count and #squeeze use Unicode character sets') do
+    assert_equal '日語', '日本語'.delete('本')
+    assert_equal '日本', '日本abc'.delete('^日本')
+    assert_equal 'あい', 'ああいい'.squeeze
+    assert_equal 4, '日本日本'.count('日本')
+    assert_equal 'あいう', 'ああいいうう'.squeeze
+    assert_equal 'あいうう', 'ああいいうう'.squeeze('あ-い')
+    assert_equal 'ああいう', 'ああいいうう'.squeeze('^あ')
+    assert_equal 'あう', 'あいう'.delete('い')
+    assert_equal 'い', 'あいう'.delete('^い')
+    assert_equal '', '１２３'.delete('１-３')
+    assert_equal 3, '１２３'.count('１-３')
+    assert_equal 2, 'あいう'.count('^い')
+    assert_equal 0, 'あいう'.count('')
+    assert_equal '😀', '😀😀'.squeeze
+    assert_equal 2, '😀😁'.count('😀-😁')
+    s = 'あいう'
+    assert_same s, s.delete!('い')
+    assert_equal 'あう', s
+    assert_equal 2, s.length
+    assert_nil s.delete!('い')
+    s = 'ああい'
+    assert_same s, s.squeeze!('あ')
+    assert_equal 'あい', s
+    assert_nil s.squeeze!
+  end
+
+  assert('String character patterns reject invalid UTF-8 before mutation') do
+    [:delete, :count, :squeeze].each do |method|
+      assert_raise(ArgumentError) { 'あ'.__send__(method, "\xFF") }
+      assert_raise(ArgumentError) { "\xFF".__send__(method, 'あ') }
+    end
+    s = 'あいう'
+    assert_raise(ArgumentError) { s.tr!('あ', "\xFF") }
+    assert_equal 'あいう', s
+    assert_raise(ArgumentError) { s.delete!('う-あ') }
+    assert_equal 'あいう', s
+  end
+end
+
 assert('String#start_with?') do
   assert_true "hello".start_with?("heaven", "hell")
   assert_true !"hello".start_with?("heaven", "paradise")
@@ -565,6 +716,14 @@ assert('String#oct') do
   assert_equal 8, "1_0".oct
   assert_equal 8, "010".oct
   assert_equal (-8), "-10".oct
+  assert_equal 8, "0o10".oct
+  assert_equal 31, "0x1f".oct
+  assert_equal 31, "0X1F".oct
+  assert_equal 5, "0b101".oct
+  assert_equal 19, "0d19".oct
+  assert_equal (-31), "-0x1f".oct
+  assert_equal 1, "0b12".oct
+  assert_equal 0, "089".oct
 end
 
 assert('String#lines') do
@@ -994,6 +1153,16 @@ assert('String#insert') do
   a = "abcd"
   a.insert(0, 'X')
   assert_equal "Xabcd", a
+
+  # The receiver inserted into itself is copied over its own bytes
+  b = "abcd"
+  b.insert(1, b)
+  assert_equal "aabcdbcd", b
+
+  c = "0123456789" * 10
+  expected = c[0, 7] + c + c[7..-1]
+  c.insert(7, c)
+  assert_equal expected, c
 end
 
 assert('String#prepend') do
@@ -1122,6 +1291,19 @@ assert('String#upto') do
   assert_upto [], "25", "5"
   assert_upto ["07", "08", "09", "10", "11"], "07", "11"
   assert_upto ["9", ":", ";", "<", "=", ">", "?", "@", "A"], "9", "A"
+  # a shorter string steps past ones that sort after the end
+  assert_upto %w(a b c d e f g h i j k l m n o p q r s t u v w x y z aa), "a", "aa"
+  assert_upto %w(a b c d e f g h i j k l m n o p q r s t u v w x y z), "a", "aa", true
+  assert_upto %w(a9 b0 b1), "a9", "b1"
+  assert_upto [], "y", "ab"
+  assert_upto ["az", "ba"], "az", "ba"
+  assert_upto [], "b", "aa"
+  assert_upto [""], "", "a"
+  assert_upto %w(9 10), "9", "10"
+  # strings with digits that are not all digits step by succ
+  assert_upto %w(1.9 2.0 2.1), "1.9", "2.1"
+  assert_upto %w(1y 1z 2a), "1y", "2a"
+  assert_upto %w(00 01 02), "00", "02"
 
   if UTF8STRING
     assert_upto %w(あ ぃ い ぅ う ぇ え ぉ お), "あ", "お"
@@ -1480,6 +1662,13 @@ assert('String#delete_suffix') do
   assert_nil "hello".delete_suffix!("he")
 end
 
+assert('String#delete_prefix and #delete_suffix around a multibyte character') do
+  assert_equal "い", "あい".delete_prefix("あ")
+  assert_equal "あ", "あい".delete_suffix("い")
+  assert_equal "い", "あい".delete_prefix!("あ")
+  assert_equal "あ", "あい".delete_suffix!("い")
+end
+
 assert('String#+@') do
   a = +"abc"
   assert_false(a.frozen?)
@@ -1492,6 +1681,58 @@ assert('String#-@') do
   assert_true(a.frozen?)
   a = -(a.freeze)
   assert_true(a.frozen?)
+end
+
+assert('String#+@ and String#-@ keep the class of the receiver') do
+  cls = Class.new(String)
+
+  s = cls.new("abc")
+  assert_same(s, +s)
+  m = -s
+  assert_equal(cls, m.class)
+  assert_true(m.frozen?)
+  assert_equal("abc", m)
+  assert_not_same(s, m)
+
+  f = cls.new("abc").freeze
+  assert_same(f, -f)
+  u = +f
+  assert_equal(cls, u.class)
+  assert_false(u.frozen?)
+  assert_equal("abc", u)
+  assert_not_same(f, u)
+
+  # Too long to embed, so the copy shares the receiver's buffer.
+  long = "x" * 1000
+  s = cls.new(long)
+  assert_equal(cls, (-s).class)
+  assert_equal(long, -s)
+
+  f = cls.new(long).freeze
+  assert_equal(cls, (+f).class)
+  assert_equal(long, +f)
+end
+
+assert('String#+@ and String#-@ copy without the singleton class') do
+  # The copy is made in C, so a redefined `initialize_copy` stays unused.
+  cls = Class.new(String) do
+    def initialize_copy(other)
+      raise "initialize_copy called"
+    end
+  end
+
+  s = cls.new("abc")
+  def s.tagged?
+    true
+  end
+  assert_false((-s).respond_to?(:tagged?))
+
+  f = cls.new("abc")
+  def f.tagged?
+    true
+  end
+  f.freeze
+  assert_false((+f).respond_to?(:tagged?))
 end
 
 assert('String#scrub default replacement (U+FFFD)') do
@@ -1563,12 +1804,32 @@ assert('String#scrub with block') do
   assert_equal "abc42def", "abc\x80def".scrub { 42 }
 end
 
+assert('String#scrub!') do
+  skip unless "あ".length == 1
+  s = "abc\x80def"
+  assert_same s, s.scrub!
+  assert_equal "abc\u{FFFD}def", s
+  s = "a\x80b"
+  assert_same s, s.scrub!("?")
+  assert_equal "a?b", s
+  s = "x\x80"
+  assert_same s, s.scrub! { |b| "<#{b.bytes.first}>" }
+  assert_equal "x<128>", s
+  # nothing to replace: self, even when frozen
+  f = "abc".freeze
+  assert_same f, f.scrub!
+  assert_raise(FrozenError) { "a\x80".freeze.scrub! }
+end
+
 assert('String#scrub no-op on non-UTF-8 build') do
   skip if "あ".length == 1
   # Method is still defined and returns a (string-equal) copy.
   assert_equal "abc\x80def", "abc\x80def".scrub
   assert_equal "abc\x80def", "abc\x80def".scrub("?")
   assert_equal "abc\x80def", "abc\x80def".scrub { |_| "?" }
+  s = "abc\x80def"
+  assert_same s, s.scrub!
+  assert_equal "abc\x80def", s
 end
 
 assert('String#chars of a receiver longer than the GC arena') do
@@ -1586,3 +1847,39 @@ assert('String#chars of a multibyte receiver longer than the GC arena') do
   assert_equal 300, ("\u3042" * 300).chars.size
   assert_equal "\u3042", ("\u3042" * 300).chars.last
 end if UTF8STRING
+
+assert('String#dedup') do
+  a = "abc"
+  b = a.dedup
+  assert_true b.frozen?
+  assert_equal "abc", b
+  assert_false a.frozen?
+  f = "xyz".freeze
+  assert_same f, f.dedup
+end
+
+assert('String.try_convert') do
+  v = "a"
+  assert_same v, String.try_convert(v)
+  sub = Class.new(String).new
+  assert_same sub, String.try_convert(sub)
+  assert_nil String.try_convert(1)
+  assert_nil String.try_convert(nil)
+  # no implicit conversion: #to_str is not called
+  obj = Object.new
+  def obj.to_str; raise "not to be called"; end
+  assert_nil String.try_convert(obj)
+end
+
+assert('String#ljust, #rjust, #center - padding of any length') do
+  # the padding is built by doubling; every count around a power of two
+  ["x", "ab", "abc", "12345"].each do |pad|
+    [1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 100].each do |n|
+      expect = (pad * n)[0, n]
+      assert_equal "s" + expect, "s".ljust(n + 1, pad)
+      assert_equal expect + "s", "s".rjust(n + 1, pad)
+      assert_equal expect + "s" + expect, "s".center(2 * n + 1, pad)
+    end
+  end
+  assert_equal 1_000_000, "s".ljust(1_000_000).size
+end

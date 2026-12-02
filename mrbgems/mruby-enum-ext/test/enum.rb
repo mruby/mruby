@@ -48,6 +48,19 @@ assert("Enumerable#sort_by") do
   assert_equal ["car", "train", "bicycle"], %w{car bicycle train}.sort_by {|e| e.length}
 end
 
+assert("Array#sort_by!") do
+  a = %w{car bicycle train}
+  assert_same a, a.sort_by! {|e| e.length}
+  assert_equal ["car", "train", "bicycle"], a
+
+  # without a block, an Enumerator that sorts in place by the block it is given
+  a = %w{b a c}
+  e = a.sort_by!
+  assert_kind_of Enumerator, e
+  assert_same a, e.with_index {|_, i| -i}
+  assert_equal ["c", "a", "b"], a
+end
+
 assert("Enumerable#first") do
   a = Object.new
   a.extend Enumerable
@@ -77,6 +90,12 @@ assert("Enumerable#flat_map") do
   assert_equal [1, 2, 3, 4], [1, 2, 3, 4].flat_map { |e| e }
   assert_equal [1, -1, 2, -2, 3, -3, 4, -4], [1, 2, 3, 4].flat_map { |e| [e, -e] }
   assert_equal [1, 2, 100, 3, 4, 100], [[1, 2], [3, 4]].flat_map { |e| e + [100] }
+  # only an array is flattened: to_ary is not consulted
+  assert_equal [1..2, 3..4], [1..2, 3..4].flat_map { |e| e }
+  assert_equal [{a: 1}], [{a: 1}].flat_map { |e| e }
+  o = Object.new
+  def o.to_ary; [:x, :y]; end
+  assert_equal [o, 1], [o, 1].flat_map { |e| e }
 end
 
 assert("Enumerable#max_by") do
@@ -186,6 +205,19 @@ assert("Enumerable#to_h") do
   assert_equal Hash, h.class
   assert_equal h0, h
   assert_equal({1=>4,3=>8}, c.new.to_h{|k,v|[k,v*2]})
+end
+
+assert("Enumerable#to_h with a multi-value yield") do
+  c = Class.new {
+    include Enumerable
+    def each
+      yield 1, 2
+      yield 3, 4
+    end
+  }
+  assert_equal({2=>1, 4=>3}, c.new.to_h{|k,v|[v,k]})
+  assert_equal({1=>4, 3=>8}, c.new.to_h(&->(k, v) { [k, v*2] }))
+  assert_equal({0=>1, 1=>2}, [1, 2].each_with_index.to_h{|x,i|[i,x]})
 end
 
 assert("Enumerable#filter_map") do
@@ -378,13 +410,48 @@ assert('Enumerable#count - an argument decides over a block') do
   assert_equal 1, (1..4).count(2) {|x| true }
   assert_equal 1, ({a: 1, b: 2}).count([:a, 1]) {|x| true }
 
-  # an element is taken for equal to itself, `==` reaching it through OP_EQ
+  # an element is taken for equal to itself, as `rb_equal()` takes it
   never = Class.new { def ==(other); false; end }.new
   one = Class.new do
     include Enumerable
     define_method(:each) {|&b| b.call(never) }
   end.new
   assert_equal 1, one.count(never)
+end
+
+assert('Enumerable#count and #find_index take an element for equal to itself') do
+  # CRuby compares an element with `rb_equal()`, which answers for an object
+  # and itself before it asks `==`, so a `==` that denies its own receiver does
+  # not hide it, and a `==` that accepts anything is still asked about another
+  # object. `Array#count` walks in C and compares the same way; the walk made
+  # in Ruby compares through `Array#__svalue_eq`, which answers what
+  # `mrb_equal()` answers in C and hands a `==` written in Ruby back.
+  never = Class.new { def ==(other); false; end }.new
+  always = Class.new { def ==(other); true; end }.new
+  e = Class.new do
+    include Enumerable
+    define_method(:each) {|&b| b.call(never); b.call(always) }
+  end.new
+  assert_equal 2, e.count(never)        # itself, and `always` accepts it too
+  assert_equal 1, e.count(always)
+  assert_equal 1, e.count(Object.new)
+  assert_equal 0, e.find_index(never)
+  assert_equal 1, e.find_index(always)
+  assert_equal 1, e.find_index(Object.new)
+  assert_nil [never].find_index(Object.new)
+end
+
+assert('Enumerable#count sends a `==` written in Ruby in the VM it runs in') do
+  # `Array#__svalue_eq` answers `:send` for such a `==` instead of calling it
+  # from C, so a `Fiber.yield` inside it has no C frame to cross, as in CRuby.
+  yielder = Class.new { def ==(other); Fiber.yield(:asked); true; end }.new
+  e = Class.new do
+    include Enumerable
+    define_method(:each) {|&b| b.call(yielder) }
+  end.new
+  f = Fiber.new { e.count(Object.new) }
+  assert_equal :asked, f.resume
+  assert_equal 1, f.resume
 end
 
 assert("Array#count with a NaN") do
@@ -399,4 +466,21 @@ assert("Array#count with a NaN") do
   assert_equal 1, [a].count(a)
   assert_equal 0, [a].count(b)
   assert_equal 2, [a, a].count(a)
+end
+
+assert("Array#minmax keeps the pair it returns out of reach") do
+  skip unless Object.const_defined?(:ObjectSpace)
+  seen = []
+  c = Class.new do
+    attr_reader :v
+    def initialize(v); @v = v; end
+    define_method(:<=>) do |o|
+      ObjectSpace.each_object(Array) { |a| seen << a }
+      @v <=> o.v
+    end
+  end
+  a = [c.new(2), c.new(1), c.new(3)]
+  r = a.minmax
+  assert_equal [1, 3], r.map(&:v)
+  assert_false seen.any? { |x| x.equal?(r) }
 end

@@ -1,8 +1,13 @@
 #ifndef PRISM_CUSTOM_ALLOCATOR_H
 #define PRISM_CUSTOM_ALLOCATOR_H
 
+/* The libc branches below name malloc() and friends, and Prism 2 no longer
+   pulls <stdlib.h> in before this header. */
+#include <stdlib.h>
+
 #if defined(MRC_TARGET_MRUBY)
   #include "mruby.h"
+  #include <string.h>
 
   #if defined(MRC_ALLOC_LIBC)
     #define xmalloc(size)             malloc(size)
@@ -15,8 +20,23 @@
     #define mrc_realloc(c,ptr,size)   realloc(ptr, size)
     #define mrc_free(c,ptr)           free(ptr)
   #else
-    extern mrb_state *global_mrb;
+    extern MRC_THREAD_LOCAL mrb_state *global_mrb;
 
+    /* Prism 2 builds the tree in the arena the compiler context owns
+       (node_arena) and the parser's own state in a second one, and gives each
+       back in one piece with pm_arena_cleanup(): a tree of any depth is freed
+       by a walk over its blocks, not over its nodes, so the glue keeps no
+       arena of its own.  Prism's blocks come from the state's allocator at
+       the size Prism asks for.  mrb_malloc() raises when it fails; where Prism
+       is compiled as C beside a C++ core that throw would pass through Prism's
+       frames, so the blocks come from libc there (MRC_PRISM_LIBC, set by the
+       gem's mrbgem.rake). */
+  #if defined(MRC_PRISM_LIBC)
+    #define xmalloc(size)             malloc(size)
+    #define xcalloc(nmemb,size)       calloc(nmemb, size)
+    #define xrealloc(ptr,size)        realloc(ptr, size)
+    #define xfree(ptr)                free(ptr)
+  #else
     /* mrb_malloc()/mrb_calloc() answer a size of zero with NULL, where
        malloc() and calloc() answer with a pointer.  Prism is written against
        the latter: it hands what it gets straight to memcpy() and stores it in
@@ -42,6 +62,7 @@
     #define xcalloc(nmemb,size)       mrc_prism_calloc(nmemb, size)
     #define xrealloc(ptr,size)        mrb_realloc(global_mrb, ptr, size)
     #define xfree(ptr)                mrb_free(global_mrb, ptr)
+  #endif
 
     #define mrc_malloc(c,size)        mrb_malloc(c->mrb, size)
     #define mrc_calloc(c,nmemb,size)  mrb_calloc(c->mrb, nmemb, size)

@@ -31,12 +31,22 @@ hash_values_at(mrb_state *mrb, mrb_value hash)
   mrb_value result = mrb_ary_new_capa(mrb, argc);
   if (argc == 0) return result;
 
+  /* a key's #hash and #eql? must not reach the result being filled */
+  mrb_ary_ptr(result)->c = NULL; /* hide from ObjectSpace.each_object */
   int ai = mrb_gc_arena_save(mrb);
   for (mrb_int i = 0; i < argc; i++) {
     mrb_ary_push(mrb, result, mrb_hash_get(mrb, hash, argv[i]));
     mrb_gc_arena_restore(mrb, ai);
   }
+  mrb_ary_ptr(result)->c = mrb->array_class;
   return result;
+}
+
+/* the new Hash dst compares its keys as src does; dst is still empty */
+static void
+copy_identity(mrb_value dst, mrb_value src)
+{
+  mrb_hash_ptr(dst)->flags |= mrb_hash_ptr(src)->flags & MRB_HASH_COMPARE_BY_IDENTITY;
 }
 
 /*
@@ -57,16 +67,26 @@ hash_slice(mrb_state *mrb, mrb_value hash)
 
   mrb_get_args(mrb, "*", &argv, &argc);
   mrb_value result = mrb_hash_new_capa(mrb, argc);
+  copy_identity(result, hash);
   if (argc == 0) return result; /* empty hash */
+  /* a key's #hash and #eql? must not reach the result being filled */
+  mrb_hash_ptr(result)->c = NULL; /* hide from ObjectSpace.each_object */
+  int ai = mrb_gc_arena_save(mrb);
   for (mrb_int i = 0; i < argc; i++) {
     mrb_value key = argv[i];
     mrb_value val;
 
     val = mrb_hash_fetch(mrb, hash, key, mrb_undef_value());
     if (!mrb_undef_p(val)) {
+      /* On the arena for the set: it asks the key for its hash code, and Ruby
+         there can delete the pair out of `hash`, after which the value is held
+         by this frame alone, which the GC does not scan. */
+      mrb_gc_protect(mrb, val);
       mrb_hash_set(mrb, result, key, val);
     }
+    mrb_gc_arena_restore(mrb, ai);
   }
+  mrb_hash_ptr(result)->c = mrb->hash_class;
   return result;
 }
 
@@ -93,9 +113,16 @@ static int
 slice_bang_i(mrb_state *mrb, mrb_value key, mrb_value val, void *data)
 {
   struct slice_bang_i_arg *args = (struct slice_bang_i_arg *)data;
+  int ai = mrb_gc_arena_save(mrb);
+  /* On the arena for the lookup: it asks the key for its hash code and its
+     eql?, and Ruby there can delete this pair from the hash being walked. The
+     push then allocates, so the key has to stay reachable until the array
+     holds it, and this frame is all that holds it in between. */
+  mrb_gc_protect(mrb, key);
   if (!mrb_hash_key_p(mrb, args->keep_keys, key)) {
     mrb_ary_push(mrb, args->keys_to_remove, key);
   }
+  mrb_gc_arena_restore(mrb, ai);
   return 0; /* Continue iteration */
 }
 
@@ -119,21 +146,32 @@ hash_slice_bang(mrb_state *mrb, mrb_value self)
 
   mrb_get_args(mrb, "*", &argv, &argc);
 
+  /* A key's #hash and #eql? run Ruby, which must not reach what is built
+     here: the record of the keys to keep or to remove, or the result. */
   args.keep_keys = mrb_hash_new_capa(mrb, argc);
+  mrb_hash_ptr(args.keep_keys)->c = NULL; /* hide from ObjectSpace.each_object */
   for (mrb_int i = 0; i < argc; i++) {
     mrb_hash_set(mrb, args.keep_keys, argv[i], mrb_true_value());
   }
 
   args.keys_to_remove = mrb_ary_new(mrb);
+  mrb_ary_ptr(args.keys_to_remove)->c = NULL;
   mrb_hash_foreach(mrb, mrb_hash_ptr(self), slice_bang_i, &args);
 
   mrb_int len = RARRAY_LEN(args.keys_to_remove);
   mrb_value removed_hash = mrb_hash_new_capa(mrb, len);
+  mrb_hash_ptr(removed_hash)->c = NULL;
+  int ai = mrb_gc_arena_save(mrb);
   for (mrb_int i = 0; i < len; i++) {
     mrb_value key = mrb_ary_ref(mrb, args.keys_to_remove, i);
     mrb_value val = mrb_hash_delete_key(mrb, self, key);
+    /* the delete has taken the pair out of `self`, so this frame is what holds
+       the value while the set asks the key for its hash code */
+    mrb_gc_protect(mrb, val);
     mrb_hash_set(mrb, removed_hash, key, val);
+    mrb_gc_arena_restore(mrb, ai);
   }
+  mrb_hash_ptr(removed_hash)->c = mrb->hash_class;
 
   return removed_hash;
 }
@@ -158,10 +196,14 @@ hash_except(mrb_state *mrb, mrb_value hash)
   /* build a plain Hash instead of a dup: as in CRuby, the receiver's class
      and default value do not carry over to the result */
   mrb_value result = mrb_hash_new_capa(mrb, mrb_hash_size(mrb, hash));
+  copy_identity(result, hash);
+  /* a key's #hash and #eql? must not reach the result being filled */
+  mrb_hash_ptr(result)->c = NULL; /* hide from ObjectSpace.each_object */
   mrb_hash_merge(mrb, result, hash);
   for (mrb_int i = 0; i < argc; i++) {
     mrb_hash_delete_key(mrb, result, argv[i]);
   }
+  mrb_hash_ptr(result)->c = mrb->hash_class;
   return result;
 }
 
@@ -199,11 +241,11 @@ hash_s_create(mrb_state *mrb, mrb_value klass)
     /* Case 1: Hash argument - copy constructor */
     if (mrb_hash_p(obj)) {
       hash = mrb_hash_new(mrb);
+      copy_identity(hash, obj);
+      mrb_hash_ptr(hash)->c = NULL; /* hide from ObjectSpace.each_object */
       mrb_hash_merge(mrb, hash, obj);
-      /* Set the correct class if it's a subclass */
-      if (mrb_class_ptr(klass) != mrb->hash_class) {
-        mrb_obj_ptr(hash)->c = mrb_class_ptr(klass);
-      }
+      /* the class is set here, a subclass's included */
+      mrb_obj_ptr(hash)->c = mrb_class_ptr(klass);
       return hash;
     }
 
@@ -211,6 +253,8 @@ hash_s_create(mrb_state *mrb, mrb_value klass)
     if (mrb_array_p(obj)) {
       mrb_int ary_len = RARRAY_LEN(obj);
       hash = mrb_hash_new_capa(mrb, ary_len);
+      mrb_hash_ptr(hash)->c = NULL; /* hide from ObjectSpace.each_object */
+      int ai = mrb_gc_arena_save(mrb);
 
       for (mrb_int i = 0; i < ary_len; i++) {
         mrb_value elem = mrb_ary_ref(mrb, obj, i);
@@ -238,12 +282,16 @@ hash_s_create(mrb_state *mrb, mrb_value klass)
                      "invalid number of elements (%i for 1..2)", elem_len);
         }
 
+        /* On the arena for the set: it asks the key for its eql?, and Ruby
+           there can empty `obj`, after which the pair is held by this frame
+           alone, which the GC does not scan. */
+        mrb_gc_protect(mrb, key);
+        mrb_gc_protect(mrb, val);
         mrb_hash_set(mrb, hash, key, val);
+        mrb_gc_arena_restore(mrb, ai);
       }
-      /* Set the correct class if it's a subclass */
-      if (mrb_class_ptr(klass) != mrb->hash_class) {
-        mrb_obj_ptr(hash)->c = mrb_class_ptr(klass);
-      }
+      /* the class is set here, a subclass's included */
+      mrb_obj_ptr(hash)->c = mrb_class_ptr(klass);
       return hash;
     }
   }
@@ -254,14 +302,14 @@ hash_s_create(mrb_state *mrb, mrb_value klass)
   }
 
   hash = mrb_hash_new_capa(mrb, argc / 2);
+  /* a key's #hash and #eql? must not reach the hash being filled */
+  mrb_hash_ptr(hash)->c = NULL; /* hide from ObjectSpace.each_object */
   for (mrb_int i = 0; i < argc; i += 2) {
     mrb_hash_set(mrb, hash, argv[i], argv[i + 1]);
   }
 
-  /* Set the correct class if it's a subclass */
-  if (mrb_class_ptr(klass) != mrb->hash_class) {
-    mrb_obj_ptr(hash)->c = mrb_class_ptr(klass);
-  }
+  /* the class is set here, a subclass's included */
+  mrb_obj_ptr(hash)->c = mrb_class_ptr(klass);
 
   return hash;
 }
@@ -294,11 +342,18 @@ static int
 hash_key_i(mrb_state *mrb, mrb_value key, mrb_value val, void *data)
 {
   struct key_search *search = (struct key_search*)data;
+  int ai = mrb_gc_arena_save(mrb);
+  /* On the arena for the comparison: the `==` below runs Ruby, and it can
+     delete this pair from the hash being walked, after which the key is held
+     by this frame alone, which the GC does not scan. A match leaves it on the
+     arena, since what carries it from here is the answer in C. */
+  mrb_gc_protect(mrb, key);
   if (mrb_equal(mrb, val, search->target)) {
     search->result = key;
     search->found = TRUE;
     return 1; /* Stop iteration */
   }
+  mrb_gc_arena_restore(mrb, ai);
   return 0; /* Continue iteration */
 }
 
@@ -329,6 +384,30 @@ hash_key(mrb_state *mrb, mrb_value hash)
   mrb_hash_foreach(mrb, mrb_hash_ptr(hash), hash_key_i, &search);
 
   return search.found ? search.result : mrb_nil_value();
+}
+
+/*
+ *  call-seq:
+ *     hsh.__value_eq(key, value) -> true, false or :send
+ *
+ *  Internal method: whether `value` is equal to what `hsh` holds under `key`,
+ *  with `value` as the receiver of `==`, answered as `mrb_equal_in_c()`
+ *  answers it, and `false` when `hsh` has no such key. `Hash#<` and its three
+ *  siblings compare each pair through it, so a value is taken for equal to
+ *  itself before its `==` is asked, as CRuby's `rb_equal()` takes it, and a
+ *  `==` written in Ruby is sent by the caller in the VM it is already in.
+ */
+static mrb_value
+hash_value_eq(mrb_state *mrb, mrb_value hash)
+{
+  mrb_value key, val;
+
+  mrb_get_args(mrb, "oo", &key, &val);
+  mrb_value v = mrb_hash_fetch(mrb, hash, key, mrb_undef_value());
+  if (mrb_undef_p(v)) return mrb_false_value();
+  int r = mrb_equal_in_c(mrb, val, v);
+  if (r < 0) return mrb_symbol_value(MRB_SYM(send));
+  return mrb_bool_value(r);
 }
 
 /*
@@ -376,7 +455,27 @@ static const mrb_mt_entry hash_ext_rom_entries[] = {
   MRB_MT_ENTRY(hash_except,    MRB_SYM(except), MRB_ARGS_ANY()),
   MRB_MT_ENTRY(hash_key,       MRB_SYM(key), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(hash_merge,     MRB_SYM(__merge), MRB_ARGS_ANY()),
+  MRB_MT_ENTRY(hash_value_eq,  MRB_SYM(__value_eq), MRB_ARGS_REQ(2)),
 };
+
+/*
+ *  call-seq:
+ *    Hash.try_convert(object) -> object or nil
+ *
+ *  Returns +object+ if it is a Hash, nil otherwise. mruby converts
+ *  nothing implicitly, so unlike CRuby's this does not call #to_hash:
+ *  it reports what mruby takes as a Hash, which is a Hash alone.
+ *
+ *    Hash.try_convert({a: 1})  #=> {a: 1}
+ *    Hash.try_convert(1)    #=> nil
+ */
+static mrb_value
+hash_s_try_convert(mrb_state *mrb, mrb_value klass)
+{
+  mrb_value obj = mrb_get_arg1(mrb);
+
+  return mrb_hash_p(obj) ? obj : mrb_nil_value();
+}
 
 void
 mrb_mruby_hash_ext_gem_init(mrb_state *mrb)
@@ -386,6 +485,7 @@ mrb_mruby_hash_ext_gem_init(mrb_state *mrb)
   h = mrb->hash_class;
   MRB_MT_INIT_ROM(mrb, h, hash_ext_rom_entries);
   mrb_define_class_method_id(mrb, h, MRB_OPSYM(aref), hash_s_create, MRB_ARGS_ANY());
+  mrb_define_class_method_id(mrb, h, MRB_SYM(try_convert), hash_s_try_convert, MRB_ARGS_REQ(1));
 }
 
 void

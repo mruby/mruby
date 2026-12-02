@@ -371,6 +371,12 @@ assert('Float#to_i', '15.2.9.3.14') do
   assert_raise(FloatDomainError) { Float::INFINITY.to_i }
   assert_raise(FloatDomainError) { (-Float::INFINITY).to_i }
   assert_raise(FloatDomainError) { Float::NAN.to_i }
+
+  # an Integer past what a 32-bit word carries inline, but within 32 bits
+  assert_equal(1500000000, 1500000000.75.to_i)
+  assert_equal(-1500000000, -1500000000.75.to_i)
+  assert_equal(1500000000, 1500000000.25.round)
+  assert_equal(1500000000, 1500000000.75.floor)
 end
 
 assert('Float#truncate', '15.2.9.3.15') do
@@ -463,6 +469,127 @@ assert('Float literal underflow') do
   assert_equal 0.0, 1.0e-400
   assert_equal 0.0, 9.99e-344
   assert_equal(-0.0, -92170141183460469231731687303715884105729e-383)
+end
+
+assert('Float arithmetic redefined on Float itself reaches the redefinition') do
+  # `OP_ADD`, `OP_SUB`, `OP_MUL` and `OP_DIV` answer `a + b` from C for a
+  # Float receiver, and `OP_ADDI`, `OP_SUBI`, `OP_ADDILV` and `OP_SUBILV` do
+  # the same for an Integer immediate operand; see the Integer test. A
+  # redefinition on `Float` leaves an Integer receiver with a Float argument
+  # to `Integer#+`, which is not the operator replaced.
+  Float.class_eval do
+    alias_method :__add_before_test, :+
+    alias_method :__sub_before_test, :-
+    alias_method :__mul_before_test, :*
+    alias_method :__div_before_test, :/
+    def +(other) [:add, self, other] end
+    def -(other) [:sub, self, other] end
+    def *(other) [:mul, self, other] end
+    def /(other) [:div, self, other] end
+  end
+  begin
+    a = 7.5
+    b = 2.0
+    sum = a + b
+    diff = a - b
+    prod = a * b
+    quot = a / b
+    int_arg = a + 2
+    imm_sum = a + 1
+    imm_diff = a - 1
+    lv = a
+    lv += 1
+    lv_sum = lv
+    lv = a
+    lv -= 1
+    lv_diff = lv
+    int_recv = 2 + a
+  ensure
+    Float.class_eval do
+      alias_method :+, :__add_before_test
+      alias_method :-, :__sub_before_test
+      alias_method :*, :__mul_before_test
+      alias_method :/, :__div_before_test
+      if respond_to?(:remove_method, true)
+        remove_method :__add_before_test, :__sub_before_test,
+                      :__mul_before_test, :__div_before_test
+      end
+    end
+  end
+  assert_equal [:add, 7.5, 2.0], sum
+  assert_equal [:sub, 7.5, 2.0], diff
+  assert_equal [:mul, 7.5, 2.0], prod
+  assert_equal [:div, 7.5, 2.0], quot
+  assert_equal [:add, 7.5, 2], int_arg
+  assert_equal [:add, 7.5, 1], imm_sum
+  assert_equal [:sub, 7.5, 1], imm_diff
+  assert_equal [:add, 7.5, 1], lv_sum
+  assert_equal [:sub, 7.5, 1], lv_diff
+  assert_float 9.5, int_recv
+  a = 7.5
+  assert_float 9.5, a + 2.0
+  assert_float 8.5, a + 1
+  a += 1
+  assert_float 8.5, a
+end
+
+assert('Float comparison redefined on Float itself reaches the redefinition') do
+  # `OP_EQ`, `OP_LT`, `OP_LE`, `OP_GT` and `OP_GE` answer `a < b` from C for
+  # a Float receiver on the same terms as the arithmetic opcodes above, and
+  # `a == a` is answered without any comparison whenever the two hold the
+  # same value; see the Integer test.
+  Float.class_eval do
+    alias_method :__eq_before_test, :==
+    alias_method :__lt_before_test, :<
+    alias_method :__le_before_test, :<=
+    alias_method :__gt_before_test, :>
+    alias_method :__ge_before_test, :>=
+    def ==(other) [:eq, self, other] end
+    def <(other) [:lt, self, other] end
+    def <=(other) [:le, self, other] end
+    def >(other) [:gt, self, other] end
+    def >=(other) [:ge, self, other] end
+  end
+  begin
+    a = 7.5
+    b = 2.0
+    eq = a == b
+    same = a == a
+    lt = a < b
+    le = a <= b
+    gt = a > b
+    ge = a >= b
+    int_arg = a < 2
+    int_recv = 2 < a
+    index = [a, b].index(b)    # `mrb_equal()` asks the redefinition
+  ensure
+    Float.class_eval do
+      alias_method :==, :__eq_before_test
+      alias_method :<, :__lt_before_test
+      alias_method :<=, :__le_before_test
+      alias_method :>, :__gt_before_test
+      alias_method :>=, :__ge_before_test
+      if respond_to?(:remove_method, true)
+        remove_method :__eq_before_test, :__lt_before_test, :__le_before_test,
+                      :__gt_before_test, :__ge_before_test
+      end
+    end
+  end
+  assert_equal [:eq, 7.5, 2.0], eq
+  assert_equal 0, index
+  assert_equal [:eq, 7.5, 7.5], same
+  assert_equal [:lt, 7.5, 2.0], lt
+  assert_equal [:le, 7.5, 2.0], le
+  assert_equal [:gt, 7.5, 2.0], gt
+  assert_equal [:ge, 7.5, 2.0], ge
+  assert_equal [:lt, 7.5, 2], int_arg
+  assert_true int_recv
+  a = 7.5
+  b = 2.0
+  assert_false a == b
+  assert_true a == a
+  assert_false a < b
+  assert_true a >= b
 end
 
 end # const_defined?(:Float)

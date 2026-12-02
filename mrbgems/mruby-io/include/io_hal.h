@@ -38,10 +38,31 @@ MRB_BEGIN_DECL
  * Platform-independent type definitions
  */
 
+/* A host that names struct stat's time fields with macros (st_atime for
+   st_atim.tv_sec, as glibc does) would rewrite the same names below, whose
+   own are plain members.  A source of this gem includes <sys/stat.h> after
+   this header and never sees them defined here, but the amalgamated build
+   puts every header in one translation unit, where another gem's header
+   (mruby-compiler's prism) has pulled <sys/stat.h> in first.  Set them
+   aside across the struct and put them back, so that reading the system's
+   fields by their documented names still works afterwards. */
+#ifdef st_atime
+# define MRB_IO_STAT_TIME_MACROS_SET_ASIDE
+# if defined(__GNUC__) || defined(__clang__) || defined(_MSC_VER)
+#  pragma push_macro("st_atime")
+#  pragma push_macro("st_mtime")
+#  pragma push_macro("st_ctime")
+#  define MRB_IO_STAT_TIME_MACROS_RESTORABLE
+# endif
+# undef st_atime
+# undef st_mtime
+# undef st_ctime
+#endif
+
 /* File status structure - platform-independent representation */
 typedef struct mrb_io_stat {
-  mrb_int st_dev;       /* Device ID */
-  mrb_int st_ino;       /* Inode number */
+  uint64_t st_dev;      /* Device ID, whole: it names the file with st_ino */
+  uint64_t st_ino;      /* Inode number, whole, even where mrb_int is narrower */
   mrb_int st_mode;      /* File mode/permissions */
   mrb_int st_nlink;     /* Number of hard links */
   mrb_int st_uid;       /* User ID */
@@ -54,6 +75,16 @@ typedef struct mrb_io_stat {
   mrb_int  st_blksize;   /* Block size for filesystem I/O */
   mrb_int  st_blocks;    /* Number of 512B blocks allocated */
 } mrb_io_stat;
+
+#ifdef MRB_IO_STAT_TIME_MACROS_SET_ASIDE
+# ifdef MRB_IO_STAT_TIME_MACROS_RESTORABLE
+#  pragma pop_macro("st_ctime")
+#  pragma pop_macro("st_mtime")
+#  pragma pop_macro("st_atime")
+#  undef MRB_IO_STAT_TIME_MACROS_RESTORABLE
+# endif
+# undef MRB_IO_STAT_TIME_MACROS_SET_ASIDE
+#endif
 
 /* Timeval structure for select() */
 typedef struct mrb_io_timeval {
@@ -170,6 +201,54 @@ int mrb_hal_io_lstat(mrb_state *mrb, const char *path, mrb_io_stat *st);
  */
 int mrb_hal_io_chmod(mrb_state *mrb, const char *path, mrb_int mode);
 
+/* What mrb_hal_io_access() is asked of a file, or'ed together */
+#define MRB_IO_ACCESS_R 4
+#define MRB_IO_ACCESS_W 2
+#define MRB_IO_ACCESS_X 1
+/* by the real user and group IDs rather than the effective ones, for
+   File.readable_real? and the rest; a port where the two are one ignores
+   it */
+#define MRB_IO_ACCESS_REAL 8
+
+/**
+ * Check whether the process may read, write or execute a file
+ *
+ * @param mrb mruby state
+ * @param path File path (UTF-8)
+ * @param mode MRB_IO_ACCESS_R, MRB_IO_ACCESS_W and MRB_IO_ACCESS_X or'ed
+ * @return 0 if every access asked is allowed, -1 otherwise (sets errno)
+ */
+int mrb_hal_io_access(mrb_state *mrb, const char *path, int mode);
+
+#ifdef MRB_HAL_IO_HAS_OWNER
+/* What mrb_hal_io_owner() answers, or'ed together */
+#define MRB_IO_OWNER_USER  1  /* the effective user owns the file */
+#define MRB_IO_OWNER_GROUP 2  /* its group is the effective group or one of
+                                 the process's supplementary groups */
+
+/**
+ * Whether the process owns a file, as `File.owned?` and `File.grpowned?` ask
+ *
+ * @param mrb mruby state
+ * @param st The file's status, from mrb_hal_io_stat()
+ * @return MRB_IO_OWNER_USER and MRB_IO_OWNER_GROUP or'ed
+ */
+int mrb_hal_io_owner(mrb_state *mrb, const mrb_io_stat *st);
+#endif
+
+/**
+ * Set file access and modification times
+ *
+ * @param mrb mruby state
+ * @param path File path (UTF-8)
+ * @param atime New access time, or NULL for the current time
+ * @param mtime New modification time, or NULL for the current time
+ * @return 0 on success, -1 on error (sets errno)
+ */
+int mrb_hal_io_utime(mrb_state *mrb, const char *path,
+                     const mrb_io_timeval *atime,
+                     const mrb_io_timeval *mtime);
+
 /**
  * Set/get file creation mask
  *
@@ -188,6 +267,23 @@ mrb_int mrb_hal_io_umask(mrb_state *mrb, mrb_int mask);
  * @return 0 on success, -1 on error (sets errno)
  */
 int mrb_hal_io_ftruncate(mrb_state *mrb, int fd, mrb_int length);
+
+#ifdef MRB_HAL_IO_HAS_BIRTHTIME
+/**
+ * Get the creation time of a file
+ *
+ * Kept apart from mrb_hal_io_stat(): where reading it takes a system call
+ * of its own (statx(2) on Linux), only the caller who asks pays for it.
+ *
+ * @param mrb mruby state
+ * @param path File path (UTF-8), or NULL to ask by descriptor
+ * @param fd File descriptor, read when path is NULL
+ * @param t Output creation time in seconds
+ * @return 0 on success, 1 when the file has no creation time (a filesystem
+ *         or kernel that keeps none), -1 on error (sets errno)
+ */
+int mrb_hal_io_birthtime(mrb_state *mrb, const char *path, int fd, mrb_int *t);
+#endif /* MRB_HAL_IO_HAS_BIRTHTIME */
 
 #ifdef MRB_HAL_IO_HAS_FLOCK
 /**

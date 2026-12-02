@@ -46,6 +46,24 @@ assert('Kernel#instance_variable_set', '15.3.1.3.22') do
   end
   assert_raise(FrozenError) { o.freeze.instance_variable_set(:@a, 2) }
   assert_raise(FrozenError, ArgumentError) { nil.instance_variable_set(:@a, 2) }
+  # a type without an iv slot keeps them in a side table
+  s = "abc"
+  assert_equal 1, s.instance_variable_set(:@a, 1)
+  assert_equal 1, s.instance_variable_get(:@a)
+  assert_true s.instance_variable_defined?(:@a)
+  assert_equal [:@a], s.instance_variables
+  assert_equal [], "bare".instance_variables
+  assert_equal [], [].instance_variables
+  assert_equal [], (1..2).instance_variables
+  a = []
+  a.instance_variable_set(:@b, 2)
+  assert_equal [:@b], a.instance_variables
+  assert_equal [:@b], a.dup.instance_variables
+  assert_equal 2, a.remove_instance_variable(:@b)
+  assert_equal [], a.instance_variables
+  assert_raise(FrozenError) { "frozen".freeze.instance_variable_set(:@a, 2) }
+  assert_raise(FrozenError, ArgumentError) { 1.instance_variable_set(:@a, 2) }
+  assert_raise(FrozenError, ArgumentError) { :sym.instance_variable_set(:@a, 2) }
 end
 
 assert('Kernel#instance_variables', '15.3.1.3.23') do
@@ -95,6 +113,23 @@ assert('Kernel#public_methods', '15.3.1.3.38') do
   assert_equal [:foo], c.new.public_methods(false)
 end
 
+assert('Kernel#public_methods and #private_methods take the nearest definition') do
+  a = Class.new do
+    private def foo; end
+    def bar; end
+  end
+  b = Class.new(a) do
+    public def foo; end
+    private def bar; end
+  end
+  o = b.new
+  assert_include o.public_methods, :foo
+  assert_not_include o.private_methods, :foo
+  assert_include o.private_methods, :bar
+  assert_not_include o.public_methods, :bar
+  assert_not_include o.methods, :bar
+end
+
 assert('Kernel#singleton_methods', '15.3.1.3.45') do
   assert_equal singleton_methods.class, Array
 end
@@ -121,6 +156,25 @@ assert('Kernel#local_variables', '15.3.1.3.28') do
   end
 
   assert_equal [:a], local_var_list
+
+  # A `define_method` block keeps the closure it was made with, so the locals
+  # it closes over are among its own; the `def` above it ends the walk.
+  def local_var_dm_maker(kl)
+    b = 2
+    kl.send(:define_method, :dm_list) { local_variables.sort }
+  end
+
+  k = Class.new
+  local_var_dm_maker(k)
+  assert_equal [:b, :kl], k.new.dm_list
+
+  # a pattern nested in a destructured parameter adds no name of its own
+  def local_var_nested((((a, b)), c), d) local_variables end
+  assert_equal [:a, :b, :c, :d], local_var_nested([[[1, 2]], 3], 4).sort
+  def local_var_nested_blk
+    Proc.new { |((x, y)), z| local_variables }.call([[1, 2]], 3)
+  end
+  assert_equal [:x, :y, :z], local_var_nested_blk.sort
 end
 
 # Kernel.local_variables is not provided by mruby. '15.3.1.2.7'
@@ -134,6 +188,19 @@ assert('Kernel#define_singleton_method') do
   assert_equal :singleton_method_ok, o.test_method
   assert_raise(TypeError) { 2.define_singleton_method(:f){} }
   assert_raise(FrozenError) { [].freeze.define_singleton_method(:f){} }
+
+  # a Proc body
+  o = Object.new
+  assert_equal :by_proc, o.define_singleton_method(:by_proc, Proc.new { :proc_ok })
+  assert_equal :proc_ok, o.by_proc
+  assert_raise(TypeError) { o.define_singleton_method(:f, 1) }
+  assert_raise(ArgumentError) { o.define_singleton_method(:f) }
+
+  # a class method named define_method is not what defines it
+  k = Class.new { def self.define_method(*) :taken end }
+  o = k.new
+  assert_equal :by_block, o.define_singleton_method(:by_block) { :block_ok }
+  assert_equal :block_ok, o.by_block
 end
 
 assert('Kernel#singleton_class') do
@@ -334,6 +401,22 @@ assert('Module#instance_methods', '15.2.2.4.33') do
   assert_true r.include?(:method2)
 end
 
+assert('Module#public_instance_methods and #private_instance_methods take the nearest definition') do
+  a = Class.new do
+    private def foo; end
+    def bar; end
+  end
+  b = Class.new(a) do
+    public def foo; end
+    private def bar; end
+  end
+  assert_include b.public_instance_methods, :foo
+  assert_not_include b.private_instance_methods, :foo
+  assert_include b.private_instance_methods, :bar
+  assert_not_include b.public_instance_methods, :bar
+  assert_not_include b.instance_methods, :bar
+end
+
 assert('Module#instance_methods lists a method that is unimplemented here') do
   # `respond_to?` answers false for it, but it is a defined method and the
   # listing says so; see "Kernel#respond_to? with an unimplemented method".
@@ -345,6 +428,66 @@ assert 'Module#prepend #instance_methods(false)' do
   bug6660 = '[ruby-dev:45863]'
   assert_equal([:m1], Class.new{ prepend Module.new; def m1; end }.instance_methods(false), bug6660)
   assert_equal([:m1], Class.new(Class.new{def m2;end}){ prepend Module.new; def m1; end }.instance_methods(false), bug6660)
+end
+
+assert('Module#public_method_defined?, #private_method_defined?, #protected_method_defined?') do
+  mod = Module.new do
+    def mpub; end
+    private def mpriv; end
+    protected def mprot; end
+  end
+  cls = Class.new do
+    include mod
+    def pub; end
+    private def priv; end
+    protected def prot; end
+  end
+  sub = Class.new(cls)
+
+  # each answers for exactly one visibility
+  assert_true  cls.public_method_defined?(:pub)
+  assert_false cls.public_method_defined?(:priv)
+  assert_false cls.public_method_defined?(:prot)
+  assert_false cls.private_method_defined?(:pub)
+  assert_true  cls.private_method_defined?(:priv)
+  assert_false cls.private_method_defined?(:prot)
+  assert_false cls.protected_method_defined?(:pub)
+  assert_false cls.protected_method_defined?(:priv)
+  assert_true  cls.protected_method_defined?(:prot)
+
+  # wherever the method is found
+  assert_true  sub.public_method_defined?(:mpub)
+  assert_true  sub.private_method_defined?(:mpriv)
+  assert_true  sub.protected_method_defined?(:mprot)
+  assert_true  cls.private_method_defined?("initialize")
+
+  # or only where the module defines it itself
+  assert_false sub.public_method_defined?(:pub, false)
+  assert_false sub.private_method_defined?(:priv, false)
+  assert_false sub.protected_method_defined?(:prot, false)
+  assert_true  cls.protected_method_defined?(:prot, false)
+
+  # a visibility changed in a subclass makes the method the subclass's own
+  hidden = Class.new(cls) { private :pub }
+  assert_true  hidden.private_method_defined?(:pub, false)
+  assert_false cls.private_method_defined?(:pub)
+
+  # a name with no method behind it, or with the method undefined
+  assert_false cls.public_method_defined?(:no_such_method)
+  assert_false cls.private_method_defined?(:no_such_method)
+  assert_false cls.protected_method_defined?(:no_such_method)
+  gone = Class.new(cls) { undef_method :pub }
+  assert_false gone.public_method_defined?(:pub)
+  assert_false gone.private_method_defined?(:pub)
+  assert_false gone.protected_method_defined?(:pub)
+  assert_false TestNotImplement.public_method_defined?(:gone)
+
+  # the name has to be a Symbol or a String, and inherit is the only other
+  # argument
+  assert_raise(TypeError) { cls.public_method_defined?(1) }
+  assert_raise(TypeError) { cls.private_method_defined?(nil) }
+  assert_raise(TypeError) { cls.protected_method_defined?([]) }
+  assert_raise(ArgumentError) { cls.public_method_defined?(:pub, false, false) }
 end
 
 assert('Module#remove_class_variable', '15.2.2.4.39') do
@@ -503,4 +646,179 @@ assert('Object#public_send visibility') do
     end
   end.new
   assert_equal [:nope, [1]], mm.public_send(:nope, 1)
+end
+
+assert('Kernel#send and #public_send to method_missing pass keywords') do
+  mm = Class.new do
+    def method_missing(name, *args, **opts, &blk)
+      [name, args, opts, blk&.call]
+    end
+  end.new
+  assert_equal [:nope, [1], { k: 2 }, nil], mm.send(:nope, 1, k: 2)
+  assert_equal [:nope, [1], { k: 2 }, 3], mm.send(:nope, 1, k: 2) { 3 }
+  assert_equal [:nope, [], { k: 2 }, nil], mm.public_send(:nope, k: 2)
+  assert_equal [:nope, [{ k: 2 }], {}, nil], mm.send(:nope, { k: 2 })
+end
+
+assert('Module#remove_method on a module prepended to Integer restores the builtin operator') do
+  # A module prepended to `Integer` changes what `-` resolves to without
+  # touching the method table of `Integer` itself, and `OP_SUB` honors that on
+  # the same terms as a redefinition on `Integer`: the operator resolves to
+  # something other than the builtin, so the opcode sends it. Removing the
+  # method again leaves the module in place but resolves `-` back to the
+  # builtin, which the opcode answers itself once more.
+  m = Module.new { def -(other) [:prepended, self, other] end }
+  Integer.prepend(m)
+  begin
+    a = 7
+    diff = a - 2
+  ensure
+    m.class_eval { remove_method :- }
+  end
+  assert_equal [:prepended, 7, 2], diff
+  a = 7
+  assert_equal 5, a - 2
+end
+
+assert('Module.nesting from a method with a receiver', '15.2.2.2.2') do
+  # `def self.name` does not open a scope of its own: the nesting it answers
+  # with is the one around it, without the singleton class it was installed
+  # in. `class << self` does open one.
+  class Test4NestingInSdef
+    def self.plain; Module.nesting; end
+    class << self
+      def in_sclass; Module.nesting; end
+    end
+  end
+  assert_equal([Test4NestingInSdef], Test4NestingInSdef.plain)
+  assert_equal([Test4NestingInSdef.singleton_class, Test4NestingInSdef],
+               Test4NestingInSdef.in_sclass)
+end
+
+assert('Module#define_method - the visibility it takes from the scope') do
+  c = Class.new do
+    private
+    define_method(:priv) {}
+    protected
+    define_method(:prot) {}
+    public
+    define_method(:pub) {}
+    def self.make; define_method(:from_cm) {}; end
+  end
+  c.make
+  assert_equal [:priv], c.private_instance_methods(false)
+  assert_equal [:prot], c.protected_instance_methods(false)
+  assert_equal [:from_cm, :pub], c.public_instance_methods(false).sort
+
+  # the body of a `class << self` is a body too, and a `def self.x` there
+  # is public whatever it says
+  s = Class.new do
+    class << self
+      private
+      define_method(:sm) {}
+      def sd; end
+      def self.sx; end
+    end
+  end
+  assert_equal [], s.singleton_methods(false)
+  assert_equal [:sd, :sm], s.singleton_class.private_instance_methods(false).sort
+  assert_equal [:sx], s.singleton_class.singleton_methods(false)
+
+  # module_function scope: the instance method is private, the module one public
+  mod = Module.new do
+    module_function
+    define_method(:mf) {}
+  end
+  assert_equal [:mf], mod.private_instance_methods(false)
+  assert_equal [:mf], mod.singleton_methods(false)
+end
+
+assert('Module#attr_* - the visibility they take from the scope') do
+  c = Class.new do
+    private
+    attr_reader :r
+    attr_accessor :a
+    protected
+    attr_writer :w
+    public
+    attr_reader :p
+    def self.make; attr_reader :from_cm; end
+  end
+  c.make
+  assert_equal [:a, :a=, :r], c.private_instance_methods(false).sort
+  assert_equal [:w=], c.protected_instance_methods(false)
+  assert_equal [:from_cm, :p], c.public_instance_methods(false).sort
+
+  # the body of a `class << self` is a body too
+  s = Class.new do
+    class << self
+      private
+      attr_reader :sr
+    end
+  end
+  assert_equal [], s.singleton_methods(false)
+  assert_equal [:sr], s.singleton_class.private_instance_methods(false)
+
+  # module_function scope: private, with no module method copy
+  mod = Module.new do
+    module_function
+    attr_reader :mf
+  end
+  assert_equal [:mf], mod.private_instance_methods(false)
+  assert_equal [], mod.singleton_methods(false)
+end
+
+assert('Module#define_method - where a def in the block lands') do
+  # A `define_method` block keeps the scope it was written in, its cref
+  # along with its locals, so a `def` in it adds to that scope's class and
+  # not to the class the block was installed in.
+  class Test4DmDefTarget
+    def self.install; define_method(:go) { def m; :from_dm; end }; end
+  end
+  Test4DmDefTarget.install
+  Test4DmDefTarget.new.go
+  assert_equal(:from_dm, Test4DmDefTarget.new.m)
+
+  class Test4DmDefWritten
+    def self.body; ::Proc.new { def m; :from_written; end }; end
+  end
+  class Test4DmDefInstalled; end
+  Test4DmDefInstalled.send(:define_method, :go, Test4DmDefWritten.body)
+  Test4DmDefInstalled.new.go
+  assert_equal(:from_written, Test4DmDefWritten.new.m)
+  assert_raise(NoMethodError) { Test4DmDefInstalled.new.m }
+end
+
+assert('Module.nesting from a block given a class to run under') do
+  # `class_eval` names where a `def` in the block goes; the nesting the block
+  # answers with is still the one it was written in.
+  class Test4NestingRecv; end
+  module Test4NestingLex
+    def self.go; Test4NestingRecv.class_eval { Module.nesting }; end
+  end
+  assert_equal([Test4NestingLex], Test4NestingLex.go)
+end
+
+assert('Module.nesting and Module.constants from a method written in a block given a class') do
+  # The class the block was given is where a `def` in the method adds; the
+  # nesting and the constants the method sees are those of the scope the
+  # block was written in, from the method body and from a block in it.
+  class Test4GivenNestingRecv
+    KR = :recv
+  end
+  module Test4GivenNestingLex
+    KL = :lex
+    def self.make
+      Class.new(Test4GivenNestingRecv) do
+        def nesting; Module.nesting; end
+        def nested_nesting; [1].map { Module.nesting }[0]; end
+        def consts; Module.constants; end
+      end
+    end
+  end
+  o = Test4GivenNestingLex.make.new
+  assert_equal([Test4GivenNestingLex], o.nesting)
+  assert_equal([Test4GivenNestingLex], o.nested_nesting)
+  assert_true o.consts.include?(:KL)
+  assert_false o.consts.include?(:KR)
 end

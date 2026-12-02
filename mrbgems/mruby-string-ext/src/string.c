@@ -289,283 +289,192 @@ str_end_with(mrb_state *mrb, mrb_value self)
   return mrb_false_value();
 }
 
-enum tr_pattern_type {
-  TR_UNINITIALIZED = 0,
-  TR_IN_ORDER  = 1,
-  TR_RANGE = 2,
+/* Store character ranges without expanding them, including literal characters
+ * as one-element ranges. The backing array is GC-managed so parse errors and
+ * allocation failures do not leak partially compiled patterns. An array rather
+ * than a string, because the range table is scratch space and must not inherit
+ * the user-facing MRB_STR_LENGTH_MAX cap that a string carries on some
+ * platforms: a long pattern would otherwise raise there for its own size. */
+struct tr_range {
+  mrb_int first, last;
 };
 
-/*
-  #tr Pattern syntax
-
-  <syntax> ::= (<pattern>)* | '^' (<pattern>)*
-  <pattern> ::= <in order> | <range>
-  <in order> ::= (<ch>)+
-  <range> ::= <ch> '-' <ch>
-*/
 struct tr_pattern {
-  uint8_t type;                 // 1:in-order, 2:range
-  mrb_bool flag_reverse : 1;
-  mrb_bool flag_on_heap : 1;
-  uint16_t n;
-  union {
-    uint16_t start_pos;
-    char ch[2];
-  } val;
-  struct tr_pattern *next;
+  mrb_value ranges;
+  uint8_t bitmap[32];
+  mrb_bool reverse;
 };
 
-#define STATIC_TR_PATTERN { 0 }
+/* An upper bound on the number of ranges a pattern may hold, so the ranges
+ * array stays within MRB_ARY_LENGTH_MAX and the pattern is rejected the same
+ * way on every platform rather than tripping a container limit only where one
+ * is set. This is the long-standing tr limit, kept as matz asked. */
+#define TR_RANGE_MAX 65535
 
-static inline void
-tr_free_pattern(mrb_state *mrb, struct tr_pattern *pat)
-{
-  while (pat) {
-    struct tr_pattern *p = pat->next;
-    if (pat->flag_on_heap) {
-      mrb_free(mrb, pat);
-    }
-    pat = p;
-  }
-}
-
-static struct tr_pattern*
-tr_parse_pattern(mrb_state *mrb, struct tr_pattern *ret, const mrb_value v_pattern, mrb_bool flag_reverse_enable, struct tr_pattern *pat0)
-{
-  const char *pattern = RSTRING_PTR(v_pattern);
-  mrb_int pattern_length = RSTRING_LEN(v_pattern);
-  mrb_bool flag_reverse = FALSE;
-  mrb_int i = 0;
-
-  if (flag_reverse_enable && pattern_length >= 2 && pattern[0] == '^') {
-    flag_reverse = TRUE;
-    i++;
-  }
-
-  while (i < pattern_length) {
-    /* is range pattern ? */
-    mrb_bool const ret_uninit = (ret->type == TR_UNINITIALIZED);
-    struct tr_pattern *pat1 = ret_uninit ? ret
-                              : (struct tr_pattern*)mrb_malloc_simple(mrb, sizeof(struct tr_pattern));
-    if (pat1 == NULL) {
-      if (pat0) tr_free_pattern(mrb, pat0);
-      tr_free_pattern(mrb, ret);
-      mrb_exc_raise(mrb, mrb_obj_value(mrb->nomem_err));
-      return NULL;            /* not reached */
-    }
-    if ((i+2) < pattern_length && pattern[i] != '\\' && pattern[i+1] == '-') {
-      pat1->type = TR_RANGE;
-      pat1->flag_reverse = flag_reverse;
-      pat1->flag_on_heap = !ret_uninit;
-      pat1->n = pattern[i+2] - pattern[i] + 1;
-      pat1->next = NULL;
-      pat1->val.ch[0] = pattern[i];
-      pat1->val.ch[1] = pattern[i+2];
-      i += 3;
-    }
-    else {
-      /* in order pattern. */
-      mrb_int start_pos = i++;
-
-      while (i < pattern_length) {
-        if ((i+2) < pattern_length && pattern[i] != '\\' && pattern[i+1] == '-')
-          break;
-        i++;
-      }
-
-      mrb_int len = i - start_pos;
-      if (len > UINT16_MAX) {
-        if (pat0) tr_free_pattern(mrb, pat0);
-        tr_free_pattern(mrb, ret);
-        if (ret != pat1) mrb_free(mrb, pat1);
-        mrb_raise(mrb, E_ARGUMENT_ERROR, "tr pattern too long (max 65535)");
-      }
-      pat1->type = TR_IN_ORDER;
-      pat1->flag_reverse = flag_reverse;
-      pat1->flag_on_heap = !ret_uninit;
-      pat1->n = (uint16_t)len;
-      pat1->next = NULL;
-      pat1->val.start_pos = (uint16_t)start_pos;
-    }
-
-    if (!ret_uninit) {
-      struct tr_pattern *p = ret;
-      while (p->next != NULL) {
-        p = p->next;
-      }
-      p->next = pat1;
-    }
-  }
-
-  return ret;
-}
-
-static inline mrb_int
-tr_find_character(const struct tr_pattern *pat, const char *pat_str, int ch)
-{
-  mrb_int ret = -1;
-  mrb_int n_sum = 0;
-  mrb_int flag_reverse = pat ? pat->flag_reverse : 0;
-
-  while (pat != NULL) {
-    if (pat->type == TR_IN_ORDER) {
-      for (int i = 0; i < pat->n; i++) {
-        if (pat_str[pat->val.start_pos + i] == ch) ret = n_sum + i;
-      }
-    }
-    else if (pat->type == TR_RANGE) {
-      if (pat->val.ch[0] <= ch && ch <= pat->val.ch[1])
-        ret = n_sum + ch - pat->val.ch[0];
-    }
-    else {
-      mrb_assert(pat->type == TR_UNINITIALIZED);
-    }
-    n_sum += pat->n;
-    pat = pat->next;
-  }
-
-  if (flag_reverse) {
-    return (ret < 0) ? MRB_INT_MAX : -1;
-  }
-  return ret;
-}
-
-static inline mrb_int
-tr_get_character(const struct tr_pattern *pat, const char *pat_str, mrb_int n_th)
-{
-  mrb_int n_sum = 0;
-
-  while (pat != NULL) {
-    if (n_th < (n_sum + pat->n)) {
-      mrb_int i = (n_th - n_sum);
-
-      switch (pat->type) {
-      case TR_IN_ORDER:
-        return pat_str[pat->val.start_pos + i];
-      case TR_RANGE:
-        return pat->val.ch[0]+i;
-      case TR_UNINITIALIZED:
-        return -1;
-      }
-    }
-    if (pat->next == NULL) {
-      switch (pat->type) {
-      case TR_IN_ORDER:
-        return pat_str[pat->val.start_pos + pat->n - 1];
-      case TR_RANGE:
-        return pat->val.ch[1];
-      case TR_UNINITIALIZED:
-        return -1;
-      }
-    }
-    n_sum += pat->n;
-    pat = pat->next;
-  }
-
-  return -1;
-}
-
-static inline void
-tr_bitmap_set(uint8_t bitmap[32], uint8_t ch)
-{
-  uint8_t idx1 = ch / 8;
-  uint8_t idx2 = ch % 8;
-  bitmap[idx1] |= (1<<idx2);
-}
-
-static inline mrb_bool
-tr_bitmap_detect(uint8_t bitmap[32], uint8_t ch)
-{
-  uint8_t idx1 = ch / 8;
-  uint8_t idx2 = ch % 8;
-  if (bitmap[idx1] & (1<<idx2))
-    return TRUE;
-  return FALSE;
-}
-
-/* compile pattern to bitmap */
 static void
-tr_compile_pattern(const struct tr_pattern *pat, mrb_value pstr, uint8_t bitmap[32])
+tr_validate(mrb_state *mrb, mrb_value str)
 {
-  const char *pattern = RSTRING_PTR(pstr);
-  mrb_int flag_reverse = pat ? pat->flag_reverse : 0;
-  int i;
-
-  for (int i=0; i<32; i++) {
-    bitmap[i] = 0;
+  if (!mrb_str_valid_encoding_p(mrb, str)) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "invalid UTF-8 byte sequence");
   }
-  while (pat != NULL) {
-    if (pat->type == TR_IN_ORDER) {
-      for (i = 0; i < pat->n; i++) {
-        tr_bitmap_set(bitmap, pattern[pat->val.start_pos + i]);
+}
+
+static mrb_int
+tr_next(const char **p, const char *end, mrb_bool binary)
+{
+#ifdef MRB_UTF8_STRING
+  if (!binary) {
+    mrb_int len;
+    mrb_int cp = (mrb_int)mrb_utf8_decode(*p, end, &len);
+    *p += len;
+    return cp;
+  }
+#else
+  (void)end;
+  (void)binary;
+#endif
+  return (unsigned char)*(*p)++;
+}
+
+static mrb_int
+tr_pattern_next(const char **p, const char *end, mrb_bool binary)
+{
+  mrb_int cp = tr_next(p, end, binary);
+  if (cp == '\\' && *p < end) cp = tr_next(p, end, binary);
+  return cp;
+}
+
+static struct tr_pattern
+tr_parse_pattern(mrb_state *mrb, mrb_value str, mrb_bool reverse)
+{
+  tr_validate(mrb, str);
+  struct tr_pattern pat;
+  memset(pat.bitmap, 0, sizeof(pat.bitmap));
+  pat.ranges = mrb_ary_new(mrb);
+  const char *p = RSTRING_PTR(str), *end = p + RSTRING_LEN(str);
+  mrb_bool binary = RSTR_BINARY_P(mrb_str_ptr(str));
+  pat.reverse = reverse && end - p > 1 && *p == '^';
+  if (pat.reverse) p++;
+  mrb_int total = 0;
+  while (p < end) {
+    struct tr_range range;
+    range.first = range.last = tr_pattern_next(&p, end, binary);
+    if (end - p > 1 && *p == '-') {
+      p++;
+      /* A backslash at a range endpoint is literal, not an escape. */
+      range.last = tr_next(&p, end, binary);
+      if (range.first > range.last) {
+        mrb_raise(mrb, E_ARGUMENT_ERROR, "invalid character range");
       }
     }
-    else if (pat->type == TR_RANGE) {
-      for (i = pat->val.ch[0]; i < pat->val.ch[1]; i++) {
-        tr_bitmap_set(bitmap, i);
-      }
+    mrb_int n = range.last - range.first + 1;
+    if (total > MRB_INT_MAX - n) {
+      mrb_raise(mrb, E_ARGUMENT_ERROR, "tr pattern too long");
     }
-    else {
-      mrb_assert(pat->type == TR_UNINITIALIZED);
+    total += n;
+    if (RARRAY_LEN(pat.ranges) >= TR_RANGE_MAX * 2) {
+      mrb_raise(mrb, E_ARGUMENT_ERROR, "tr pattern too long (max 65535)");
     }
-    pat = pat->next;
+    for (mrb_int ch = range.first; ch <= range.last && ch < 256; ch++) {
+      pat.bitmap[ch / 8] |= 1u << (ch % 8);
+    }
+    mrb_ary_push(mrb, pat.ranges, mrb_fixnum_value(range.first));
+    mrb_ary_push(mrb, pat.ranges, mrb_fixnum_value(range.last));
   }
+  return pat;
+}
 
-  if (flag_reverse) {
-    for (i=0; i<32; i++) {
-      bitmap[i] ^= 0xff;
-    }
+static mrb_int
+tr_find_character(const struct tr_pattern *pat, mrb_int ch)
+{
+  const mrb_value *r = RARRAY_PTR(pat->ranges);
+  mrb_int len = RARRAY_LEN(pat->ranges), found = -1, offset = 0;
+  for (mrb_int i = 0; i < len; i += 2) {
+    mrb_int first = mrb_integer(r[i]), last = mrb_integer(r[i+1]);
+    if (first <= ch && ch <= last) found = offset + (ch - first);
+    offset += last - first + 1;
   }
+  return pat->reverse ? (found < 0 ? MRB_INT_MAX : -1) : found;
+}
+
+/* Keep byte-sized set membership constant-time; larger characters use the
+ * same ranges as transliteration, without allocating a Unicode-sized table. */
+static mrb_bool
+tr_matches(const struct tr_pattern *pat, mrb_int ch)
+{
+  if (ch < 256) {
+    mrb_bool found = (pat->bitmap[ch / 8] & (1u << (ch % 8))) != 0;
+    return found != pat->reverse;
+  }
+  return tr_find_character(pat, ch) >= 0;
+}
+
+static mrb_int
+tr_get_character(const struct tr_pattern *pat, mrb_int index)
+{
+  const mrb_value *r = RARRAY_PTR(pat->ranges);
+  mrb_int len = RARRAY_LEN(pat->ranges), last = -1;
+  for (mrb_int i = 0; i < len; i += 2) {
+    mrb_int first = mrb_integer(r[i]), rlast = mrb_integer(r[i+1]);
+    mrb_int n = rlast - first + 1;
+    if (index < n) return first + index;
+    index -= n;
+    last = rlast;
+  }
+  return last;
+}
+
+/* Commit only after reading the receiver and patterns in full: any of the
+ * arguments may be the receiver itself, and replacements may grow in bytes. */
+static void
+tr_commit(mrb_state *mrb, mrb_value str, mrb_value result)
+{
+  mrb_str_resize(mrb, str, RSTRING_LEN(result));
+  memcpy(RSTRING_PTR(str), RSTRING_PTR(result), RSTRING_LEN(result));
+  RSTR_ENC_COPY(mrb_str_ptr(str), mrb_str_ptr(result));
 }
 
 static mrb_bool
 str_tr(mrb_state *mrb, mrb_value str, mrb_value p1, mrb_value p2, mrb_bool squeeze)
 {
-  struct tr_pattern pat = STATIC_TR_PATTERN;
-  struct tr_pattern rep = STATIC_TR_PATTERN;
-  mrb_bool flag_changed = FALSE;
-  mrb_int lastch = -1;
-
-  mrb_str_modify(mrb, mrb_str_ptr(str));
-  tr_parse_pattern(mrb, &pat, p1, TRUE, NULL);
-  tr_parse_pattern(mrb, &rep, p2, FALSE, &pat);
-  char *s = RSTRING_PTR(str);
-  mrb_int len = RSTRING_LEN(str);
-
-  /* Hoist pointer retrieval outside loop to avoid repeated conditionals */
-  const char *p1_ptr = RSTRING_PTR(p1);
-  const char *p2_ptr = RSTRING_PTR(p2);
-  mrb_int i, j;
-  for (i=j=0; i<len; i++,j++) {
-    mrb_int n = tr_find_character(&pat, p1_ptr, s[i]);
-
-    if (i>j) s[j] = s[i];
-    if (n >= 0) {
-      flag_changed = TRUE;
-      mrb_int c = tr_get_character(&rep, p2_ptr, n);
-
-      if (c < 0 || (squeeze && c == lastch)) {
-        j--;
-        continue;
-      }
-      if (c > 0x80) {
-        tr_free_pattern(mrb, &pat);
-        tr_free_pattern(mrb, &rep);
-        mrb_raisef(mrb, E_ARGUMENT_ERROR, "character (%i) out of range", c);
-      }
-      lastch = c;
-      s[i] = (char)c;
+  mrb_check_frozen(mrb, mrb_str_ptr(str));
+  tr_validate(mrb, str);
+  struct tr_pattern pat = tr_parse_pattern(mrb, p1, TRUE);
+  struct tr_pattern rep = tr_parse_pattern(mrb, p2, FALSE);
+  mrb_value result = mrb_str_new(mrb, NULL, 0);
+  RSTR_ENC_COPY(mrb_str_ptr(result), mrb_str_ptr(str));
+  mrb_bool changed = FALSE;
+  mrb_int last = -1;
+  const char *p = RSTRING_PTR(str), *end = p + RSTRING_LEN(str);
+  while (p < end) {
+    const char *start = p;
+    mrb_int ch = tr_next(&p, end, RSTR_BINARY_P(mrb_str_ptr(str)));
+    mrb_int index = tr_find_character(&pat, ch);
+    if (index < 0) {
+      mrb_str_cat(mrb, result, start, p - start);
+      last = -1;
+      continue;
+    }
+    changed = TRUE;
+    ch = tr_get_character(&rep, index);
+    if (ch < 0 || (squeeze && ch == last)) continue;
+    last = ch;
+    char buf[4];
+    mrb_int len = 1;
+#ifdef MRB_UTF8_STRING
+    if (!RSTR_BINARY_P(mrb_str_ptr(p2))) len = mrb_utf8_to_buf(buf, ch);
+    else
+#endif
+      buf[0] = (char)ch;
+    mrb_str_cat(mrb, result, buf, len);
+    if (RSTR_BINARY_P(mrb_str_ptr(p2)) && ch >= 0x80) {
+      RSTR_ENCODING_SET(mrb_str_ptr(result), MRB_STR_ENCODING_BINARY);
     }
   }
-
-  tr_free_pattern(mrb, &pat);
-  tr_free_pattern(mrb, &rep);
-
-  if (flag_changed) {
-    RSTR_SET_LEN(RSTRING(str), j);
-    RSTRING_PTR(str)[j] = 0;
+  if (changed) {
+    tr_commit(mrb, str, result);
   }
-  return flag_changed;
+  return changed;
 }
 
 /*
@@ -603,7 +512,8 @@ str_tr(mrb_state *mrb, mrb_value str, mrb_value p1, mrb_value p2, mrb_bool squee
  *  "X['\\b']".tr("X\\", "")   #=> "['b']"
  *  "X['\\b']".tr("X-\\]", "") #=> "'b'"
  *
- *  Note: conversion is effective only in ASCII region.
+ * With MRB_UTF8_STRING, UTF-8 strings are transliterated by Unicode codepoint.
+ * Binary strings and builds without MRB_UTF8_STRING use byte values.
  */
 static mrb_value
 str_tr_m(mrb_state *mrb, mrb_value str)
@@ -677,50 +587,34 @@ str_tr_s_bang(mrb_state *mrb, mrb_value str)
 }
 
 static mrb_bool
+str_filter(mrb_state *mrb, mrb_value str, mrb_value v_pat, mrb_bool squeeze)
+{
+  mrb_check_frozen(mrb, mrb_str_ptr(str));
+  tr_validate(mrb, str);
+  mrb_bool has_pattern = !mrb_nil_p(v_pat);
+  struct tr_pattern pat;
+  if (has_pattern) pat = tr_parse_pattern(mrb, v_pat, TRUE);
+  mrb_value result = mrb_str_new(mrb, NULL, 0);
+  RSTR_ENC_COPY(mrb_str_ptr(result), mrb_str_ptr(str));
+  mrb_bool changed = FALSE;
+  mrb_int last = -1;
+  const char *p = RSTRING_PTR(str), *end = p + RSTRING_LEN(str);
+  while (p < end) {
+    const char *start = p;
+    mrb_int ch = tr_next(&p, end, RSTR_BINARY_P(mrb_str_ptr(str)));
+    mrb_bool matches = !has_pattern || tr_matches(&pat, ch);
+    if (matches && (!squeeze || ch == last)) changed = TRUE;
+    else mrb_str_cat(mrb, result, start, p - start);
+    last = ch;
+  }
+  if (changed) tr_commit(mrb, str, result);
+  return changed;
+}
+
+static mrb_bool
 str_squeeze(mrb_state *mrb, mrb_value str, mrb_value v_pat)
 {
-  struct tr_pattern pat_storage = STATIC_TR_PATTERN;
-  struct tr_pattern *pat = NULL;
-  mrb_int i, j;
-  mrb_bool flag_changed = FALSE;
-  mrb_int lastch = -1;
-  uint8_t bitmap[32];
-
-  mrb_str_modify(mrb, mrb_str_ptr(str));
-  if (!mrb_nil_p(v_pat)) {
-    pat = tr_parse_pattern(mrb, &pat_storage, v_pat, TRUE, NULL);
-    tr_compile_pattern(pat, v_pat, bitmap);
-    tr_free_pattern(mrb, pat);
-  }
-  char *s = RSTRING_PTR(str);
-  mrb_int len = RSTRING_LEN(str);
-
-  if (pat) {
-    for (i=j=0; i<len; i++,j++) {
-      if (i>j) s[j] = s[i];
-      if (tr_bitmap_detect(bitmap, s[i]) && s[i] == lastch) {
-        flag_changed = TRUE;
-        j--;
-      }
-      lastch = s[i];
-    }
-  }
-  else {
-    for (i=j=0; i<len; i++,j++) {
-      if (i>j) s[j] = s[i];
-      if (s[i] >= 0 && s[i] == lastch) {
-        flag_changed = TRUE;
-        j--;
-      }
-      lastch = s[i];
-    }
-  }
-
-  if (flag_changed) {
-    RSTR_SET_LEN(RSTRING(str), j);
-    RSTRING_PTR(str)[j] = 0;
-  }
-  return flag_changed;
+  return str_filter(mrb, str, v_pat, TRUE);
 }
 
 /*
@@ -770,31 +664,7 @@ str_squeeze_bang(mrb_state *mrb, mrb_value str)
 static mrb_bool
 str_delete(mrb_state *mrb, mrb_value str, mrb_value v_pat)
 {
-  struct tr_pattern pat = STATIC_TR_PATTERN;
-  mrb_bool flag_changed = FALSE;
-  uint8_t bitmap[32];
-
-  mrb_str_modify(mrb, mrb_str_ptr(str));
-  tr_parse_pattern(mrb, &pat, v_pat, TRUE, NULL);
-  tr_compile_pattern(&pat, v_pat, bitmap);
-  tr_free_pattern(mrb, &pat);
-
-  char *s = RSTRING_PTR(str);
-  mrb_int len = RSTRING_LEN(str);
-  mrb_int i, j;
-
-  for (i=j=0; i<len; i++,j++) {
-    if (i>j) s[j] = s[i];
-    if (tr_bitmap_detect(bitmap, s[i])) {
-      flag_changed = TRUE;
-      j--;
-    }
-  }
-  if (flag_changed) {
-    RSTR_SET_LEN(RSTRING(str), j);
-    RSTRING_PTR(str)[j] = 0;
-  }
-  return flag_changed;
+  return str_filter(mrb, str, v_pat, FALSE);
 }
 
 /* Internal helper for String#delete - returns new string with pattern characters removed */
@@ -836,20 +706,15 @@ str_delete_bang(mrb_state *mrb, mrb_value str)
 static mrb_value
 str_count(mrb_state *mrb, mrb_value str)
 {
-  mrb_value v_pat = mrb_nil_value();
-  struct tr_pattern pat = STATIC_TR_PATTERN;
-  uint8_t bitmap[32];
-
+  mrb_value v_pat;
   mrb_get_args(mrb, "S", &v_pat);
-  tr_parse_pattern(mrb, &pat, v_pat, TRUE, NULL);
-  tr_compile_pattern(&pat, v_pat, bitmap);
-  tr_free_pattern(mrb, &pat);
-
-  char *s = RSTRING_PTR(str);
-  mrb_int len = RSTRING_LEN(str);
+  tr_validate(mrb, str);
+  struct tr_pattern pat = tr_parse_pattern(mrb, v_pat, TRUE);
+  const char *p = RSTRING_PTR(str), *end = p + RSTRING_LEN(str);
   mrb_int count = 0;
-  for (mrb_int i = 0; i < len; i++) {
-    if (tr_bitmap_detect(bitmap, s[i])) count++;
+  while (p < end) {
+    mrb_int ch = tr_next(&p, end, RSTR_BINARY_P(mrb_str_ptr(str)));
+    if (tr_matches(&pat, ch)) count++;
   }
   return mrb_fixnum_value(count);
 }
@@ -861,11 +726,12 @@ str_hex(mrb_state *mrb, mrb_value self)
   return mrb_str_to_integer(mrb, self, 16, FALSE);
 }
 
-/* Internal helper for String#oct - converts octal string to integer */
+/* Internal helper for String#oct - converts octal string to integer; a
+   negative base honors a 0b, 0o, 0d or 0x prefix, as CRuby's oct does */
 static mrb_value
 str_oct(mrb_state *mrb, mrb_value self)
 {
-  return mrb_str_to_integer(mrb, self, 8, FALSE);
+  return mrb_str_to_integer(mrb, self, -8, FALSE);
 }
 
 /*
@@ -1555,7 +1421,7 @@ str_del_prefix(mrb_state *mrb, mrb_value self)
   if (plen > slen) return mrb_str_dup(mrb, self);
   if (!str_prefix_p(mrb, self, ptr, plen))
     return mrb_str_dup(mrb, self);
-  return mrb_str_substr(mrb, self, plen, slen-plen);
+  return mrb_str_byte_subseq(mrb, self, plen, slen-plen);
 }
 
 static mrb_bool
@@ -1616,7 +1482,7 @@ str_del_suffix(mrb_state *mrb, mrb_value self)
   if (plen > slen) return mrb_str_dup(mrb, self);
   if (!str_suffix_p(mrb, self, ptr, plen))
     return mrb_str_dup(mrb, self);
-  return mrb_str_substr(mrb, self, 0, slen-plen);
+  return mrb_str_byte_subseq(mrb, self, 0, slen-plen);
 }
 
 #define lesser(a,b) (((a)>(b))?(b):(a))
@@ -1763,19 +1629,31 @@ str_lines(mrb_state *mrb, mrb_value self)
   return result;
 }
 
+/* `mrb_str_dup()` keeping the receiver's class but not its singleton class,
+   and without calling `initialize_copy`, as the unary operators copy in CRuby.
+   The copy is fresh, so storing the class needs no write barrier. */
+static mrb_value
+str_copy_with_class(mrb_state *mrb, mrb_value str)
+{
+  mrb_value copy = mrb_str_dup(mrb, str);
+
+  mrb_obj_ptr(copy)->c = mrb_obj_class(mrb, str);
+  return copy;
+}
+
 /*
  * call-seq:
  *   +string -> new_string or self
  *
  * Returns `self` if `self` is not frozen.
  *
- * Otherwise returns `self.dup`, which is not frozen.
+ * Otherwise returns an unfrozen copy of `self`, of the same class.
  */
 static mrb_value
 str_uplus(mrb_state *mrb, mrb_value str)
 {
   if (mrb_frozen_p(mrb_obj_ptr(str))) {
-    return mrb_str_dup(mrb, str);
+    return str_copy_with_class(mrb, str);
   }
   else {
     return str;
@@ -1785,9 +1663,11 @@ str_uplus(mrb_state *mrb, mrb_value str)
 /*
  * call-seq:
  *   -string -> frozen_string
+ *   string.dedup -> frozen_string
  *
- * Returns a frozen, possibly pre-existing copy of the string.
+ * Returns `self` if `self` is already frozen.
  *
+ * Otherwise returns a frozen copy of `self`, of the same class.
  */
 static mrb_value
 str_uminus(mrb_state *mrb, mrb_value str)
@@ -1795,7 +1675,7 @@ str_uminus(mrb_state *mrb, mrb_value str)
   if (mrb_frozen_p(mrb_obj_ptr(str))) {
     return str;
   }
-  return mrb_obj_freeze(mrb, mrb_str_dup(mrb, str));
+  return mrb_obj_freeze(mrb, str_copy_with_class(mrb, str));
 }
 
 /* Internal helper for String#ascii_only? - checks if string contains only ASCII characters */
@@ -1862,7 +1742,7 @@ str_lstrip(mrb_state *mrb, mrb_value self)
   }
 
   /* Return substring from first non-whitespace to end */
-  return mrb_str_substr(mrb, self, start, len - start);
+  return mrb_str_byte_subseq(mrb, self, start, len - start);
 }
 
 /*
@@ -1893,7 +1773,7 @@ str_rstrip(mrb_state *mrb, mrb_value self)
   }
 
   /* Return substring from start to last non-whitespace */
-  return mrb_str_substr(mrb, self, 0, end);
+  return mrb_str_byte_subseq(mrb, self, 0, end);
 }
 
 /*
@@ -1930,7 +1810,7 @@ str_strip(mrb_state *mrb, mrb_value self)
   }
 
   /* Return substring from first to last non-whitespace */
-  return mrb_str_substr(mrb, self, start, end - start);
+  return mrb_str_byte_subseq(mrb, self, start, end - start);
 }
 
 /*
@@ -2118,6 +1998,96 @@ str_chars_ary(mrb_state *mrb, mrb_value self)
   return result;
 }
 
+/* The bytes nchars characters of padding take at most: whole copies of
+   padstr and one cut short. */
+static mrb_int
+str_padding_len(mrb_state *mrb, mrb_value padstr, mrb_int nchars, mrb_int pad_char_len)
+{
+  mrb_int pad_len = RSTRING_LEN(padstr);
+  mrb_int len;
+
+  if (mrb_int_mul_overflow(nchars / pad_char_len, pad_len, &len) ||
+      mrb_int_add_overflow(len, nchars % pad_char_len ? pad_len : 0, &len)) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "argument too big");
+  }
+  return len;
+}
+
+/* Appends padstr to dst, repeated to nchars characters with the last copy
+   cut short where it has to be.  The copies are doubled in place: adding
+   them one at a time took a call per copy. */
+static void
+str_cat_padding(mrb_state *mrb, mrb_value dst, mrb_value padstr, mrb_int nchars, mrb_int pad_char_len)
+{
+  mrb_int pad_len = RSTRING_LEN(padstr);
+  mrb_int reps = nchars / pad_char_len;
+  mrb_int rest = nchars % pad_char_len;
+
+  if (reps > 0) {
+    mrb_int start = RSTRING_LEN(dst);
+    mrb_int n = 1;
+
+    mrb_str_cat_str(mrb, dst, padstr);
+    while (n <= reps / 2) {
+      mrb_str_cat(mrb, dst, RSTRING_PTR(dst) + start, n * pad_len);
+      n *= 2;
+    }
+    if (n < reps) {
+      mrb_str_cat(mrb, dst, RSTRING_PTR(dst) + start, (reps - n) * pad_len);
+    }
+  }
+  if (rest > 0) {
+    mrb_str_cat_str(mrb, dst, mrb_str_substr(mrb, padstr, 0, rest));
+  }
+}
+
+/* self with `left` characters of padding before it and `right` after.  The
+   result is allocated at its full size before anything is written, so a
+   width nothing can hold fails here instead of being grown toward. */
+static mrb_value
+str_justify(mrb_state *mrb, mrb_value self, mrb_value padstr, mrb_int left, mrb_int right)
+{
+  mrb_int pad_char_len = mrb_str_char_len(mrb, padstr);
+  if (pad_char_len == 0) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "zero width padding");
+  }
+
+  mrb_int capa = RSTRING_LEN(self);
+  if (mrb_int_add_overflow(capa, str_padding_len(mrb, padstr, left, pad_char_len), &capa) ||
+      mrb_int_add_overflow(capa, str_padding_len(mrb, padstr, right, pad_char_len), &capa) ||
+      mrb_int_add_overflow(capa, 1, &capa)) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "argument too big");
+  }
+
+  mrb_value result = mrb_str_new_capa(mrb, capa);
+  str_cat_padding(mrb, result, padstr, left, pad_char_len);
+  mrb_str_cat_str(mrb, result, self);
+  str_cat_padding(mrb, result, padstr, right, pad_char_len);
+  /* the padded string is the receiver's bytes in wider clothes, so it is
+     read the way the receiver was, ASCII bytes and all */
+  if (RSTR_BINARY_P(mrb_str_ptr(self))) {
+    RSTR_ENCODING_SET(mrb_str_ptr(result), MRB_STR_ENCODING_BINARY);
+  }
+  return result;
+}
+
+/* The arguments ljust, rjust and center share; the characters of padding
+   the width asks for, 0 when the receiver is that wide already. */
+static mrb_int
+str_justify_args(mrb_state *mrb, mrb_value self, mrb_value *padstr)
+{
+  mrb_int width;
+
+  *padstr = mrb_str_new_lit(mrb, " ");
+  mrb_get_args(mrb, "i|S", &width, padstr);
+  if (RSTRING_LEN(*padstr) == 0) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "zero width padding");
+  }
+
+  mrb_int char_len = mrb_str_char_len(mrb, self);
+  return width <= char_len ? 0 : width - char_len;
+}
+
 /*
  *  call-seq:
  *     str.ljust(integer, padstr=' ')   -> new_str
@@ -2129,43 +2099,11 @@ str_chars_ary(mrb_state *mrb, mrb_value self)
 static mrb_value
 str_ljust_core(mrb_state *mrb, mrb_value self)
 {
-  mrb_int width;
-  mrb_value padstr = mrb_str_new_lit(mrb, " ");
+  mrb_value padstr;
+  mrb_int pad = str_justify_args(mrb, self, &padstr);
 
-  mrb_get_args(mrb, "i|S", &width, &padstr);
-
-  if (RSTRING_LEN(padstr) == 0) {
-    mrb_raise(mrb, E_ARGUMENT_ERROR, "zero width padding");
-  }
-
-  mrb_int char_len = mrb_str_char_len(mrb, self);
-  if (width <= char_len) {
-    return mrb_str_dup(mrb, self);
-  }
-
-  mrb_int padsize = width - char_len;
-  mrb_int pad_char_len = mrb_str_char_len(mrb, padstr);
-  if (pad_char_len == 0) {
-    mrb_raise(mrb, E_ARGUMENT_ERROR, "zero width padding");
-  }
-
-  /* Build padding string by repeating padstr */
-  mrb_value padding = mrb_str_new_lit(mrb, "");
-  mrb_int chars_needed = padsize;
-  while (chars_needed > 0) {
-    if (chars_needed >= pad_char_len) {
-      mrb_str_cat_str(mrb, padding, padstr);
-      chars_needed -= pad_char_len;
-    }
-    else {
-      /* Need partial padding - use substr to get exact characters */
-      mrb_value partial = mrb_str_substr(mrb, padstr, 0, chars_needed);
-      mrb_str_cat_str(mrb, padding, partial);
-      chars_needed = 0;
-    }
-  }
-
-  return mrb_str_cat_str(mrb, mrb_str_dup(mrb, self), padding);
+  if (pad == 0) return mrb_str_dup(mrb, self);
+  return str_justify(mrb, self, padstr, 0, pad);
 }
 
 /*
@@ -2179,123 +2117,29 @@ str_ljust_core(mrb_state *mrb, mrb_value self)
 static mrb_value
 str_rjust_core(mrb_state *mrb, mrb_value self)
 {
-  mrb_int width;
-  mrb_value padstr = mrb_str_new_lit(mrb, " ");
+  mrb_value padstr;
+  mrb_int pad = str_justify_args(mrb, self, &padstr);
 
-  mrb_get_args(mrb, "i|S", &width, &padstr);
-
-  if (RSTRING_LEN(padstr) == 0) {
-    mrb_raise(mrb, E_ARGUMENT_ERROR, "zero width padding");
-  }
-
-  mrb_int char_len = mrb_str_char_len(mrb, self);
-  if (width <= char_len) {
-    return mrb_str_dup(mrb, self);
-  }
-
-  mrb_int padsize = width - char_len;
-  mrb_int pad_char_len = mrb_str_char_len(mrb, padstr);
-  if (pad_char_len == 0) {
-    mrb_raise(mrb, E_ARGUMENT_ERROR, "zero width padding");
-  }
-
-  /* Build padding string by repeating padstr */
-  mrb_value padding = mrb_str_new_lit(mrb, "");
-  mrb_int chars_needed = padsize;
-  while (chars_needed > 0) {
-    if (chars_needed >= pad_char_len) {
-      mrb_str_cat_str(mrb, padding, padstr);
-      chars_needed -= pad_char_len;
-    }
-    else {
-      /* Need partial padding - use substr to get exact characters */
-      mrb_value partial = mrb_str_substr(mrb, padstr, 0, chars_needed);
-      mrb_str_cat_str(mrb, padding, partial);
-      chars_needed = 0;
-    }
-  }
-
-  mrb_value result = mrb_str_cat_str(mrb, padding, self);
-  /* the padded string is the receiver's bytes in wider clothes, so it is
-     read the way the receiver was, ASCII bytes and all */
-  if (RSTR_BINARY_P(mrb_str_ptr(self))) {
-    RSTR_ENCODING_SET(mrb_str_ptr(result), MRB_STR_ENCODING_BINARY);
-  }
-  return result;
+  if (pad == 0) return mrb_str_dup(mrb, self);
+  return str_justify(mrb, self, padstr, pad, 0);
 }
 
 /*
  *  call-seq:
  *     str.center(width, padstr=' ')   -> new_str
  *
- *  Centers str in width. If width is greater than the length of str,
+ *  Centers str in width.  If width is greater than the length of str,
  *  returns a new String of length width with str centered and padded with
  *  padstr; otherwise, returns str.
  */
 static mrb_value
 str_center_core(mrb_state *mrb, mrb_value self)
 {
-  mrb_int width;
-  mrb_value padstr = mrb_str_new_lit(mrb, " ");
+  mrb_value padstr;
+  mrb_int pad = str_justify_args(mrb, self, &padstr);
 
-  mrb_get_args(mrb, "i|S", &width, &padstr);
-
-  if (RSTRING_LEN(padstr) == 0) {
-    mrb_raise(mrb, E_ARGUMENT_ERROR, "zero width padding");
-  }
-
-  mrb_int char_len = mrb_str_char_len(mrb, self);
-  if (width <= char_len) {
-    return mrb_str_dup(mrb, self);
-  }
-
-  mrb_int total_pad = width - char_len;
-  mrb_int left_pad = total_pad / 2;
-  mrb_int right_pad = total_pad - left_pad;
-
-  mrb_int pad_char_len = mrb_str_char_len(mrb, padstr);
-  if (pad_char_len == 0) {
-    mrb_raise(mrb, E_ARGUMENT_ERROR, "zero width padding");
-  }
-
-  /* Build left padding */
-  mrb_value left_padding = mrb_str_new_lit(mrb, "");
-  mrb_int chars_needed = left_pad;
-  while (chars_needed > 0) {
-    if (chars_needed >= pad_char_len) {
-      mrb_str_cat_str(mrb, left_padding, padstr);
-      chars_needed -= pad_char_len;
-    }
-    else {
-      mrb_value partial = mrb_str_substr(mrb, padstr, 0, chars_needed);
-      mrb_str_cat_str(mrb, left_padding, partial);
-      chars_needed = 0;
-    }
-  }
-
-  /* Build right padding */
-  mrb_value right_padding = mrb_str_new_lit(mrb, "");
-  chars_needed = right_pad;
-  while (chars_needed > 0) {
-    if (chars_needed >= pad_char_len) {
-      mrb_str_cat_str(mrb, right_padding, padstr);
-      chars_needed -= pad_char_len;
-    }
-    else {
-      mrb_value partial = mrb_str_substr(mrb, padstr, 0, chars_needed);
-      mrb_str_cat_str(mrb, right_padding, partial);
-      chars_needed = 0;
-    }
-  }
-
-  mrb_value result = mrb_str_cat_str(mrb, left_padding, self);
-  result = mrb_str_cat_str(mrb, result, right_padding);
-  /* the padded string is the receiver's bytes in wider clothes, so it is
-     read the way the receiver was, ASCII bytes and all */
-  if (RSTR_BINARY_P(mrb_str_ptr(self))) {
-    RSTR_ENCODING_SET(mrb_str_ptr(result), MRB_STR_ENCODING_BINARY);
-  }
-  return result;
+  if (pad == 0) return mrb_str_dup(mrb, self);
+  return str_justify(mrb, self, padstr, pad / 2, pad - pad / 2);
 }
 
 static mrb_value
@@ -2584,7 +2428,9 @@ str_insert(mrb_state *mrb, mrb_value self)
 
   char *p = RSTRING_PTR(self);
   memmove(p + idx + insert_len, p + idx, self_len - idx);
-  memcpy(p + idx, RSTRING_PTR(str_to_insert), insert_len);
+  /* The receiver inserted into itself is read from the same buffer, and the
+     bytes it is copied over are its own, so the two ranges overlap. */
+  memmove(p + idx, RSTRING_PTR(str_to_insert), insert_len);
   str_mark_spliced_bytes(self, str_to_insert);
 
   return self;
@@ -2708,6 +2554,7 @@ static const mrb_mt_entry string_ext_rom_entries[] = {
   MRB_MT_ENTRY(str_casecmp_p,       MRB_SYM_Q(casecmp),       MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(str_uplus,           MRB_OPSYM(plus),          MRB_ARGS_NONE()),
   MRB_MT_ENTRY(str_uminus,          MRB_OPSYM(minus),         MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(str_uminus,          MRB_SYM(dedup),           MRB_ARGS_NONE()),
   MRB_MT_ENTRY(str_ascii_only_p,    MRB_SYM_Q(ascii_only),    MRB_ARGS_NONE()),
   MRB_MT_ENTRY(str_b,               MRB_SYM(b),               MRB_ARGS_NONE()),
   MRB_MT_ENTRY(str_lines,           MRB_SYM(__lines),         MRB_ARGS_NONE()),
@@ -2726,6 +2573,25 @@ static const mrb_mt_entry string_ext_rom_entries[] = {
   MRB_MT_ENTRY(str_center_core,     MRB_SYM(center),          MRB_ARGS_ARG(1,1)),
 };
 
+/*
+ *  call-seq:
+ *    String.try_convert(object) -> object or nil
+ *
+ *  Returns +object+ if it is a String, nil otherwise. mruby converts
+ *  nothing implicitly, so unlike CRuby's this does not call #to_str:
+ *  it reports what mruby takes as a String, which is a String alone.
+ *
+ *    String.try_convert("a")  #=> "a"
+ *    String.try_convert(1)    #=> nil
+ */
+static mrb_value
+str_s_try_convert(mrb_state *mrb, mrb_value klass)
+{
+  mrb_value obj = mrb_get_arg1(mrb);
+
+  return mrb_string_p(obj) ? obj : mrb_nil_value();
+}
+
 void
 mrb_mruby_string_ext_gem_init(mrb_state* mrb)
 {
@@ -2733,6 +2599,7 @@ mrb_mruby_string_ext_gem_init(mrb_state* mrb)
 
   MRB_MT_INIT_ROM(mrb, s, string_ext_rom_entries);
   mrb_define_method_id(mrb, mrb->integer_class, MRB_SYM(chr), int_chr, MRB_ARGS_NONE()|MRB_ARGS_OPT(1));
+  mrb_define_class_method_id(mrb, s, MRB_SYM(try_convert), str_s_try_convert, MRB_ARGS_REQ(1));
 }
 
 void

@@ -94,7 +94,13 @@ binding_env_new_lvspace(mrb_state *mrb, const struct REnv *e)
      carries the special-variable slot past its one local from the start
      (MRB_ENV_SET_SVAR below; see internal.h). */
   mrb_value *stacks = (mrb_value*)mrb_malloc(mrb, MRB_ENV_SVAR_STACK_SIZE(1));
-  env->mid = 0;
+  /* The space stands in for the frame the binding was taken from, so it
+     answers for the class that frame ran under and for the method it was
+     called by: a string evaluated in the binding takes the first as the
+     class its constants, `class` bodies and class variables belong to, and
+     is named for the second. */
+  env->c = e ? e->c : NULL;
+  env->mid = e ? e->mid : 0;
   env->stack = stacks;
   if (e && e->stack && MRB_ENV_LEN(e) > 0) {
     env->stack[0] = e->stack[0];
@@ -106,6 +112,9 @@ binding_env_new_lvspace(mrb_state *mrb, const struct REnv *e)
   MRB_ENV_SET_LEN(env, 1);
   MRB_ENV_CLOSE(env);
   MRB_ENV_SET_SVAR(env);
+  /* and for the visibility a `def` evaluated in it takes, where the frame's
+     env holds one */
+  if (e) MRB_ENV_SET_VISIBILITY(env, MRB_ENV_VISIBILITY(e));
   return env;
 }
 
@@ -118,7 +127,7 @@ binding_check_proc_upper_count(mrb_state *mrb, const struct RProc *proc)
       mrb_raise(mrb, E_RUNTIME_ERROR,
                 "too many upper procs for local variables (mruby limitation; maximum is " MRB_STRINGIZE(BINDING_UPPER_MAX) ")");
     }
-    if (MRB_PROC_SCOPE_P(proc)) break;
+    if (MRB_PROC_LVAR_BOUNDARY_P(proc)) break;
   }
 }
 
@@ -239,7 +248,7 @@ binding_local_variable_search(mrb_state *mrb, const struct RProc *proc, struct R
       }
     }
 
-    if (MRB_PROC_SCOPE_P(proc)) break;
+    if (MRB_PROC_LVAR_BOUNDARY_P(proc)) break;
     env = MRB_PROC_ENV(proc);
     proc = proc->upper;
   }
@@ -496,6 +505,32 @@ mrb_f_binding(mrb_state *mrb, mrb_value self)
   return mrb_binding_new(mrb, proc, self, env);
 }
 
+/*
+ * TOPLEVEL_BINDING: a binding of the top level, self main. A script runs in
+ * a scope of its own, so the main script's local variables are not in it;
+ * those that a string evaluated in it defines stay there for the next.
+ */
+static void
+binding_define_toplevel(mrb_state *mrb)
+{
+  mrb_value top = mrb_top_self(mrb);
+
+  /* The frame the binding is taken from, made up as one closed env: what
+     a top-level frame answers, self main, Object for the constants,
+     methods and classes a string evaluated in it defines, and private for
+     the visibility of those methods. The binding's own space, and that of
+     a copy, takes them from it as from any frame's env. */
+  struct REnv *frame = binding_env_new_lvspace(mrb, NULL);
+  frame->c = mrb->object_class;
+  frame->stack[0] = top;
+  MRB_ENV_SET_VISIBILITY(frame, MRB_METHOD_PRIVATE_FL >> 25);
+
+  mrb_value b = mrb_binding_new(mrb, NULL, top, frame);
+  mrb_iv_set(mrb, b, MRB_SYM(source_location),
+             mrb_assoc_new(mrb, mrb_str_new_lit(mrb, "<main>"), mrb_fixnum_value(0)));
+  mrb_define_global_const(mrb, "TOPLEVEL_BINDING", b);
+}
+
 void
 mrb_mruby_binding_gem_init(mrb_state *mrb)
 {
@@ -515,6 +550,8 @@ mrb_mruby_binding_gem_init(mrb_state *mrb)
   mrb_define_method_id(mrb, binding, MRB_SYM(receiver), binding_receiver, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, binding, MRB_SYM(source_location), binding_source_location, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, binding, MRB_SYM(inspect), mrb_any_to_s, MRB_ARGS_NONE());
+
+  binding_define_toplevel(mrb);
 }
 
 void

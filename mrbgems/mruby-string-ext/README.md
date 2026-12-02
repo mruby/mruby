@@ -609,7 +609,7 @@ Example:
 
 ### `String#oct`
 
-Treats leading characters of `str` as a string of octal digits (with an optional sign) and returns the corresponding number.
+Treats leading characters of `str` as a string of octal digits (with an optional sign) and returns the corresponding number. A `0b`, `0o`, `0d` or `0x` prefix selects base 2, 8, 10 or 16 instead.
 
 ```ruby
 str.oct   #=> integer
@@ -623,7 +623,9 @@ Example:
 "-10".oct     #=> -8
 "077".oct     #=> 63
 "hello".oct   #=> 0 (if no valid octal digits at start)
-"0o10".oct    #=> 8 (common prefix, depends on MRuby version)
+"0o10".oct    #=> 8
+"0x1f".oct    #=> 31
+"0b101".oct   #=> 5
 ```
 
 ### `String#chr` (on String instances)
@@ -916,4 +918,13 @@ str_utf8 = "\u00E9" # "é"
 str_bin = str_utf8.b
 # str_bin might be "\xC3\xA9" if that's the UTF-8 byte representation
 # str_bin.encoding will be ASCII-8BIT
+```
+
+### `String.try_convert`
+
+Returns the argument if it is a String, nil otherwise. It does not call `to_str`: mruby converts nothing implicitly (see [limitations](../../doc/limitations.md)).
+
+```ruby
+String.try_convert("a")   # => "a"
+String.try_convert(1)     # => nil
 ```

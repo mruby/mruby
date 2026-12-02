@@ -200,3 +200,57 @@ assert("Task::Queue timeout validates arguments") do
   assert_raise(ArgumentError) { q.pop(timeout_ms: -1) }
   assert_raise(ArgumentError) { q.pop(true, timeout_ms: 1) }
 end
+
+assert("Task::Queue keeps its storage out of reach of instance variables") do
+  q = Task::Queue.new
+  if q.respond_to?(:instance_variable_set)
+    assert_equal [], q.instance_variables
+    q.instance_variable_set(:@items, 42)
+    q.push(1)
+    assert_equal 1, q.size
+    assert_equal 1, q.pop
+    assert_true q.empty?
+  end
+end
+
+assert("Task::Queue raises before #initialize has run") do
+  q = Task::Queue.allocate
+  assert_raise(ArgumentError) { q.size }
+  assert_raise(ArgumentError) { q.empty? }
+  assert_raise(ArgumentError) { q.clear }
+end
+
+assert('Task::Queue keeps its sentinel when the constant is removed') do
+  q = Task::Queue.new
+  id = Task::Queue::WAIT_TIMEOUT.object_id
+  Task::Queue.__send__(:remove_const, :WAIT_TIMEOUT)
+  GC.start
+  keep = []
+  50.times { |i| keep << [i] }
+  v = q.__pop_try(false, 0)
+  assert_equal Object, v.class
+  assert_equal id, v.object_id
+  assert_false keep.any? { |a| a.equal?(v) }
+  Task::Queue.const_set(:WAIT_TIMEOUT, v)
+end
+
+assert('Task::Queue raises Task::Error when the constant is removed') do
+  q = Task::Queue.new
+  q.close
+  err = Task::Error
+  id = err.object_id
+  Task.__send__(:remove_const, :Error)
+  err = nil
+  GC.start
+  keep = []
+  50.times { |i| keep << Class.new << [i] }
+  e = nil
+  begin
+    q.push(1)
+  rescue => x
+    e = x
+  end
+  assert_equal id, e.class.object_id
+  assert_equal "queue closed", e.message
+  Task.const_set(:Error, e.class)
+end

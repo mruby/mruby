@@ -5,6 +5,14 @@
 */
 
 #include <string.h>
+/* The presym numbers as an enum rather than as macros: this object follows
+   the whole table anyway, so this is where their names reach the debug
+   information once, for a debugger to show a symbol number by its name
+   (`p (enum mruby_presym)sym`) from any frame. The amalgamated source
+   defines it ahead of every file it holds. */
+#ifndef MRB_PRESYM_ENUM
+# define MRB_PRESYM_ENUM 1
+#endif
 #include <mruby.h>
 #include <mruby/array.h>
 #include <mruby/string.h>
@@ -16,26 +24,35 @@
 #include <mruby/gc.h>
 #include <mruby/range.h>
 #include <mruby/error.h>
+#include <mruby/debug.h>
 #include <mruby/internal.h>
 
 #ifndef MRB_PRESYM_SCANNING
-/* const uint16_t presym_length_table[]   */
-/* const char * const presym_name_table[] */
+/* const uint16_t presym_length_table[]   by number, from 1
+   const char * const presym_name_table[] by number, from 1
+   const uint16_t presym_sorted_table[]   the numbers in (length, bytes) order
+   MRB_PRESYM_MAX                         how many
+
+   A symbol is numbered by the part of the build that brings it (the core,
+   then the gems), not by its place in the sorted order, so that a source
+   compiles to the same object whatever the other parts add; the search
+   below goes through the sorted order. */
 # include <mruby/presym/table.h>
 #endif
 
 static mrb_sym
 presym_find(const char *name, size_t len)
 {
-  if (presym_length_table[MRB_PRESYM_MAX-1] < len) return 0;
+  if (presym_length_table[presym_sorted_table[MRB_PRESYM_MAX-1]-1] < len) return 0;
 
   mrb_sym presym_size = MRB_PRESYM_MAX;
   for (mrb_sym start = 0; presym_size != 0; presym_size/=2) {
     mrb_sym idx = start+presym_size/2;
-    int cmp = (int)len-(int)presym_length_table[idx];
+    mrb_sym sym = presym_sorted_table[idx];
+    int cmp = (int)len-(int)presym_length_table[sym-1];
     if (cmp == 0) {
-      cmp = memcmp(name, presym_name_table[idx], len);
-      if (cmp == 0) return idx+1;
+      cmp = memcmp(name, presym_name_table[sym-1], len);
+      if (cmp == 0) return sym;
     }
     if (0 < cmp) {
       start = ++idx;
@@ -53,11 +70,22 @@ presym_sym2name(mrb_sym sym, mrb_int *lenp)
   return presym_name_table[sym-1];
 }
 
+/* How many symbols are preallocated, which is also the largest of their
+   numbers. Where the table is not in view: the number is a macro of the
+   table header, which this file alone includes, so that a change in the
+   count leaves the other objects as they are. */
+mrb_sym
+mrb_presym_max(void)
+{
+  return MRB_PRESYM_MAX;
+}
+
 /* ------------------------------------------------------ */
 
 /* Per-symbol flags (stored in mrb->sym_flags[]) */
 #define SYM_FL_DYNAMIC  0x01  /* created at runtime (to_sym, send, etc.) */
 #define SYM_FL_MARK     0x02  /* marked during symbol GC */
+#define SYM_FL_PINNED   0x04  /* dynamic, but never swept (mrb_sym_pin) */
 
 #if MRB_SYMBOL_MAX > 0
 static void mrb_symbol_gc(mrb_state *mrb);
@@ -201,7 +229,7 @@ sym_check(mrb_state *mrb, const char *name, size_t len, mrb_sym i)
   else {
     /* length in BER */
     const uint8_t *p = (const uint8_t*)symname;
-    symlen = mrb_packed_int_decode(p, &p);
+    symlen = mrb_packed_int_decode(p, NULL, &p);
     symname = (const char*)p;
   }
   if (len == symlen && memcmp(symname, name, len) == 0) {
@@ -309,7 +337,7 @@ migrate_to_hash_table(mrb_state *mrb)
     else {
       /* This is a packed length string */
       const uint8_t *p = (const uint8_t*)name;
-      len = mrb_packed_int_decode(p, &p);
+      len = mrb_packed_int_decode(p, NULL, &p);
       name = (const char*)p;
     }
 
@@ -641,7 +669,7 @@ sym2name_len(mrb_state *mrb, mrb_sym sym, char *buf, mrb_int *lenp)
 
   if (!symtbl_is_literal(tagged_ptr)) {
     const uint8_t *p = (const uint8_t*)symname;
-    uint32_t len = mrb_packed_int_decode(p, &p);
+    uint32_t len = mrb_packed_int_decode(p, NULL, &p);
     symname = (const char*)p;
     if (lenp) *lenp = (mrb_int)len;
   }
@@ -698,6 +726,26 @@ sym_name_freeable_p(mrb_state *mrb, mrb_sym sym)
 }
 
 /*
+ * Keeps a dynamic symbol out of the symbol GC for good, for a name held
+ * where the GC does not look, such as the local variable names a compile
+ * context carries over. Such names come from source text and are few. The
+ * name stays a heap copy, freed when the state closes.
+ */
+void
+mrb_sym_pin(mrb_state *mrb, mrb_sym sym)
+{
+#if MRB_SYMBOL_MAX > 0
+  if (!sym_name_freeable_p(mrb, sym)) return;
+  mrb_sym idx = sym - MRB_PRESYM_MAX;
+  if (mrb->sym_flags[idx] & SYM_FL_PINNED) return;
+  mrb->sym_flags[idx] |= SYM_FL_PINNED;
+  mrb->dynamic_sym_count--;
+#else
+  (void)mrb; (void)sym;
+#endif
+}
+
+/*
  * Symbol GC: mark and sweep unreferenced dynamic symbols.
  * Called lazily when dynamic symbol count reaches MRB_SYMBOL_MAX.
  */
@@ -744,14 +792,32 @@ sym_gc_mark_hash_entry(mrb_state *mrb, mrb_value key, mrb_value val, void *p)
   return 0;
 }
 
+#ifdef MRB_USE_SET
+/* Callback: mark a symbol element of a Set */
+static void
+sym_gc_mark_set_elem(mrb_state *mrb, mrb_value v, void *p)
+{
+  if (mrb_symbol_p(v)) sym_gc_mark(mrb, mrb_symbol(v));
+}
+#endif
+
+#if defined(MRB_USE_TASK_SCHEDULER) || defined(MRB_USE_GC_WEAK)
+static void
+sym_gc_mark_value(mrb_state *mrb, mrb_value v)
+{
+  if (mrb_symbol_p(v)) sym_gc_mark(mrb, mrb_symbol(v));
+}
+#endif
+
 /* `sym_gc_mark_object` reaches a suspended fiber, whose stack this walks. */
 static void sym_gc_mark_context(mrb_state *mrb, struct mrb_context *c);
 
 /* Mark the symbols an irep holds: the pool the bytecode loads them from, the
-   local variable names, and the same for every irep nested inside it.  An
-   irep is not an object, so the sweep below never reaches one on its own, and
-   a symbol whose only holder is bytecode that has not run yet would be freed
-   out from under the instruction that is going to load it. */
+   local variable names, the file names of its debug info, and the same for
+   every irep nested inside it.  An irep is not an object, so the sweep below
+   never reaches one on its own, and a symbol whose only holder is bytecode
+   that has not run yet would be freed out from under the instruction that is
+   going to load it. */
 static void
 sym_gc_mark_irep(mrb_state *mrb, const mrb_irep *irep)
 {
@@ -762,6 +828,11 @@ sym_gc_mark_irep(mrb_state *mrb, const mrb_irep *irep)
   if (irep->lv) {
     for (int i = 0; i + 1 < irep->nlocals; i++) {
       sym_gc_mark(mrb, irep->lv[i]);
+    }
+  }
+  if (irep->debug_info) {
+    for (int i = 0; i < irep->debug_info->flen; i++) {
+      sym_gc_mark(mrb, irep->debug_info->files[i]->filename_sym);
     }
   }
   for (int i = 0; i < irep->rlen; i++) {
@@ -858,6 +929,22 @@ sym_gc_mark_object(mrb_state *mrb, struct RBasic *obj, void *data)
       if (mrb_symbol_p(v)) sym_gc_mark(mrb, mrb_symbol(v));
     }
     break;
+  case MRB_TT_BACKTRACE:
+    {
+      /* A location keeps the method name and the irep it reports, whose
+         file names may have no other holder once the method is gone. */
+      struct RBacktrace *bt = (struct RBacktrace*)obj;
+      for (size_t i = 0; i < bt->len; i++) {
+        sym_gc_mark(mrb, bt->locations[i].method_id);
+        sym_gc_mark_irep(mrb, bt->locations[i].irep);
+      }
+    }
+    break;
+#ifdef MRB_USE_SET
+  case MRB_TT_SET:
+    mrb_set_foreach(mrb, obj, sym_gc_mark_set_elem, NULL);
+    break;
+#endif
   default:
     break;
   }
@@ -911,6 +998,16 @@ mrb_symbol_gc(mrb_state *mrb)
   if (mrb->c != mrb->root_c) {
     sym_gc_mark_context(mrb, mrb->c);
   }
+#ifdef MRB_USE_TASK_SCHEDULER
+  /* the contexts of the other tasks, and the values a task keeps */
+  mrb_task_foreach(mrb, sym_gc_mark_context, sym_gc_mark_value);
+#endif
+#ifdef MRB_USE_GC_WEAK
+  /* the keys and values of tables that hold objects weakly */
+  for (struct mrb_gc_weak *w = mrb->gc.weaks; w; w = w->next) {
+    if (w->syms) w->syms(mrb, w, sym_gc_mark_value);
+  }
+#endif
 
   /* Mark symbols from global variable table.
      `mrb->globals` is a table of its own, not the instance variables of
@@ -921,7 +1018,7 @@ mrb_symbol_gc(mrb_state *mrb)
   mrb_sym freed = 0;
   for (i = 1; i <= mrb->symidx; i++) {
     if ((mrb->sym_flags[i] & SYM_FL_DYNAMIC) &&
-        !(mrb->sym_flags[i] & SYM_FL_MARK)) {
+        !(mrb->sym_flags[i] & (SYM_FL_MARK|SYM_FL_PINNED))) {
       /* Free individually-allocated string */
       mrb_free(mrb, (void*)mrb->symtbl[i]);
       mrb->symtbl[i] = NULL;  /* tombstone */
@@ -945,7 +1042,7 @@ mrb_symbol_gc(mrb_state *mrb)
       }
       else {
         const uint8_t *p = (const uint8_t*)name;
-        len = mrb_packed_int_decode(p, &p);
+        len = mrb_packed_int_decode(p, NULL, &p);
         name = (const char*)p;
       }
       uint8_t hash = mrb_byte_hash((const uint8_t*)name, len);

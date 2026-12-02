@@ -461,6 +461,50 @@ mrb_object_dead_p(mrb_state *mrb, struct RBasic *object)
   return is_dead(gc, object);
 }
 
+#ifdef MRB_USE_GC_WEAK
+void
+mrb_gc_weak_add(mrb_state *mrb, struct mrb_gc_weak *weak)
+{
+  mrb_gc *gc = &mrb->gc;
+
+  weak->prev = NULL;
+  weak->next = gc->weaks;
+  if (gc->weaks) gc->weaks->prev = weak;
+  gc->weaks = weak;
+}
+
+void
+mrb_gc_weak_remove(mrb_state *mrb, struct mrb_gc_weak *weak)
+{
+  mrb_gc *gc = &mrb->gc;
+
+  if (weak->prev) weak->prev->next = weak->next;
+  else if (gc->weaks == weak) gc->weaks = weak->next;
+  else return;                  /* not linked */
+  if (weak->next) weak->next->prev = weak->prev;
+  weak->prev = weak->next = NULL;
+}
+
+/* An object a weak table holds is one the heap holds, so the page walk of
+   mrb_object_dead_p() is not needed. */
+mrb_bool
+mrb_gc_weak_dead_p(mrb_state *mrb, mrb_value v)
+{
+  if (mrb_immediate_p(v)) return FALSE;
+  return is_dead(&mrb->gc, mrb_basic_ptr(v));
+}
+
+/* marking is complete: each weak table drops what nothing marked, before
+   the sweep frees it */
+static void
+gc_clear_weaks(mrb_state *mrb, mrb_gc *gc)
+{
+  for (struct mrb_gc_weak *w = gc->weaks; w; w = w->next) {
+    w->clear(mrb, w);
+  }
+}
+#endif
+
 static void
 link_heap_page(mrb_gc *gc, mrb_heap_page *page)
 {
@@ -504,7 +548,12 @@ mrb_gc_add_region(mrb_state *mrb, void *start, size_t size)
   /* align base to pointer size */
   uintptr_t align = sizeof(void*);
   uintptr_t offset = ((uintptr_t)base + align - 1) & ~(align - 1);
-  size -= (size_t)(offset - (uintptr_t)base);
+  size_t pad = (size_t)(offset - (uintptr_t)base);
+  /* A buffer smaller than the alignment padding leaves nothing behind: bail
+     out before the subtraction, which would otherwise wrap `size` and carve
+     pages out past the end of the region. */
+  if (size < pad) return 0;
+  size -= pad;
   base = (uint8_t*)offset;
 
   page_count = (uint16_t)(size / sizeof(mrb_heap_page));
@@ -579,6 +628,9 @@ mrb_gc_init(mrb_state *mrb, mrb_gc *gc)
   gc->heaps = NULL;
   gc->free_heaps = NULL;
   gc->regions = NULL;
+#ifdef MRB_USE_GC_WEAK
+  gc->weaks = NULL;
+#endif
   add_heap(mrb, gc);
   gc->interval_ratio = DEFAULT_GC_INTERVAL_RATIO;
   gc->step_ratio = DEFAULT_GC_STEP_RATIO;
@@ -746,6 +798,29 @@ mrb_gc_unregister(mrb_state *mrb, mrb_value obj)
   }
 }
 
+#ifdef MRB_USE_REDUCTION
+/* Leave the GC step an allocation owes to the VM, which takes it between two
+   instructions: zeroing the reductions makes the next send or jump stop, and
+   mrb_gc_reduction_step() runs there.  That is a few instructions away, so
+   the heap is not asked for room it was not going to give.  FALSE where the
+   step would not run there either, and once the debt has outrun the slack,
+   which is what code that allocates without passing a send or a jump does:
+   the allocation then pays as it always did. */
+static mrb_bool
+gc_defer_step(mrb_state *mrb, mrb_gc *gc)
+{
+  if (gc->gc_debt > MRB_GC_REDUCTION_SLACK) return FALSE;
+  if (gc->disabled || gc->iterating || gc->collecting || !gc->auto_step) return FALSE;
+  if (mrb->reduction > 0) {
+    mrb->reduction_rest = mrb->reduction;
+    mrb->reduction = 0;
+  }
+  return TRUE;
+}
+#else
+#define gc_defer_step(mrb, gc) FALSE
+#endif
+
 /* Core allocation without type validation.
    Used internally by mrb_proc_new, mrb_env_new, etc. */
 struct RBasic*
@@ -759,7 +834,7 @@ mrb_obj_alloc_core(mrb_state *mrb, enum mrb_vtype ttype, struct RClass *cls)
 #endif
   gc->gc_debt++;
   if (gc->gc_debt > 0) {
-    mrb_incremental_gc(mrb);
+    if (!gc_defer_step(mrb, gc)) mrb_incremental_gc(mrb);
     /* Safety valve: when auto_step is off, mrb_incremental_gc no-ops and the
        GC task is expected to drive collection. If it falls behind and debt
        runs past debt_limit, force synchronous progress here so the worst
@@ -804,18 +879,46 @@ mrb_obj_alloc_core(mrb_state *mrb, enum mrb_vtype ttype, struct RClass *cls)
          cannot distinguish "full of garbage" (reclaim!) from "full of live
          data" (grow!). live_after_mark from the last completed cycle is the
          garbage-free estimate of the true live set: sweep decrements it as
-         objects are freed. Only reclaim when the accounting shows real slack
-         (live well below capacity); otherwise a working set that is genuinely
-         growing would collect before every page-add and just burn time, so
-         grow directly. Walking the page list here is fine: growth events are
-         rare and the walk is a few pointer hops per page. (mrb_full_gc() is
-         also a no-op while GC is disabled or iterating; we grow then, too.) */
+         objects are freed. Only reclaim when the accounting shows real slack;
+         otherwise a working set that is genuinely growing (or just sitting
+         near capacity) would collect before every page-add and just burn
+         time re-marking a heap that is still mostly live, so grow directly.
+         Walking the page list here is fine: growth events are rare and the
+         walk is a few pointer hops per page. (mrb_full_gc() is also a no-op
+         while GC is disabled or iterating; we grow then, too.)
+
+         How much slack is "real" is a tenth of the heap, which settles the
+         heap at about 1.11 times the live set however big that is, but never
+         less than the half page the absolute test asked for before. The two
+         cross at five pages: taking the tenth alone below that asks for LESS
+         slack than the old test did, and a small heap of mostly garbage --
+         the size mruby runs at, and the case the reclaim exists for -- then
+         collects where it used to grow. */
       size_t capacity = 0;
       for (mrb_heap_page *page = gc->heaps; page; page = page->next) {
         capacity += MRB_HEAP_PAGE_SIZE;
       }
-      if (gc->live_after_mark + MRB_HEAP_PAGE_SIZE/2 < capacity) {
+      size_t slack = capacity/10;
+      if (slack < MRB_HEAP_PAGE_SIZE/2) slack = MRB_HEAP_PAGE_SIZE/2;
+
+      /* live_after_mark is refreshed only when a cycle completes, so while
+         the live set grows between cycles it falls behind, and the test above
+         came true at every tenth of growth: a heap building a large structure
+         paid a full collection of nearly all live objects for each tenth it
+         grew, freeing a few percent each time (#7651). A reclaim that finds
+         less garbage than the slack it looked for is evidence the heap is
+         live, so the next one waits until the heap has grown by half again,
+         which keeps the cost to a constant number of collections per doubling.
+         A heap that shrank since has had its garbage collected, and the
+         verdict no longer applies. A heap mostly garbage frees enough each
+         time and is never held. */
+      if (capacity < gc->reclaim_hold) gc->reclaim_hold = 0;
+      if (gc->live_after_mark + slack < capacity &&
+          (gc->reclaim_hold == 0 || capacity >= gc->reclaim_hold + gc->reclaim_hold/2)) {
+        size_t before = gc->live;
         mrb_full_gc(mrb);
+        size_t freed = before > gc->live ? before - gc->live : 0;
+        gc->reclaim_hold = freed < slack ? capacity : 0;
       }
     }
     if (gc->free_heaps == NULL) {
@@ -957,6 +1060,9 @@ gc_mark_children(mrb_state *mrb, mrb_gc *gc, struct RBasic *obj)
   mrb_assert(is_gray(obj));
   paint_black(obj);
   mrb_gc_mark(mrb, (struct RBasic*)obj->c);
+  if (mrb_gc_giv_p(mrb, obj)) {
+    children += mrb_gc_mark_giv(mrb, obj);
+  }
   switch (obj->tt) {
   case MRB_TT_ICLASS:
     {
@@ -993,6 +1099,15 @@ gc_mark_children(mrb_state *mrb, mrb_gc *gc, struct RBasic *obj)
       mrb_gc_mark(mrb, (struct RBasic*)p->upper);
       mrb_gc_mark(mrb, (struct RBasic*)p->e.env);
       children+=2;
+#ifdef MRB_USE_REFINEMENTS
+      {
+        uint32_t idx = MRB_PROC_REFSCOPE(p);
+        if (idx) {
+          mrb_gc_mark(mrb, (struct RBasic*)mrb_refscope_at(mrb, idx));
+          children++;
+        }
+      }
+#endif
     }
     break;
 
@@ -1184,6 +1299,9 @@ mrb_gc_mark(mrb_state *mrb, struct RBasic *obj)
   mrb_assert((obj)->tt != MRB_TT_FREE);
   switch (obj->tt) {
   case MRB_TT_STRING:
+    /* an instance variable can be a string with its own: not a depth to
+       recurse to, so this one goes by the gray list */
+    if (MRB_FLAG_TEST(obj, MRB_FL_HAS_GIV)) break;
     /* most strings have no children; handle fshared inline */
     paint_black(obj);
     mrb_gc_mark(mrb, (struct RBasic*)obj->c);
@@ -1215,6 +1333,9 @@ static void
 obj_free(mrb_state *mrb, struct RBasic *obj, mrb_bool end)
 {
   DEBUG(fprintf(stderr, "obj_free(%p,tt=%d)\n",obj,obj->tt));
+  if (mrb_gc_giv_p(mrb, obj)) {
+    mrb_gc_free_giv(mrb, obj);
+  }
   switch (obj->tt) {
   case MRB_TT_OBJECT:
     mrb_gc_free_iv(mrb, (struct RObject*)obj);
@@ -1254,9 +1375,15 @@ obj_free(mrb_state *mrb, struct RBasic *obj, mrb_bool end)
 
   case MRB_TT_FIBER:
     {
-      struct mrb_context *c = ((struct RFiber*)obj)->cxt;
+      struct RFiber *f = (struct RFiber*)obj;
+      struct mrb_context *c = f->cxt;
 
-      if (c && c != mrb->root_c) {
+      if (MRB_FLAG_TEST(f, MRB_FL_FIBER_BORROWED)) {
+        /* Tearing the heap down frees this object and a task's object in no
+           set order, so whichever goes first unlinks itself from the other. */
+        if (c->fib == f) c->fib = NULL;
+      }
+      else if (c) {
         if (!end && c->status != MRB_FIBER_TERMINATED) {
           /* Every surviving env escapes with its frame's container (see
              mrb_env_detach_all() in vm.c for the carrying policy); FALSE
@@ -1638,6 +1765,14 @@ incremental_gc(mrb_state *mrb, mrb_gc *gc, size_t limit)
       uint64_t fm0 = gc_prof_now_us();
 #endif
       final_marking_phase(mrb, gc);
+#ifdef MRB_USE_REFINEMENTS
+      /* marking is complete: a refinement scope no proc marked is dropped
+         from the weak table before the sweep frees it */
+      mrb_gc_clear_dead_refscopes(mrb);
+#endif
+#ifdef MRB_USE_GC_WEAK
+      gc_clear_weaks(mrb, gc);
+#endif
 #ifdef MRB_GC_PROFILE
       {
         uint64_t fmdt = gc_prof_now_us() - fm0;
@@ -1870,6 +2005,22 @@ mrb_incremental_gc(mrb_state *mrb)
 #endif
 }
 
+#ifdef MRB_USE_REDUCTION
+/* Take the GC step an allocation left to the VM, see gc_defer_step().  The
+   debt is the one the allocation path counts, so the two never pay for the
+   same object.  Does nothing where mrb_incremental_gc() would not, nor while
+   a mark or a sweep is on the C stack, which is where a dfree that calls
+   back into the VM would find itself. */
+void
+mrb_gc_reduction_step(mrb_state *mrb)
+{
+  mrb_gc *gc = &mrb->gc;
+
+  if (gc->gc_debt <= 0 || gc->collecting) return;
+  mrb_incremental_gc(mrb);
+}
+#endif
+
 /* Perform a full gc cycle */
 MRB_API void
 mrb_full_gc(mrb_state *mrb)
@@ -1998,6 +2149,14 @@ static mrb_value
 gc_start(mrb_state *mrb, mrb_value obj)
 {
   mrb_full_gc(mrb);
+#ifdef MRB_USE_GC_WEAK
+  /* what a weak table does with what was collected may run Ruby code,
+     which may link or unlink tables: take the next one first */
+  for (struct mrb_gc_weak *w = mrb->gc.weaks, *next; w; w = next) {
+    next = w->next;
+    if (w->after) w->after(mrb, w);
+  }
+#endif
   return mrb_nil_value();
 }
 
@@ -2075,6 +2234,9 @@ gc_interval_ratio_set(mrb_state *mrb, mrb_value obj)
   mrb_int ratio;
 
   mrb_get_args(mrb, "i", &ratio);
+  if (ratio < 0 || ratio > INT_MAX) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "interval_ratio out of range");
+  }
   mrb->gc.interval_ratio = (int)ratio;
   return mrb_nil_value();
 }
@@ -2109,7 +2271,7 @@ gc_step_ratio_set(mrb_state *mrb, mrb_value obj)
   mrb_int ratio;
 
   mrb_get_args(mrb, "i", &ratio);
-  if (ratio <= 0) {
+  if (ratio <= 0 || ratio > INT_MAX) {
     mrb_raise(mrb, E_ARGUMENT_ERROR, "step_ratio must be positive");
   }
   mrb->gc.step_ratio = (int)ratio;
@@ -2363,6 +2525,28 @@ gc_each_objects(mrb_state *mrb, mrb_gc *gc, mrb_each_object_callback *callback, 
   }
 }
 
+/* Walks the heap without collecting first and hands the callback the objects
+   the collector has not condemned. `mrb_objspace_each_objects()` runs a full
+   GC so that no dead object is handed out, which a caller that only reads
+   class headers and allocates nothing has no use for; a dead object the
+   sweep has not reached can hold a pointer into a page already freed, and
+   `is_dead()` is what tells it from a live one during the sweep. */
+void
+mrb_gc_each_live_object(mrb_state *mrb, mrb_each_object_callback *callback, void *data)
+{
+  mrb_gc *gc = &mrb->gc;
+
+  for (mrb_heap_page *page = gc->heaps; page != NULL; page = page->next) {
+    RVALUE *p = page->objects;
+    for (int i = 0; i < MRB_HEAP_PAGE_SIZE; i++) {
+      struct RBasic *obj = &p[i].as.basic;
+      if (is_dead(gc, obj)) continue;
+      if ((*callback)(mrb, obj, data) == MRB_EACH_OBJ_BREAK)
+        return;
+    }
+  }
+}
+
 void
 mrb_objspace_each_objects(mrb_state *mrb, mrb_each_object_callback *callback, void *data)
 {
@@ -2420,7 +2604,7 @@ gc_stat(mrb_state *mrb, mrb_value self)
   mrb_hash_set(mrb, hash, mrb_symbol_value(MRB_SYM(step_limit)), mrb_int_value(mrb, (mrb_int)gc->step_limit));
   mrb_hash_set(mrb, hash, mrb_symbol_value(MRB_SYM(malloc_increase)), mrb_int_value(mrb, (mrb_int)gc->malloc_increase));
   mrb_hash_set(mrb, hash, mrb_symbol_value(MRB_SYM(malloc_threshold)), mrb_int_value(mrb, (mrb_int)gc->malloc_threshold));
-  mrb_hash_set(mrb, hash, mrb_symbol_value(MRB_SYM(symbol_count)), mrb_int_value(mrb, (mrb_int)(MRB_PRESYM_MAX + mrb->symidx)));
+  mrb_hash_set(mrb, hash, mrb_symbol_value(MRB_SYM(symbol_count)), mrb_int_value(mrb, (mrb_int)(mrb_presym_max() + mrb->symidx)));
   mrb_hash_set(mrb, hash, mrb_symbol_value(MRB_SYM(dynamic_symbol_count)), mrb_int_value(mrb, (mrb_int)mrb->dynamic_sym_count));
 
 #ifdef MRB_GC_STATS

@@ -348,6 +348,43 @@ assert('Process.waitpid') do
   io.close
 end
 
+assert('Process.waitpid through a replaced Process::Status#initialize') do
+  # A status is written into the object without calling #initialize where it
+  # is the one the gem defines, so that the stretch between reaping a child
+  # and recording what it did runs no method a program can replace.  One that
+  # was replaced is still called: writing it is asking for it to run, and by
+  # then the status it is handed is the one the wait reported.
+  skip ProcessTestUtil.child_reason if ProcessTestUtil.child_reason
+  io = ProcessTestUtil.spawn("exit 6")
+  skip "IO.popen is not available" unless io
+
+  io.read
+  pid = io.pid
+  seen = nil
+  Process::Status.class_eval do
+    alias_method :__test_initialize, :initialize
+    define_method(:initialize) do |child, raw_status|
+      seen = [child, raw_status]
+      __test_initialize(child, raw_status)
+    end
+  end
+  begin
+    assert_equal pid, Process.waitpid(pid)
+    assert_kind_of Array, seen
+    assert_equal pid, seen[0]
+    # The status it built is the one published, and reads as any other does.
+    assert_equal pid, $?.pid
+    assert_equal 6, $?.exitstatus
+    assert_equal seen[1], $?.to_i
+  ensure
+    Process::Status.class_eval do
+      alias_method :initialize, :__test_initialize
+      remove_method :__test_initialize
+    end
+    io.close
+  end
+end
+
 assert('Process.waitpid with Process::WNOHANG') do
   skip ProcessTestUtil.child_reason if ProcessTestUtil.child_reason
   # `exec` so that the pid this knows is the one that sleeps.  IO.popen runs
@@ -472,4 +509,83 @@ assert('$? after IO.popen') do
   assert_kind_of Process::Status, $?
   assert_equal pid, $?.pid
   assert_true $?.success?
+end
+
+%w[uid euid gid egid].each do |name|
+  assert("Process.#{name}") do
+    id = Process.__send__(name)
+    if ProcessTestUtil.windows?
+      assert_equal 0, id   # as CRuby reports it
+    else
+      assert_true Integer === id
+      assert_true id >= 0
+    end
+  end
+end
+
+##
+# Windows + fork
+assert("Process.fork raises NotImplementedError") do
+  skip "test requires windows" unless ProcessTestUtil.windows?
+  assert_raise(NotImplementedError) { Process.fork {} }
+  assert_raise(NotImplementedError) { Process.fork }
+end
+
+##
+# UNIX + fork
+assert("Process.fork returns 42") do
+  skip "test requires unix" if ProcessTestUtil.windows?
+  skip "test requires wait" if not ProcessTestUtil.wait?
+  ##
+  # Given no block
+  pid = Process.fork
+  if pid.nil?
+    exit!(42)
+  else
+    Process.wait(pid)
+    assert_equal 42, $?.exitstatus
+  end
+  ##
+  # Given a block
+  Process.wait Process.fork { exit(42) }
+  assert_equal 42, $?.exitstatus
+end
+
+assert("Process.fork: default exit codes") do
+  skip "test requires unix" if ProcessTestUtil.windows?
+  skip "test requires wait" if not ProcessTestUtil.wait?
+  Process.wait Process.fork { 123 }
+  assert_equal 0, $?.exitstatus
+  Process.wait Process.fork { raise "boom" }
+  assert_equal 1, $?.exitstatus
+end
+
+assert("Process.exec") do
+  if ProcessTestUtil.windows?
+    assert_raise(NotImplementedError) { Process.exec("exit 0") }
+    next
+  end
+  skip "test requires wait" if not ProcessTestUtil.wait?
+  # a command line goes through the shell
+  Process.wait Process.fork { Process.exec("exit 3") }
+  assert_equal 3, $?.exitstatus
+  # with arguments the program runs without one
+  Process.wait Process.fork { exec("sh", "-c", "exit $0", "4") }
+  assert_equal 4, $?.exitstatus
+  # a program that cannot be run raises in the caller
+  Process.wait Process.fork {
+    begin
+      exec("/nonexistent/mruby-process-test", "x")
+    rescue SystemCallError
+      exit!(5)
+    end
+  }
+  assert_equal 5, $?.exitstatus
+end
+
+assert("Process.exec refuses bad arguments before running anything") do
+  assert_raise(ArgumentError) { Process.exec }
+  assert_raise(TypeError) { Process.exec(1) }
+  assert_raise(TypeError) { Process.exec("sh", 1) }
+  assert_raise(ArgumentError) { Process.exec("sh\0") }
 end

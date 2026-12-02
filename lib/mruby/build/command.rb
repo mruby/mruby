@@ -44,7 +44,11 @@ module MRuby
     # `rake -m` runs the tasks of a build in threads of one process, which
     # have one working directory between them, while a directory given here
     # belongs to the one child it is given to.
-    def _run(options, params={}, chdir: nil)
+    #
+    # +chdir+ is positional, not a keyword: Ruby 2.7, which a build still
+    # supports, takes a Hash passed last to a method with keywords as the
+    # keywords themselves, and every caller here passes +params+ that way.
+    def _run(options, params={}, chdir=nil)
       cmd = command_line(options, params)
       chdir ? sh(cmd, chdir: chdir) : sh(cmd)
     end
@@ -135,12 +139,13 @@ module MRuby
     # neither map a path nor be told which directory it compiled in is left
     # alone, and the paths it writes stand as they are.
     #
-    # A build that compiles by the names its sources have from the tree hands
-    # those names to the map too, so a directory of the machine is named here
-    # only where the build could not name it any other way. Two of them then
-    # answer for themselves: the tree, which every name is already written
-    # against, and a build directory that is already spelled the way the map
-    # would write it.
+    # A build that compiles by relative names hands those names to the map
+    # too, so a directory of the machine is named here only where the build
+    # could not name it any other way. The build directory answers for
+    # itself, since every name is written against it. The tree is named from
+    # it, and a build outside the tree names it by a path of the machine,
+    # relative as it is, so the name is mapped to the one the tree has from
+    # the build directory's written name: `..` from `build`.
     #
     # What no name of a source can carry is the directory the compiler records
     # as the one it compiled in, which it takes from the machine whatever it
@@ -151,14 +156,18 @@ module MRuby
       relative = build.compile_relative?
       flags = []
       file_prefix_maps.each do |from, to|
-        if relative && from == MRUBY_ROOT
-          if compilation_dir?
-            flags << option_compilation_dir % to
-            next
+        if relative
+          name = build.compile_path(from)
+          if name == "."
+            if compilation_dir?
+              flags << option_compilation_dir % to
+              next
+            end
+          elsif name != from
+            to = written_tree_name(to) if from == MRUBY_ROOT
+            next if name == to
+            from = name
           end
-        elsif relative
-          from = build.compile_path(from)
-          next if from == to
         end
         flags << option_file_prefix_map % [filename(from), to] if file_prefix_map?
       end
@@ -208,8 +217,8 @@ module MRuby
     # link against still answers.  Both it and the object go in a directory of
     # their own, which is removed afterwards; the compiler still runs where
     # the build runs, so that a relative path among the flags, an `-I` a
-    # configuration wrote without spelling out a root, names what it names
-    # during a compile.
+    # configuration wrote into them without spelling out a root, names what
+    # it names during a compile.
     #
     # The answer is kept for the life of the rake process, since a build has
     # four compilers and a config has several builds, and they name few
@@ -355,10 +364,11 @@ module MRuby
     # The flags a caller compiles with, or that a package carries away.
     #
     # +compiled+ says which of the two is asking. A compile is run from the
-    # tree and names the directories it reads by the names they have from it,
-    # where they have one; a package is compiled from somewhere else entirely,
-    # and its flags name every directory in full, for whoever rewrites them
-    # into the directories the package was installed in.
+    # build directory and names the directories it reads by the names they
+    # have from there, where they have one; a package is compiled from
+    # somewhere else entirely, and its flags name every directory in full,
+    # for whoever rewrites them into the directories the package was
+    # installed in.
     def all_flags(_defines=[], _include_paths=[], _flags=[], compiled: false)
       define_flags = [defines, internal_defines, _defines, build.defines].flatten
                        .map{ |d| option_define % d }
@@ -374,7 +384,7 @@ module MRuby
       opts, params = compile_invocation(outfile, infile, _defines, _include_paths, _flags)
       label = object_ext?(outfile) ? @label : "CPP"
       _pp label, infile.relative_path, outfile.relative_path
-      _run opts, params, chdir: (MRUBY_ROOT if build.compile_relative?)
+      _run opts, params, build.compile_dir
       # Recorded after the compile, so that a compile that failed leaves
       # nothing claiming a configuration its output was not built with.
       File.write(flags_file(outfile), flags_record(opts, params[:flags]))
@@ -451,9 +461,15 @@ module MRuby
 
     protected
 
-    # The prerequisites of an output besides its source: the config file and
-    # the headers the last compile of it read. Protected, not private, so the
-    # rules one compiler defines can ask the compiler they run.
+    # The prerequisites of an output besides its source: the headers the last
+    # compile of it read. Protected, not private, so the rules one compiler
+    # defines can ask the compiler they run.
+    #
+    # The config file is not among them. What it decides reaches a compile
+    # through the flags, which +discard_foreign_output+ compares, and through
+    # the sources and headers, which are prerequisites of their own; its
+    # mtime would only compile everything again after an edit that changed
+    # none of that, a gem added for another build or a comment.
     #
     # === Example of +.d+ file
     #
@@ -486,7 +502,7 @@ module MRuby
     #
     def get_dependencies(file, source)
       discard_foreign_output(file) if rule_applies?(source)
-      deps = [MRUBY_CONFIG]
+      deps = []
       dep_file = file.ext(".d")
       return deps unless File.exist?(dep_file)
 
@@ -501,13 +517,10 @@ module MRuby
         #    []
       end.flatten.uniq
       # The names a +.d+ file carries are the ones the compile was given, so a
-      # compile that names its sources against the tree leaves relative names
-      # here. They are read against the directory the compile ran in, since
-      # everything below compares them with the names of the tasks, and those
-      # are absolute.
-      header_deps.map! do |dep|
-        Pathname.new(dep).absolute? ? dep : File.join(MRUBY_ROOT, dep)
-      end
+      # compile by relative names leaves relative names here. They are read
+      # against the directory the compile ran in, since everything below
+      # compares them with the names of the tasks, and those are absolute.
+      header_deps.map! {|dep| build.resolve_compile_path(dep) }
       unless object_ext?(file)
         presym_dir = "#{build.presym.header_dir}/"
         header_deps.reject! {|dep| dep.start_with?(presym_dir) }
@@ -531,6 +544,15 @@ module MRuby
 
     private
 
+    # The name the tree has from the build directory once both are written
+    # by the names the map gives them, +tree+ and the build directory's:
+    # what a relative name for the tree is mapped to, so that a build
+    # outside the tree writes what one inside writes.
+    def written_tree_name(tree)
+      build_name = file_prefix_maps[build.build_root] || tree
+      Pathname.new(tree).relative_path_from(Pathname.new(build_name)).to_s
+    end
+
     # Whether the command this compiler names knows +option+, which is asked
     # of the command itself: a toolchain stands for a family of compilers, and
     # an option one of them takes is not in all of them.
@@ -547,31 +569,39 @@ module MRuby
     end
 
     # What an answer about +source+ is kept under: everything that goes into
-    # the compile, the extension included.
+    # the compile, the extension and the directory it runs from included. The
+    # answers are kept for the whole run, which builds every target of a
+    # config, and a relative name in the flags stands for a file of the
+    # directory the compile runs from.
     def probe_key(source)
-      [build.filename(command), compile_options, source_exts.first, all_flags, source]
+      [build.filename(command), compile_options, source_exts.first,
+       build.compile_dir, all_flags(compiled: true), source]
     end
 
     # Compile +source+ and answer whether it compiled.  The source and the
     # object are named inside a directory that is removed on the way out; the
     # compiler is run from the directory a compile runs from, which is what a
     # relative path in the flags is written against.  A block is given the
-    # directory, the object and the options the compiler ran with, while the
-    # directory is still there, and its answer stands for an object that
-    # compiled.
+    # directory, the object and the options that keep the output out of the
+    # way, while the directory is still there, and its answer stands for an
+    # object that compiled.  The directory the compile ran from is not among
+    # them, since it is the compiler's own and what the block runs is not a
+    # compile.
     def run_compile_probe(source)
       Dir.mktmpdir("mruby-probe") do |dir|
         infile = "#{dir}/probe#{source_exts.first || '.c'}"
         outfile = "#{dir}/probe#{out_ext}"
         File.write(infile, source)
         options = compile_options % {
-          flags: all_flags, infile: filename(infile), outfile: filename(outfile)
+          flags: all_flags(compiled: true), infile: filename(infile), outfile: filename(outfile)
         }
+        # The build directory is made here where a probe is the first thing
+        # the build runs from it.
+        mkdir_p build.compile_dir
         opts = {out: File::NULL, err: File::NULL}
-        opts[:chdir] = MRUBY_ROOT if build.compile_relative?
         # `system` answers nil where the command is not there to run at all,
         # which is an answer of no like any other failure to compile.
-        compiled = !!system("#{build.filename(command)} #{options}", **opts)
+        compiled = !!system("#{build.filename(command)} #{options}", **opts, chdir: build.compile_dir)
         compiled && block_given? ? yield(dir, outfile, opts) : compiled
       end
     end
@@ -614,11 +644,12 @@ module MRuby
     # so that the rule that would have found it up to date builds it again.
     #
     # Nothing else in the build tells the two apart. A +.d+ file lists header
-    # dependencies only, and the config file is a dependency by path, so its
-    # mtime does not move when another config takes over the same build
-    # directory. Left uncompared, the output stays up to date against every
-    # dependency it has, and the build silently keeps the flags of whichever
-    # config wrote it first, its defines above all.
+    # dependencies only, and the config file is no dependency at all (see
+    # +get_dependencies+); even as one by path, its mtime would not move when
+    # another config takes over the same build directory. Left uncompared,
+    # the output stays up to date against every dependency it has, and the
+    # build silently keeps the flags of whichever config wrote it first, its
+    # defines above all.
     #
     # An output with no record at all counts as foreign too, since what
     # produced it is unknown.
@@ -711,7 +742,12 @@ module MRuby
 
     # Link the one +objfile+ into +outfile+, with +params+ from `link_params`,
     # and answer whether it linked, saying nothing either way.  +opts+ are
-    # `system`'s, as the compile probe ran with them.
+    # `system`'s, the ones that keep the output out of the way.
+    #
+    # The link runs where `run` links from, and not where the probe compiled:
+    # a relative path a config writes in `library_paths` is written against
+    # the tree and reaches the link line as it is, so a link run from the
+    # build directory would ask about a directory no link of the build names.
     def run_probe(outfile, objfile, params, **opts)
       options = link_options % params.merge(:outfile => filename(outfile), :objs => %Q["#{filename(objfile)}"])
       !!system("#{build.filename(command)} #{options}", **opts)
@@ -848,6 +884,16 @@ module MRuby
     def current_branch(dir)
       `#{@command} --git-dir #{shellquote(dir + '/.git')} --work-tree #{shellquote(dir)} rev-parse --abbrev-ref HEAD`.strip
     end
+
+    # The branch a clone stands for: the one checked out, or when the
+    # checkout is detached, the remote's default branch.  Never "HEAD",
+    # which a later `clone --branch` would not find; nil when unknown.
+    def checked_out_branch(dir)
+      branch = current_branch(dir)
+      return branch unless branch.empty? || branch == 'HEAD'
+      ref = `#{@command} --git-dir #{shellquote(dir + '/.git')} symbolic-ref --quiet --short refs/remotes/origin/HEAD`.strip
+      ref.empty? ? nil : ref.delete_prefix('origin/')
+    end
   end
 
   class Command::Mrbc < Command
@@ -876,10 +922,10 @@ module MRuby
       opt = opt.sub(/\s-o-(?=\s|\z)/, %Q[ -o "#{filename tmpout}"])
       # The names given here are the ones `mrbc` records for a backtrace, so
       # they are the names the sources have from the tree wherever the build
-      # compiles by those, and `mrbc` is run from the tree to read them. This
-      # is what the compilers are told through their own options, which reach
-      # nothing `mrbc` writes.
-      sources = infiles.map {|f| build.compile_path(f) }
+      # compiles by relative names, and `mrbc` is run from the tree to read
+      # them. This is what the compilers are told through their own options,
+      # which reach nothing `mrbc` writes.
+      sources = infiles.map {|f| build.tree_path(f) }
       cmd = %["#{filename @command}" #{opt} #{filename(sources).map{|f| %["#{f}"]}.join(' ')}]
       puts cmd if Rake.verbose
       opts = build.compile_relative? ? {chdir: MRUBY_ROOT} : {}

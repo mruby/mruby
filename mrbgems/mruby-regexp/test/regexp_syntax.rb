@@ -320,6 +320,58 @@ assert("Regexp - a pattern nested past the parse depth limit raises") do
   end
 end
 
+assert("Regexp - a pattern whose forks nest deeply matches") do
+  # A step's epsilon closure walks the branches a fork leaves standing, and
+  # what that walk spent on the C stack used to follow how deep the pattern
+  # nests its forks, with nothing above it but MRB_REGEXP_PARSE_DEPTH_LIMIT.
+  # The `?` is what makes every level a fork, the `b` is what makes the
+  # closure cross all of them, and the greedy answer is what says it took the
+  # branch inside as well as the one that skips it.
+  #
+  # Every level here is one the parser holds open at once, the pattern itself
+  # among them, so what the build allows is the ceiling: a build that lowers
+  # the limit is asked a shallower question rather than met with a refusal.
+  nest = Regexp::PARSE_DEPTH_LIMIT - 1
+  nest = 1000 if nest > 1000
+  nest = 0 if nest < 0
+  re = Regexp.new("(?:" * nest + "a" + ")?" * nest + "b")
+  assert_equal "ab", re.match("ab")[0]
+  assert_nil re.match("c")
+  # Where the build left no level at all there is no branch to skip.
+  assert_equal "b", re.match("b")[0] if nest > 0
+end
+
+assert("Regexp - a pattern forking as often as it is long compiles") do
+  stress
+  # Nothing bounds how often a pattern forks but its length, which `regexp
+  # too large` puts at 65,535 instructions, and the passes that read a
+  # finished program used to spend a C frame per fork they passed: the marks
+  # on the repetitions that can run empty, and the anchor and first-byte
+  # scans. Each keeps its branches on a stack of its own now, so the patterns
+  # below are a question of heap and not of the stack the build runs on.
+  forks = 2000
+  assert_equal 0, (Regexp.new("a*" * forks) =~ "")
+  assert_equal 0, (Regexp.new("a*" * forks) =~ "aaa")
+  assert_equal 0, (Regexp.new("a?" * forks) =~ "")
+
+  # Past 4096 instructions, which is where the anchor and first-byte scans
+  # used to give up for want of room in the frame they marked from.
+  assert_equal 0, (Regexp.new("(?:x?)" * 3000 + "ab") =~ "xxab")
+  assert_equal 2, (Regexp.new("^" + "(?:x?)" * 3000 + "ab") =~ "\n\nab")
+end
+
+assert("Regexp - a lookbehind body forking as often as it is long is measured") do
+  # A lookbehind is measured by a walk of its body, and a fork in it is two
+  # measures that have to agree, which the walk used to take in a C call
+  # apiece. The width stays inside the 255 bytes a rewind carries; what grows
+  # is the number of forks measured. The measure is the compile's, so a
+  # compile is what this asks for: running such a body keeps a choice point
+  # per fork, which is more than a build that sets MRB_REGEXP_STACK_LIMIT low
+  # grants, and what the widths come to is asked of twenty forks further
+  # down, where the guard for that engine stands.
+  assert_kind_of Regexp, Regexp.new("(?<=" + "(?:a|a)" * 200 + ")b")
+end
+
 assert("Regexp - an alternation holds as many branches as the pattern writes") do
   # The branches were once collected in an array of 64 and the 64th refused
   # as `too many alternatives`. They are found in the code they were compiled
@@ -339,10 +391,24 @@ assert("Regexp - an alternation holds as many branches as the pattern writes") d
   assert_equal 100, longest_first.match("a" * 100)[0].size
   assert_equal 1, shortest_first.match("a" * 100)[0].size
 
-  # A lookbehind body of that many branches carries a rewind per branch, as
-  # a body of two does: `3`, `11` and `222` stand among the seventy, one,
-  # two and three characters wide.
+  # A lookbehind body counts its branches the same way, seventy of them
+  # compiling where the array of 64 refused the 64th. Compiling asks for no
+  # backtracking stack, so the count stands here rather than with the match
+  # below, which pays an entry per branch.
   alts = (1..70).map { |i| i.to_s(36) * (i % 3 + 1) }
+  assert_kind_of Regexp, Regexp.new("(?<=#{alts.join('|')})!")
+end
+
+assert("Regexp - a lookbehind rewinds once per branch of its body") do
+  need_backtracking_stack
+  # A lookbehind body of many branches carries a rewind per branch, as a body
+  # of two does: `3`, `11` and `222` stand among the forty, one, two and
+  # three characters wide. The branch a rewind is trying stands on the
+  # backtracking stack while it runs, so a body of N branches asks the build
+  # for N entries and the lookaround's barrier for one more: forty of them
+  # match at a limit of 41 and not at 40, which is why the count is one the
+  # guard's stack covers rather than the seventy compiled above.
+  alts = (1..40).map { |i| i.to_s(36) * (i % 3 + 1) }
   behind = Regexp.new("(?<=#{alts.join('|')})!")
   assert_equal 1, behind =~ "3!"
   assert_equal 2, behind =~ "11!"
@@ -675,6 +741,31 @@ assert("Regexp - \\Z matches before a trailing newline under the backtracking en
   assert_equal "aX\n", "ab\n".sub(/b\Z(?=)/, "X")
 end
 
+assert("Regexp - \\A fails off the start wherever the pattern puts it") do
+  # \A inside an alternation is an assertion like any other: off the start
+  # it fails its own branch, the other branch is tried, and the search goes
+  # on to later positions. CRuby answers all three the same way.
+  assert_equal 1, (/(?:\A|b)c/ =~ "xbc")
+  assert_equal 0, (/(?:\A|b)c/ =~ "cbc")
+  assert_nil(/(?:\A|b)c/ =~ "xc")
+end
+
+assert("Regexp - a dot under /m crosses a newline under the backtracking engine too") do
+  need_backtracking_stack
+  # The backreference is what routes the pattern to the other engine.
+  assert_equal 0, (/(a).\1/m =~ "a\na")
+  assert_nil(/(a).\1/ =~ "a\na")
+  assert_equal 0, (/(a).\1/ =~ "aba")
+end
+
+assert("Regexp - \\B under the backtracking engine too") do
+  need_backtracking_stack
+  # The backreference routes the pattern the same way.
+  assert_equal 0, (/(a)\B\1/ =~ "aa")
+  assert_nil(/(a)\B\1/ =~ "a a")
+  assert_equal 1, (/(\s)\B\1/ =~ "a  b")
+end
+
 assert("Regexp - case insensitive") do
   re = Regexp.new("abc", Regexp::IGNORECASE)
   assert_true re.match?("ABC")
@@ -742,12 +833,20 @@ assert("Regexp - /i folds an ASCII letter's class whole") do
   assert_true Regexp.new("s", Regexp::IGNORECASE).match?(long_s)
   assert_false Regexp.new("[^s]", Regexp::IGNORECASE).match?(long_s)
   assert_true Regexp.new(long_s, Regexp::IGNORECASE).match?("S")
-  # A backreference compares the same way, so the capture and the repeat need
-  # not hold the same bytes.
-  assert_equal "k#{kelvin}", "k#{kelvin}".match(Regexp.new("(k)\\1", Regexp::IGNORECASE))[0]
   # Without /i none of it folds.
   assert_false Regexp.new("k").match?(kelvin)
   assert_true Regexp.new("[^k]").match?(kelvin)
+end
+
+assert("Regexp - /i folds an ASCII letter's class for a backreference") do
+  need_backtracking_stack
+  # A backreference compares the same way the class above does, so the capture
+  # and the repeat need not hold the same bytes. It is a backreference that
+  # sends this to the backtracking engine, where the assertions above run on
+  # the Pike VM whatever the build's stack limit is.
+  skip unless __ENCODING__ == "UTF-8"
+  kelvin = "K"
+  assert_equal "k#{kelvin}", "k#{kelvin}".match(Regexp.new("(k)\\1", Regexp::IGNORECASE))[0]
 end
 
 assert("Regexp - /i keeps the word class inside ASCII") do
@@ -1922,6 +2021,50 @@ assert("Regexp - a lookbehind body of no fixed width says which it was") do
   end
 end
 
+assert("Regexp - a capture inside a negative lookbehind is refused") do
+  need_backtracking_stack
+  # A negative lookbehind holds only where its body did not match, so a
+  # capture written inside one claims a slot that can never be set. CRuby
+  # refuses the pattern rather than keep the slot, wherever in the body the
+  # capture stands and whatever the assertion itself stands inside. Each of
+  # these is a place a capture can hide from a walk over the body: past the
+  # head, in either branch of an alternation the body is, behind the jump
+  # `{0}` leaves the group under, past the call that defers the measure, and
+  # inside an assertion that is not the whole pattern.
+  ["(?<!(a))x", "(?<!a(b))x", "(?<!(?<n>a))x", "(?<!(a)|b)x", "(?<!a|(b))x",
+   "(a)(?<!(b))\\1", "(?<!(a){0})x", "(?<!\\g<1>(b))(a)",
+   "((?<!(a))b)x"].each do |src|
+    assert_raise_with_message(RegexpError,
+                              "invalid pattern in look-behind: /#{src}/", src) do
+      Regexp.new(src)
+    end
+  end
+
+  # What is refused is the capture, not the group and not the assertion: a shy
+  # group in the same place is taken, a positive lookbehind keeps what its body
+  # captured, and a negative lookahead keeps a slot as unsettable as this one.
+  assert_equal 1, ("bx" =~ /(?<!(?:a))x/)
+  assert_equal 1, ("ax" =~ /(?<=(a))x/)
+  assert_equal "a", $~[1]
+  assert_equal 0, ("xa" =~ /(?!(a))x/)
+  assert_nil $~[1]
+
+  # A capture written before the assertion is outside the body: it opens a slot
+  # the walk must not read as the assertion's own.
+  assert_equal 0, ("aa" =~ /(a)(?<!b)\1/)
+  assert_equal "a", $~[1]
+
+  # A group the body reaches by a call is written outside the assertion, so it
+  # is a capture the pattern can read; CRuby takes that too.
+  assert_equal 1, ("ba" =~ /(?<!\g<1>x)(a)/)
+  assert_equal "a", $~[1]
+
+  # A named group anywhere makes the plain groups non-capturing, and what the
+  # body then holds is not a capture.
+  assert_equal 0, ("xy" =~ /(?<a>x)(?<!(b))y/)
+  assert_equal 2, $~.size
+end
+
 assert("Regexp - a named group makes plain groups non-capturing") do
   # Onigmo's ONIG_OPTION_DONT_CAPTURE_GROUP, which CRuby turns on once the
   # pattern declares a named group: (...) then groups without capturing.
@@ -2262,6 +2405,62 @@ assert("Regexp - named backreference \\k") do
   # /i folds the comparison against the captured text
   assert_equal "aA", "aA".match(/(?<n>a)\k<n>/i)[0]
   assert_nil "ab".match(/(?<n>a)\k<n>/i)
+end
+
+assert("Regexp - \\k on a name given to several groups") do
+  need_backtracking_stack
+  # a name the pattern gives to several groups is a reference to all of
+  # them: the reference matches where any one of them does, and the group
+  # that vouches for the text need not be the first the name was given to
+  assert_equal "abb", /(?<x>a)(?<x>b)\k<x>/.match("abb")[0]
+  assert_equal "aba", /(?<x>a)(?<x>b)\k<x>/.match("aba")[0]
+  assert_nil /(?<x>a)(?<x>b)\k<x>/.match("ab")
+  # a group that took no part in the match vouches for nothing, so the
+  # reference falls through to the ones that did
+  assert_equal "bb", /(?<x>a)|(?<x>b)\k<x>/.match("bb")[0]
+  assert_equal "bb", Regexp.new("(?<x>a)?(?<x>b)\\k<x>").match("bb")[0]
+  assert_equal "aa", Regexp.new("(?<x>a)(?:(?<x>b))?\\k<x>").match("aa")[0]
+  # and where none of them did the reference matches nothing
+  assert_nil Regexp.new("(?:(?<x>a))?\\k<x>").match("")
+  # a name given to more than two groups reads the ones between the last and
+  # the first as well, and passes over one of them that took no part
+  assert_equal "abcc", /(?<x>a)(?<x>b)(?<x>c)\k<x>/.match("abcc")[0]
+  assert_equal "abcb", /(?<x>a)(?<x>b)(?<x>c)\k<x>/.match("abcb")[0]
+  assert_equal "abca", /(?<x>a)(?<x>b)(?<x>c)\k<x>/.match("abca")[0]
+  assert_equal "aca", /(?<x>a)(?:(?<x>b))?(?<x>c)\k<x>/.match("aca")[0]
+  # both spellings of the reference reach the same groups
+  assert_equal "abb", /(?<x>a)(?<x>b)\k'x'/.match("abb")[0]
+
+  # the groups are tried from the last defined to the first, so where two of
+  # them match at the position the later one is the reference's
+  assert_equal "abaa", /(?<x>ab)(?<x>a)\k<x>/.match("abaab")[0]
+  assert_equal "aabab", /(?<x>a)(?<x>ab)\k<x>/.match("aabab")[0]
+  # the first that matches is the reference's for good: a failure after it
+  # never comes back for another, so this refuses "aabab" although the
+  # shorter group would have carried it
+  assert_nil /\A(?<x>a)(?<x>ab)\k<x>b\z/.match("aabab")
+
+  # the reference reaches the groups the name has been given where it
+  # stands, not the ones written after it
+  assert_equal "aab", /(?<x>a)\k<x>(?<x>b)/.match("aab")[0]
+  # the group the reference stands inside is one of them, and holds no text
+  # where the reference reads it, so the reference passes over it
+  assert_equal "aba", /(?<x>a)(?<x>b\k<x>)/.match("aba")[0]
+  # each group is compared as the reference's own case reading asks
+  assert_equal "abB", /(?<x>a)(?<x>b)\k<x>/i.match("abB")[0]
+  assert_nil Regexp.new("(?i:(?<x>A)(?<x>b))\\k<x>").match("AbB")
+  # a quantifier repeats the whole reference
+  assert_equal "abbb", /\A(?<x>a)(?<x>b)\k<x>{2}\z/.match("abbb")[0]
+  # a look-behind refuses a body that reads a capture, this reference among
+  # them, and says so the way it does of the one that reads a single group
+  src = "(?<=(?<x>a)(?<x>b)\\k<x>)"
+  assert_raise_with_message(RegexpError, "invalid pattern in look-behind: /#{src}/") do
+    Regexp.new(src)
+  end
+  # a conditional on the same name is not this: it tests the first group of
+  # the name and no other
+  assert_nil Regexp.new("(?<x>a)?(?<x>b)(?(<x>)y|z)").match("by")
+  assert_equal "bz", Regexp.new("(?<x>a)?(?<x>b)(?(<x>)y|z)").match("bz")[0]
 end
 
 assert("Regexp - a \\k reference names a group the pattern has") do
@@ -2674,6 +2873,20 @@ assert("Regexp - lookbehind at string start") do
   assert_equal "d", md[0]
 end
 
+assert("Regexp - a lookbehind body holds a zero-width assertion") do
+  need_backtracking_stack
+  # An anchor or a word boundary inside a lookbehind body is asserted at the
+  # position the body has rewound to, as in CRuby. CRuby refuses \z and \Z
+  # in a lookbehind, which this gem accepts, so neither is asked about here.
+  assert_equal 1, (/(?<=^a)b/ =~ "ab")
+  assert_nil(/(?<=^a)b/ =~ "xab")
+  assert_equal 1, (/(?<=\Aa)b/ =~ "ab")
+  assert_nil(/(?<=\Aa)b/ =~ "xab")
+  assert_equal 1, (/(?<=a$)/ =~ "a")
+  assert_equal 5, (/(?<=\ba)b/ =~ "xab ab")
+  assert_nil(/(?<=a\b)b/ =~ "a b")
+end
+
 assert("Regexp - negative lookbehind at string start") do
   need_backtracking_stack
   # negative lookbehind succeeds when not enough text before
@@ -2844,6 +3057,7 @@ assert("Regexp - a capture inside a lookaround is undone with the lookaround") d
 end
 
 assert("Regexp - lookbehind over a class that can match a multibyte character") do
+  need_backtracking_stack
   # A class consumes exactly one character whatever its members are, so the
   # rewind steps back that many characters rather than assuming a byte each.
   # A build that reads its strings by byte has one byte per character, so it
@@ -2877,6 +3091,7 @@ assert("Regexp - lookbehind over a class that can match a multibyte character") 
 end
 
 assert("Regexp - lookbehind against a binary subject rewinds by bytes") do
+  need_backtracking_stack
   # A binary subject advances one byte at a time, so the same compiled
   # pattern rewinds by its byte count there: two for the literal Ā, and one
   # for a class, which is handed the raw byte as its codepoint. What this
@@ -2886,7 +3101,7 @@ assert("Regexp - lookbehind against a binary subject rewinds by bytes") do
   bin = "Āx".b
   assert_equal "x", bin.match(/(?<=Ā)x/)[0]
   assert_nil bin.match(/(?<=[Ā])x/)
-  assert_equal "x", bin.match(/(?<=[\x80])x/)[0]
+  assert_equal "x", bin.match(Regexp.new('(?<=[\x80])x'))[0]
   assert_equal "x", bin.match(/(?<=.)x/)[0]
 end
 
@@ -2902,22 +3117,26 @@ assert("Regexp - lookbehind measures bytes that spell no character") do
   # reads them, so the character rewind is asked of the build that reads none,
   # and the byte rewind below puts the same question to the same bytes in
   # either build.
+  #
+  # A regexp literal may not escape a byte that spells no character in the
+  # source encoding (a SyntaxError, as in CRuby), so the patterns that do are
+  # built with Regexp.new from the same source text.
   if __ENCODING__ == "UTF-8"
-    assert_raise(ArgumentError) { "\x80ab" =~ /(?<=\x80a)b/ }
-    assert_raise(ArgumentError) { "\x80ab" =~ /(?<!\x80a)b/ }
-    assert_raise(ArgumentError) { "\xE3\x81ab" =~ /(?<=\xE3\x81a)b/ }
+    assert_raise(ArgumentError) { "\x80ab" =~ Regexp.new('(?<=\x80a)b') }
+    assert_raise(ArgumentError) { "\x80ab" =~ Regexp.new('(?<!\x80a)b') }
+    assert_raise(ArgumentError) { "\xE3\x81ab" =~ Regexp.new('(?<=\xE3\x81a)b') }
     assert_raise(ArgumentError) { "\x80ab" =~ Regexp.new("(?<=\x80a)b") }
   else
-    assert_equal 2, ("\x80ab" =~ /(?<=\x80a)b/)
-    assert_nil ("\x80ab" =~ /(?<!\x80a)b/)
+    assert_equal 2, ("\x80ab" =~ Regexp.new('(?<=\x80a)b'))
+    assert_nil ("\x80ab" =~ Regexp.new('(?<!\x80a)b'))
     # a sequence cut short spells no character either, so each of its bytes is
     # one: E3 leads three bytes and only two follow it here
-    assert_equal 3, ("\xE3\x81ab" =~ /(?<=\xE3\x81a)b/)
+    assert_equal 3, ("\xE3\x81ab" =~ Regexp.new('(?<=\xE3\x81a)b'))
     # the same bytes written into the pattern rather than escaped
     assert_equal 2, ("\x80ab" =~ Regexp.new("(?<=\x80a)b"))
   end
   # a subject that spells characters throughout is read in either build
-  assert_nil ("ab" =~ /(?<=\x80a)b/)
+  assert_nil ("ab" =~ Regexp.new('(?<=\x80a)b'))
   # a byte-indexed subject counts the same bytes, and rewinds by them
   assert_equal 2, ("\x80ab".b =~ Regexp.new("(?<=\x80a)b"))
   assert_equal 3, ("\xE3\x81ab".b =~ Regexp.new("(?<=\xE3\x81a)b"))
@@ -2937,22 +3156,25 @@ assert("Regexp - lookbehind over a class holding a byte that spells no character
   # A subject whose bytes spell no character is refused wherever an encoding
   # reads them, so the stray byte is put to a binary subject, which rewinds by
   # bytes in either build.
-  assert_equal "x", "\xB5x".b.match(/(?<=[\xB5])x/)[0]
-  assert_equal 1, ("\xB5x".b =~ /(?<=[\xB5])x/)
+  #
+  # A regexp literal may not escape such a byte (a SyntaxError, as in CRuby),
+  # so the patterns are built with Regexp.new from the same source text.
+  assert_equal "x", "\xB5x".b.match(Regexp.new('(?<=[\xB5])x'))[0]
+  assert_equal 1, ("\xB5x".b =~ Regexp.new('(?<=[\xB5])x'))
   if __ENCODING__ == "UTF-8"
-    assert_raise(ArgumentError) { "\xB5x" =~ /(?<=[\xB5])x/ }
+    assert_raise(ArgumentError) { "\xB5x" =~ Regexp.new('(?<=[\xB5])x') }
     # the byte written into a class is still asked about a character: Ā is
     # C4 80, and the rewind steps back over the whole of it, so the class is
     # handed U+0100 rather than either of its bytes
-    assert_nil ("Āx" =~ /(?<=[\x80])x/)
-    assert_nil ("Āx" =~ /(?<=[\xC4])x/)
+    assert_nil ("Āx" =~ Regexp.new('(?<=[\x80])x'))
+    assert_nil ("Āx" =~ Regexp.new('(?<=[\xC4])x'))
     assert_equal 1, ("Āx" =~ /(?<=[Ā])x/)
   else
     # a build that reads its strings by byte has one character per byte, so
     # the same class does see the continuation byte, and only that one
-    assert_equal 1, ("\xB5x" =~ /(?<=[\xB5])x/)
-    assert_equal 2, ("\xC4\x80x" =~ /(?<=[\x80])x/)
-    assert_nil ("\xC4\x80x" =~ /(?<=[\xC4])x/)
+    assert_equal 1, ("\xB5x" =~ Regexp.new('(?<=[\xB5])x'))
+    assert_equal 2, ("\xC4\x80x" =~ Regexp.new('(?<=[\x80])x'))
+    assert_nil ("\xC4\x80x" =~ Regexp.new('(?<=[\xC4])x'))
   end
 end
 
@@ -3040,6 +3262,16 @@ assert("Regexp - octal and hex escapes") do
   assert_raise_with_message(RegexpError, "invalid escape code: /[\\400]/") do
     Regexp.new('[\400]')
   end
+end
+
+assert("Regexp - the bell and escape characters have escapes of their own") do
+  # `\a` and `\e` name U+0007 and U+001B as the string escapes do, outside a
+  # class and inside one.
+  assert_equal 1, (/\a\e/ =~ "x\a\e")
+  assert_equal 1, (Regexp.new("\\a\\e") =~ "x\a\e")
+  assert_equal 2, "\a\e".scan(/[\a\e]/).size
+  assert_nil(/\a/ =~ "a")
+  assert_nil(/\e/ =~ "e")
 end
 
 assert("Regexp - a backslash the pattern ends after says which it was") do
@@ -3156,39 +3388,61 @@ assert("Regexp - \\h and \\H hex-digit shorthands") do
   assert_equal ["deadBEEF"], "deadBEEFzz".scan(/\h+/)
 end
 
-assert("Regexp - pattern too large for its jump targets is refused") do
-  # Jump targets live in a 16-bit field, so a program that outgrows the field
-  # used to wrap them and jump to an unrelated instruction: the pattern then
-  # quietly stopped matching text it describes instead of reporting anything.
-  # Each (?:abc) unit costs three instructions and the bound is on the whole
-  # program, so the two counts below sit either side of it.
-  assert_kind_of Regexp, Regexp.new("(?:abc){21844}")
-  assert_raise_with_message(RegexpError, "regexp too large: /(?:abc){21845}/") do
-    Regexp.new("(?:abc){21845}")
-  end
+assert("Regexp - a program past 16-bit jump targets matches") do
+  # Jump targets used to live in a 16-bit field, and a program that outgrew
+  # it was refused as too large; before that was checked, the targets wrapped
+  # and the pattern quietly stopped matching text it describes. The field is
+  # 32 bits now. Each (?:abc) unit costs three instructions, so these
+  # programs reach past 65535 of them, and each still matches what it says.
+  # Every pattern is anchored: a search free to start anywhere runs a thread
+  # from each offset through the whole program, which takes about a minute.
+  re = Regexp.new("\\A(?:abc){21845}")
+  assert_equal 0, re =~ "abc" * 21845
+  assert_nil re =~ "abc" * 21844
 
-  # the shapes that used to answer wrongly rather than raise: a quantifier
-  # whose skip target is patched past the bound, and an alternation whose
-  # branch and exit targets both wrap
-  assert_raise(RegexpError) { Regexp.new("(?:abc){21844}x*y") }
-  assert_raise(RegexpError) { Regexp.new("(?:abc){30000}(?:y|z)") }
+  # the shapes that used to answer wrongly: a quantifier whose skip target
+  # lies past the old bound, and an alternation whose branch and exit
+  # targets both do
+  re = Regexp.new("\\A(?:abc){21844}x*y")
+  assert_equal 0, re =~ "abc" * 21844 + "xxy"
+  assert_equal 0, re =~ "abc" * 21844 + "y"
+  re = Regexp.new("\\A(?:abc){30000}(?:y|z)")
+  assert_equal 0, re =~ "abc" * 30000 + "z"
+  assert_nil re =~ "abc" * 30000 + "w"
 
-  # a quantifier the parser still accepts reaches the bound on its own once
-  # the repeated atom costs more than one instruction
-  assert_raise(RegexpError) { Regexp.new("(?:ab){32768}") }
+  # a quantifier of an atom costing more than one instruction
+  re = Regexp.new("\\A(?:ab){32768}")
+  assert_equal 0, re =~ "ab" * 32768
+  assert_nil re =~ "ab" * 32767
 end
 
-assert("Regexp - a character property escape is refused, not read as letters") do
-  # The engine reads no character property. Left as an unknown escape,
-  # `\p{Alpha}` was the letters `p{Alpha}` and the pattern answered a request
-  # for a letter with the text of the request; inside a class it was worse,
-  # since every letter of the name became a member of the class.
+assert("Regexp - a character property escape is read, not taken as letters") do
+  # The POSIX names are the brackets under another spelling, on every build:
+  # \p{Alpha} is [[:alpha:]], and the name is read as CRuby reads it, with
+  # case, '_', '-' and ' ' making no difference.
+  assert_equal "a", "1a"[/\p{Alpha}/]
+  assert_equal "1", "a1"[/\P{Alpha}/]
+  assert_equal "1", "a1"[/\p{^Alpha}/]
+  assert_equal "a", "1a"[/\P{^Alpha}/]
+  assert_equal "a1", "a1-"[/[\p{Alpha}\p{Digit}]+/]
+  assert_equal "-", "a1-"[/[^\p{Alnum}]/]
+  assert_equal "B", "aB"[/[\p{Alpha}&&\p{Upper}]/]
+  assert_equal "_", "-_"[/\p{ w-O_r d }/]
+  assert_equal "F", "gF"[/\p{XDIGIT}/]
+  # \p{Punct} is the punctuation categories, where [[:punct:]] holds the ASCII
+  # symbols as well.
+  assert_equal "!", "$+<=>^`|~!"[/\p{Punct}/]
+  assert_equal "$", "$+<=>^`|~!"[/[[:punct:]]/]
+  assert_equal "$", "$!"[/\P{Punct}/]
+
+  # A property names a set, so it cannot end a range, and the name has to be
+  # one this engine knows; the one refused is named in the message.
   assert_raise_with_message(RegexpError,
-                            "character property is not supported: /\\p{Alpha}/") do
-    Regexp.new("\\p{Alpha}")
+                            "character property {Han} is not supported: /\\p{Han}/") do
+    Regexp.new("\\p{Han}")
   end
-  ["\\P{Alpha}", "[\\p{Han}]", "[\\P{L}]", "a\\p{Lu}b", "(?x)\\p{Space}",
-   "\\p{}", "\\p{"].each do |src|
+  ["\\p{Alphabetic}", "[\\p{Han}]", "\\p{Age=1.1}", "\\p{In_Basic_Latin}", "\\p{}",
+   "\\p{^}", "\\p{", "\\p{Alpha", "[a-\\p{Alpha}]", "[\\p{Alpha}-z]"].each do |src|
     assert_raise(RegexpError, src) { Regexp.new(src) }
   end
 
@@ -3251,6 +3505,35 @@ assert("Regexp - `&&` narrows a character class to what both sides hold") do
   assert_equal "&", "x&y"[/[a\&&b&]/]
 end
 
+assert("Regexp - `&&` between ranges above ASCII") do
+  skip unless __ENCODING__ == "UTF-8"
+  # Two ranges above ASCII meet in the span they share, and in nothing when
+  # they share none. The same pair is asked both ways round: which of the
+  # two ends first must not matter.
+  assert_equal 0, (/[\u{100}-\u{200}&&[\u{150}-\u{300}]]/ =~ "\u{160}")
+  assert_nil(/[\u{100}-\u{200}&&[\u{150}-\u{300}]]/ =~ "\u{120}")
+  assert_nil(/[\u{100}-\u{200}&&[\u{150}-\u{300}]]/ =~ "\u{250}")
+  assert_equal 0, (/[\u{150}-\u{300}&&[\u{100}-\u{200}]]/ =~ "\u{160}")
+  assert_nil(/[\u{150}-\u{300}&&[\u{100}-\u{200}]]/ =~ "\u{120}")
+  assert_nil(/[\u{150}-\u{300}&&[\u{100}-\u{200}]]/ =~ "\u{250}")
+  # several entries on one side, one of which the other side misses entirely
+  assert_equal ["\u{210}"],
+    "\u{105}\u{130}\u{210}\u{280}".scan(/[\u{100}-\u{120}\u{200}-\u{300}&&[\u{110}-\u{250}]]/)
+end
+
+assert("Regexp - `&&` narrows a class holding everything above ASCII") do
+  skip unless __ENCODING__ == "UTF-8"
+  # \H and a negated nested class each hold every character above ASCII, so
+  # what they share with a range is the range: its members and no other
+  # character above ASCII, nor any below it that the other side leaves out.
+  assert_equal 0, (/[\H&&[\u{100}-\u{200}]]/ =~ "\u{150}")
+  assert_nil(/[\H&&[\u{100}-\u{200}]]/ =~ "\u{250}")
+  assert_nil(/[\H&&[\u{100}-\u{200}]]/ =~ "a")
+  assert_equal 0, (/[[^a]&&[\u{100}-\u{200}]]/ =~ "\u{150}")
+  assert_nil(/[[^a]&&[\u{100}-\u{200}]]/ =~ "\u{250}")
+  assert_nil(/[[^a]&&[\u{100}-\u{200}]]/ =~ "b")
+end
+
 assert("Regexp - a nested class carries its own intersection into the union") do
   # `&&` in a nest takes the intersection of what is written there and of
   # nothing around it, so [x[a&&b]] holds `x` and what `a` and `b` share.
@@ -3280,16 +3563,21 @@ end
 
 assert("Regexp - the escapes this engine does not carry are refused") do
   # Each means something in CRuby that this engine does not do, and as an
-  # unknown escape each was simply its own letter: /\R/ matched an R rather
-  # than a newline.
-  assert_raise_with_message(RegexpError, "\\G is not supported: /\\G/") { Regexp.new("\\G") }
-  assert_raise_with_message(RegexpError, "\\K is not supported: /a\\Kb/") { Regexp.new("a\\Kb") }
-  ["\\R", "\\X", "x\\G", "\\K"].each do |src|
+  # unknown escape each was simply its own letter: /\X/ matched an X rather
+  # than a grapheme cluster. (\R was one of them; it is carried now.)
+  assert_raise_with_message(RegexpError, "\\X is not supported: /\\X/") { Regexp.new("\\X") }
+  ["\\X", "x\\X"].each do |src|
+    assert_raise(RegexpError, src) { Regexp.new(src) }
+  end
+  # \K is carried, but not inside a lookaround or an absent operator, nor
+  # with a \g call
+  ["(?=a\\K)", "(?<=a\\K)b", "(?~a\\K)", "(?<x>a)\\K\\g<x>"].each do |src|
     assert_raise(RegexpError, src) { Regexp.new(src) }
   end
 
   # Inside a character class CRuby reads them as the letter, and so does this
   assert_equal "G", "G"[/[\G]/]
+  assert_equal "K", "K"[/[\K]/]
   assert_equal "R", "R"[/[\R]/]
   assert_equal "X", "X"[/[\X]/]
   assert_equal "g", "g"[/[\g]/]
@@ -3416,6 +3704,56 @@ assert("Regexp - a '-' after a nested class is a member") do
   end
 end
 
+assert("Regexp - what bounds the classes a pattern nests is a table, not a stack") do
+  # A class written inside a class is a level on the parser's own stack, as a
+  # group is, so how deep one may nest is a matter of what the compiler holds
+  # a level in and not of the C stack the build gets. Two things bound it and
+  # the shallower answers: every level open holds an entry in the class table
+  # while it is open, 65535 of which there are, and every level but the
+  # outermost counts against MRB_REGEXP_PARSE_DEPTH_LIMIT beside the levels
+  # the pattern itself has open, of which there is one here. So a build at
+  # the default limit meets that limit first, and only a build that sets it
+  # past the table is told `too many character classes` at the 65536th.
+  deep = 65535
+  refusal = "too many character classes"
+  if Regexp::PARSE_DEPTH_LIMIT <= deep
+    deep = Regexp::PARSE_DEPTH_LIMIT
+    refusal = "parse depth limit over"
+  end
+
+  # a union at every level, and the complement of what the innermost holds
+  union = Regexp.new("[" * deep + "a-c" + "]" * deep)
+  assert_equal "b", "xb"[union]
+  assert_nil union =~ "d"
+  neg = Regexp.new("[" * (deep - 1) + "[^a-c]" + "]" * (deep - 1))
+  assert_equal "d", "ad"[neg]
+  assert_nil neg =~ "b"
+
+  # An operand after a `&&` is read beside the class rather than into it, and
+  # the intersection of the two is taken through a third, so a class holding
+  # one takes two entries of the table beyond the levels it has open and
+  # nests two levels fewer.
+  wide = deep < 3 ? 1 : deep - 2
+  isect = Regexp.new("[" * wide + "a-c&&b-d" + "]" * wide)
+  assert_equal "c", "ac"[isect]
+  assert_nil isect =~ "a"
+
+  # The stack is empty again between one class and the next, so a pattern
+  # holding two of them nests in the second as it nested in the first. What a
+  # class leaves behind in the table is the one entry the pattern matches
+  # against; the entries its levels held go back as they close. That entry is
+  # why the pair nests one shy of what a lone class nests.
+  half = deep < 3 ? 1 : deep - 1
+  pair = Regexp.new("[" * half + "a" + "]" * half + "[" * half + "b" + "]" * half)
+  assert_equal "ab", "ab"[pair]
+  assert_nil pair =~ "ba"
+
+  over = "[" * (deep + 1) + "a" + "]" * (deep + 1)
+  assert_raise_with_message(RegexpError, "#{refusal}: /#{over}/") do
+    Regexp.new(over)
+  end
+end
+
 assert("Regexp - free-spacing mode reads a nested class as members") do
   # The comment pass has to step over a class as one span, and a class nests:
   # with a flag rather than a count the ']' of [[a]b#c] would end the class
@@ -3502,4 +3840,52 @@ assert("Regexp - a set cannot be an end of a range in a class") do
   assert_equal 11, members.call("[\\d-]")
   assert_equal 10, members.call("[\\d]")
   assert_equal 26, members.call("[a-z]")
+end
+
+assert("Regexp - \\G anchors where the search started") do
+  assert_equal ["foo", "foo"], "foofoo bar".scan(/\Gfoo/)
+  assert_equal "XX xfoo", "foofoo xfoo".gsub(/\Gfoo/, "X")
+  assert_equal "A1B2", "a1b2".gsub(/\G[a-z]\d/) { |m| m.upcase }
+  assert_equal ["a,", "b,", ",", "c", ""], "a,b,,c".scan(/\G[^,]*,?/)
+  assert_equal ["a", "a"], "aaXa".scan(/\Ga/)
+  assert_nil "xfoo" =~ /\Gfoo/
+  assert_equal 0, "foo" =~ /\Gfoo/
+  assert_equal 1, /\Gfoo/.match("xfoo", 1).begin(0)
+  assert_equal 1, "xfoo".index(/\Gfoo/, 1)
+  assert_equal 1, "ab" =~ /(?<=\Ga)b/
+end
+
+assert("Regexp - \\K keeps what came before it out of the match") do
+  s = "foobar foobaz"
+  r = /foo\Kba./
+  # =~ answers where the attempt began, the match itself where \K stood
+  assert_equal 0, s =~ r
+  assert_equal "bar", $~[0]
+  assert_equal [3, 6], $~.offset(0)
+  assert_equal "foo", $~.pre_match
+  assert_equal 0, r =~ s
+  assert_equal 2, :foobar =~ /o\Kb/
+  assert_equal 1, "xab" =~ /(?:a\K|x)b/
+  assert_equal "bar", s[r]
+  assert_equal "fooX foobaz", s.sub(r, "X")
+  assert_equal "fooX fooX", s.gsub(r, "X")
+  assert_equal ["bar", "baz"], s.scan(r)
+  assert_equal ["foo", "ar foo", "az"], s.split(/o\Kb/)
+  assert_equal ["foo", "bar", " foobaz"], s.partition(r)
+  assert_equal ["foobar foo", "baz", ""], s.rpartition(r)
+  assert_equal "Cee", "A::B::Cee"[/::\K[^:]+\z/]
+  assert_equal "a-aa-", "aaa".gsub(/a\K/, "-")
+  assert_equal ["b", "a", "b"], "ab".match(/(a)\K(b)/).to_a
+  assert_equal "b", "aab".match(/a+\Kb/)[0]
+  assert_equal "aXb", "aab".sub(/\Ga\Ka/, "X")
+  # start_with? and the searches tied to a position test the attempt
+  assert_true s.start_with?(r)
+  assert_false "xab".start_with?(/a\Kb/)
+  assert_equal 3, s.index(r)
+  assert_nil "foobar".index(/o\Kb/, 3)
+  assert_equal 10, s.rindex(r)
+  assert_equal 2, "aaab".rindex(/a\Ka/)
+  assert_equal 1, "aaa".rindex(/a\Ka/, 0)
+  assert_equal 4, "abcabc".rindex(/a\Kbc/, 3)
+  assert_equal 3, "abab".byterindex(/a\Kb/)
 end

@@ -249,7 +249,10 @@ module Enumerable
       end
     else
       self.each do |*val|
-        count += 1 if val.__svalue == v
+        if r = val.__svalue_eq(v)
+          r = val.__svalue == v if :send == r
+          count += 1 if r
+        end
       end
     end
     count
@@ -263,20 +266,23 @@ module Enumerable
   #    enum.collect_concat                 -> an_enumerator
   #
   # Returns a new array with the concatenated results of running
-  # <em>block</em> once for every element in *enum*.
+  # <em>block</em> once for every element in *enum*. A result that is
+  # an array has its elements concatenated; any other result is added
+  # as it is.
   #
   # If no block is given, an enumerator is returned instead.
   #
   #    [1, 2, 3, 4].flat_map { |e| [e, -e] } #=> [1, -1, 2, -2, 3, -3, 4, -4]
   #    [[1, 2], [3, 4]].flat_map { |e| e + [100] } #=> [1, 2, 100, 3, 4, 100]
+  #    [1..2, 3..4].flat_map { |e| e } #=> [1..2, 3..4]
   def flat_map(&block)
     return to_enum(:flat_map) unless block
 
     ary = []
     self.each do |*e|
       e2 = block.call(*e)
-      if e2.respond_to?(:each)
-        e2.each {|e3| ary.push(e3) }
+      if Array === e2
+        ary.concat(e2)
       else
         ary.push(e2)
       end
@@ -371,8 +377,9 @@ module Enumerable
   #
   #  Returns two elements array which contains the minimum and the
   #  maximum value in the enumerable. The first form assumes all
-  #  objects implement `Comparable`; the second uses the
-  #  block to return <em>a <=> b</em>.
+  #  objects implement `Comparable`; the second orders each pair
+  #  of elements by the block, read as the block of `Array#sort!`
+  #  is, which states what the block is to return.
   #
   #     a = %w(albatross dog horse)
   #     a.minmax                                  #=> ["albatross", "horse"]
@@ -752,7 +759,10 @@ module Enumerable
       end
     else
       self.each do |*e|
-        return idx if e.__svalue == val
+        if r = e.__svalue_eq(val)
+          r = e.__svalue == val if :send == r
+          return idx if r
+        end
         idx += 1
       end
     end
@@ -828,8 +838,8 @@ module Enumerable
   def to_h(&blk)
     h = {}
     if blk
-      self.each do |v|
-        v = blk.call(v)
+      self.each do |*v|
+        v = blk.call(*v)
         raise TypeError, "wrong element type #{v.class} (expected Array)" unless Array === v
         raise ArgumentError, "element has wrong array length (expected 2, was #{v.size})" if v.size != 2
         h[v[0]] = v[1]
@@ -978,6 +988,7 @@ class Array
   end
 
   def sort_by!(&block)
+    return to_enum(:sort_by!) unless block
     self.replace(self.sort_by(&block))
   end
 end

@@ -194,6 +194,15 @@ assert('Struct#to_h') do
   assert_equal({:white => 'ruuko', :red => 'yuzuki', :green => 'hitoe'}) { s.to_h }
 end
 
+assert('Struct#to_h with a block') do
+  s = Struct.new(:white, :red).new('ruuko', 'yuzuki')
+  assert_equal({'white' => 'ruuko', 'red' => 'yuzuki'}, s.to_h { |k, v| [k.to_s, v] })
+  assert_equal({:white => 'ruuko', :red => 'yuzuki'}, s.to_h(&->(k, v) { [k, v] }))
+  assert_equal :stopped, s.to_h { |k, v| break :stopped }
+  assert_raise(TypeError)     { s.to_h { |k, v| k } }
+  assert_raise(ArgumentError) { s.to_h { |k, v| [k, v, 1] } }
+end
+
 assert('Struct#values_at') do
   a = Struct.new(:blue, :purple).new('aki', 'io')
   assert_equal ['aki'], a.values_at(0)
@@ -501,4 +510,183 @@ assert "Struct subclass inherits :keyword_init" do
   assert_equal({foo: 1}, fsub.new(foo: 1).foo)
 
   assert_nil Class.new(Struct.new(:foo)).keyword_init?
+end
+
+assert "Struct#deconstruct" do
+  c = Struct.new(:a, :b, :c)
+  s = c.new(1, 2, 3)
+
+  assert_equal [1, 2, 3], s.deconstruct
+  assert_equal s.to_a, s.deconstruct
+
+  # the answer is a fresh array; writing to it leaves the struct alone
+  d = s.deconstruct
+  d[0] = 9
+  assert_equal 1, s.a
+
+  assert_equal [nil, nil, nil], c.new.deconstruct
+end
+
+assert "Struct#deconstruct_keys" do
+  c = Struct.new(:a, :b, :c)
+  s = c.new(1, 2, 3)
+
+  assert_equal({a: 1, b: 2, c: 3}, s.deconstruct_keys(nil))
+  assert_equal s.to_h, s.deconstruct_keys(nil)
+  assert_equal({}, s.deconstruct_keys([]))
+  assert_equal({a: 1}, s.deconstruct_keys([:a]))
+  assert_equal({c: 3, a: 1}, s.deconstruct_keys([:c, :a]))
+
+  # a member can also be named by a string or by its position
+  assert_equal({"a" => 1}, s.deconstruct_keys(["a"]))
+  assert_equal({0 => 1, -1 => 3}, s.deconstruct_keys([0, -1]))
+
+  # the hash ends at the first key naming no member
+  assert_equal({a: 1}, s.deconstruct_keys([:a, :zz, :b]))
+  assert_equal({}, s.deconstruct_keys([:zz]))
+  assert_equal({}, s.deconstruct_keys(["zz"]))
+  assert_equal({}, s.deconstruct_keys([3]))
+  assert_equal({}, s.deconstruct_keys([-4]))
+
+  # more keys than members: no pattern over them can match
+  assert_equal({}, s.deconstruct_keys([:a, :b, :c, :a]))
+
+  assert_raise(TypeError) { s.deconstruct_keys({a: 1}) }
+  assert_raise_with_message(TypeError, "wrong argument type Symbol (expected Array or nil)") do
+    s.deconstruct_keys(:a)
+  end
+
+  # a key of no member-naming type is refused, as Struct#[] refuses it
+  assert_raise(TypeError) { s.deconstruct_keys([[]]) }
+end
+
+assert "Struct in a pattern" do
+  c = Struct.new(:a, :b)
+  s = c.new(1, 2)
+
+  matched = case s
+            in [1, x] then x
+            end
+  assert_equal 2, matched
+
+  matched = case s
+            in {b: 2, a: x} then x
+            end
+  assert_equal 1, matched
+
+  matched = case s
+            in {zz: 1} then :no
+            in {a: 1} then :yes
+            end
+  assert_equal :yes, matched
+
+  assert_equal :none, (case s
+                       in [1] then :one
+                       in {a: 2} then :two
+                       else :none
+                       end)
+end
+
+assert('Struct keeps its members out of reach of ObjectSpace') do
+  # Struct#inspect walks the class's members while each value's inspect runs
+  # Ruby, which could find them through ObjectSpace, replace them with a
+  # longer array and run GC, leaving the walk reading the freed buffer.
+  skip unless Object.const_defined?(:ObjectSpace)
+  st = Struct.new(:m0, :m1, :m2, :m3, :m4, :m5, :m6, :m7)
+  evil = Class.new do
+    def inspect
+      ObjectSpace.each_object(Array) do |a|
+        a.replace(Array.new(40) { :zz }) if a.size == 8 && a[0] == :m0 && a[7] == :m7
+      end
+      GC.start
+      "e"
+    end
+  end
+  s = st.new(evil.new, 1, 2, 3, 4, 5, 6, 7)
+  assert_equal "#<struct m0=e, m1=1, m2=2, m3=3, m4=4, m5=5, m6=6, m7=7>", s.inspect
+  assert_equal [:m0, :m1, :m2, :m3, :m4, :m5, :m6, :m7], st.members
+end
+
+assert('Struct#inspect keeps the string it builds out of reach') do
+  skip unless Object.const_defined?(:ObjectSpace)
+  seen = []
+  evil = Class.new do
+    define_method(:inspect) do
+      ObjectSpace.each_object(String) { |o| seen << o }
+      "e"
+    end
+  end
+  s = Struct.new(:a, :b).new(evil.new, 1).inspect
+  assert_equal "#<struct a=e, b=1>", s
+  assert_false seen.any? { |o| o.equal?(s) }
+end
+
+assert('Struct keyword init keeps its temporaries out of reach') do
+  # An unknown key's #eql? could rewrite the keys being checked, so that a
+  # second unknown keyword went unreported.
+  skip unless Object.const_defined?(:ObjectSpace)
+  st = Struct.new(:aa, :bb, keyword_init: true)
+  evil = Class.new do
+    def hash; 1; end
+    def to_s; "evil"; end
+    def eql?(o)
+      unless @busy
+        @busy = true
+        ObjectSpace.each_object(Array) do |a|
+          a[1] = :aa if a.size == 2 && a[0].equal?(self) && a[1] == :zz
+        end
+        @busy = false
+      end
+      equal?(o)
+    end
+  end
+  e = assert_raise(ArgumentError) { st.new({evil.new => 1, zz: 2}) }
+  assert_equal "unknown keywords: evil, zz", e.message
+end
+
+assert('Struct#deconstruct_keys reads the keys afresh') do
+  # Storing a Rational key in the result runs its #eql?, which can empty the
+  # keys array and run GC under the walk.
+  skip unless Object.const_defined?(:Rational)
+  st = Struct.new(:m0, :m1, :m2, :m3, :m4, :m5, :m6, :m7)
+  keys = [:m0, 1r, 2r, 3r, 4r, 5r, 6r, 7r]
+  $struct_dk_keys = keys
+  Rational.class_eval do
+    alias_method :__struct_dk_eql, :eql?
+    def eql?(o)
+      if $struct_dk_keys
+        k = $struct_dk_keys
+        $struct_dk_keys = nil
+        k.clear
+        GC.start
+      end
+      __struct_dk_eql(o)
+    end
+  end
+  begin
+    h = st.new(*0..7).deconstruct_keys(keys)
+  ensure
+    Rational.class_eval { alias_method :eql?, :__struct_dk_eql }
+    $struct_dk_keys = nil
+  end
+  assert_equal({m0: 0, 1r => 1}, h)
+end
+
+assert("Struct: instance variables") do
+  c = Struct.new(:a) { attr_accessor :tag }
+  s = c.new(1)
+  s.tag = "tag"
+  d = s.dup
+  GC.start
+  assert_equal 1, s.a
+  assert_equal "tag", s.tag
+  assert_equal "tag", d.tag
+end
+
+assert("Struct#each, #each_pair and #select return an Enumerator without a block") do
+  skip unless Object.const_defined?(:Enumerator)
+  s = Struct.new(:a, :b).new(1, 2)
+  assert_equal [1, 2], s.each.to_a
+  assert_equal [[:a, 1], [:b, 2]], s.each_pair.to_a
+  assert_equal [2], s.select.each { |v| v > 1 }
 end

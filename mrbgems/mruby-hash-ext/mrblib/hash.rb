@@ -208,13 +208,26 @@ class Hash
 
   ##
   #  call-seq:
-  #     hsh.to_h     -> hsh or new_hash
+  #     hsh.to_h                 -> hsh
+  #     hsh.to_h {|k, v| ... }   -> new_hash
   #
-  #  Returns `self`. If called on a subclass of Hash, converts
-  #  the receiver to a Hash object.
+  #  Returns `self`. If a block is given, it is called with each
+  #  key and value, and it should return a `[key, value]` pair to
+  #  construct a new hash.
   #
-  def to_h
-    self
+  #     {a: 1}.to_h{|k, v| [v, k]}
+  #       # => {1 => :a}
+  #
+  def to_h(&blk)
+    return self unless blk
+    h = {}
+    self.each do |k, v|
+      pair = blk.call(k, v)
+      raise TypeError, "wrong element type #{pair.class} (expected Array)" unless Array === pair
+      raise ArgumentError, "element has wrong array length (expected 2, was #{pair.size})" if pair.size != 2
+      h[pair[0]] = pair[1]
+    end
+    h
   end
 
   ##
@@ -233,7 +246,8 @@ class Hash
   def <(hash)
     raise TypeError, "can't convert #{hash.class} to Hash" unless Hash === hash
     size < hash.size and all? {|key, val|
-      hash.key?(key) and hash[key] == val
+      r = hash.__value_eq(key, val)
+      :send == r ? val == hash[key] : r
     }
   end
 
@@ -253,7 +267,8 @@ class Hash
   def <=(hash)
     raise TypeError, "can't convert #{hash.class} to Hash" unless Hash === hash
     size <= hash.size and all? {|key, val|
-      hash.key?(key) and hash[key] == val
+      r = hash.__value_eq(key, val)
+      :send == r ? val == hash[key] : r
     }
   end
 
@@ -273,7 +288,8 @@ class Hash
   def >(hash)
     raise TypeError, "can't convert #{hash.class} to Hash" unless Hash === hash
     size > hash.size and hash.all? {|key, val|
-      key?(key) and self[key] == val
+      r = __value_eq(key, val)
+      :send == r ? val == self[key] : r
     }
   end
 
@@ -293,7 +309,8 @@ class Hash
   def >=(hash)
     raise TypeError, "can't convert #{hash.class} to Hash" unless Hash === hash
     size >= hash.size and hash.all? {|key, val|
-      key?(key) and self[key] == val
+      r = __value_eq(key, val)
+      :send == r ? val == self[key] : r
     }
   end
 
@@ -345,7 +362,13 @@ class Hash
   #
   def transform_keys!(&block)
     return to_enum(:transform_keys!) unless block
-    hash = self.transform_keys(&block)
+    # replace takes the comparison of its argument, and the receiver keeps its
+    # own, so the new keys are gathered as the receiver compares them
+    hash = {}
+    hash.compare_by_identity if compare_by_identity?
+    self.keys.each do |k|
+      hash[block.call(k)] = self[k]
+    end
     self.replace(hash)
     self
   end
@@ -363,6 +386,7 @@ class Hash
   def transform_values(&b)
     return to_enum(:transform_values) unless block_given?
     hash = {}
+    hash.compare_by_identity if compare_by_identity?
     self.keys.each do |k|
       hash[k] = yield(self[k])
     end

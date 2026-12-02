@@ -112,7 +112,7 @@ skip_to_prefix(const mrb_regexp_pattern *pat, const char *sp, const char *str_en
 
 /* Check if a byte is in the first-byte bitmap */
 #define FIRST_BYTE_OK(pat, ch) \
-  ((ch) >= 128 || ((pat)->first_bytes[(ch) >> 3] & (1 << ((ch) & 7))))
+  ((pat)->first_bytes[(ch) >> 3] & (1 << ((ch) & 7)))
 
 /*
  * Skip to the next position a match could start at, per the first-byte set.
@@ -123,10 +123,9 @@ skip_to_prefix(const mrb_regexp_pattern *pat, const char *sp, const char *str_en
  * A set of up to three bytes is scanned with one bounded memchr per member,
  * each next call bounded by the nearest find so far, so every byte is read at
  * most first_byte_count times and by memchr rather than one test at a time. A
- * wider set walks the bitmap as before. The bitmap walk also stops at any
- * byte above 127, which the memchr scan runs past: the set being usable at
- * all means no match starts on a non-ASCII byte (see first_set_walk()), so
- * those stops were never candidates, only where the walk gave up.
+ * wider set walks the bitmap. Either can stop on a member byte inside a
+ * character, which the search's interior test refuses as it refuses any
+ * position there; see class_first_bytes().
  */
 static const char*
 skip_to_first_byte(const mrb_regexp_pattern *pat, const char *sp, const char *str_end)
@@ -173,6 +172,40 @@ skip_to_line_start(const char *str, const char *sp, const char *str_end)
   const char *nl = (const char*)memchr(sp, '\n', (size_t)(str_end - sp));
   if (!nl || nl + 1 == str_end) return NULL;
   return nl + 1;
+}
+
+/*
+ * Skip to the first position a match could start at and still reach the end
+ * assertion every path passes (see mrb_regexp_pattern::end_anchor): no
+ * nearer than end_reach bytes before a place the assertion can pass. Under
+ * \z that place is the end of the subject, and under \Z the \n that may
+ * stand before it as well. Under $ it is the end of the first line ending at
+ * or after `sp`, which is the nearest any match from here can stop at; the
+ * search asks again after every attempt, so `*eol` keeps that line end until
+ * the search passes it. A position the answer lands inside a character is
+ * one the search's interior test refuses, as it refuses any other.
+ *
+ * Nothing moves the search's own idea of where it began: \G and a
+ * lookbehind read the subject as it is, the text before the answer included.
+ */
+static const char*
+skip_to_end_window(const mrb_regexp_pattern *pat, const char *sp,
+                   const char *str_end, const char **eol)
+{
+  const char *end = str_end;
+  size_t reach = pat->end_reach;
+  if (pat->end_anchor == RE_END_EOTNL) {
+    reach++;
+  }
+  else if (pat->end_anchor == RE_END_EOL) {
+    if (!*eol || *eol < sp) {
+      const char *nl = (const char*)memchr(sp, '\n', (size_t)(str_end - sp));
+      *eol = nl ? nl : str_end;
+    }
+    end = *eol;
+  }
+  if ((size_t)(end - sp) > reach) return end - reach;
+  return sp;
 }
 
 /* Check if the current input character matches a character class. ASCII
@@ -254,6 +287,29 @@ typedef struct {
   int capa;
 } re_threadlist;
 
+/* A branch of a fork the closure has yet to walk: where it starts and what
+   it starts with. The walk carries the higher-priority branch on and keeps
+   the other one of these (see add_thread()). The position is not in here
+   because a closure stands at one: the walk crosses no instruction that
+   consumes, so every branch it keeps begins where the walk began. */
+typedef struct {
+  uint32_t pc;
+  uint32_t key;
+  int cap_slot;
+} re_pending;
+
+/* Branches the state holds without asking the allocator for room. A pattern
+   whose forks nest no deeper than this spends nothing on them, which is
+   every pattern short of the ones written to nest. */
+#define RE_PEND_INLINE 16
+
+/* Capture ints the state holds for the pool and for the best match without
+   asking the allocator: two allocations a search is otherwise, and a scan or
+   a split searches once per match. The pool of a short pattern with few
+   groups fits, which is what those run; a larger one starts on the heap. */
+#define RE_POOL_INLINE 128
+#define RE_RESULT_INLINE 32
+
 /* All Pike VM state */
 typedef struct {
   mrb_state *mrb;
@@ -276,6 +332,13 @@ typedef struct {
   mrb_bool nomem;         /* the allocator refused the search a buffer it
                              needed: it stops and answers RE_NOMEM */
   int *result_caps;       /* best match (ncap ints) */
+  re_pending *pend;       /* branches a closure left for later: pend_inline
+                             until the nesting outgrows it, the heap after */
+  uint32_t pend_top;      /* entries in use, the newest at the top */
+  uint32_t pend_capa;
+  re_pending pend_inline[RE_PEND_INLINE];
+  int pool_inline[RE_POOL_INLINE];
+  int result_inline[RE_RESULT_INLINE];
 } pike_state;
 
 /* Hand out a capture slot, growing the pool where it has none left. TRUE is
@@ -290,33 +353,73 @@ typedef struct {
    allocator here jumps past the epilogue that frees the pool and releases
    the cache, and by this point the search holds all of both. */
 static mrb_bool
+pool_grow(pike_state *s)
+{
+  int new_capa = s->pool_capa * 2;
+  size_t size = sizeof(int) * new_capa * s->ncap;
+  int *p;
+  if (s->cap_pool == s->pool_inline) {
+    /* The pool leaves the state for the heap, taking what it holds. */
+    p = (int*)mrb_malloc_simple(s->mrb, size);
+    if (p) memcpy(p, s->pool_inline, sizeof(int) * s->pool_capa * s->ncap);
+  }
+  else {
+    p = (int*)mrb_realloc_simple(s->mrb, s->cap_pool, size);
+  }
+  if (!p) {
+    s->nomem = TRUE;
+    return FALSE;
+  }
+  s->cap_pool = p;
+  s->pool_capa = new_capa;
+  return TRUE;
+}
+
+/* Copy one thread's captures. A pattern without groups has the two ints of
+   the whole match and no more, and the VM copies them at nearly every step
+   of every thread, where a call into the C library costs more than the copy:
+   that case is two stores. */
+static inline void
+caps_copy(int *dst, const int *src, int ncap)
+{
+  if (ncap == 2) {
+    dst[0] = src[0];
+    dst[1] = src[1];
+    return;
+  }
+  memcpy(dst, src, sizeof(int) * ncap);
+}
+
+/* Mark every capture unset, for the same reason and with the same shortcut. */
+static inline void
+caps_clear(int *caps, int ncap)
+{
+  if (ncap == 2) {
+    caps[0] = caps[1] = -1;
+    return;
+  }
+  memset(caps, -1, sizeof(int) * ncap);
+}
+
+/* The growth is a call of its own so that this, which runs for every slot a
+   step hands out, stays small enough to be taken inline. */
+static inline mrb_bool
 pool_alloc(pike_state *s, int *slot)
 {
-  if (s->pool_next >= s->pool_capa) {
-    int new_capa = s->pool_capa * 2;
-    int *p = (int*)mrb_realloc_simple(s->mrb, s->cap_pool,
-                                      sizeof(int) * new_capa * s->ncap);
-    if (!p) {
-      s->nomem = TRUE;
-      return FALSE;
-    }
-    s->cap_pool = p;
-    s->pool_capa = new_capa;
-  }
+  if (s->pool_next >= s->pool_capa && !pool_grow(s)) return FALSE;
   *slot = s->pool_next++;
   return TRUE;
 }
 
 /* A fresh slot holding what `src_slot` holds. Answers as pool_alloc() does,
    and for the same reason. */
-static mrb_bool
+static inline mrb_bool
 pool_copy(pike_state *s, int src_slot, int *slot)
 {
   int dst;
   if (!pool_alloc(s, &dst)) return FALSE;
-  memcpy(&s->cap_pool[dst * s->ncap],
-         &s->cap_pool[src_slot * s->ncap],
-         sizeof(int) * s->ncap);
+  caps_copy(&s->cap_pool[dst * s->ncap], &s->cap_pool[src_slot * s->ncap],
+            s->ncap);
   *slot = dst;
   return TRUE;
 }
@@ -366,168 +469,253 @@ re_loop_back(pike_state *s, re_inst inst, uint32_t pc, uint32_t key)
   return key < s->key_max ? key + 1 : key;
 }
 
+/* Room for one more branch, once the ones the state holds are all in use.
+   Answers as pool_alloc() does, and for the same reason: FALSE is the
+   allocator having refused the room, which is the search stopping, and the
+   refusal is recorded on the state since the walk that asked for it hands
+   nothing back. Kept out of pend_push() because a pattern reaching it at all
+   is one written to nest. */
+static mrb_bool
+pend_grow(pike_state *s)
+{
+  uint32_t capa = s->pend_capa * 2;
+  re_pending *p;
+  if (s->pend == s->pend_inline) {
+    p = (re_pending*)mrb_malloc_simple(s->mrb, sizeof(re_pending) * capa);
+    if (p) memcpy(p, s->pend_inline, sizeof(re_pending) * s->pend_capa);
+  }
+  else {
+    p = (re_pending*)mrb_realloc_simple(s->mrb, s->pend,
+                                        sizeof(re_pending) * capa);
+  }
+  if (!p) {
+    s->nomem = TRUE;
+    return FALSE;
+  }
+  s->pend = p;
+  s->pend_capa = capa;
+  return TRUE;
+}
+
+/* Keep a fork's lower-priority branch for the walk to come back to. Inline:
+   this stands where the recursive call it replaced stood, in the closure's
+   own loop, and a call of its own is what the walk is here to stop making. */
+static inline mrb_bool
+pend_push(pike_state *s, uint32_t pc, int cap_slot, uint32_t key)
+{
+  if (s->pend_top == s->pend_capa && !pend_grow(s)) return FALSE;
+  re_pending *e = &s->pend[s->pend_top++];
+  e->pc = pc;
+  e->cap_slot = cap_slot;
+  e->key = key;
+  return TRUE;
+}
+
 /* Add thread following epsilon transitions. `key` is s->gen for the first
    pass over this step's closure and one higher per further pass, and
    visited[pc] holds the key of the pass that last walked pc: a later pass may
    re-walk what an earlier one marked, and no key is ever reused by a later
-   step. */
+   step.
+
+   A fork's branches are walked in priority order: the walk carries the
+   higher-priority one on and keeps the other on the state's own stack,
+   coming back to the newest of them whenever the branch it followed ends.
+   That order is the one walking the higher branch in a call of its own gave,
+   and a closure now costs one C frame however deeply the forks it walks
+   nest: 1,000 nested `(?:...)?` used to need more C stack than a 128 KiB
+   build has, and the 4,095 levels the parse depth limit allows more than
+   256 KiB. */
 static void
 add_thread(pike_state *s, re_threadlist *list,
            uint32_t pc, int cap_slot, const char *sp, uint32_t key)
 {
-  for (;;) {
-    /* Both of these end the walk without an answer to hand back: a cut is
-       this step having been settled by a higher-priority thread, and a
-       refused allocation is the search stopping (see pool_alloc()). */
-    if (s->cut || s->nomem) return;
-    if (pc >= s->pat->code_len) return;
-    if (s->visited[pc] >= key) return;
-    s->visited[pc] = key;
+  s->pend_top = 0;
 
-    re_inst inst = s->pat->code[pc];
-    switch (inst.op) {
-    case RE_JMP:
-      /* A backward jump closes a repetition (e*, e{n,}): it returns to the
-         RE_SPLIT/RE_SPLITNG head, whose offset is the loop's exit. `a` is set
-         only when that body can run empty (see mark_empty_loops()), which is
-         the only case with a final empty iteration to account for. */
-      if (inst.offset <= pc && inst.a) {
-        uint32_t head = inst.offset;
-        if (loop_head_seen(s, head)) {
-          /* The head was walked at this position, so the iteration that just
-             finished consumed nothing. Onigmo stops a repetition on an empty
-             iteration and keeps what that iteration captured, so leave the
-             loop from here rather than dying on the head's mark: this path
-             outranks the exit the head itself queued before the body ran, and
-             claims the exit pc first. */
-          pc = s->pat->code[head].offset;
+  for (;;) {
+    for (;;) {
+      /* Both of these end the walk without an answer to hand back: a cut is
+         this step having been settled by a higher-priority thread, and a
+         refused allocation is the search stopping (see pool_alloc()). */
+      if (s->cut || s->nomem) goto leave;
+      if (pc >= s->pat->code_len) goto next;
+      if (s->visited[pc] >= key) goto next;
+      s->visited[pc] = key;
+
+      re_inst inst = s->pat->code[pc];
+      switch (inst.op) {
+      case RE_JMP:
+        /* A backward jump closes a repetition (e*, e{n,}): it returns to the
+           RE_SPLIT/RE_SPLITNG head, whose offset is the loop's exit. `a` is set
+           only when that body can run empty (see mark_empty_loops()), which is
+           the only case with a final empty iteration to account for. */
+        if (inst.offset <= pc && inst.a) {
+          uint32_t head = inst.offset;
+          if (loop_head_seen(s, head)) {
+            /* The head was walked at this position, so the iteration that just
+               finished consumed nothing. Onigmo stops a repetition on an empty
+               iteration and keeps what that iteration captured, so leave the
+               loop from here rather than dying on the head's mark: this path
+               outranks the exit the head itself queued before the body ran, and
+               claims the exit pc first. */
+            pc = s->pat->code[head].offset;
+            continue;
+          }
+          /* The head is unmarked, so this closure resumed inside the body and
+             the iteration it just finished is a real one. Run the next
+             iteration in a fresh pass, past the marks the resumed tail left. */
+          if (key < s->key_max) key++;
+          pc = head;
           continue;
         }
-        /* The head is unmarked, so this closure resumed inside the body and
-           the iteration it just finished is a real one. Run the next
-           iteration in a fresh pass, past the marks the resumed tail left. */
-        if (key < s->key_max) key++;
-        pc = head;
-        continue;
-      }
-      pc = inst.offset;
-      continue;
-
-    case RE_SPLIT:
-      /* Greedy fork: the fall-through (pc+1) outranks the jump target, the
-         same priority order the backtracking engine uses. Explore the
-         higher-priority branch first so it claims shared pcs (visited[]) and
-         reaches a match before the lower one. Snapshot the captures before
-         pc+1's closure can mutate the shared slot; the jump branch then runs
-         on that snapshot. */
-      {
-        uint32_t back = re_loop_back(s, inst, pc, key);
-        if (back == RE_LOOP_STOP) { pc++; continue; }
-        int cp = 0;
-        if (!s->match_only && !pool_copy(s, cap_slot, &cp)) return;
-        add_thread(s, list, pc + 1, cap_slot, sp, key);
-        if (s->cut || s->nomem) return;
         pc = inst.offset;
-        cap_slot = cp;
-        key = back;
+        continue;
+
+      case RE_SPLIT:
+        /* Greedy fork: the fall-through (pc+1) outranks the jump target, the
+           same priority order the backtracking engine uses. Follow the
+           higher-priority branch first so it claims shared pcs (visited[]) and
+           reaches a match before the lower one. Snapshot the captures before
+           pc+1's closure can mutate the shared slot; the jump branch then runs
+           on that snapshot. */
+        {
+          uint32_t back = re_loop_back(s, inst, pc, key);
+          if (back == RE_LOOP_STOP) { pc++; continue; }
+          int cp = 0;
+          if (!s->match_only && !pool_copy(s, cap_slot, &cp)) goto leave;
+          if (!pend_push(s, inst.offset, cp, back)) goto leave;
+          pc = pc + 1;
+        }
+        continue;
+
+      case RE_SPLITNG:
+        /* Non-greedy fork: the jump target outranks the fall-through. */
+        {
+          uint32_t back = re_loop_back(s, inst, pc, key);
+          if (back == RE_LOOP_STOP) { pc++; continue; }
+          int cp = 0;
+          if (!s->match_only && !pool_copy(s, cap_slot, &cp)) goto leave;
+          if (!pend_push(s, pc + 1, cp, key)) goto leave;
+          pc = inst.offset;
+          key = back;
+        }
+        continue;
+
+      case RE_SAVE:
+        /* No test that the position is a character boundary: it is one. A byte
+           that spells no character is RE_BYTE and matches only where the subject
+           byte stands alone, so no atom stops between two bytes of a character
+           and no position a group is recorded at is inside one. The rule used to
+           be tested here, on the end of group 0 and then on every slot. */
+        if (!s->match_only) {
+          CAP(s, cap_slot)[inst.offset] = (int)(sp - s->str);
+        }
+        pc++;
+        continue;
+
+      case RE_BOL:
+        /* ^ always matches at a line start (string start or just after a \n);
+           Ruby's /m only affects `.`, not the line anchors. \A is RE_BOT. A
+           trailing \n does not open a final line, so ^ does not match at the
+           very end. */
+        if (sp == s->str || (sp != s->str_end && sp[-1] == '\n')) {
+          pc++; continue;
+        }
+        goto next;
+
+      case RE_EOL:
+        /* $ always matches at a line end (string end or just before a \n). */
+        if (sp == s->str_end || *sp == '\n') {
+          pc++; continue;
+        }
+        goto next;
+
+      case RE_BOT:
+        if (sp == s->str) { pc++; continue; }
+        goto next;
+
+      case RE_EOT:
+        if (sp == s->str_end) { pc++; continue; }
+        goto next;
+
+      case RE_EOTNL:
+        if (sp == s->str_end || (sp + 1 == s->str_end && *sp == '\n')) { pc++; continue; }
+        goto next;
+
+      case RE_WBOUND:
+        {
+          mrb_bool before = (sp > s->str) && mrb_re_word_before(s->str, sp, s->str_end, s->binary);
+          mrb_bool after = (sp < s->str_end) && mrb_re_word_at(sp, s->str_end, s->binary);
+          if (before != after) { pc++; continue; }
+        }
+        goto next;
+
+      case RE_NWBOUND:
+        {
+          mrb_bool before = (sp > s->str) && mrb_re_word_before(s->str, sp, s->str_end, s->binary);
+          mrb_bool after = (sp < s->str_end) && mrb_re_word_at(sp, s->str_end, s->binary);
+          if (before == after) { pc++; continue; }
+        }
+        goto next;
+
+      case RE_MATCH:
+        s->matched = TRUE;
+        if (s->result_caps) {
+          caps_copy(s->result_caps, CAP(s, cap_slot), s->ncap);
+        }
+        /* Leftmost-first: this is the highest-priority thread to reach a match
+           this step (closures run in priority order), so cut every lower one.
+           A surviving higher-priority thread can still match later and override
+           this in a subsequent step, which is the correct greedy/longest case. */
+        s->cut = TRUE;
+        goto leave;
+
+      default:
+        break;
       }
-      continue;
-
-    case RE_SPLITNG:
-      /* Non-greedy fork: the jump target outranks the fall-through. */
-      {
-        uint32_t back = re_loop_back(s, inst, pc, key);
-        if (back == RE_LOOP_STOP) { pc++; continue; }
-        int cp = 0;
-        if (!s->match_only && !pool_copy(s, cap_slot, &cp)) return;
-        add_thread(s, list, inst.offset, cap_slot, sp, back);
-        if (s->cut || s->nomem) return;
-        pc = pc + 1;
-        cap_slot = cp;
-      }
-      continue;
-
-    case RE_SAVE:
-      /* No test that the position is a character boundary: it is one. A byte
-         that spells no character is RE_BYTE and matches only where the subject
-         byte stands alone, so no atom stops between two bytes of a character
-         and no position a group is recorded at is inside one. The rule used to
-         be tested here, on the end of group 0 and then on every slot. */
-      if (!s->match_only) {
-        CAP(s, cap_slot)[inst.offset] = (int)(sp - s->str);
-      }
-      pc++;
-      continue;
-
-    case RE_BOL:
-      /* ^ always matches at a line start (string start or just after a \n);
-         Ruby's /m only affects `.`, not the line anchors. \A is RE_BOT. A
-         trailing \n does not open a final line, so ^ does not match at the
-         very end. */
-      if (sp == s->str || (sp != s->str_end && sp[-1] == '\n')) {
-        pc++; continue;
-      }
-      return;
-
-    case RE_EOL:
-      /* $ always matches at a line end (string end or just before a \n). */
-      if (sp == s->str_end || *sp == '\n') {
-        pc++; continue;
-      }
-      return;
-
-    case RE_BOT:
-      if (sp == s->str) { pc++; continue; }
-      return;
-
-    case RE_EOT:
-      if (sp == s->str_end) { pc++; continue; }
-      return;
-
-    case RE_EOTNL:
-      if (sp == s->str_end || (sp + 1 == s->str_end && *sp == '\n')) { pc++; continue; }
-      return;
-
-    case RE_WBOUND:
-      {
-        mrb_bool before = (sp > s->str) && mrb_re_word_before(s->str, sp, s->str_end, s->binary);
-        mrb_bool after = (sp < s->str_end) && mrb_re_word_at(sp, s->str_end, s->binary);
-        if (before != after) { pc++; continue; }
-      }
-      return;
-
-    case RE_NWBOUND:
-      {
-        mrb_bool before = (sp > s->str) && mrb_re_word_before(s->str, sp, s->str_end, s->binary);
-        mrb_bool after = (sp < s->str_end) && mrb_re_word_at(sp, s->str_end, s->binary);
-        if (before == after) { pc++; continue; }
-      }
-      return;
-
-    case RE_MATCH:
-      s->matched = TRUE;
-      if (s->result_caps) {
-        memcpy(s->result_caps, CAP(s, cap_slot), sizeof(int) * s->ncap);
-      }
-      /* Leftmost-first: this is the highest-priority thread to reach a match
-         this step (closures run in priority order), so cut every lower one.
-         A surviving higher-priority thread can still match later and override
-         this in a subsequent step, which is the correct greedy/longest case. */
-      s->cut = TRUE;
-      return;
-
-    default:
       break;
     }
-    break;
+
+    if (list->count < list->capa) {
+      re_thread *t = &list->threads[list->count++];
+      t->pc = pc;
+      t->cap_slot = cap_slot;
+      t->sp = sp;
+    }
+
+  next:
+    /* The branch the walk followed is finished, whether it left a thread
+       behind or died on an assertion. What a fork kept is walked newest
+       first, which is the order a call of its own gave the higher branch:
+       every branch a fork opened below this one has been walked by now. */
+    if (s->pend_top == 0) return;
+    {
+      re_pending *e = &s->pend[--s->pend_top];
+      pc = e->pc;
+      cap_slot = e->cap_slot;
+      key = e->key;
+    }
   }
 
-  if (list->count < list->capa) {
-    re_thread *t = &list->threads[list->count++];
-    t->pc = pc;
-    t->cap_slot = cap_slot;
-    t->sp = sp;
-  }
+leave:
+  /* A cut and a refusal both end the closure whole, the branches kept for
+     later included: the cut has nothing lower to add and the refusal has
+     nowhere to add it. */
+  s->pend_top = 0;
+}
+
+/* a pattern with a \K reports its match from where the \K last
+   stood, so group 0 takes that start, and the start of the attempt itself,
+   which `=~` answers and a search anchored at a position tests, goes into
+   the \K's own pair in exchange: re_exec_attempt() reads it there. A \K
+   the match never passed leaves group 0 where the attempt began. */
+static void
+keep_apply(const mrb_regexp_pattern *pat, int *caps)
+{
+  int k = pat->keep_slot;
+  if (!k) return;
+  int attempt = caps[0];
+  if (caps[k] >= 0) caps[0] = caps[k];
+  caps[k] = attempt;
 }
 
 static int
@@ -543,6 +731,8 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
   if (pat->anchor == RE_ANCHOR_BOT) start_cap = str;
   int ncap = pat->num_captures * 2;
   if (ncap == 0) ncap = 2;
+  int nvis = ncap;  /* the slots the caller is answered; a \K's pair is past them */
+  if (pat->keep_slot) ncap += 2;
 
   int list_capa = RE_LIST_CAPA(pat->code_len, pat->loop_depth);
 
@@ -569,6 +759,9 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
   s.pass_span = RE_PASS_SPAN(pat->loop_depth);
   s.gen = 0;
   s.key_max = s.pass_span - 1;
+  s.pend = s.pend_inline;
+  s.pend_top = 0;
+  s.pend_capa = RE_PEND_INLINE;
 
   /* Everything this search holds is given back by one epilogue below, which
      an allocator that raises would jump past: what had been taken by then
@@ -580,18 +773,25 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
   size_t vsize = sizeof(uint32_t) * ((size_t)pat->code_len + 1);
   s.pool_next = 0;
   s.result_caps = NULL;
-  if (match_only) {
-    s.pool_capa = 1;
-    s.cap_pool = (int*)mrb_malloc_simple(mrb, sizeof(int) * ncap);
-    if (!s.cap_pool) s.nomem = TRUE;
+  s.pool_capa = match_only ? 1 : list_capa * 2;
+  /* What the state holds inline is where the pool starts whenever a handful
+     of slots fit there, even if the program could ask for more: a search
+     holds a slot per live thread, which is a few for most patterns on most
+     subjects, and pool_grow() moves the pool to the heap the step it needs
+     more. Starting it on the heap at its largest size cost every search an
+     allocation, which a short subject spent more time on than on matching. */
+  if (!match_only && RE_POOL_INLINE / ncap >= 4 &&
+      (size_t)s.pool_capa * ncap > RE_POOL_INLINE) {
+    s.pool_capa = RE_POOL_INLINE / ncap;
   }
-  else {
-    s.pool_capa = list_capa * 2;
-    s.cap_pool = (int*)mrb_malloc_simple(mrb, sizeof(int) * s.pool_capa * ncap);
-    s.result_caps = (int*)mrb_malloc_simple(mrb, sizeof(int) * ncap);
-    if (!s.cap_pool || !s.result_caps) s.nomem = TRUE;
-    else memset(s.result_caps, -1, sizeof(int) * ncap);
+  if ((size_t)s.pool_capa * ncap <= RE_POOL_INLINE) s.cap_pool = s.pool_inline;
+  else s.cap_pool = (int*)mrb_malloc_simple(mrb, sizeof(int) * s.pool_capa * ncap);
+  if (!match_only) {
+    if (ncap <= RE_RESULT_INLINE) s.result_caps = s.result_inline;
+    else s.result_caps = (int*)mrb_malloc_simple(mrb, sizeof(int) * ncap);
   }
+  if (!s.cap_pool || (!match_only && !s.result_caps)) s.nomem = TRUE;
+  else if (s.result_caps) memset(s.result_caps, -1, sizeof(int) * ncap);
 
   re_threadlist curr, next;
   s.visited = NULL;
@@ -602,8 +802,23 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
     /* The search is over before it starts; there is nothing left to take. */
   }
   else if (use_cache) {
+    /* The marks the searches before this one left are all below the key the
+       last of them reached, so going on from there reads every one of them
+       as unmarked without clearing them: a short search would otherwise
+       spend more on the clearing than on the program. advance_gen() clears
+       them once the keys come near the top. */
     s.visited = mpat->cached_visited;
-    memset(s.visited, 0, vsize);
+    s.gen = mpat->cached_gen;
+    /* A search that ends before its first step, every position skipped,
+       never runs advance_gen() and still hands its whole key range on, so a
+       run of them climbs to the top without the clearing done there; the
+       range would then wrap below the marks an earlier search left, and
+       those would read as visited. Clear them here as advance_gen() does. */
+    if (s.gen > UINT32_MAX - 2 * s.pass_span) {
+      memset(s.visited, 0, vsize);
+      s.gen = 0;
+    }
+    s.key_max = s.gen + s.pass_span - 1;
     curr.threads = (re_thread*)mpat->cached_threads[0];
     next.threads = (re_thread*)mpat->cached_threads[1];
     curr.capa = next.capa = mpat->cached_list_capa;
@@ -630,6 +845,7 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
   if (s.nomem) use_cache = FALSE;
   else if (use_cache) mpat->cache_in_use = TRUE;
 
+  const char *eol = NULL;  /* see skip_to_end_window() */
   for (; !s.nomem && sp <= str_end; sp++) {
     /* Past the last position a match may start at, only the threads already
        running can still answer; once they are gone nothing can. */
@@ -637,6 +853,9 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
     if (!s.matched && sp <= start_cap) {
       /* Skip ahead when no active threads */
       if (curr.count == 0) {
+        if (pat->end_anchor != RE_END_NONE) {
+          sp = skip_to_end_window(pat, sp, str_end, &eol);
+        }
         /* ^: every branch asserts a line start first, so only those are
            candidates. \A was folded into start_cap on entry; such a pattern
            reaches here at the start alone, where the line-start answer is
@@ -670,7 +889,7 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
         int slot = 0;
         if (!match_only) {
           if (!pool_alloc(&s, &slot)) break;
-          memset(CAP(&s, slot), -1, sizeof(int) * ncap);
+          caps_clear(CAP(&s, slot), ncap);
         }
         advance_gen(&s);
         s.cut = FALSE;
@@ -682,7 +901,25 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
 
     if (sp >= str_end) break;
 
-    if (!match_only && curr.count > 0) {
+    /* Every live slot is a thread's, and a match keeps what it found in
+       result_caps rather than in the pool (see RE_MATCH in add_thread), so a
+       step with no threads left holds no slot either and the pool goes back
+       to the front. Reclaiming only where there was something to renumber
+       would leave the slot each dead attempt took: a run of positions where
+       nothing survives climbs the pool by one a position, and a search over
+       a long enough subject asks the allocator for memory in proportion to
+       the subject rather than to the pattern.
+
+       Where threads live, the slots the steps before handed out pile up
+       behind them, the dead ones among them, and the pool is compacted once
+       they fill half of it rather than at every step: compacting is a copy
+       of every live thread's slots, which at every step cost more than the
+       step's own work on a short pattern. Half is what leaves the step that
+       follows room for as many slots again without growing. */
+    if (!match_only && curr.count == 0) {
+      s.pool_next = 0;
+    }
+    else if (!match_only && s.pool_next > s.pool_capa / 2) {
       /* Renumber each live thread's capture slot to its list index so the
          pool can be reset to curr.count. Stage the copies through freshly
          allocated tail slots first: writing straight to CAP(i) would clobber
@@ -695,8 +932,7 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
       for (int i = 0; i < curr.count; i++) {
         int dst;
         if (!pool_alloc(&s, &dst)) break;
-        memcpy(CAP(&s, dst), CAP(&s, curr.threads[i].cap_slot),
-               sizeof(int) * ncap);
+        caps_copy(CAP(&s, dst), CAP(&s, curr.threads[i].cap_slot), ncap);
         curr.threads[i].cap_slot = i;
       }
       /* Leave before the block copy rather than after it: the staging slots
@@ -705,16 +941,8 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
       if (s.nomem) break;
       memcpy(&s.cap_pool[0], &s.cap_pool[base * ncap],
              sizeof(int) * ncap * curr.count);
+      s.pool_next = curr.count;
     }
-    /* Every live slot is a thread's, and a match keeps what it found in
-       result_caps rather than in the pool (see RE_MATCH in add_thread), so a
-       step with no threads left holds no slot either and the pool goes back
-       to the front. Reclaiming only where there was something to renumber
-       would leave the slot each dead attempt took: a run of positions where
-       nothing survives climbs the pool by one a position, and a search over
-       a long enough subject asks the allocator for memory in proportion to
-       the subject rather than to the pattern. */
-    if (!match_only) s.pool_next = curr.count;
 
     advance_gen(&s);
     s.cut = FALSE;
@@ -748,13 +976,18 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
         continue;
       }
 
+      /* A thread that consumes hands its own capture slot on to what it
+         becomes at the next position. Nothing else holds the slot: a
+         closure gives every branch it keeps a copy of its own and carries
+         its slot on along one path alone, so no two threads share one, and
+         this thread is stepped once. So the closure may write the slot
+         where it stands, and copying it first only cost a copy per thread
+         per step. */
       re_inst inst = pat->code[th->pc];
       switch (inst.op) {
       case RE_CHAR:
         if (ch == inst.a) {
-          int cp = 0;
-          if (!match_only && !pool_copy(&s, th->cap_slot, &cp)) break;
-          add_thread(&s, &next, th->pc + 1, cp, sp + 1, s.gen);
+          add_thread(&s, &next, th->pc + 1, th->cap_slot, sp + 1, s.gen);
         }
         break;
 
@@ -765,41 +998,29 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
            for the class path, and a byte-indexed subject answers it for every
            byte, which is where this is RE_CHAR. */
         if (ch == inst.a && curr_raw) {
-          int cp = 0;
-          if (!match_only && !pool_copy(&s, th->cap_slot, &cp)) break;
-          add_thread(&s, &next, th->pc + 1, cp, sp + 1, s.gen);
+          add_thread(&s, &next, th->pc + 1, th->cap_slot, sp + 1, s.gen);
         }
         break;
 
       case RE_ANY:
         if (ch != '\n') {
-          int cp = 0;
-          if (!match_only && !pool_copy(&s, th->cap_slot, &cp)) break;
-          add_thread(&s, &next, th->pc + 1, cp, sp + advance, s.gen);
+          add_thread(&s, &next, th->pc + 1, th->cap_slot, sp + advance, s.gen);
         }
         break;
 
       case RE_ANY_NL:
-        {
-          int cp = 0;
-          if (!match_only && !pool_copy(&s, th->cap_slot, &cp)) break;
-          add_thread(&s, &next, th->pc + 1, cp, sp + advance, s.gen);
-        }
+        add_thread(&s, &next, th->pc + 1, th->cap_slot, sp + advance, s.gen);
         break;
 
       case RE_CLASS:
-        if (class_match(&pat->classes[inst.a], curr_cp, curr_raw)) {
-          int cp = 0;
-          if (!match_only && !pool_copy(&s, th->cap_slot, &cp)) break;
-          add_thread(&s, &next, th->pc + 1, cp, sp + advance, s.gen);
+        if (class_match(&pat->classes[inst.offset], curr_cp, curr_raw)) {
+          add_thread(&s, &next, th->pc + 1, th->cap_slot, sp + advance, s.gen);
         }
         break;
 
       case RE_NCLASS:
-        if (!class_match(&pat->classes[inst.a], curr_cp, curr_raw)) {
-          int cp = 0;
-          if (!match_only && !pool_copy(&s, th->cap_slot, &cp)) break;
-          add_thread(&s, &next, th->pc + 1, cp, sp + advance, s.gen);
+        if (!class_match(&pat->classes[inst.offset], curr_cp, curr_raw)) {
+          add_thread(&s, &next, th->pc + 1, th->cap_slot, sp + advance, s.gen);
         }
         break;
 
@@ -833,13 +1054,15 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
   }
   else if (s.matched) {
     if (captures && s.result_caps) {
+      keep_apply(pat, s.result_caps);
       int copy = ncap < captures_size ? ncap : captures_size;
       memcpy(captures, s.result_caps, sizeof(int) * copy);
     }
-    ret = ncap > 0 ? ncap : 1;
+    ret = nvis;
   }
 
   if (use_cache) {
+    mpat->cached_gen = s.key_max;
     mpat->cache_in_use = FALSE;
   }
   else {
@@ -847,8 +1070,9 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
     mrb_free(mrb, next.threads);
     mrb_free(mrb, s.visited);
   }
-  mrb_free(mrb, s.cap_pool);
-  if (s.result_caps) mrb_free(mrb, s.result_caps);
+  if (s.cap_pool != s.pool_inline) mrb_free(mrb, s.cap_pool);
+  if (s.result_caps != s.result_inline) mrb_free(mrb, s.result_caps);
+  if (s.pend != s.pend_inline) mrb_free(mrb, s.pend);
 
   return ret;
 }
@@ -958,6 +1182,14 @@ enum re_cp_kind {
                    Onigmo's STACK_RETURN counts its STK_RETURN marks. */
 };
 
+/* Entries each of the backtracker's two stacks holds in the state before it
+   asks the allocator for room, and the ints of capture slots and iteration
+   records it holds there: a search of a short pattern that holds little
+   state allocates nothing, where one per search was what a short subject
+   spent most of its time on. */
+#define RE_BT_INLINE 32
+#define RE_BT_CAPS_INLINE 160
+
 /* A choice point: an alternative the search has not tried yet, as where the
    input stood (`sp`), which instruction takes the alternative (`pc`) and how
    tall the undo log was when it was pushed (`undo_top`). Backtracking pops
@@ -1037,17 +1269,20 @@ typedef struct {
   int pass;
   int pass_seq;
   mrb_bool binary;
-  /* The choice points not yet tried and the writes not yet taken back, both
-     grown lazily on the heap. A search starts with neither allocated and
-     pays only for the kind of state it holds: a fork is a choice point, a
-     capture or an iteration record is an undo record, and a pattern with
-     none of them in it asks the allocator for nothing. */
+  const char *gpos;   /* where this search started, for \G (RE_GPOS) */
+  /* The choice points not yet tried and the writes not yet taken back. Both
+     start in the state itself and move to the heap once a search outgrows
+     what it holds there (see bt_grow()), so a search that holds little of
+     either asks the allocator for nothing: a fork is a choice point, and a
+     capture or an iteration record is an undo record. */
   re_cpoint *cp;
   uint32_t cp_top;
   uint32_t cp_capa;
   re_undo *undo;
   uint32_t undo_top;
   uint32_t undo_capa;
+  re_cpoint cp_inline[RE_BT_INLINE];
+  re_undo undo_inline[RE_BT_INLINE];
 } bt_state;
 
 /* Whether the loop `key` keys is at the end of an iteration that began at
@@ -1080,6 +1315,26 @@ bt_grow_capa(uint32_t capa)
   return capa < (uint32_t)MRB_REGEXP_STACK_LIMIT ? capa : (uint32_t)MRB_REGEXP_STACK_LIMIT;
 }
 
+/* Grow one of the two stacks, whose entries are `size` bytes, from `capa`
+   entries to bt_grow_capa()'s answer. The first growth moves it off the
+   state, taking what it holds; NULL is the allocator having refused, which
+   leaves the stack as it was. */
+static void*
+bt_grow(bt_state *m, void *arr, const void *inline_arr, uint32_t *capa, size_t size)
+{
+  uint32_t n = bt_grow_capa(*capa);
+  void *p;
+  if (arr == inline_arr) {
+    p = mrb_malloc_simple(m->mrb, size * n);
+    if (p) memcpy(p, arr, size * *capa);
+  }
+  else {
+    p = mrb_realloc_simple(m->mrb, arr, size * n);
+  }
+  if (p) *capa = n;
+  return p;
+}
+
 /* Push a choice point. BT_OK is the push having happened, and anything else
    is the search stopping, to be handed up as the frame's answer: BT_LIMIT
    where the stack limit refuses the entry, BT_NOMEM where the allocator
@@ -1091,11 +1346,9 @@ bt_push(bt_state *m, const char *sp, uint32_t pc, uint8_t kind, uint32_t group)
 {
   if (!bt_room(m)) return BT_LIMIT;
   if (m->cp_top == m->cp_capa) {
-    uint32_t capa = bt_grow_capa(m->cp_capa);
-    re_cpoint *p = (re_cpoint*)mrb_realloc_simple(m->mrb, m->cp, sizeof(re_cpoint) * capa);
+    re_cpoint *p = (re_cpoint*)bt_grow(m, m->cp, m->cp_inline, &m->cp_capa, sizeof(re_cpoint));
     if (!p) return BT_NOMEM;
     m->cp = p;
-    m->cp_capa = capa;
   }
   re_cpoint *c = &m->cp[m->cp_top++];
   c->sp = sp;
@@ -1124,11 +1377,9 @@ bt_log(bt_state *m, int *slot, int val)
   if (*slot == val) return BT_OK;
   if (!bt_room(m)) return BT_LIMIT;
   if (m->undo_top == m->undo_capa) {
-    uint32_t capa = bt_grow_capa(m->undo_capa);
-    re_undo *p = (re_undo*)mrb_realloc_simple(m->mrb, m->undo, sizeof(re_undo) * capa);
+    re_undo *p = (re_undo*)bt_grow(m, m->undo, m->undo_inline, &m->undo_capa, sizeof(re_undo));
     if (!p) return BT_NOMEM;
     m->undo = p;
-    m->undo_capa = capa;
   }
   re_undo *u = &m->undo[m->undo_top++];
   u->slot = slot;
@@ -1253,7 +1504,7 @@ bt_match(bt_state *m, const char *sp, uint32_t pc)
         int dlen = 0;
         uint32_t cp_ = mrb_re_decode_char(sp, str_end, &dlen, binary);
         mrb_bool raw = (dlen == 1 && (uint8_t)*sp >= 0x80);
-        if (!class_match(&pat->classes[inst.a], cp_, raw)) goto fail;
+        if (!class_match(&pat->classes[inst.offset], cp_, raw)) goto fail;
         sp += mrb_re_charlen(sp, str_end, binary);
       }
       pc++;
@@ -1265,7 +1516,7 @@ bt_match(bt_state *m, const char *sp, uint32_t pc)
         int dlen = 0;
         uint32_t cp_ = mrb_re_decode_char(sp, str_end, &dlen, binary);
         mrb_bool raw = (dlen == 1 && (uint8_t)*sp >= 0x80);
-        if (class_match(&pat->classes[inst.a], cp_, raw)) goto fail;
+        if (class_match(&pat->classes[inst.offset], cp_, raw)) goto fail;
         sp += mrb_re_charlen(sp, str_end, binary);
       }
       pc++;
@@ -1376,6 +1627,12 @@ bt_match(bt_state *m, const char *sp, uint32_t pc)
 
     case RE_BOT:
       if (sp != str) goto fail;
+      pc++;
+      break;
+
+    case RE_GPOS:
+      /* \G, only the position this search started from */
+      if (sp != m->gpos) goto fail;
       pc++;
       break;
 
@@ -1792,6 +2049,8 @@ backtrack_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
   if (pat->anchor == RE_ANCHOR_BOT) start_cap = str;
   int ncap = pat->num_captures * 2;
   if (ncap == 0) ncap = 2;
+  int nvis = ncap;  /* the slots the caller is answered; a \K's pair is past them */
+  if (pat->keep_slot) ncap += 2;
 
   /* One block: the capture slots, then an entry record per pc and the pass
      that wrote it. The arrays are filled once here and put back to what they
@@ -1799,15 +2058,20 @@ backtrack_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
      iteration's record is written on the log now, which a match does not
      unwind, so a record left by the attempt before would otherwise be read
      as this attempt's and stop a repetition that had not gone round yet.
+     A short pattern's block is this frame's own (RE_BT_CAPS_INLINE).
 
-     Taken with mrb_malloc_simple() rather than mrb_malloc(), so that a
-     refusal is answered where the growth reallocs below already answer one.
+     A longer one is taken with mrb_malloc_simple() rather than mrb_malloc(),
+     so that a refusal is answered where the growth reallocs below already
+     answer one.
      Nothing is held here yet, so raising from this one line would strand
      nothing; what it would cost is the engine's own answer. Every other
      refusal inside a search reaches the caller as RE_NOMEM, which
      re_check_exec_error() turns into the raise, and a search that raised
      from here instead would be one the caller never saw stop. */
-  int *caps = (int*)mrb_malloc_simple(mrb, sizeof(int) * (ncap + 2 * pat->code_len));
+  int caps_inline[RE_BT_CAPS_INLINE];
+  size_t caps_n = (size_t)ncap + 2 * (size_t)pat->code_len;
+  int *caps = caps_n <= RE_BT_CAPS_INLINE ? caps_inline
+            : (int*)mrb_malloc_simple(mrb, sizeof(int) * caps_n);
   if (!caps) return RE_NOMEM;
   int ret = 0;
   bt_state m;
@@ -1822,16 +2086,23 @@ backtrack_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
   m.pass = 0;
   m.pass_seq = 0;
   m.binary = binary;
-  m.cp = NULL;
-  m.cp_top = m.cp_capa = 0;
-  m.undo = NULL;
-  m.undo_top = m.undo_capa = 0;
+  m.gpos = str + start;   /* \G */
+  m.cp = m.cp_inline;
+  m.cp_top = 0;
+  m.cp_capa = RE_BT_INLINE < MRB_REGEXP_STACK_LIMIT ? RE_BT_INLINE : MRB_REGEXP_STACK_LIMIT;
+  m.undo = m.undo_inline;
+  m.undo_top = 0;
+  m.undo_capa = m.cp_capa;
   memset(m.entered_at, -1, sizeof(int) * pat->code_len);
   memset(m.entered_in, 0, sizeof(int) * pat->code_len);
 
+  const char *eol = NULL;  /* see skip_to_end_window() */
   for (const char *sp = str + start; sp <= str_end && sp <= start_cap; sp++) {
-    /* Skip ahead using the anchor, the literal prefix or the first-byte
-       bitmap; the same composition as pike_vm's. */
+    /* Skip ahead using the end assertion, the anchor, the literal prefix or
+       the first-byte bitmap; the same composition as pike_vm's. */
+    if (pat->end_anchor != RE_END_NONE) {
+      sp = skip_to_end_window(pat, sp, str_end, &eol);
+    }
     if (pat->anchor != RE_ANCHOR_NONE) {
       const char *skip = skip_to_line_start(str, sp, str_end);
       if (!skip) break;
@@ -1870,10 +2141,11 @@ backtrack_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
     int r = bt_match(&m, sp, 0);
     if (r == BT_MATCH) {
       if (captures) {
+        keep_apply(pat, caps);
         int copy = ncap < captures_size ? ncap : captures_size;
         memcpy(captures, caps, sizeof(int) * copy);
       }
-      ret = ncap > 0 ? ncap : 1;
+      ret = nvis;
       break;
     }
     if (r == BT_NOMEM) {
@@ -1896,9 +2168,9 @@ backtrack_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
       break;
     }
   }
-  mrb_free(mrb, m.undo);
-  mrb_free(mrb, m.cp);
-  mrb_free(mrb, caps);
+  if (m.undo != m.undo_inline) mrb_free(mrb, m.undo);
+  if (m.cp != m.cp_inline) mrb_free(mrb, m.cp);
+  if (caps != caps_inline) mrb_free(mrb, caps);
   return ret;
 }
 
@@ -1949,6 +2221,13 @@ exec_range(mrb_state *mrb, const mrb_regexp_pattern *pat,
   if (pat->is_literal) {
     return literal_exec(pat, str, len, start, start_limit, captures, captures_size, binary);
   }
+  /* Bytes every match holds at or after where it begins: a subject holding
+     them nowhere from `start` on holds no match, which one scan answers
+     before any attempt is made. */
+  if (pat->required_len > 0 && start >= 0 && start <= len &&
+      !find_prefix(pat->required, pat->required_len, str + start, str + len)) {
+    return 0;
+  }
   if (pat->has_backref || pat->needs_backtrack) {
     return backtrack_exec(mrb, pat, str, len, start, start_limit, captures, captures_size, binary);
   }
@@ -1998,7 +2277,18 @@ mrb_re_rexec(mrb_state *mrb, const mrb_regexp_pattern *pat,
   if (limit > len) limit = len;
   if (limit < 0) return 0;
 
-  int last[RE_MAX_CAPTURES * 2];
+  /* With a \K the search runs into a buffer that also holds its pair, where
+     keep_apply() leaves the start of the attempt: that is the position the
+     walk below steps from, group 0 having moved to where the \K stood. */
+  int full[RE_MAX_CAPTURES * 2 + 2];
+  int last[RE_MAX_CAPTURES * 2 + 2];
+  int *user = captures;
+  int user_size = captures_size;
+  if (pat->keep_slot) {
+    captures = full;
+    captures_size = pat->keep_slot + 2;
+  }
+  int at = pat->keep_slot;  /* the slot holding the attempt's start */
   int last_n = 0;
 
   for (mrb_int k = 1; ; k *= 2) {
@@ -2033,7 +2323,7 @@ mrb_re_rexec(mrb_state *mrb, const mrb_regexp_pattern *pat,
      start at, and the engine steps over one rather than seed an attempt
      there, so `+ 1` reaches the next character by itself. */
   memcpy(last, captures, sizeof(int) * captures_size);
-  mrb_int pos = captures[0] + 1;
+  mrb_int pos = captures[at] + 1;
   while (pos <= limit) {
     memset(captures, -1, sizeof(int) * captures_size);
     int n = exec_range(mrb, pat, str, len, pos, limit, captures, captures_size, binary);
@@ -2041,8 +2331,8 @@ mrb_re_rexec(mrb_state *mrb, const mrb_regexp_pattern *pat,
     if (n < 0) return n;
     last_n = n;
     memcpy(last, captures, sizeof(int) * captures_size);
-    pos = captures[0] + 1;
+    pos = captures[at] + 1;
   }
-  memcpy(captures, last, sizeof(int) * captures_size);
+  memcpy(user, last, sizeof(int) * user_size);
   return last_n;
 }

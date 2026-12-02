@@ -15,16 +15,10 @@
 #include "../include/mrc_ccontext.h"
 #include "../include/mrc_compile.h"
 #include "../include/mrc_diagnostic.h"
+#include "../include/mrc_dump.h"
 #include "../include/mrc_irep.h"
 #include "../include/mrc_parser_util.h"
 #include "../include/mrc_pool.h"
-
-#define MRC_COMPAT_DUMP_OK 0
-#define MRC_COMPAT_DUMP_DEBUG_INFO 1
-
-int mrc_dump_irep(mrc_ccontext *c, const mrc_irep *irep, uint8_t flags, uint8_t **bin, size_t *bin_size);
-
-typedef mrb_bool mrb_parser_foreach_top_variable_func(mrb_state *mrb, mrb_sym sym, void *user);
 
 static void
 copy_context_to_mrc(mrc_ccontext *dst, const mrb_ccontext *src)
@@ -54,23 +48,29 @@ copy_context_to_mrc(mrc_ccontext *dst, const mrb_ccontext *src)
     mrc_ccontext_filename(dst, src->filename);
   }
   if (src->syms && src->slen > 0) {
+    /* The scope arrays come from Prism's allocator; mrc_ccontext_free()
+       gives them back with pm_options_cleanup(). */
     pm_options_t *options = (pm_options_t*)mrc_calloc(dst, 1, sizeof(pm_options_t));
     pm_options_scope_t *scope;
 
-    pm_string_constant_init(&options->encoding, "UTF-8", 5);
+    pm_string_init(&options->encoding, (const uint8_t *)"UTF-8", 5);
     pm_options_scopes_init(options, 1);
     scope = &options->scopes[0];
     pm_options_scope_init(scope, (size_t)src->slen);
+    /* Before the names are copied: those allocations raise when they fail,
+       and mrc_ccontext_free() then gives back the copies made so far.  Not
+       before the two calls above, which set a count ahead of allocating the
+       array it counts. */
+    dst->options = options;
     for (int i = 0; i < src->slen; i++) {
       const char *name = mrb_sym_name(dst->mrb, src->syms[i]);
       if (name) {
         size_t len = strlen(name);
-        char *copy = (char*)mrc_malloc(dst, len);
+        uint8_t *copy = (uint8_t*)mrc_malloc(dst, len);
         memcpy(copy, name, len);
-        pm_string_constant_init(&scope->locals[i], copy, len);
+        pm_string_init(&scope->locals[i], copy, len);
       }
     }
-    dst->options = options;
   }
 }
 
@@ -97,7 +97,11 @@ update_context_locals_from_irep(mrb_state *mrb, mrb_ccontext *c, mrc_ccontext *m
     mrc_int len = 0;
     const char *name = mrc_sym_name_len(mc, irep->lv[i], &len);
     if (name && len > 0) {
-      c->syms[count++] = mrb_intern(mrb, name, (size_t)len);
+      /* a local variable name is no dynamic symbol, and nothing the
+         symbol GC walks holds it once the proc that had it is gone */
+      mrb_sym sym = mrb_intern(mrb, name, (size_t)len);
+      mrb_sym_pin(mrb, sym);
+      c->syms[count++] = sym;
     }
   }
 }
@@ -155,12 +159,11 @@ copy_diagnostics_to_parser(mrb_state *mrb, struct mrb_parser_state *p, const mrc
   }
 }
 
-static struct mrb_parser_state*
-parser_alloc(mrb_state *mrb, mrb_ccontext *c)
+/* p->mrb is set before anything that can raise, so mrb_parser_free() can
+   take a state that was only partly set up. */
+static void
+parser_init(struct mrb_parser_state *p, mrb_state *mrb, mrb_ccontext *c)
 {
-  struct mrb_parser_state *p;
-
-  p = (struct mrb_parser_state*)mrb_calloc(mrb, 1, sizeof(struct mrb_parser_state));
   p->mrb = mrb;
   p->cxt = c;
   p->capture_errors = c ? c->capture_errors : FALSE;
@@ -170,19 +173,29 @@ parser_alloc(mrb_state *mrb, mrb_ccontext *c)
   if (c && c->filename) {
     p->filename_sym = mrb_intern_cstr(mrb, c->filename);
   }
-  return p;
 }
 
 static struct mrb_parser_state*
-parse_source(mrb_state *mrb, const char *s, size_t len, mrb_ccontext *c)
+parser_alloc(mrb_state *mrb, mrb_ccontext *c)
 {
   struct mrb_parser_state *p;
+
+  p = (struct mrb_parser_state*)mrb_calloc(mrb, 1, sizeof(struct mrb_parser_state));
+  parser_init(p, mrb, c);
+  return p;
+}
+
+/* Everything allocated here is attached to p as soon as it exists, so that
+   mrb_parser_free(p) releases it if a later allocation fails. */
+static void
+parse_into(struct mrb_parser_state *p, const char *s, size_t len, mrb_ccontext *c)
+{
+  mrb_state *mrb = p->mrb;
   mrc_ccontext *mc;
   uint8_t *source;
   const uint8_t *parse_source;
   mrc_irep *irep;
 
-  p = parser_alloc(mrb, c);
   source = (uint8_t*)mrb_malloc(mrb, len + 1);
   memcpy(source, s, len);
   source[len] = '\0';
@@ -190,14 +203,59 @@ parse_source(mrb_state *mrb, const char *s, size_t len, mrb_ccontext *c)
   p->send = (const char*)source + len;
 
   mc = mrc_ccontext_new(mrb);
-  copy_context_to_mrc(mc, c);
   p->ylval = mc;
+  copy_context_to_mrc(mc, c);
 
   parse_source = source;
   irep = mrc_load_string_cxt(mc, &parse_source, len);
-  update_context_locals_from_irep(mrb, c, mc, irep);
   p->tree = (mrb_ast_node*)irep;
+  update_context_locals_from_irep(mrb, c, mc, irep);
   copy_diagnostics_to_parser(mrb, p, mc);
+}
+
+/* Answers NULL when memory runs out, with the NoMemoryError left in
+   mrb->exc. Compiling allocates through mrb_malloc(), which raises when it
+   fails; with no handler around the load (mrb_load_string() called from C)
+   that raise has nowhere to go and aborts, and with one (eval) the partly
+   built state was lost. The lrama parser caught it in mrb_parser_parse()
+   the same way. */
+struct parse_args {
+  struct mrb_parser_state *p;
+  const char *s;
+  size_t len;
+  mrb_ccontext *c;
+};
+
+static mrb_value
+parse_body(mrb_state *mrb, void *data)
+{
+  struct parse_args *a = (struct parse_args*)data;
+
+  a->p = (struct mrb_parser_state*)mrb_calloc(mrb, 1, sizeof(struct mrb_parser_state));
+  parser_init(a->p, mrb, a->c);
+  parse_into(a->p, a->s, a->len, a->c);
+  return mrb_nil_value();
+}
+
+static struct mrb_parser_state*
+parse_source(mrb_state *mrb, const char *s, size_t len, mrb_ccontext *c)
+{
+  struct parse_args a = { NULL, s, len, c };
+  struct mrb_parser_state *p;
+  mrb_bool failed;
+  mrb_value exc;
+
+  /* mrb_protect_error() rather than MRB_TRY, which is C++ where mruby is
+     built with C++ exceptions and this file is not. It takes the error out
+     of mrb->exc, and here is where it is left. */
+  exc = mrb_protect_error(mrb, parse_body, &a, &failed);
+  if (failed) {
+    mrb_parser_free(a.p);
+    mrb->exc = mrb_obj_ptr(exc);
+    return NULL;
+  }
+  p = a.p;
+
   if (c) {
     c->parser_nerr = p->nerr;
   }
@@ -208,6 +266,7 @@ parse_source(mrb_state *mrb, const char *s, size_t len, mrb_ccontext *c)
      through `quiet_errors`. */
   if (!c || !c->capture_errors) {
     const char *fn = (c && c->filename) ? c->filename : "(string)";
+    const mrc_ccontext *mc = (const mrc_ccontext*)p->ylval;
     const mrc_diagnostic_list *d;
     for (d = mc->diagnostic_list; d; d = d->next) {
       if (d->code == MRC_PARSER_ERROR && d->message) {
@@ -363,6 +422,13 @@ mrb_parser_parse(struct mrb_parser_state *p, mrb_ccontext *c)
   if (!p || !p->s || p->tree || p->nerr) return;
   len = (size_t)(p->send - p->s);
   parsed = parse_source(p->mrb, p->s, len, c);
+  if (!parsed) {
+    /* Out of memory: mrb->exc holds the NoMemoryError. p->s is still the
+       caller's buffer, which mrb_parser_free() must not free. */
+    p->s = p->send = NULL;
+    p->nerr++;
+    return;
+  }
   p->tree = parsed->tree;
   p->ylval = parsed->ylval;
   p->nerr = parsed->nerr;
@@ -452,38 +518,76 @@ report_roundtrip_error(mrc_ccontext *mc, const char *message)
 #endif
 }
 
-MRB_API struct RProc*
-mrb_generate_code(mrb_state *mrb, struct mrb_parser_state *p)
-{
+/* What the dump and reload below hold on the way, where a raise can find it. */
+struct roundtrip {
   mrc_ccontext *mc;
   mrc_irep *irep;
+  uint8_t *bin;
   mrb_irep *mir;
-  struct RProc *proc;
-  uint8_t *bin = NULL;
+};
+
+static mrb_value
+roundtrip(mrb_state *mrb, void *data)
+{
+  struct roundtrip *rt = (struct roundtrip*)data;
+  mrc_ccontext *mc = rt->mc;
   size_t bin_size = 0;
+  struct RProc *proc;
   /* Always carry debug info across the dump/reload that turns the mrc_irep
      into an mrb_irep: without it runtime backtraces lose the file name and
      line number, and mruby reports those even when compiled without -g. */
-  uint8_t flags = MRC_COMPAT_DUMP_DEBUG_INFO;
+  uint8_t flags = MRC_DUMP_DEBUG_INFO;
+
+  if (mrc_dump_irep(mc, rt->irep, flags, &rt->bin, &bin_size) != MRC_DUMP_OK) {
+    report_roundtrip_error(mc, "irep dump error");
+    return mrb_nil_value();
+  }
+  rt->mir = mrb_read_irep_buf(mrb, rt->bin, bin_size);
+  mrc_free(mc, rt->bin);
+  rt->bin = NULL;
+  if (!rt->mir) {
+    report_roundtrip_error(mc, "irep load error");
+    return mrb_nil_value();
+  }
+  proc = mrb_proc_new(mrb, rt->mir);
+  mrb_irep_decref(mrb, rt->mir);
+  rt->mir = NULL;
+  return mrb_obj_value(proc);
+}
+
+/* Every step of the dump and reload allocates, and each raises when it
+   fails, which a load called from C has nothing to catch: the process
+   aborted. Caught here, through mrb_protect_error() as parse_source() does,
+   what was taken is given back and the error is left in mrb->exc, as
+   parse_source() leaves one, with NULL for the answer. It is not passed on
+   even where a handler waits: every caller frees the parser state once this
+   returns, and a raise past them lost it. */
+MRB_API struct RProc*
+mrb_generate_code(mrb_state *mrb, struct mrb_parser_state *p)
+{
+  struct roundtrip rt;
+  struct RProc *proc;
+  mrb_bool failed;
+  mrb_value result;
 
   if (!p || !p->tree || p->nerr) return NULL;
-  mc = (mrc_ccontext*)p->ylval;
-  irep = (mrc_irep*)p->tree;
-  if (mrc_dump_irep(mc, irep, flags, &bin, &bin_size) != MRC_COMPAT_DUMP_OK) {
-    report_roundtrip_error(mc, "irep dump error");
+  rt.mc = (mrc_ccontext*)p->ylval;
+  rt.irep = (mrc_irep*)p->tree;
+  rt.bin = NULL;
+  rt.mir = NULL;
+
+  result = mrb_protect_error(mrb, roundtrip, &rt, &failed);
+  if (failed) {
+    mrc_free(rt.mc, rt.bin);
+    if (rt.mir) mrb_irep_decref(mrb, rt.mir);
+    mrb->exc = mrb_obj_ptr(result);
     return NULL;
   }
-  mir = mrb_read_irep_buf(mrb, bin, bin_size);
-  mrc_free(mc, bin);
-  if (!mir) {
-    report_roundtrip_error(mc, "irep load error");
-    return NULL;
-  }
-  proc = mrb_proc_new(mrb, mir);
-  mrb_irep_decref(mrb, mir);
+  if (mrb_nil_p(result)) return NULL;
+  proc = mrb_proc_ptr(result);
   proc->c = NULL;
   proc->upper = p->upper;
-  mrc_irep_free(mc, irep);
+  mrc_irep_free(rt.mc, rt.irep);
   p->tree = NULL;
   return proc;
 }
@@ -539,6 +643,7 @@ mrb_load_exec(mrb_state *mrb, struct mrb_parser_state *p, mrb_ccontext *c)
     }
   }
   MRB_PROC_SET_TARGET_CLASS(proc, target);
+  proc->flags |= MRB_PROC_CREF;
   if (mrb->c->ci) {
     mrb_vm_ci_target_class_set(mrb->c->ci, target);
   }
@@ -656,7 +761,7 @@ mrb_decode_insn(const mrb_code *pc)
   if (pc == 0) return data;
   data.addr = pc;
   mrb_code insn = READ_B();
-  uint16_t a = 0;
+  uint32_t a = 0;
   uint16_t b = 0;
   uint16_t c = 0;
 
@@ -697,6 +802,7 @@ mrb_decode_insn(const mrb_code *pc)
   data.a = a;
   data.b = b;
   data.c = c;
+  data.next = pc;
   return data;
 }
 

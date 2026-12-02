@@ -116,7 +116,9 @@ double round(double x) {
 
 #if !defined(NO_GETTIMEOFDAY) && defined(_WIN32) && !defined(USE_CLOCK_GETTIME)
 /* Windows gettimeofday polyfill */
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN  /* don't include winsock.h */
+#endif
 #include <windows.h>
 #define gettimeofday my_gettimeofday
 
@@ -179,43 +181,59 @@ gettimeofday(struct timeval *tv, void *tz)
 #ifndef USE_SYSTEM_TIMEGM
 #define timegm my_timgm
 
-/* Helper function to check for leap years. */
+/* Helper function to check for leap years; y may be negative. */
 static unsigned int
-is_leapyear(unsigned int y)
+is_leapyear(int64_t y)
 {
   return (y % LEAP_YEAR_DIVISOR) == 0 && ((y % LEAP_YEAR_NON_DIVISOR_CENTURY) != 0 || (y % LEAP_YEAR_DIVISOR_QUAD_CENTURY) == 0);
+}
+
+/* a / b rounded toward negative infinity, for b > 0 */
+static int64_t
+floor_div(int64_t a, int64_t b)
+{
+  return a >= 0 ? a / b : -((-a + b - 1) / b);
+}
+
+/* Days from 1970-01-01 to January 1st of year y, in the proleptic Gregorian
+   calendar.  Counted, not walked year by year: the year is as wide as an
+   int, and a walk over two billion of them takes seconds. */
+static int64_t
+days_before_year(int64_t y)
+{
+  int64_t p = y - 1;
+  int64_t leaps = floor_div(p, LEAP_YEAR_DIVISOR)
+                - floor_div(p, LEAP_YEAR_NON_DIVISOR_CENTURY)
+                + floor_div(p, LEAP_YEAR_DIVISOR_QUAD_CENTURY);
+
+  /* 477 leap years in years 1 to 1969 */
+  return (y - (TM_YEAR_BASE + EPOCH_YEAR_OFFSET)) * DAYS_PER_YEAR + leaps - 477;
 }
 
 static time_t
 timegm(struct tm *tm)
 {
-  static const unsigned int ndays[2][MONTHS_PER_YEAR] = {
+  static const unsigned char ndays[2][MONTHS_PER_YEAR] = {
     {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}, /* Non-leap year */
     {31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}  /* Leap year */
   };
-  time_t r = 0; /* Accumulator for seconds since epoch */
-  int i;
-  /* Get a pointer to the array of days in each month for the given year (leap or non-leap) */
-  unsigned int *nday = (unsigned int*) ndays[is_leapyear(tm->tm_year+TM_YEAR_BASE)];
+  int64_t year = (int64_t)tm->tm_year + TM_YEAR_BASE;
+  const unsigned char *nday = ndays[is_leapyear(year)];
+  int64_t days = days_before_year(year);
 
-  /* Calculate seconds from years since epoch */
-  if (tm->tm_year >= EPOCH_YEAR_OFFSET) { /* Years from 1970 up to tm_year */
-    for (i = EPOCH_YEAR_OFFSET; i < tm->tm_year; ++i)
-      r += is_leapyear(i+TM_YEAR_BASE) ? (DAYS_PER_LEAP_YEAR*HOURS_PER_DAY*SECS_PER_MIN*MINS_PER_HOUR) : (DAYS_PER_YEAR*HOURS_PER_DAY*SECS_PER_MIN*MINS_PER_HOUR);
-  }
-  else { /* Years before 1970 down to tm_year */
-    for (i = tm->tm_year; i < EPOCH_YEAR_OFFSET; ++i)
-      r -= is_leapyear(i+TM_YEAR_BASE) ? (DAYS_PER_LEAP_YEAR*HOURS_PER_DAY*SECS_PER_MIN*MINS_PER_HOUR) : (DAYS_PER_YEAR*HOURS_PER_DAY*SECS_PER_MIN*MINS_PER_HOUR);
-  }
-  /* Add seconds from months in the current year */
-  for (i = 0; i < tm->tm_mon; ++i)
-    r += nday[i] * HOURS_PER_DAY * SECS_PER_MIN * MINS_PER_HOUR;
-  /* Add seconds from days in the current month */
-  r += (tm->tm_mday - 1) * HOURS_PER_DAY * SECS_PER_MIN * MINS_PER_HOUR;
-  /* Add seconds from hours, minutes, and seconds in the current day */
-  r += tm->tm_hour * SECS_PER_MIN * MINS_PER_HOUR;
-  r += tm->tm_min * SECS_PER_MIN;
-  r += tm->tm_sec;
+  for (int i = 0; i < tm->tm_mon; i++)
+    days += nday[i];
+  days += tm->tm_mday - 1;
+
+  /* at most 8e11 days, so the seconds fit in 64 bits */
+  int64_t secs = days * (HOURS_PER_DAY * MINS_PER_HOUR * SECS_PER_MIN)
+               + tm->tm_hour * (MINS_PER_HOUR * SECS_PER_MIN)
+               + tm->tm_min * SECS_PER_MIN
+               + tm->tm_sec;
+  time_t r = (time_t)secs;
+
+  /* a time_t that cannot hold the answer: fail as timegm(3) does */
+  if ((int64_t)r != secs || (r < 0) != (secs < 0)) return (time_t)-1;
   return r;
 }
 #endif
@@ -267,7 +285,7 @@ fixable_time_t_p(time_t v)
   if (MRB_INT_MIN <= MRB_TIME_MIN && MRB_TIME_MAX <= MRB_INT_MAX) return TRUE;
   if (v > (time_t)MRB_INT_MAX) return FALSE;
   if (MRB_TIME_T_UINT) return TRUE;
-  if (MRB_INT_MIN > (mrb_int)v) return FALSE;
+  if (v < (time_t)MRB_INT_MIN) return FALSE;
   return TRUE;
 }
 
@@ -385,18 +403,14 @@ static mrb_value
 time_value_from_time_t(mrb_state *mrb, time_t t)
 {
   if (!fixable_time_t_p(t)) {
-#if defined(MRB_USE_BIGINT)
+    /* Past what mrb_int holds the answer is a Bignum, and where the build has
+       no mruby-bigint there is no Integer wide enough and this raises.  It
+       used to answer with a Float there instead, which made `Time#to_i` give
+       back something that was not an integer. */
     if (MRB_TIME_T_UINT) {
-      return mrb_bint_new_uint64(mrb, (uint64_t)t);
+      return mrb_uint64_value(mrb, (uint64_t)t);
     }
-    else {
-      return mrb_bint_new_int64(mrb, (int64_t)t);
-    }
-#elif !defined(MRB_NO_FLOAT)
-    return mrb_float_value(mrb, (mrb_float)t);
-#else
-    mrb_raise(mrb, E_RANGE_ERROR, "Time out of range");
-#endif
+    return mrb_int64_value(mrb, (int64_t)t);
   }
   return mrb_int_value(mrb, (mrb_int)t);
 }
@@ -416,7 +430,10 @@ time_update_datetime(mrb_state *mrb, struct mrb_time *self, int dealloc)
   else {
     aid = localtime_r(&t, &self->datetime);
   }
-  if (!aid) {
+  /* time_mktime() refuses a year for which tm_year + TM_YEAR_BASE is not an
+     int, and a broken-down time the platform hands back has to hold to the
+     same bound: Time#year and Time#asctime add the two in int. */
+  if (!aid || aid->tm_year > INT_MAX - TM_YEAR_BASE) {
     if (dealloc) mrb_free(mrb, self);
     time_out_of_range(mrb, time_value_from_time_t(mrb, t));
     /* not reached */
@@ -484,9 +501,20 @@ static struct mrb_time*
 time_alloc(mrb_state *mrb, mrb_value sec, mrb_value usec, enum mrb_timezone timezone)
 {
   time_t tsec, tusec; /* Variables to hold converted seconds and microseconds */
-  time_t nsec;
+  time_t nsec, frac_nsec = 0;
 
   tsec = mrb_to_time_t(mrb, sec, &tusec);
+#ifndef MRB_NO_FLOAT
+  if (mrb_float_p(usec)) {
+    /* Keep the fraction of a microsecond as nanoseconds, as CRuby does;
+       rounding it carried 999999.9 into the next second */
+    mrb_float f = mrb_float(usec);
+    mrb_float whole = floor(f);
+    tusec += mrb_to_time_t(mrb, mrb_float_value(mrb, whole), NULL);
+    frac_nsec = (time_t)trunc((f - whole) * 1000.0);
+  }
+  else
+#endif
   tusec += mrb_to_time_t(mrb, usec, NULL);
 
   /* Normalize microseconds to avoid overflow when converting to nanoseconds */
@@ -496,7 +524,7 @@ time_alloc(mrb_state *mrb, mrb_value sec, mrb_value usec, enum mrb_timezone time
     tsec += sec_adjustment;
   }
 
-  nsec = tusec * NSECS_PER_USEC;
+  nsec = tusec * NSECS_PER_USEC + frac_nsec;
   return time_alloc_time(mrb, tsec, nsec, timezone);
 }
 
@@ -662,10 +690,13 @@ time_mktime(mrb_state *mrb, mrb_int ayear, mrb_int amonth, mrb_int aday,
   /* Adjust year to be relative to TM_YEAR_BASE (1900) for struct tm */
   ayear -= TM_YEAR_BASE;
 
-  /* Validate arguments: year (after adjustment), month, day, hour, minute, second.
+  /* Validate arguments: year (after adjustment), month, day, hour, minute, second,
+   * microsecond.
    * This checks for valid ranges for each component.
    * For hour, it allows 24 only if minutes and seconds are zero (midnight).
    * For second, it allows up to 60 to accommodate leap seconds.
+   * Microseconds stay below a second, as in CRuby; they are not carried into
+   * the seconds.
    */
   if (OUTINT(ayear) ||
       amonth  < 1 || amonth  > MONTHS_PER_YEAR ||
@@ -673,7 +704,8 @@ time_mktime(mrb_state *mrb, mrb_int ayear, mrb_int amonth, mrb_int aday,
       ahour   < 0 || ahour   > HOURS_PER_DAY ||
       (ahour == HOURS_PER_DAY && (amin > 0 || asec > 0)) || /* Allow 24:00:00 */
       amin    < 0 || amin    > (MINS_PER_HOUR -1) ||
-      asec    < 0 || asec    > SECS_PER_MIN) /* tm_sec can be 60 for leap seconds */
+      asec    < 0 || asec    > SECS_PER_MIN || /* tm_sec can be 60 for leap seconds */
+      ausec   < 0 || ausec   >= USECS_PER_SEC)
     mrb_raise(mrb, E_ARGUMENT_ERROR, "argument out of range");
 
   nowtime.tm_year  = (int)ayear;
@@ -1655,9 +1687,9 @@ time_utc_offset(mrb_state *mrb, mrb_value self)
     return mrb_fixnum_value(0);  /* UTC is always offset 0 */
   }
 
-  /* For local times, calculate offset = local_time_t - utc_time_t */
+  /* For local times, the offset is the wall clock read as UTC minus the real UTC time */
   time_t utc_time_t = timegm(&tm->datetime);  /* Convert datetime as UTC */
-  mrb_int offset_seconds = (mrb_int)(tm->sec - utc_time_t);
+  mrb_int offset_seconds = (mrb_int)(utc_time_t - tm->sec);
 
   return mrb_fixnum_value(offset_seconds);
 }

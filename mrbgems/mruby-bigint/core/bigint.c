@@ -25,47 +25,7 @@
 #define imin(x,y) (((x)<(y))?(x):(y))
 #define dg(x,i) (((size_t)i < (x)->sz)?(x)->p[i]:0)
 
-#ifndef MRB_BIGINT_POOL_SIZE
-#define MRB_BIGINT_POOL_SIZE 512  /* 2KB on 32-bit, 4KB on 64-bit */
-#endif
-
-/* Scoped Memory Pool Infrastructure */
-#if MRB_BIGINT_POOL_SIZE == 0
-#define mpz_ctx_t mrb_state
-#define MPZ_MRB(ctx) (ctx)
-#define MPZ_HAS_POOL(ctx) (0)
-#define MPZ_CTX_INIT(mrb_ptr, ctx, pool_ptr) mrb_state *ctx = (mrb_ptr);
-#define pool_save(ctx) 0
-#define pool_restore(ctx, state) (void)state
-#define pool_alloc(pool, limbs) NULL
-#else
-typedef struct mpz_pool {
-  mp_limb data[MRB_BIGINT_POOL_SIZE];
-  size_t used;
-} mpz_pool_t;
-
-/* MPZ Context Architecture - unified parameter for mrb_state and optional pool */
-typedef struct mpz_context {
-  mrb_state *mrb;
-  mpz_pool_t *pool;  /* NULL for heap-only operations */
-} mpz_ctx_t;
-
-/* Convenience macros for context creation.
- * Uses positional aggregate initialization instead of a C99 compound
- * literal with designated initializers, so the file compiles as C++
- * on legacy toolchains (pre-C++20).  Member order must match the
- * mpz_context struct declaration above. */
-#define MPZ_CTX_INIT(mrb_ptr, ctx, pool_ptr) \
-  mpz_pool_t pool ## _storage = {{0}};\
-  mpz_pool_t *pool_ptr = &pool ## _storage;\
-  mpz_ctx_t ctx ## _struct = { (mrb_ptr), (pool_ptr) }; \
-  mpz_ctx_t *ctx = &(ctx ## _struct);
-
-/* Access macros for readability */
-#define MPZ_MRB(ctx) ((ctx)->mrb)
-#define MPZ_POOL(ctx) ((ctx)->pool)
-#define MPZ_HAS_POOL(ctx) ((ctx)->pool != NULL)
-
+#if MRB_BIGINT_POOL_SIZE != 0
 static size_t
 pool_save(mpz_ctx_t *ctx)
 {
@@ -602,7 +562,11 @@ mpz_add_int(mpz_ctx_t *ctx, mpz_t *x, mrb_int n)
   if (carry != 0) {
     mpz_realloc(ctx, x, x->sz + 1);
     x->p[x->sz-1] = (mp_limb)carry;
-    x->sn = 1;
+    /* the magnitude grew; keep the sign the caller set (the routine "ignores
+       sign of x"). Forcing it positive here turned a magnitude-growing step on
+       a negative value positive, so mrb_bint_sub_n()/add_n() gave the wrong
+       sign whenever the carry crossed a limb, e.g. -(2**64-1) - 1. */
+    if (x->sn == 0) x->sn = 1;
   }
   trim(x);
 }
@@ -1300,10 +1264,54 @@ mpn_neg(mp_limb *rp, const mp_limb *ap, size_t n)
 {
   mp_limb carry = 1;
   for (size_t i = 0; i < n; i++) {
-    mp_dbl_limb sum = (mp_dbl_limb)(~ap[i]) + carry;
+    /* ~ promotes a limb narrower than int, and the complement of the
+       promoted value carries ones above the limb into the sum */
+    mp_dbl_limb sum = (mp_dbl_limb)(mp_limb)~ap[i] + carry;
     rp[i] = LOW(sum);
     carry = HIGH(sum);
   }
+}
+
+/* Evaluate x0 + 2*x1 + 4*x2 into rp[0..n); returns trimmed length (>= 1) */
+static size_t
+mpn_toom3_eval2(mp_limb *rp, size_t n,
+                const mp_limb *x0, size_t x0_len,
+                const mp_limb *x1, size_t x1_len,
+                const mp_limb *x2, size_t x2_len)
+{
+  mpn_zero(rp, n);
+  mpn_copyi(rp, x0, x0_len);
+  /* Add 2*x1 */
+  if (x1_len > 0) {
+    mp_limb carry = 0;
+    for (size_t i = 0; i < x1_len; i++) {
+      mp_dbl_limb val = (mp_dbl_limb)rp[i] + ((mp_dbl_limb)x1[i] << 1) + carry;
+      rp[i] = LOW(val);
+      carry = HIGH(val);
+    }
+    for (size_t i = x1_len; carry && i < n; i++) {
+      mp_dbl_limb val = (mp_dbl_limb)rp[i] + carry;
+      rp[i] = LOW(val);
+      carry = HIGH(val);
+    }
+  }
+  /* Add 4*x2 */
+  if (x2_len > 0) {
+    mp_limb carry = 0;
+    for (size_t i = 0; i < x2_len; i++) {
+      mp_dbl_limb val = (mp_dbl_limb)rp[i] + ((mp_dbl_limb)x2[i] << 2) + carry;
+      rp[i] = LOW(val);
+      carry = HIGH(val);
+    }
+    for (size_t i = x2_len; carry && i < n; i++) {
+      mp_dbl_limb val = (mp_dbl_limb)rp[i] + carry;
+      rp[i] = LOW(val);
+      carry = HIGH(val);
+    }
+  }
+  size_t len = n;
+  while (len > 0 && rp[len-1] == 0) len--;
+  return len ? len : 1;
 }
 
 /* Pool-aware Toom-3 multiplication */
@@ -1431,75 +1439,9 @@ mpz_mul_toom3(mpz_ctx_t *ctx, mp_limb *result,
   if (vm1_y_len == 0) vm1_y_len = 1;
 
   /* v2 = x0 + 2*x1 + 4*x2 */
-  {
-    mpn_zero(v2_x, eval_len);
-    mpn_copyi(v2_x, x0, x0_len);
-    /* Add 2*x1 */
-    if (x1_len > 0) {
-      mp_limb carry = 0;
-      for (size_t i = 0; i < x1_len; i++) {
-        mp_dbl_limb val = (mp_dbl_limb)v2_x[i] + ((mp_dbl_limb)x1[i] << 1) + carry;
-        v2_x[i] = LOW(val);
-        carry = HIGH(val);
-      }
-      for (size_t i = x1_len; carry && i < eval_len; i++) {
-        mp_dbl_limb val = (mp_dbl_limb)v2_x[i] + carry;
-        v2_x[i] = LOW(val);
-        carry = HIGH(val);
-      }
-    }
-    /* Add 4*x2 */
-    if (x2_len > 0) {
-      mp_limb carry = 0;
-      for (size_t i = 0; i < x2_len; i++) {
-        mp_dbl_limb val = (mp_dbl_limb)v2_x[i] + ((mp_dbl_limb)x2[i] << 2) + carry;
-        v2_x[i] = LOW(val);
-        carry = HIGH(val);
-      }
-      for (size_t i = x2_len; carry && i < eval_len; i++) {
-        mp_dbl_limb val = (mp_dbl_limb)v2_x[i] + carry;
-        v2_x[i] = LOW(val);
-        carry = HIGH(val);
-      }
-    }
-  }
-  size_t v2_x_len = eval_len;
-  while (v2_x_len > 0 && v2_x[v2_x_len-1] == 0) v2_x_len--;
-  if (v2_x_len == 0) v2_x_len = 1;
+  size_t v2_x_len = mpn_toom3_eval2(v2_x, eval_len, x0, x0_len, x1, x1_len, x2, x2_len);
 
-  {
-    mpn_zero(v2_y, eval_len);
-    mpn_copyi(v2_y, y0, y0_len);
-    if (y1_len > 0) {
-      mp_limb carry = 0;
-      for (size_t i = 0; i < y1_len; i++) {
-        mp_dbl_limb val = (mp_dbl_limb)v2_y[i] + ((mp_dbl_limb)y1[i] << 1) + carry;
-        v2_y[i] = LOW(val);
-        carry = HIGH(val);
-      }
-      for (size_t i = y1_len; carry && i < eval_len; i++) {
-        mp_dbl_limb val = (mp_dbl_limb)v2_y[i] + carry;
-        v2_y[i] = LOW(val);
-        carry = HIGH(val);
-      }
-    }
-    if (y2_len > 0) {
-      mp_limb carry = 0;
-      for (size_t i = 0; i < y2_len; i++) {
-        mp_dbl_limb val = (mp_dbl_limb)v2_y[i] + ((mp_dbl_limb)y2[i] << 2) + carry;
-        v2_y[i] = LOW(val);
-        carry = HIGH(val);
-      }
-      for (size_t i = y2_len; carry && i < eval_len; i++) {
-        mp_dbl_limb val = (mp_dbl_limb)v2_y[i] + carry;
-        v2_y[i] = LOW(val);
-        carry = HIGH(val);
-      }
-    }
-  }
-  size_t v2_y_len = eval_len;
-  while (v2_y_len > 0 && v2_y[v2_y_len-1] == 0) v2_y_len--;
-  if (v2_y_len == 0) v2_y_len = 1;
+  size_t v2_y_len = mpn_toom3_eval2(v2_y, eval_len, y0, y0_len, y1, y1_len, y2, y2_len);
 
   /*
    * Pointwise multiplication (5 recursive calls)
@@ -1772,39 +1714,7 @@ mpz_sqr_toom3(mpz_ctx_t *ctx, mp_limb *result,
   if (vm1_x_len == 0) vm1_x_len = 1;
 
   /* v2 = x0 + 2*x1 + 4*x2 */
-  {
-    mpn_zero(v2_x, eval_len);
-    mpn_copyi(v2_x, x0, x0_len);
-    if (x1_len > 0) {
-      mp_limb carry = 0;
-      for (size_t i = 0; i < x1_len; i++) {
-        mp_dbl_limb val = (mp_dbl_limb)v2_x[i] + ((mp_dbl_limb)x1[i] << 1) + carry;
-        v2_x[i] = LOW(val);
-        carry = HIGH(val);
-      }
-      for (size_t i = x1_len; carry && i < eval_len; i++) {
-        mp_dbl_limb val = (mp_dbl_limb)v2_x[i] + carry;
-        v2_x[i] = LOW(val);
-        carry = HIGH(val);
-      }
-    }
-    if (x2_len > 0) {
-      mp_limb carry = 0;
-      for (size_t i = 0; i < x2_len; i++) {
-        mp_dbl_limb val = (mp_dbl_limb)v2_x[i] + ((mp_dbl_limb)x2[i] << 2) + carry;
-        v2_x[i] = LOW(val);
-        carry = HIGH(val);
-      }
-      for (size_t i = x2_len; carry && i < eval_len; i++) {
-        mp_dbl_limb val = (mp_dbl_limb)v2_x[i] + carry;
-        v2_x[i] = LOW(val);
-        carry = HIGH(val);
-      }
-    }
-  }
-  size_t v2_x_len = eval_len;
-  while (v2_x_len > 0 && v2_x[v2_x_len-1] == 0) v2_x_len--;
-  if (v2_x_len == 0) v2_x_len = 1;
+  size_t v2_x_len = mpn_toom3_eval2(v2_x, eval_len, x0, x0_len, x1, x1_len, x2, x2_len);
 
   /*
    * Pointwise squaring (5 recursive calls)
@@ -3131,6 +3041,7 @@ mpz_mod_limb(mpz_ctx_t *ctx, mpz_t *r, mpz_t *x, mp_limb m)
 /* Forward declarations for Barrett reduction functions */
 static void mpz_barrett_mu(mpz_ctx_t *ctx, mpz_t *mu, mpz_t *m);
 static void mpz_barrett_reduce(mpz_ctx_t *ctx, mpz_t *r, mpz_t *x, mpz_t *m, mpz_t *mu);
+static size_t mpz_bits(const mpz_t *x);
 
 static void
 mpz_mod(mpz_ctx_t *ctx, mpz_t *r, mpz_t *x, mpz_t *y)
@@ -3142,23 +3053,30 @@ mpz_mod(mpz_ctx_t *ctx, mpz_t *r, mpz_t *x, mpz_t *y)
     return;
   }
 
-  /* Fast path for single-limb modulus */
+  /* Fast path for single-limb modulus; the remainder takes the sign of x,
+     as in the other paths, whatever the sign of y */
   if (y->sz == 1) {
     mpz_mod_limb(ctx, r, x, y->p[0]);
-    if (y->sn < 0) r->sn = -r->sn;
     return;
   }
 
   /* Barrett reduction for moderate-sized moduli (>= 4 limbs where setup is worthwhile).
-   * Barrett's precondition is x < 2^(2*bits(m)); inputs beyond ~2*m.sz limbs
-   * violate it and the algorithm silently truncates high limbs. Fall through
-   * to general division for those. */
-  if (y->sz >= 4 && y->sz <= 16 && x->sz >= y->sz + 2 && x->sz <= 2 * y->sz) {
+   * Barrett's precondition is x < 2^(2*bits(m)); inputs beyond it make the
+   * algorithm silently truncate high bits. It is counted in bits, not limbs:
+   * x->sz <= 2*y->sz still lets x run past 2*bits(m) when the top limb of y
+   * is sparsely filled. Fall through to general division for those. */
+  if (y->sz >= 4 && y->sz <= 16 && x->sz >= y->sz + 2 &&
+      mpz_bits(x) <= 2 * mpz_bits(y)) {
+    /* Barrett reads its operands as signed, so it is handed their
+       magnitudes, as the division below is: given a negative x it found
+       x < m and answered x unreduced. The sign goes on afterwards. */
+    mpz_t ax = *x, ay = *y;
     mpz_t mu;
+    ax.sn = ay.sn = 1;
     mpz_init_temp(ctx, &mu, y->sz + 1);
-    mpz_barrett_mu(ctx, &mu, y);
+    mpz_barrett_mu(ctx, &mu, &ay);
     mpz_realloc(ctx, r, y->sz);
-    mpz_barrett_reduce(ctx, r, x, y, &mu);
+    mpz_barrett_reduce(ctx, r, &ax, &ay, &mu);
     r->sn = sn;
     if (uzero_p(r))
       r->sn = 0;
@@ -4364,6 +4282,12 @@ mpz_and(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mpz_t *y)
     if (z->sn < 0) make_2comp(zv, c3);
     z->p[i] = zv;
   }
+  /* a carry that ran through every limb takes one more from the sign bits
+     above: the result is -(DIG_BASE**max_sz) */
+  if (z->sn < 0 && c3) {
+    mpz_realloc(ctx, z, max_sz+1);
+    z->p[max_sz] = 1;
+  }
   trim(z);
 }
 
@@ -4420,6 +4344,12 @@ mpz_or(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mpz_t *y)
     if (z->sn < 0) make_2comp(zv, c3);
     z->p[i] = zv;
   }
+  /* as in mpz_and(); with trimmed operands an OR cannot leave every limb
+     zero, but the three walks stay alike */
+  if (z->sn < 0 && c3) {
+    mpz_realloc(ctx, z, max_sz+1);
+    z->p[max_sz] = 1;
+  }
   trim(z);
 }
 
@@ -4475,6 +4405,11 @@ mpz_xor(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mpz_t *y)
     mp_limb zv = xv ^ yv;
     if (z->sn < 0) make_2comp(zv, c3);
     z->p[i] = zv;
+  }
+  /* as in mpz_and() */
+  if (z->sn < 0 && c3) {
+    mpz_realloc(ctx, z, max_sz+1);
+    z->p[max_sz] = 1;
   }
   trim(z);
 }
@@ -5020,22 +4955,28 @@ mpz_barrett_reduce(mpz_ctx_t *ctx, mpz_t *r, mpz_t *x, mpz_t *m, mpz_t *mu)
   /* Step 3: q3 = floor(q2 / 2^(k+1)) */
   mpz_div_2exp(ctx, &q3, &q2, k + 1);
 
-  /* Step 4: r1 = x mod 2^(k+1) */
-  mpz_mod_2exp(ctx, &r1, x, k + 1);
+  /* Steps 4-6 recover r = x - q3*m modulo a power of two.  q3 falls
+     short of the quotient by at most 2, so r < 3m.  The textbook takes
+     2^(k+1) for that power, which holds 3m only for a base above 3; in
+     base 2, m near 2^k puts r past 2^(k+1) and the top bit is lost.
+     2^(k+2) holds 3m < 3*2^k for any m. */
 
-  /* Step 5: r2 = (q3 * m) mod 2^(k+1) */
+  /* Step 4: r1 = x mod 2^(k+2) */
+  mpz_mod_2exp(ctx, &r1, x, k + 2);
+
+  /* Step 5: r2 = (q3 * m) mod 2^(k+2) */
   mpz_mul(ctx, &r2, &q3, m);
-  mpz_mod_2exp(ctx, &r2, &r2, k + 1);
+  mpz_mod_2exp(ctx, &r2, &r2, k + 2);
 
   /* Step 6: r = r1 - r2 */
   if (mpz_cmp(ctx, &r1, &r2) >= 0) {
     mpz_sub(ctx, r, &r1, &r2);
   }
   else {
-    /* r1 < r2, so add 2^(k+1) to r1 */
+    /* r1 < r2, so add 2^(k+2) to r1 */
     mpz_t power;
     mpz_init_set_int(ctx, &power, 1);
-    mpz_mul_2exp(ctx, &power, &power, k + 1);
+    mpz_mul_2exp(ctx, &power, &power, k + 2);
     mpz_add(ctx, &r1, &r1, &power);
     mpz_sub(ctx, r, &r1, &r2);
     mpz_clear(ctx, &power);
@@ -5398,8 +5339,10 @@ mrb_bint_new_uint64(mrb_state *mrb, uint64_t x)
   return mrb_obj_value(b);
 }
 
+/* the value of `b` as Ruby holds it: itself, or a fixnum when it fits one.
+   `b` may be an object Ruby already has. */
 static mrb_value
-bint_norm(mrb_state *mrb, struct RBigint *b)
+bint_norm_value(mrb_state *mrb, struct RBigint *b)
 {
   mrb_int i;
   mpz_t a;
@@ -5409,6 +5352,20 @@ bint_norm(mrb_state *mrb, struct RBigint *b)
     return mrb_int_value(mrb, i);
   }
   return mrb_obj_value(b);
+}
+
+/* the same for a `b` just made here.  When the value fits a fixnum, `b` is
+   dropped, and it must not be found again: a Bigint that small is not one
+   the rest of the code takes. */
+static mrb_value
+bint_norm(mrb_state *mrb, struct RBigint *b)
+{
+  mrb_value v = bint_norm_value(mrb, b);
+
+  if (!mrb_bigint_p(v)) {
+    b->c = NULL;                /* hide from ObjectSpace.each_object */
+  }
+  return v;
 }
 
 mrb_value
@@ -5547,13 +5504,19 @@ mrb_bint_as_int64(mrb_state *mrb, mrb_value x)
   out_of_range:
     mrb_raise(mrb, E_RANGE_ERROR, "integer out of range");
   }
-  for (size_t i=len-1; ; i--) {
+  for (size_t i=len; i>0; i--) {
     u <<= DIG_SIZE;
-    u |= m.p[i];
-    if (i==0) break;
+    u |= m.p[i-1];
+  }
+  if (m.sn < 0) {
+    /* The negative range reaches one further than the positive one, so the
+       magnitude is compared against |INT64_MIN| here.  That boundary is
+       returned as the constant because negating it as an int64_t overflows. */
+    if (u > (uint64_t)INT64_MAX + 1) goto out_of_range;
+    if (u == (uint64_t)INT64_MAX + 1) return INT64_MIN;
+    return -(int64_t)u;
   }
   if (u > INT64_MAX) goto out_of_range;
-  if (m.sn < 0) return -(int64_t)u;
   return (int64_t)u;
 }
 #endif
@@ -5570,10 +5533,9 @@ mrb_bint_as_uint64(mrb_state *mrb, mrb_value x)
   if (m.sn < 0 || len*sizeof(mp_limb) > sizeof(uint64_t)) {
     mrb_raise(mrb, E_RANGE_ERROR, "integer out of range");
   }
-  for (size_t i=len-1; ; i--) {
+  for (size_t i=len; i>0; i--) {
     u <<= DIG_SIZE;
-    u |= m.p[i];
-    if (i==0) break;
+    u |= m.p[i-1];
   }
   return u;
 }
@@ -5727,7 +5689,7 @@ mrb_bint_mul(mrb_state *mrb, mrb_value x, mrb_value y)
 {
   if (mrb_integer_p(y)) {
     if (mrb_integer(y) == 0) return mrb_fixnum_value(0);
-    if (mrb_integer(y) == 1) return bint_norm(mrb, RBIGINT(x));
+    if (mrb_integer(y) == 1) return bint_norm_value(mrb, RBIGINT(x));
   }
 #ifndef MRB_NO_FLOAT
   if (mrb_float_p(y)) {
@@ -5751,7 +5713,7 @@ mrb_bint_div(mrb_state *mrb, mrb_value x, mrb_value y)
 {
   if (mrb_integer_p(y)) {
     if (mrb_integer(y) == 0) mrb_int_zerodiv(mrb);
-    if (mrb_integer(y) == 1) return bint_norm(mrb, RBIGINT(x));
+    if (mrb_integer(y) == 1) return bint_norm_value(mrb, RBIGINT(x));
   }
 #ifndef MRB_NO_FLOAT
   if (mrb_float_p(y)) {
@@ -5986,7 +5948,8 @@ mrb_bint_powm(mrb_state *mrb, mrb_value x, mrb_value exp, mrb_value mod)
   MPZ_CTX_INIT(mrb, ctx, pool);
 
   bint_as_mpz(RBIGINT(x), &a);
-  if (mrb_integer_p(mod)) {
+  /* MRB_INT_MIN goes the bigint way: its magnitude does not fit in mrb_int */
+  if (mrb_integer_p(mod) && mrb_integer(mod) != MRB_INT_MIN) {
     mrb_int m = mrb_integer(mod);
     if (m == 0) mrb_int_zerodiv(mrb);
     if (m < 0) {
@@ -6001,14 +5964,29 @@ mrb_bint_powm(mrb_state *mrb, mrb_value x, mrb_value exp, mrb_value mod)
     if (zero_p(&c) || uzero_p(&c)) {
       mrb_int_zerodiv(mrb);
     }
+    /* The limit mpz_powm() enforces, checked before the base is reduced
+       into a temporary as wide as the modulus: raised from in there, that
+       temporary was never freed. */
+    if ((size_t)c.sz * DIG_SIZE > MRB_BIGINT_BIT_LIMIT / 2) {
+      mrb_raise(mrb, E_RANGE_ERROR, "modulus too large");
+    }
     if (c.sn < 0) {
       neg_mod = TRUE;
       c.sn = 1;  /* use absolute value */
     }
   }
 
+  /* Take the base modulo |m|, into [0, |m|): the reductions below expect
+     that, and one that is negative or at least m**2 gave a wrong result. */
+  mpz_t r;
+  mpz_init(ctx, &r);
+  mpz_mod(ctx, &r, &a, &c);
+  if (r.sn < 0 && !uzero_p(&r)) {
+    mpz_add(ctx, &r, &r, &c);
+  }
+
   /* Check for zero base case: 0^n = 0 for n > 0 */
-  if (zero_p(&a) || uzero_p(&a)) {
+  if (zero_p(&r) || uzero_p(&r)) {
     mrb_bool exp_positive;
     if (mrb_bigint_p(exp)) {
       bint_as_mpz(RBIGINT(exp), &b);
@@ -6019,6 +5997,7 @@ mrb_bint_powm(mrb_state *mrb, mrb_value x, mrb_value exp, mrb_value mod)
     }
     if (exp_positive) {
       /* 0^n mod m = 0 for n > 0 */
+      mpz_clear(ctx, &r);
       if (mrb_integer_p(mod)) mpz_clear(ctx, &c);
       return mrb_fixnum_value(0);
     }
@@ -6028,13 +6007,14 @@ mrb_bint_powm(mrb_state *mrb, mrb_value x, mrb_value exp, mrb_value mod)
   if (mrb_bigint_p(exp)) {
     bint_as_mpz(RBIGINT(exp), &b);
     if (b.sn < 0) goto raise;
-    mpz_powm(ctx, &z, &a, &b, &c);
+    mpz_powm(ctx, &z, &r, &b, &c);
   }
   else {
     mrb_int e = mrb_integer(exp);
     if (e < 0) goto raise;
-    mpz_powm_i(ctx, &z, &a, e, &c);
+    mpz_powm_i(ctx, &z, &r, e, &c);
   }
+  mpz_clear(ctx, &r);
 
   /* Apply signed modulo adjustment for negative modulus */
   /* Ruby: result + m for non-zero result when m is negative */
@@ -6046,6 +6026,7 @@ mrb_bint_powm(mrb_state *mrb, mrb_value x, mrb_value exp, mrb_value mod)
   return bint_norm(mrb, bint_new(ctx, &z));
 
  raise:
+  mpz_clear(ctx, &r);
   if (mrb_integer_p(mod)) mpz_clear(ctx, &c);
   mrb_raise(mrb, E_ARGUMENT_ERROR, "int.pow(n,m): n must be positive");
   /* not reached */
@@ -6082,7 +6063,12 @@ mrb_bint_and(mrb_state *mrb, mrb_value x, mrb_value y)
     mrb_int z = mrb_integer(y);
     if (z == 0) return mrb_fixnum_value(0);
     if (z > 0 && (mp_dbl_limb)z < DIG_BASE) {
-      z &= a.p[0];
+      mp_limb v = a.p[0];
+      /* a negative value meets the mask as its two's complement; only the
+         lowest limb can reach z, and its complement is ~p[0]+1 with nothing
+         below to carry in */
+      if (a.sn < 0) v = ~v + 1;
+      z &= v;
       return mrb_int_value(mrb, z);
     }
     if (z == -1) return x;
@@ -6174,8 +6160,42 @@ mrb_bint_rev(mrb_state *mrb, mrb_value x)
   bint_as_mpz(RBIGINT(x), &a);
   mpz_init(ctx, &b);
   mpz_neg(ctx, &b, &a);
-  mpz_sub_int(ctx, &b, 1);
+  /* ~a is -a - 1. mpz_sub_int() and mpz_add_int() work on the magnitude,
+     so take 1 from it when -a is positive, and add 1 to it otherwise. */
+  if (b.sn > 0) {
+    mpz_sub_int(ctx, &b, 1);
+  }
+  else {
+    mpz_add_int(ctx, &b, 1);
+  }
   return bint_norm(mrb, bint_new(ctx, &b));
+}
+
+/* z = floor(x / 2^e), where mpz_div_2exp() truncates toward zero */
+static void
+mpz_fdiv_q_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e)
+{
+  mrb_bool down;
+
+#if MRB_INT_MAX > SIZE_MAX
+  if (e > (mrb_int)SIZE_MAX) {
+    /* wider than any Bigint, and than a size_t: only the sign is left */
+    mpz_set_int(ctx, z, x->sn < 0 ? -1 : 0);
+    return;
+  }
+#endif
+  /* a negative x that loses a set bit rounds one further down */
+  down = x->sn < 0 && mpz_trailing_zeros(x) < (size_t)e;
+
+  mpz_div_2exp(ctx, z, x, e);
+  if (down) {
+    if (zero_p(z)) {
+      mpz_set_int(ctx, z, -1);
+    }
+    else {
+      mpz_add_int(ctx, z, 1);   /* on the magnitude of a negative z */
+    }
+  }
 }
 
 mrb_value
@@ -6187,7 +6207,7 @@ mrb_bint_lshift(mrb_state *mrb, mrb_value x, mrb_int width)
   bint_as_mpz(RBIGINT(x), &a);
   mpz_init(ctx, &z);
   if (width < 0) {
-    mpz_div_2exp(ctx, &z, &a, -width);
+    mpz_fdiv_q_2exp(ctx, &z, &a, -width);
   }
   else {
     mpz_mul_2exp(ctx, &z, &a, width);
@@ -6207,7 +6227,7 @@ mrb_bint_rshift(mrb_state *mrb, mrb_value x, mrb_int width)
     mpz_mul_2exp(ctx, &z, &a, -width);
   }
   else {
-    mpz_div_2exp(ctx, &z, &a, width);
+    mpz_fdiv_q_2exp(ctx, &z, &a, width);
   }
   return bint_norm(mrb, bint_new(ctx, &z));
 }
@@ -6250,14 +6270,37 @@ mrb_bint_sqrt(mrb_state *mrb, mrb_value x)
   return bint_norm(mrb, bint_new(ctx, &z));
 }
 
+/* Shared with bigint_bytes.c; see bigint.h. */
+mrb_value
+mrb_bint_new_mpz(mpz_ctx_t *ctx, mpz_t *z)
+{
+  return bint_norm(MPZ_MRB(ctx), bint_new(ctx, z));
+}
+
 mrb_int
 mrb_bint_sign(mrb_state *mrb, mrb_value bint)
 {
   return RBIGINT_SIGN(RBIGINT(bint));
 }
 
+/* The bytes of the magnitude, which is what CRuby's Integer#size answers
+   for a Bignum: -(2**64) takes 9, where its two's-complement bit length
+   (64) would make it 8. */
+size_t
+mrb_bint_abs_bytes(mrb_value x)
+{
+  mpz_t z;
+  bint_as_mpz(RBIGINT(x), &z);
+  size_t n = z.sz;
+  while (n > 0 && z.p[n-1] == 0) n--;
+  if (n == 0) return 0;
+  int top = 0;
+  for (mp_limb t = z.p[n-1]; t; t >>= 1) top++;
+  return ((n - 1) * DIG_SIZE + top + 7) / 8;
+}
+
 mrb_int
-mrb_bint_size(mrb_state *mrb, mrb_value bint)
+mrb_bint_bytes_size(mrb_state *mrb, mrb_value bint)
 {
   mpz_t z;
   bint_as_mpz(RBIGINT(bint), &z);
@@ -6265,7 +6308,7 @@ mrb_bint_size(mrb_state *mrb, mrb_value bint)
 }
 
 mrb_value
-mrb_bint_from_bytes(mrb_state *mrb, const uint8_t *bytes, mrb_int len)
+mrb_bint_new_bytes(mrb_state *mrb, const uint8_t *bytes, mrb_int len)
 {
   mpz_t z;
   size_t limb_len = (len + sizeof(mp_limb) - 1) / sizeof(mp_limb);
@@ -6301,7 +6344,7 @@ mrb_bint_2comp(mrb_state *mrb, mrb_value x)
   mpz_init(ctx, &z);
   mrb_assert(a.sn < 0);
   size_t size = a.sz;
-  mpz_realloc(ctx, &z, size);
+  mpz_realloc(ctx, &z, size+1);
   mp_limb *ds = a.p;
   mp_limb *dd = z.p;
   char carry = 1;
@@ -6310,6 +6353,8 @@ mrb_bint_2comp(mrb_state *mrb, mrb_value x)
     make_2comp(xv, carry);
     dd[i] = xv;
   }
+  /* a limb of sign bits keeps the leading zeros of the complement */
+  dd[size] = ~(mp_limb)0;
   z.sn = 1;
 
   struct RBigint *b2 = bint_new(ctx, &z);

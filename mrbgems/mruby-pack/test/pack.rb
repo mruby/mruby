@@ -22,9 +22,47 @@ assert('pack("m")') do
 
   assert_equal "QQ==\n", ["A", "B"].pack("m50")
   assert_equal ["A"], "QQ==\n".unpack("m50")
+  assert_equal "YWFh\nYWFh\n", ["aaaaaa"].pack("m3")
+  assert_equal "YWFh\nYWFh\nYQ==\n", ["aaaaaaa"].pack("m3")
+  assert_equal "YWFh" * 15 + "\n", ["a" * 45].pack("m")
   assert_equal "QQ==Qg==", ["A", "B"].pack("m0 m0")
   assert_equal ["A", "B"], "QQ==Qg==".unpack("m10 m10")
   assert_pack "m0", "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXpBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWg==", ["abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"]
+end
+
+# unpack 'm' without padding (unpadded tail groups)
+assert('unpack("m") unpadded base64') do
+  # negative controls (already correct)
+  assert_equal ["abcd"], "YWJjZA==".unpack("m")
+  assert_equal ["abc"], "YWJj".unpack("m")
+
+  # final group 2/3 chars without '=' padding
+  assert_equal ["a"], "YQ".unpack("m")
+  assert_equal ["a"], "YQ=".unpack("m")
+  assert_equal ["ab"], "YWI".unpack("m")
+  assert_equal ["abcd"], "YWJjZA".unpack("m")
+  assert_equal ["abcde"], "YWJjZGU".unpack("m")
+
+  # whitespace / newlines in or after input
+  assert_equal ["abcd"], "YWJj ZA".unpack("m")
+  assert_equal ["abcd"], "YWJj\nZA".unpack("m")
+  assert_equal ["abcd"], "YWJjZA\n".unpack("m")
+
+  # single char, empty, all whitespace
+  assert_equal [""], "Y".unpack("m")
+  assert_equal [""], "".unpack("m")
+  assert_equal [""], " \n\t".unpack("m")
+
+  # multi-field templates (same consume/position semantics as CRuby 3.3)
+  assert_equal ["a\x06\x10", ""], "YQYQ".unpack("m m")
+  assert_equal ["ab\x18", ""], "YWIYQ".unpack("m a*")
+
+  # round-trip: pack without padding then unpack
+  21.times do |n|
+    bytes = (0...n).map { |i| (i * 7 + 13) & 0xff }.pack("C*")
+    b64 = [bytes].pack("m0").gsub("=", "")
+    assert_equal bytes, b64.unpack1("m")
+  end
 end
 
 # pack & unpack 'M' (Quoted-printable)
@@ -223,12 +261,37 @@ assert 'pack/unpack "U"' do
 
   assert_raise(RangeError) { [-0x40000000].pack("U") }
   assert_raise(RangeError) { [-1].pack("U") }
-  assert_raise(RangeError) { [0x40000000].pack("U") }
 end
 
-assert 'pack("U") with a value outside the Unicode range' do
-  assert_equal [0xF4, 0x8F, 0xBF, 0xBF], [0x10FFFF].pack("U").unpack("C*")
-  assert_raise(RangeError) { [0x110000].pack("U") }
+assert 'pack("U") with a value past U+10FFFF' do
+  # CRuby writes every value up to 0x7FFFFFFF, over up to six bytes, and
+  # unpack("U") reads each of them back.
+  [
+    [0x10FFFF,   [0xF4, 0x8F, 0xBF, 0xBF]],
+    [0x110000,   [0xF4, 0x90, 0x80, 0x80]],
+    [0x1FFFFF,   [0xF7, 0xBF, 0xBF, 0xBF]],
+    [0x200000,   [0xF8, 0x88, 0x80, 0x80, 0x80]],
+    [0x3FFFFFF,  [0xFB, 0xBF, 0xBF, 0xBF, 0xBF]],
+    [0x4000000,  [0xFC, 0x84, 0x80, 0x80, 0x80, 0x80]],
+    [0x40000000, [0xFD, 0x80, 0x80, 0x80, 0x80, 0x80]],
+    [0x7FFFFFFF, [0xFD, 0xBF, 0xBF, 0xBF, 0xBF, 0xBF]],
+  ].each do |v, bytes|
+    assert_equal bytes, [v].pack("U").unpack("C*"), v.to_s(16)
+    assert_equal [v], [v].pack("U").unpack("U"), v.to_s(16)
+  end
+  # 0x7FFFFFFF + 1 is added at run time, since the literal does not fit
+  # MRB_INT32 without bigint. The encoder's bound sees it only where it is an
+  # mrb_int; a big integer is refused while the element is converted.
+  top = 0x7FFFFFFF
+  above = nil
+  wide = begin
+    above = top + 1  # RangeError where mrb_int is 32 bits and bigint is absent
+    [][above]        # nil for an mrb_int index, RangeError for a big integer
+    true
+  rescue RangeError
+    false
+  end
+  assert_raise(RangeError) { [above].pack("U") } if wide
 
   # A value that would land inside the Unicode range if it were truncated to
   # 32 bits must not come out as the character it truncates to.
@@ -262,6 +325,88 @@ assert 'pack("U") with a UTF-16 surrogate' do
   assert_equal [0xEE, 0x80, 0x80], [0xE000].pack("U").unpack("C*")
 end
 
+assert 'unpack("U") over every lead byte' do
+  # Every lead byte followed by up to five continuation bytes, once with the
+  # lowest continuation byte and once with the highest, so that every boundary
+  # has a sequence on each side of it: a shorter spelling (C0, C1, E0 80,
+  # F0 80, F8 80, FC 80), a surrogate (ED A0 and above), U+10FFFF (F4 90 and
+  # above, F5 to F7), and the five and six byte lengths (F8 to FD). A shorter
+  # spelling of a value is "redundant" and everything else short of a
+  # character is "malformed", which is how CRuby tells the two apart, and
+  # a value past U+10FFFF is read up to 0x7FFFFFFF, as CRuby reads it. The
+  # next test holds the sequences right on either side of each bound on the
+  # second byte.
+  min = [0, 128, 2048, 65536, 2097152, 67108864]
+  claim = ->(c) {
+    if c < 0x80 then 1 elsif c < 0xC0 then 0 elsif c < 0xE0 then 2
+    elsif c < 0xF0 then 3 elsif c < 0xF8 then 4 elsif c < 0xFC then 5
+    elsif c < 0xFE then 6 else 0 end
+  }
+  # the fillers are continuation bytes, so only the count and the value can
+  # fall short
+  expected = ->(bytes) {
+    c = bytes[0]
+    n = claim.call(c)
+    next [c] if n == 1
+    next :malformed if n == 0 || bytes.size < n
+    v = c & (0x7F >> n)
+    (1...n).each {|k| v = (v << 6) | (bytes[k] & 0x3F) }
+    next :redundant if v < min[n - 1]
+    [v]
+  }
+  0.upto(255) do |c|
+    [0x80, 0xBF].each do |f|
+      0.upto(5) do |k|
+        bytes = [c] + [f] * k
+        got = begin
+          bytes.pack("C*").unpack("U")
+        rescue ArgumentError => e
+          e.message.split(" ").first.to_sym
+        end
+        assert_equal expected.call(bytes), got, bytes.inspect
+      end
+    end
+  end
+end
+
+assert 'unpack("U") on either side of each bound on the second byte' do
+  read = ->(s) {
+    begin
+      s.unpack("U")
+    rescue ArgumentError => e
+      e.message.split(" ").first.to_sym
+    end
+  }
+  # Each pair differs in the byte after the lead alone, one step across the
+  # floor of three to six bytes, the surrogates and U+10FFFF.
+  [
+    ["\xE0\x9F\xBF", :redundant],             ["\xE0\xA0\x80", [0x800]],
+    ["\xED\x9F\xBF", [0xD7FF]],               ["\xED\xA0\x80", [0xD800]],
+    ["\xF0\x8F\xBF\xBF", :redundant],         ["\xF0\x90\x80\x80", [0x10000]],
+    ["\xF4\x8F\xBF\xBF", [0x10FFFF]],         ["\xF4\x90\x80\x80", [0x110000]],
+    ["\xF8\x87\xBF\xBF\xBF", :redundant],     ["\xF8\x88\x80\x80\x80", [0x200000]],
+    ["\xFC\x83\xBF\xBF\xBF\xBF", :redundant], ["\xFC\x84\x80\x80\x80\x80", [0x4000000]],
+  ].each do |s, v|
+    assert_equal v, read.call(s), s.inspect
+  end
+  # A second byte below the floor says "redundant" only once every byte the
+  # lead claims has continued it, as CRuby checks them.
+  ["\xE0\x80\x41", "\xF0\x80\x80\x41", "\xF8\x80\x80\x80\x41", "\xFC\x80\x80\x80\x80\x41"].each do |s|
+    assert_equal :malformed, read.call(s), s.inspect
+  end
+end
+
+assert 'unpack("U") of a sequence cut short' do
+  # CRuby says how many bytes the lead byte claims and how many are left.
+  assert_raise_with_message(ArgumentError, "malformed UTF-8 character (expected 3 bytes, given 2 bytes)") {
+    "a\xE3\x81".unpack("U*")
+  }
+  assert_raise_with_message(ArgumentError, "malformed UTF-8 character (expected 6 bytes, given 1 bytes)") {
+    "\xFD".unpack("U")
+  }
+  assert_raise_with_message(ArgumentError, "malformed UTF-8 character") { "\xE3\x41\x81".unpack("U") }
+end
+
 assert 'unpack1' do
   d = 1234
   assert_equal(d, [d].pack("i").unpack1("i"))
@@ -275,4 +420,112 @@ assert 'unpack1' do
   assert_equal(d, [d].pack("b*").unpack1("b*"))
   d = "f00b00"
   assert_equal(d, [d].pack("h*").unpack1("h*"))
+end
+
+assert 'unpack1 reads no further than its first value' do
+  # As in CRuby, what follows the first value is not read, so it cannot
+  # raise, and a directive short of bytes gives no nil to answer with.
+  assert_equal 97, "a\xFF".unpack1("CU")
+  assert_equal 97, "a".unpack1("Cx2")
+  assert_equal 97, "a\xFF".unpack1("U*")
+  assert_equal 97, "a".unpack1("nC")
+  assert_equal "", "".unpack1("Ca")
+  assert_nil "".unpack1("CC")
+  # what comes before the first value is still read
+  assert_raise(ArgumentError) { "\x01".unpack1("x2C") }
+  assert_raise(ArgumentError) { "\xFF".unpack1("UC") }
+end
+
+assert 'unpack of a fixed size directive past the end' do
+  # CRuby answers nil for each element a count asks for that the bytes left
+  # cannot fill, whether a piece of one is left or nothing is, and none for
+  # `*`. The position stays where the bytes ran short.
+  assert_equal [97, nil], "a".unpack("CC")
+  assert_equal [nil], "".unpack("C")
+  assert_equal [nil, nil], "".unpack("C2")
+  assert_equal [24930, nil], "abc".unpack("n2")
+  assert_equal [97], "a".unpack("C*")
+  assert_equal [24930], "abc".unpack("n*")
+  assert_equal [97, nil, nil], "a".unpack("CnC")
+  assert_equal [nil, 97], "a".unpack("nC")
+  assert_equal [nil], "".unpack("e") if Object.const_defined?(:Float)
+  # a directive without a fixed size answers nothing past the end
+  assert_equal [], "".unpack("U")
+  assert_equal [], "".unpack("w")
+  assert_equal [""], "".unpack("a")
+end
+
+assert 'pack and unpack of an unsigned value past mrb_int' do
+  # 0x83AA7E80 (the NTP epoch offset) is formed at run time: the literal does
+  # not fit MRB_INT32 without bigint and would stop this file from compiling.
+  # With bigint it is a big integer there, and a plain mrb_int on MRB_INT64.
+  hi = 0x83AA
+  value = begin
+    (hi << 16) | 0x7E80  # RangeError where mrb_int is 32 bits and bigint is absent
+  rescue RangeError
+    nil
+  end
+  if value
+    assert_equal [0x83, 0xAA, 0x7E, 0x80], [value].pack("N").unpack("C*")
+    assert_equal [0x80, 0x7E, 0xAA, 0x83], [value].pack("V").unpack("C*")
+    assert_equal [value], "\x83\xAA\x7E\x80".unpack("N")
+    assert_equal [value], "\x80\x7E\xAA\x83".unpack("V")
+    assert_equal [value], [value].pack("Q").unpack("Q")
+    # the low bits are kept, as CRuby keeps them, for a value past the directive
+    shift = 32
+    assert_equal [0x41], [(1 << shift) + 0x41].pack("N").unpack("N")
+    assert_equal [0x7E80], [value].pack("n").unpack("n")
+  else
+    assert_raise(RangeError) { "\x83\xAA\x7E\x80".unpack("N") }
+  end
+  # 2**64 - 1 exists only with bigint, whatever the width of mrb_int
+  shift = 64
+  top = begin
+    (1 << shift) - 1
+  rescue RangeError
+    nil
+  end
+  if top
+    assert_equal [0xFF] * 8, [top].pack("Q").unpack("C*")
+    assert_equal [top], ("\xFF" * 8).unpack("Q")
+    assert_equal [-1], ("\xFF" * 8).unpack("q")
+    # past 64 bits the low bits are kept, two's complement for a negative value
+    assert_equal "A", [top + 66].pack("C")
+    assert_equal [-1], [-top - 2].pack("q").unpack("q")
+    # one big integer per element over a "*" count must not fill the GC arena
+    assert_equal [top] * 128, ("\xFF" * 8 * 128).unpack("Q*")
+    # nor one made from each Float element while it is converted
+    if Object.const_defined?(:Float)
+      assert_equal [0x80, 0, 0, 0] * 128, ([2147483648.0] * 128).pack("N*").unpack("C*")
+    end
+  end
+end
+
+# What unpack hands back for a, A, Z, m, M and u holds bytes, as CRuby's
+# ASCII-8BIT strings do: an index counts bytes, even where the bytes would
+# read as UTF-8 characters or as none.
+assert('unpack gives bytes for a, A, Z, m, M and u') do
+  bytes = "\xE3\x81\x82\xFFab"
+  %w[a* A* Z*].each do |d|
+    s = bytes.unpack1(d)
+    assert_equal 6, s.size, d
+    assert_equal "\xE3", s[0], d
+  end
+  m = [bytes].pack("m0").unpack1("m0")
+  assert_equal 6, m.size
+  assert_equal "\xFFab", m[3..]
+  assert_equal 6, [bytes].pack("M").unpack1("M").size
+  assert_equal 6, [bytes].pack("u").unpack1("u").size
+  assert_equal "e38182", "\xE3\x81\x82".unpack1("H*")
+end
+
+assert('pack gives bytes unless only U, m, M and u are used') do
+  assert_equal 2, [0xE3, 0x81].pack("C*").size
+  assert_equal 3, ["\xE3\x81\x82"].pack("a*").size
+  assert_equal 4, [0x3042, 0].pack("Ux").size
+  if __ENCODING__ == "UTF-8"
+    # U alone is text: a character each
+    assert_equal 1, [0x3042].pack("U").size
+    assert_equal 2, [0x3042, 0x3044].pack("U*").size
+  end
 end

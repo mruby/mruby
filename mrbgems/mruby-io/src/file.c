@@ -15,6 +15,7 @@
 #include <sys/types.h>
 
 #include <errno.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -75,6 +76,16 @@
 #define LOCK_UN MRB_IO_LOCK_UN
 #endif
 
+mrb_value
+mrb_io_path(mrb_state *mrb, mrb_value path)
+{
+  if (!mrb_string_p(path) && mrb_respond_to(mrb, path, MRB_SYM(to_path))) {
+    path = mrb_funcall_argv(mrb, path, MRB_SYM(to_path), 0, NULL);
+  }
+  mrb_ensure_string_type(mrb, path);
+  return path;
+}
+
 /*
  * call-seq:
  *   File.umask([mask]) -> integer
@@ -117,8 +128,7 @@ mrb_file_s_unlink(mrb_state *mrb, mrb_value obj)
 
   mrb_get_args(mrb, "*", &argv, &argc);
   for (int i = 0; i < argc; i++) {
-    mrb_value pathv = argv[i];
-    mrb_ensure_string_type(mrb, pathv);
+    mrb_value pathv = mrb_io_path(mrb, argv[i]);
     const char *utf8_path = RSTRING_CSTR(mrb, pathv);
     char *path = mrb_locale_from_utf8(utf8_path, -1);
     if (mrb_hal_io_unlink(mrb, path) < 0) {
@@ -143,7 +153,9 @@ mrb_file_s_rename(mrb_state *mrb, mrb_value obj)
 {
   mrb_value from, to;
 
-  mrb_get_args(mrb, "SS", &from, &to);
+  mrb_get_args(mrb, "oo", &from, &to);
+  from = mrb_io_path(mrb, from);
+  to = mrb_io_path(mrb, to);
   char *src = mrb_locale_from_utf8(RSTRING_CSTR(mrb, from), -1);
   char *dst = mrb_locale_from_utf8(RSTRING_CSTR(mrb, to), -1);
   if (mrb_hal_io_rename(mrb, src, dst) < 0) {
@@ -197,9 +209,10 @@ scan_dirname(const char *path, mrb_int level)
 static mrb_value
 mrb_file_dirname(mrb_state *mrb, mrb_value klass)
 {
-  const char *path;
+  mrb_value pathv;
   mrb_int level = 1;
-  mrb_get_args(mrb, "z|i", &path, &level);
+  mrb_get_args(mrb, "o|i", &pathv, &level);
+  const char *path = RSTRING_CSTR(mrb, mrb_io_path(mrb, pathv));
 
   if (level < 0) {
     mrb_raisef(mrb, E_ARGUMENT_ERROR, "negative level: %i", level);
@@ -248,21 +261,26 @@ mrb_file_dirname(mrb_state *mrb, mrb_value klass)
  *   File.basename(file_name, [suffix]) -> string
  *
  * Returns the last component of the file name.
+ * If suffix is ".*", removes the last extension.
  *
  *   File.basename("/usr/bin/ruby") #=> "ruby"
  *   File.basename("/usr/bin/ruby.exe", ".exe") #=> "ruby"
+ *   File.basename("/usr/bin/ruby.exe", ".*") #=> "ruby"
  */
 static mrb_value
 mrb_file_basename(mrb_state *mrb, mrb_value klass)
 {
-  const char *path;
+  mrb_value pathv, suffixv = mrb_nil_value();
   const char *suffix = NULL;
 
-  mrb_get_args(mrb, "z|z", &path, &suffix);
+  mrb_get_args(mrb, "o|S", &pathv, &suffixv);
+  const char *path = RSTRING_CSTR(mrb, mrb_io_path(mrb, pathv));
+  /* after to_path, which can change the suffix string */
+  if (!mrb_nil_p(suffixv)) suffix = RSTRING_CSTR(mrb, suffixv);
 
   const char *endp = path + strlen(path);
   if (path == endp) {
-    return mrb_str_new_lit(mrb, ".");
+    return mrb_str_new_lit(mrb, "");
   }
 
 #ifdef _WIN32
@@ -299,10 +317,26 @@ mrb_file_basename(mrb_state *mrb, mrb_value klass)
 
   // Suffix removal (CRuby compatible)
   if (suffix && *suffix) {
-    mrb_int blen = endp - base;
-    mrb_int slen = strlen(suffix);
-    if (blen > slen && memcmp(endp - slen, suffix, slen) == 0) {
-      endp -= slen;
+    if (strcmp(suffix, ".*") == 0) {
+      const char *p = base;
+      // Leading dots are part of the name, not an extension.
+      while (p < endp && *p == '.') {
+        p++;
+      }
+      const char *ext = endp;
+      while (ext > p) {
+        if (*--ext == '.') {
+          endp = ext;
+          break;
+        }
+      }
+    }
+    else {
+      mrb_int blen = endp - base;
+      mrb_int slen = strlen(suffix);
+      if (blen > slen && memcmp(endp - slen, suffix, slen) == 0) {
+        endp -= slen;
+      }
     }
   }
 
@@ -323,8 +357,10 @@ mrb_file_realpath(mrb_state *mrb, mrb_value klass)
 {
   mrb_value pathname, dir_string;
 
-  if (mrb_get_args(mrb, "S|S", &pathname, &dir_string) == 2) {
-    mrb_value s = mrb_str_dup(mrb, dir_string);
+  mrb_int argc = mrb_get_args(mrb, "o|o", &pathname, &dir_string);
+  pathname = mrb_io_path(mrb, pathname);
+  if (argc == 2) {
+    mrb_value s = mrb_str_dup(mrb, mrb_io_path(mrb, dir_string));
     s = mrb_str_cat_cstr(mrb, s, FILE_SEPARATOR);
     s = mrb_str_append(mrb, s, pathname);
     pathname = s;
@@ -565,10 +601,16 @@ path_expand(mrb_state *mrb, const char *path, const char *base, mrb_bool tilda)
 static mrb_value
 mrb_file_expand_path(mrb_state *mrb, mrb_value self)
 {
-  const char *path;
+  mrb_value pathv, dirv;
   const char *default_dir = ".";
-  mrb_get_args(mrb, "z|z", &path, &default_dir);
-  return path_expand(mrb, path, default_dir, TRUE);
+  mrb_int argc = mrb_get_args(mrb, "o|o", &pathv, &dirv);
+  /* both to_path calls run before either string is read: one can change
+     the other */
+  pathv = mrb_io_path(mrb, pathv);
+  if (argc == 2) {
+    default_dir = RSTRING_CSTR(mrb, mrb_io_path(mrb, dirv));
+  }
+  return path_expand(mrb, RSTRING_CSTR(mrb, pathv), default_dir, TRUE);
 }
 
 /*
@@ -582,10 +624,15 @@ mrb_file_expand_path(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_file_absolute_path(mrb_state *mrb, mrb_value self)
 {
-  const char *path;
+  mrb_value pathv, dirv;
   const char *default_dir = ".";
-  mrb_get_args(mrb, "z|z", &path, &default_dir);
-  return path_expand(mrb, path, default_dir, FALSE);
+  mrb_int argc = mrb_get_args(mrb, "o|o", &pathv, &dirv);
+  /* as in File.expand_path */
+  pathv = mrb_io_path(mrb, pathv);
+  if (argc == 2) {
+    default_dir = RSTRING_CSTR(mrb, mrb_io_path(mrb, dirv));
+  }
+  return path_expand(mrb, RSTRING_CSTR(mrb, pathv), default_dir, FALSE);
 }
 
 /*
@@ -600,8 +647,7 @@ mrb_file_absolute_path(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_file_absolute_path_p(mrb_state *mrb, mrb_value klass)
 {
-  mrb_value path = mrb_get_arg1(mrb);
-  mrb_ensure_string_type(mrb, path);
+  mrb_value path = mrb_io_path(mrb, mrb_get_arg1(mrb));
   return mrb_bool_value(path_absolute_p(RSTRING_CSTR(mrb, path)));
 }
 
@@ -640,6 +686,31 @@ mrb_file_mtime(mrb_state *mrb, mrb_value self)
     mrb_sys_fail(mrb, "mtime");
   return mrb_int_value(mrb, st.st_mtime);
 }
+
+#ifdef MRB_HAL_IO_HAS_BIRTHTIME
+/* File#_birthtime: the creation time in whole seconds, which File#birthtime
+   turns into a Time.  A filesystem that keeps none raises
+   NotImplementedError, as CRuby's does. */
+static mrb_value
+mrb_file_birthtime(mrb_state *mrb, mrb_value self)
+{
+  int fd = mrb_io_fileno(mrb, self);
+  mrb_int t;
+  int ret;
+
+  mrb->c->ci->mid = 0;
+  ret = mrb_hal_io_birthtime(mrb, NULL, fd, &t);
+  if (ret == -1)
+    mrb_sys_fail(mrb, "birthtime");
+  if (ret != 0)
+    mrb_raise(mrb, E_NOTIMP_ERROR, "birthtime is unimplemented on this filesystem");
+  return mrb_int_value(mrb, t);
+}
+#else
+/* this port keeps no creation time: unimplemented, and named as such so
+   `respond_to?` can answer false */
+# define mrb_file_birthtime mrb_notimplement_m
+#endif
 
 #ifndef MRB_HAL_IO_HAS_FLOCK
 /* this port has no file locking: unimplemented, and named as such so
@@ -744,7 +815,9 @@ mrb_file_s_symlink(mrb_state *mrb, mrb_value klass)
 {
   mrb_value from, to;
 
-  mrb_get_args(mrb, "SS", &from, &to);
+  mrb_get_args(mrb, "oo", &from, &to);
+  from = mrb_io_path(mrb, from);
+  to = mrb_io_path(mrb, to);
   char *src = mrb_locale_from_utf8(RSTRING_CSTR(mrb, from), -1);
   char *dst = mrb_locale_from_utf8(RSTRING_CSTR(mrb, to), -1);
   if (mrb_hal_io_symlink(mrb, src, dst) == -1) {
@@ -761,6 +834,72 @@ mrb_file_s_symlink(mrb_state *mrb, mrb_value klass)
    `respond_to?` can answer false */
 # define mrb_file_s_symlink mrb_notimplement_m
 #endif
+
+/* a time for File.utime: an Integer or Float of seconds since the Epoch,
+   or [seconds, microseconds], the form File.utime turns a Time into */
+static mrb_io_timeval
+file_timeval(mrb_state *mrb, mrb_value time)
+{
+  mrb_io_timeval t = { 0, 0 };
+
+  switch (mrb_type(time)) {
+    case MRB_TT_INTEGER:
+      t.tv_sec = mrb_integer(time);
+      break;
+
+#ifndef MRB_NO_FLOAT
+    case MRB_TT_FLOAT: {
+      /* floored, so that a time before the Epoch keeps 0 <= usec < 1000000 */
+      mrb_float f = mrb_float(time);
+      mrb_float sec = floor(f);
+      t.tv_sec = mrb_as_int(mrb, mrb_float_value(mrb, sec));
+      t.tv_usec = (mrb_int)((f - sec) * 1000000.0);
+      break;
+    }
+#endif
+
+    case MRB_TT_ARRAY:
+      if (RARRAY_LEN(time) == 2) {
+        t.tv_sec = mrb_as_int(mrb, RARRAY_PTR(time)[0]);
+        t.tv_usec = mrb_as_int(mrb, RARRAY_PTR(time)[1]);
+        break;
+      }
+      /* fall through */
+    default:
+      mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %T into time", time);
+  }
+  return t;
+}
+
+/* File.__utime(atime, mtime, *paths): the body of File.utime, which hands
+   it each time as nil, a number, or [seconds, microseconds] */
+static mrb_value
+mrb_file_s_utime(mrb_state *mrb, mrb_value klass)
+{
+  mrb_value atime, mtime;
+  mrb_int argc;
+  const mrb_value *filenames;
+  mrb_io_timeval at, mt;
+  int ai;
+
+  mrb_get_args(mrb, "oo*", &atime, &mtime, &filenames, &argc);
+  if (!mrb_nil_p(atime)) at = file_timeval(mrb, atime);
+  if (!mrb_nil_p(mtime)) mt = file_timeval(mrb, mtime);
+  ai = mrb_gc_arena_save(mrb);
+  for (int i = 0; i < argc; i++) {
+    const char *utf8_path = RSTRING_CSTR(mrb, mrb_io_path(mrb, filenames[i]));
+    char *path = mrb_locale_from_utf8(utf8_path, -1);
+    if (mrb_hal_io_utime(mrb, path, mrb_nil_p(atime) ? NULL : &at,
+                         mrb_nil_p(mtime) ? NULL : &mt) == -1) {
+      mrb_locale_free(path);
+      mrb_sys_fail(mrb, utf8_path);
+    }
+    mrb_locale_free(path);
+    mrb_gc_arena_restore(mrb, ai);
+  }
+
+  return mrb_fixnum_value(argc);
+}
 
 /*
  * call-seq:
@@ -781,8 +920,7 @@ mrb_file_s_chmod(mrb_state *mrb, mrb_value klass)
 
   mrb_get_args(mrb, "i*", &mode, &filenames, &argc);
   for (int i = 0; i < argc; i++) {
-    mrb_ensure_string_type(mrb, filenames[i]);
-    const char *utf8_path = RSTRING_CSTR(mrb, filenames[i]);
+    const char *utf8_path = RSTRING_CSTR(mrb, mrb_io_path(mrb, filenames[i]));
     char *path = mrb_locale_from_utf8(utf8_path, -1);
     if (mrb_hal_io_chmod(mrb, path, mode) == -1) {
       mrb_locale_free(path);
@@ -812,9 +950,7 @@ mrb_file_s_chmod(mrb_state *mrb, mrb_value klass)
 static mrb_value
 mrb_file_s_readlink(mrb_state *mrb, mrb_value klass)
 {
-  const char *path;
-
-  mrb_get_args(mrb, "z", &path);
+  const char *path = RSTRING_CSTR(mrb, mrb_io_path(mrb, mrb_get_arg1(mrb)));
 
   char *tmp = mrb_locale_from_utf8(path, -1);
   /* Use mrb_temp_alloc for exception safety - GC will clean up on exception */
@@ -852,8 +988,7 @@ mrb_file_s_readlink(mrb_state *mrb, mrb_value klass)
 static mrb_value
 mrb_file_extname(mrb_state *mrb, mrb_value klass)
 {
-  char *path;
-  mrb_get_args(mrb, "z", &path);
+  const char *path = RSTRING_CSTR(mrb, mrb_io_path(mrb, mrb_get_arg1(mrb)));
 
   size_t len = strlen(path);
   if (len == 0) {
@@ -906,45 +1041,35 @@ mrb_file_extname(mrb_state *mrb, mrb_value klass)
 static mrb_value
 mrb_file_path(mrb_state *mrb, mrb_value klass)
 {
-  mrb_value filename;
-  mrb_get_args(mrb, "S", &filename);
-  return filename;
+  return mrb_io_path(mrb, mrb_get_arg1(mrb));
 }
 
-// Forward declaration for recursive join processing
-static mrb_value mrb_file_join_process_args(mrb_state *mrb, const mrb_value *argv, mrb_int argc);
-
-static mrb_value
-mrb_file_join_process_args(mrb_state *mrb, const mrb_value *argv, mrb_int argc)
+/* Flattens the elements of `ary` into `names`, checking each value is a
+   String as it lands. `seen` holds the arrays currently being walked,
+   innermost last, so an array that contains itself (directly or through
+   another array) is caught on re-entry the way CRuby catches it. Only
+   the ancestors are kept, so the same array may appear twice as siblings.
+   Each element is read anew by index: `to_path` may change the array. */
+static void
+mrb_file_join_flatten(mrb_state *mrb, mrb_value names, mrb_value seen, mrb_value ary)
 {
-  mrb_value result = mrb_ary_new_capa(mrb, argc);
-
-  for (mrb_int i = 0; i < argc; i++) {
-    mrb_value arg = argv[i];
+  for (mrb_int i = 0; i < RARRAY_LEN(ary); i++) {
+    mrb_value arg = RARRAY_PTR(ary)[i];
 
     if (mrb_array_p(arg)) {
-      // Check for recursive arrays using mruby's built-in detection
-      if (MRB_RECURSIVE_UNARY_P(mrb, MRB_SYM(join), arg)) {
-        mrb_raise(mrb, E_ARGUMENT_ERROR, "recursive array");
+      for (mrb_int k = 0; k < RARRAY_LEN(seen); k++) {
+        if (mrb_obj_eq(mrb, RARRAY_PTR(seen)[k], arg)) {
+          mrb_raise(mrb, E_ARGUMENT_ERROR, "recursive array");
+        }
       }
-
-      // Recursively process the array
-      mrb_value nested = mrb_file_join_process_args(mrb, RARRAY_PTR(arg), RARRAY_LEN(arg));
-
-      // Append nested results to our result
-      mrb_int nested_len = RARRAY_LEN(nested);
-      for (mrb_int k = 0; k < nested_len; k++) {
-        mrb_ary_push(mrb, result, RARRAY_PTR(nested)[k]);
-      }
+      mrb_ary_push(mrb, seen, arg);
+      mrb_file_join_flatten(mrb, names, seen, arg);
+      mrb_ary_pop(mrb, seen);
     }
     else {
-      // Convert to string (raises TypeError if not convertible)
-      mrb_ensure_string_type(mrb, arg);
-      mrb_ary_push(mrb, result, arg);
+      mrb_ary_push(mrb, names, mrb_io_path(mrb, arg));
     }
   }
-
-  return result;
 }
 
 /*
@@ -970,8 +1095,15 @@ mrb_file_join(mrb_state *mrb, mrb_value klass)
     return mrb_str_new_lit(mrb, "");
   }
 
-  // Process arguments and flatten arrays
-  mrb_value names = mrb_file_join_process_args(mrb, argv, argc);
+  /* `to_path` runs Ruby in the middle of the walk: the Arrays it works in
+     are hidden from ObjectSpace.each_object, so only strings go in them */
+  mrb_value names = mrb_ary_new_capa(mrb, argc);
+  mrb_value seen = mrb_ary_new(mrb);
+  mrb_value args = mrb_ary_new_from_values(mrb, argc, argv);
+  mrb_ary_ptr(names)->c = NULL;
+  mrb_ary_ptr(seen)->c = NULL;
+  mrb_ary_ptr(args)->c = NULL;
+  mrb_file_join_flatten(mrb, names, seen, args);
 
   mrb_int names_len = RARRAY_LEN(names);
   if (names_len == 0) {
@@ -1049,6 +1181,13 @@ static const mrb_mt_entry file_rom_entries[] = {
   MRB_MT_ENTRY(mrb_file_atime,    MRB_SYM(_atime), MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_file_ctime,    MRB_SYM(_ctime), MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_file_mtime,    MRB_SYM(_mtime), MRB_ARGS_NONE()),
+#ifdef MRB_HAL_IO_HAS_BIRTHTIME
+  MRB_MT_ENTRY(mrb_file_birthtime, MRB_SYM(_birthtime), MRB_ARGS_NONE()),
+#else
+  /* the public name itself, so that `respond_to?(:birthtime)` answers
+     false; mrblib defines the Time-returning one only over _birthtime */
+  MRB_MT_ENTRY(mrb_file_birthtime, MRB_SYM(birthtime), MRB_ARGS_NONE()),
+#endif
   MRB_MT_ENTRY(mrb_file_size,     MRB_SYM(size),  MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_file_truncate, MRB_SYM(truncate), MRB_ARGS_REQ(1)),
 };
@@ -1065,6 +1204,7 @@ mrb_init_file(mrb_state *mrb)
   mrb_define_class_method_id(mrb, file, MRB_SYM(rename), mrb_file_s_rename, MRB_ARGS_REQ(2));
   mrb_define_class_method_id(mrb, file, MRB_SYM(symlink), mrb_file_s_symlink, MRB_ARGS_REQ(2));
   mrb_define_class_method_id(mrb, file, MRB_SYM(chmod), mrb_file_s_chmod, MRB_ARGS_REQ(1) | MRB_ARGS_REST());
+  mrb_define_class_method_id(mrb, file, MRB_SYM(__utime), mrb_file_s_utime, MRB_ARGS_REQ(2) | MRB_ARGS_REST());
   mrb_define_class_method_id(mrb, file, MRB_SYM(readlink), mrb_file_s_readlink, MRB_ARGS_REQ(1));
 
   mrb_define_class_method_id(mrb, file, MRB_SYM(dirname),   mrb_file_dirname,    MRB_ARGS_ARG(1,1));

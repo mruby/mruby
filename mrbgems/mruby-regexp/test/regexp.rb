@@ -11,6 +11,12 @@ assert("Regexp.new with regexp") do
   assert_true r2.match?("ABC")
 end
 
+assert("Regexp.new refuses what is neither a String nor a Regexp") do
+  [nil, 1, :abc, [], true].each do |arg|
+    assert_raise(TypeError, arg.inspect) { Regexp.new(arg) }
+  end
+end
+
 class RegexpInitializedTwice < Regexp
   def initialize(first, second)
     super(first)
@@ -152,6 +158,25 @@ assert("Regexp#=== - Symbol argument") do
   assert_equal "has digits", result
 end
 
+assert("Regexp#=== - value pattern in a hash value") do
+  # a pattern in value position is the receiver of #===, and the hash value its
+  # argument; the operands used to come out the other way around, which a
+  # regexp cannot survive
+  case {a: "value"}
+  in {a: /\Avalue\z/}
+    assert_true true
+  else
+    flunk "the regexp did not match the hash value"
+  end
+
+  case {a: "other"}
+  in {a: /\Avalue\z/}
+    flunk "the regexp matched a value it does not describe"
+  else
+    assert_true true
+  end
+end
+
 assert("Regexp - match operand rejects other types") do
   assert_raise(TypeError) { /a/.match(1) }
   assert_raise(TypeError) { /a/.match?(1) }
@@ -221,7 +246,6 @@ assert("Regexp.union") do
 
   # no pattern is a pattern that never matches
   assert_equal(/(?!)/, Regexp.union)
-  assert_nil Regexp.union =~ ""
 
   # one pattern: a Regexp is answered as itself, a String is quoted
   re = /a/i
@@ -237,6 +261,14 @@ assert("Regexp.union") do
   assert_raise(TypeError) { Regexp.union(nil) }
   assert_raise(TypeError) { Regexp.union("a", :b) }
   assert_raise(TypeError) { Regexp.union(["a"], "b") }
+end
+
+assert("Regexp.union of no patterns matches nothing") do
+  need_backtracking_stack
+  # What union answers with there is a lookaround, so the search runs on the
+  # backtracking stack rather than the Pike VM, and the assertion's barrier
+  # is what it asks the build for.
+  assert_nil Regexp.union =~ ""
 end
 
 assert("Regexp#inspect") do
@@ -570,4 +602,56 @@ assert('Regexp - a literal is found wherever the scan on its ends leaves it') do
   assert_nil weave.index(/ab/)
   assert_equal 512, (weave + 'ab').index(/ab/)
   assert_equal 513, (weave + 'zab').index(/ab/)
+end
+
+assert("Regexp#=~ binds named captures to locals") do
+  a = :old
+  assert_equal 1, /(?<a>x)(?<b>y)?/ =~ "zx"
+  assert_equal "x", a
+  # a group that took no part in the match binds nil
+  assert_nil b
+
+  # a failed match binds every name to nil
+  a = :old
+  assert_nil(/(?<a>x)/ =~ "q")
+  assert_nil a
+  assert_nil(/(?<n>\d+)/ =~ nil)
+  assert_nil n
+
+  # a name given to several groups binds the one that matched
+  /(?<d>x)|(?<d>y)/ =~ "y"
+  assert_equal "y", d
+
+  # as a statement too, and in a block, to a local of the scope around it
+  s = nil
+  [1].each { /(?<s>.)/ =~ "k" }
+  assert_equal "k", s
+  [1].each { /(?<inner>.)/ =~ "j"; assert_equal "j", inner }
+end
+
+assert("Regexp#=~ binds named captures by $~, not by what =~ answers") do
+  /q/ =~ "z"  # leaves $~ nil
+  class Regexp
+    alias_method :__named_capture_test_match, :=~
+    def =~(str); 1; end
+  end
+  begin
+    x = :old
+    r = /(?<x>a)/ =~ "a"
+  ensure
+    class Regexp
+      alias_method :=~, :__named_capture_test_match
+      remove_method :__named_capture_test_match
+    end
+  end
+  assert_equal 1, r
+  assert_nil x
+end
+
+assert('Regexp reads @flags only as an Integer') do
+  r = /a b/
+  skip unless r.respond_to?(:instance_variable_set)
+  r.instance_variable_set(:@flags, "x" * 3)
+  assert_raise(TypeError) { Regexp.new(r) }
+  assert_raise(TypeError) { r.options }
 end

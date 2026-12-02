@@ -178,6 +178,113 @@ exc_set_backtrace(mrb_state *mrb, mrb_value exc)
   return backtrace;
 }
 
+/*
+ * call-seq:
+ *   exception.cause   ->  an_exception or nil
+ *
+ * Returns the exception that was being handled (`$!`) when this one was
+ * raised, or the one given to `raise` as `cause:`; nil if there was none.
+ *
+ *   begin
+ *     begin
+ *       raise "a"
+ *     rescue
+ *       raise "b"
+ *     end
+ *   rescue => e
+ *     e.cause   #=> #<RuntimeError: a>
+ *   end
+ */
+static mrb_value
+exc_cause(mrb_state *mrb, mrb_value exc)
+{
+  return mrb_iv_get(mrb, exc, MRB_SYM(cause));
+}
+
+/* Set on an exception that `raise` was given `cause:` for, so that it takes no
+   cause from `$!` on its way up: an ensure and a C function that called back
+   into Ruby hand it on through mrb_exc_set() again.  The next `raise` of it
+   settles this anew. */
+#define EXC_CAUSE_GIVEN (1 << 17)
+
+/* Whether exc can hold a cause: not when frozen, nor when pre-allocated, as
+   every raise of that error shares the object. */
+static mrb_bool
+exc_holds_cause_p(mrb_state *mrb, mrb_value exc)
+{
+  struct RObject *e = mrb_obj_ptr(exc);
+
+  if (mrb_frozen_p(e) || e == mrb->nomem_err || e == mrb->stack_err) return FALSE;
+#ifdef MRB_GC_FIXED_ARENA
+  if (e == mrb->arena_err) return FALSE;
+#endif
+  return TRUE;
+}
+
+/* Whether exc is cause or one of the causes behind it. */
+static mrb_bool
+exc_cause_chain_p(mrb_state *mrb, mrb_value cause, mrb_value exc)
+{
+  while (mrb_exception_p(cause)) {
+    if (mrb_obj_eq(mrb, cause, exc)) return TRUE;
+    cause = mrb_iv_get(mrb, cause, MRB_SYM(cause));
+  }
+  return FALSE;
+}
+
+/*
+ * The exception `$!` names, the one a rescue or an ensure clause is running
+ * for, becomes the cause of an exception raised there, as in CRuby. One that
+ * already has a cause keeps it, and none is taken that would make the chain
+ * of causes a cycle.
+ */
+static void
+exc_set_implicit_cause(mrb_state *mrb, mrb_value exc)
+{
+  if ((mrb_exc_ptr(exc)->flags & EXC_CAUSE_GIVEN) || !exc_holds_cause_p(mrb, exc)) return;
+  /* `!` is not a word, so MRB_GVSYM() cannot spell the name */
+  mrb_value cause = mrb_gv_get(mrb, mrb_intern_lit(mrb, "$!"));
+  if (!mrb_exception_p(cause)) return;
+  if (!mrb_nil_p(mrb_iv_get(mrb, exc, MRB_SYM(cause)))) return;
+  if (exc_cause_chain_p(mrb, cause, exc)) return;
+  mrb_iv_set(mrb, exc, MRB_SYM(cause), cause);
+}
+
+/*
+ * Raises exc as `raise` does, with what it was given for `cause:`: undef when
+ * nothing, which leaves the cause to `$!`; an exception, which becomes the
+ * cause; or nil, which takes none from `$!` for this raise. A cause that is
+ * exc itself is ignored, and one that has exc behind it is refused.
+ */
+mrb_noreturn void
+mrb_exc_raise_with_cause(mrb_state *mrb, mrb_value exc, mrb_value cause)
+{
+  if (mrb_exception_p(exc)) {
+    struct RException *e = mrb_exc_ptr(exc);
+
+    if (mrb_undef_p(cause)) {
+      e->flags &= ~EXC_CAUSE_GIVEN;
+    }
+    else {
+      if (!mrb_nil_p(cause)) {
+        if (!mrb_exception_p(cause)) {
+          mrb_raise(mrb, E_TYPE_ERROR, "exception object expected");
+        }
+        if (!mrb_obj_eq(mrb, cause, exc)) {
+          if (exc_cause_chain_p(mrb, cause, exc)) {
+            mrb_raise(mrb, E_ARGUMENT_ERROR, "circular causes");
+          }
+          if (exc_holds_cause_p(mrb, exc)) {
+            mrb_iv_set(mrb, exc, MRB_SYM(cause), cause);
+          }
+        }
+      }
+      e->flags |= EXC_CAUSE_GIVEN;
+    }
+  }
+  mrb_exc_raise(mrb, exc);
+}
+
 void
 mrb_exc_set(mrb_state *mrb, mrb_value exc)
 {
@@ -192,6 +299,7 @@ mrb_exc_set(mrb_state *mrb, mrb_value exc)
     }
     if (mrb->exc != mrb->nomem_err && !mrb_frozen_p(mrb->exc)) {
       mrb_keep_backtrace(mrb, exc);
+      if (mrb_exception_p(exc)) exc_set_implicit_cause(mrb, exc);
     }
   }
 }
@@ -299,6 +407,12 @@ mrb_vformat(mrb_state *mrb, const char *format, va_list ap)
   mrb_value result = mrb_str_new_capa(mrb, 128), obj, str;
   int ai = mrb_gc_arena_save(mrb);
 
+  /* A %v or %S argument's to_s runs Ruby, which must not reach the result
+     through ObjectSpace: it could return the result itself, whose buffer the
+     next mrb_str_cat() moves before the bytes taken from it are copied. The
+     class is set back on return. */
+  mrb_str_ptr(result)->c = NULL; /* hide from ObjectSpace.each_object */
+
   while (*p) {
     const char c = *p++;
     e = p;
@@ -360,6 +474,7 @@ mrb_vformat(mrb_state *mrb, const char *format, va_list ap)
           obj = va_arg(ap, mrb_value);
         L_cat_obj:
           str = (inspect ? mrb_inspect : mrb_obj_as_string)(mrb, obj);
+        L_cat_str:
           if (mrb_type(str) != MRB_TT_STRING) {
             chars = "void (no string conversion)";
             len = strlen(chars);
@@ -372,8 +487,13 @@ mrb_vformat(mrb_state *mrb, const char *format, va_list ap)
         case 'C':
           cls = va_arg(ap, struct RClass*);
         L_cat_class:
-          obj = mrb_obj_value(cls);
-          goto L_cat_obj;
+          /* A class is named here by its class path, not by what it answers
+             to to_s: a message is built while an exception is being raised,
+             and naming the class is not a reason to run Ruby there. It is
+             also what `Module#inspect` answers, so `%!C` needs no arm of its
+             own. */
+          str = mrb_mod_to_s(mrb, mrb_obj_value(cls));
+          goto L_cat_str;
         case 'T':
           obj = va_arg(ap, mrb_value);
         L_cat_real_class_of:
@@ -405,6 +525,7 @@ mrb_vformat(mrb_state *mrb, const char *format, va_list ap)
   }
 
   mrb_str_cat(mrb, result, b, p - b);
+  mrb_str_ptr(result)->c = mrb->string_class;
   return result;
 }
 
@@ -645,6 +766,43 @@ mrb_no_method_error(mrb_state *mrb, mrb_sym id, mrb_value args, char const* fmt,
   va_end(ap);
   mrb_iv_set(mrb, exc, MRB_IVSYM(name), mrb_symbol_value(id));
   mrb_iv_set(mrb, exc, MRB_IVSYM(args), args);
+  mrb_exc_raise(mrb, exc);
+}
+
+/*
+ * Raises a NoMethodError, as mrb_no_method_error() does, that also records
+ * `recv`, the object the method was called for, for NameError#receiver.
+ */
+mrb_noreturn void
+mrb_no_method_error_recv(mrb_state *mrb, mrb_sym id, mrb_value recv, mrb_value args, const char *fmt, ...)
+{
+  va_list ap;
+
+  va_start(ap, fmt);
+
+  mrb_value exc = error_va(mrb, E_NOMETHOD_ERROR, fmt, ap);
+  va_end(ap);
+  mrb_iv_set(mrb, exc, MRB_IVSYM(name), mrb_symbol_value(id));
+  mrb_iv_set(mrb, exc, MRB_IVSYM(args), args);
+  mrb_iv_set(mrb, exc, MRB_IVSYM(receiver), recv);
+  mrb_exc_raise(mrb, exc);
+}
+
+/*
+ * Raises a NameError, as mrb_name_error() does, that also records `recv`,
+ * the object the name was looked up on, for NameError#receiver.
+ */
+mrb_noreturn void
+mrb_name_error_recv(mrb_state *mrb, mrb_sym id, mrb_value recv, const char *fmt, ...)
+{
+  va_list ap;
+
+  va_start(ap, fmt);
+
+  mrb_value exc = error_va(mrb, E_NAME_ERROR, fmt, ap);
+  va_end(ap);
+  mrb_iv_set(mrb, exc, MRB_IVSYM(name), mrb_symbol_value(id));
+  mrb_iv_set(mrb, exc, MRB_IVSYM(receiver), recv);
   mrb_exc_raise(mrb, exc);
 }
 
@@ -919,6 +1077,7 @@ static const mrb_mt_entry exception_rom_entries[] = {
   MRB_MT_ENTRY(mrb_exc_inspect,   MRB_SYM(inspect),     MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_exc_backtrace, MRB_SYM(backtrace),   MRB_ARGS_NONE()),
   MRB_MT_ENTRY(exc_set_backtrace, MRB_SYM(set_backtrace), MRB_ARGS_REQ(1)),
+  MRB_MT_ENTRY(exc_cause,         MRB_SYM(cause),       MRB_ARGS_NONE()),
 };
 
 void

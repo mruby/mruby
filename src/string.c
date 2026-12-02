@@ -6,7 +6,9 @@
 
 #ifdef _MSC_VER
 # define _CRT_NONSTDC_NO_DEPRECATE
-# define WIN32_LEAN_AND_MEAN
+# ifndef WIN32_LEAN_AND_MEAN
+#  define WIN32_LEAN_AND_MEAN
+# endif
 #endif
 
 #include <mruby.h>
@@ -349,6 +351,7 @@ mrb_gc_free_str(mrb_state *mrb, struct RString *str)
    it by RFC 3629, under which a surrogate spells nothing. So what this writes
    is deliberately wider than what that reads, and a string built from one is
    valid_encoding? == false. */
+#if defined(MRB_UTF8_STRING) || defined(HAVE_MRUBY_REGEXP_GEM)
 mrb_int
 mrb_utf8_to_buf(char *buf, mrb_int cp)
 {
@@ -379,56 +382,41 @@ mrb_utf8_to_buf(char *buf, mrb_int cp)
   }
   return 0;  /* above U+10FFFF */
 }
+#endif
 
 /* UTF-8: what a run of bytes spells, and what a string holds character by
-   character. Only a build that indexes strings by character has to answer
-   either, so a build without MRB_UTF8_STRING carries none of it. */
+   character. The scan is mrb_utf8_scan() in internal.h, taken inline by
+   each reader; what this file adds is the view it reads through. Only a
+   build that indexes strings by character has to answer, so a build
+   without MRB_UTF8_STRING carries none of it. */
 #ifdef MRB_UTF8_STRING
 
 #define utf8_islead(c) ((unsigned char)((c)&0xc0) != 0x80)
 
-/* the byte length a lead byte claims, read only through mrb_utf8len() */
-static const char mrb_utf8len_table[] = {
-  1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-  0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 3, 3, 4, 0
+/* What a lead byte's second byte may be for the sequence to spell a
+   character under RFC 3629 (Unicode D93b), one pair per lead byte from
+   0xC0: the floor of each length (0xE0 A0, 0xF0 90; 0xC0 and 0xC1 have
+   nothing to spell), the UTF-16 surrogates (0xED up to 9F), U+10FFFF
+   (0xF4 up to 8F), and nothing at all for 0xF5 and above. This is the one
+   view the scan keeps none of; unpack("U") in mruby-pack holds its own. */
+#define R(lo, hi) {0x##lo, 0x##hi}
+static const uint8_t utf8_rfc3629_bounds[64][2] = {
+  R(C0,BF), R(C0,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF),  /* C0..C7 */
+  R(80,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF),  /* C8..CF */
+  R(80,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF),  /* D0..D7 */
+  R(80,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF),  /* D8..DF */
+  R(A0,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF),  /* E0..E7 */
+  R(80,BF), R(80,BF), R(80,BF), R(80,BF), R(80,BF), R(80,9F), R(80,BF), R(80,BF),  /* E8..EF */
+  R(90,BF), R(80,BF), R(80,BF), R(80,BF), R(80,8F), R(80,7F), R(80,7F), R(80,7F),  /* F0..F7 */
+  R(80,7F), R(80,7F), R(80,7F), R(80,7F), R(80,7F), R(80,7F), R(80,7F), R(80,7F),  /* F8..FF */
 };
+#undef R
 
 mrb_int
 mrb_utf8len(const char* p, const char* e)
 {
-  mrb_int len = mrb_utf8len_table[(unsigned char)p[0] >> 3];
-  if (len > e - p) return 1;
-  switch (len) {
-  case 0:
-    return 1;
-  case 4:
-    if (utf8_islead(p[3])) return 1;
-  case 3:
-    if (utf8_islead(p[2])) return 1;
-  case 2:
-    if (utf8_islead(p[1])) return 1;
-  }
-  /* Reject overlong sequences, UTF-16 surrogates, and code points above
-     U+10FFFF (RFC 3629, Unicode D93b). */
-  switch ((unsigned char)p[0]) {
-  case 0xC0: case 0xC1:                       /* overlong (< U+0080) */
-    return 1;
-  case 0xE0:                                  /* overlong (< U+0800) */
-    if ((unsigned char)p[1] < 0xA0) return 1;
-    break;
-  case 0xED:                                  /* surrogate (U+D800..U+DFFF) */
-    if ((unsigned char)p[1] > 0x9F) return 1;
-    break;
-  case 0xF0:                                  /* overlong (< U+10000) */
-    if ((unsigned char)p[1] < 0x90) return 1;
-    break;
-  case 0xF4:                                  /* above U+10FFFF */
-    if ((unsigned char)p[1] > 0x8F) return 1;
-    break;
-  case 0xF5: case 0xF6: case 0xF7:            /* above U+10FFFF */
-    return 1;
-  }
-  return len;
+  mrb_int n = mrb_utf8_scan(p, e, NULL, utf8_rfc3629_bounds);
+  return n < 0 ? 1 : n;
 }
 
 /* The byte the character covering `p` starts at, or `p` itself when `p` is
@@ -451,36 +439,21 @@ mrb_utf8_char_head(const char *beg, const char *p, const char *end)
 }
 
 /* Decode a UTF-8 character and return its codepoint.
-   *lenp is set to the byte length consumed. mrb_utf8len() answers 1 for every
-   sequence it rejects, so those consume a single byte and come back as the
-   lead byte itself. */
+   *lenp is set to the byte length consumed. What mrb_utf8len() rejects is
+   rejected here by the same view, so those consume a single byte and come
+   back as the lead byte itself. */
 uint32_t
 mrb_utf8_decode(const char *p, const char *e, mrb_int *lenp)
 {
-  uint8_t c = (uint8_t)p[0];
-  uint32_t cp;
-  mrb_int n = mrb_utf8len(p, e);
+  uint32_t uv;
+  mrb_int n = mrb_utf8_scan(p, e, &uv, utf8_rfc3629_bounds);
 
-  *lenp = n;
-  switch (n) {
-  case 2:
-    cp = (c & 0x1f) << 6;
-    cp |= ((uint8_t)p[1] & 0x3f);
-    return cp;
-  case 3:
-    cp = (c & 0x0f) << 12;
-    cp |= ((uint8_t)p[1] & 0x3f) << 6;
-    cp |= ((uint8_t)p[2] & 0x3f);
-    return cp;
-  case 4:
-    cp = (c & 0x07) << 18;
-    cp |= ((uint8_t)p[1] & 0x3f) << 12;
-    cp |= ((uint8_t)p[2] & 0x3f) << 6;
-    cp |= ((uint8_t)p[3] & 0x3f);
-    return cp;
-  default:
-    return c;  /* ASCII, or invalid/truncated byte returned as-is */
+  if (n < 0) {
+    *lenp = 1;
+    return (uint8_t)p[0];
   }
+  *lenp = n;
+  return uv;
 }
 
 #define NOASCII(c) ((c) & 0x80)
@@ -580,29 +553,11 @@ search_nonascii(const char *p, const char *e)
 
 #endif  /* SIMPLE_SEARCH_NONASCII */
 
-#if defined(__GNUC__) || __has_builtin(__builtin_popcount)
-# ifdef MRB_64BIT
-# define popcount(x) __builtin_popcountll(x)
-# else
-# define popcount(x) __builtin_popcountl(x)
-# endif
-#else
-#define POPC_SHIFT (8 * sizeof(bitint) - 8)
-static inline uint32_t popcount(bitint x)
-{
-  x = (x & (MASK01*0x55)) + ((x >>  1) & (MASK01*0x55));
-  x = (x & (MASK01*0x33)) + ((x >>  2) & (MASK01*0x33));
-  x = (x & (MASK01*0x0F)) + ((x >>  4) & (MASK01*0x0F));
-  return (uint32_t)((x * MASK01) >> POPC_SHIFT);
-}
-#endif
-
-/* Counts characters, and when `validp` is given also reports whether every
-   sequence decoded as one character. The walk stops at the first broken
-   sequence, so the returned count is a character count only while `*validp`
-   stays TRUE. */
-static mrb_int
-utf8_strlen_check(const char *str, mrb_int byte_len, mrb_bool *validp)
+/* Counts characters, reading a byte that spells no character as a character
+   of its own and carrying on, which is what the count of a broken string has
+   always been. */
+mrb_int
+mrb_utf8_strlen(const char *str, mrb_int byte_len)
 {
   const char *p = str;
   const char *e = str + byte_len;
@@ -615,26 +570,153 @@ utf8_strlen_check(const char *str, mrb_int byte_len, mrb_bool *validp)
     if (np == e) break;
     p = np;
     while (p < e && NOASCII(*p)) {
-      mrb_int clen = mrb_utf8len(p, e);
-
-      /* mrb_utf8len() answers 1 for a byte that leads no valid sequence. The
-         byte here is known to be non-ASCII, so a length of 1 means the string
-         carries a byte that stands for no character. */
-      if (validp && clen == 1) {
-        *validp = FALSE;
-        return len;
-      }
-      p += clen;
+      p += mrb_utf8len(p, e);
       len++;
     }
   }
   return len;
 }
 
-mrb_int
-mrb_utf8_strlen(const char *str, mrb_int byte_len)
+/* Whether bytes read as UTF-8, by the bounds of utf8_rfc3629_bounds above,
+   as a shift DFA. Each state is a bit offset into a 64-bit word, and the word
+   for a byte holds, at the offset of every state, the offset of the state it
+   goes to. A step is then a shift by the state the last one left: the table
+   lookups depend on the bytes alone, so the chain from one byte to the next is
+   that shift and nothing else, where reading a character at a time branches
+   on each one. A state is a multiple of 6, and the error state is 0, whose
+   field of every word is 0, so an error stays one. A word is chosen by the
+   class of the byte, which keeps the tables to 256 bytes and 12 words. */
+enum {
+  U8_ERR = 0,
+  U8_ACC = 6,    /* between characters */
+  U8_C1  = 12,   /* one continuation byte to go */
+  U8_C2  = 18,   /* two */
+  U8_C3  = 24,   /* three */
+  U8_E0  = 30,   /* after E0: A0-BF to go on, below that is overlong */
+  U8_ED  = 36,   /* after ED: 80-9F, above that is a surrogate */
+  U8_F0  = 42,   /* after F0: 90-BF, below that is overlong */
+  U8_F4  = 48,   /* after F4: 80-8F, above that is past U+10FFFF */
+};
+
+#define U8T(from, to) ((uint64_t)(to) << (from))
+static const uint64_t utf8_dfa_word[12] = {
+  U8T(U8_ACC, U8_ACC),                                        /* 00-7F */
+  U8T(U8_C1, U8_ACC) | U8T(U8_C2, U8_C1) | U8T(U8_C3, U8_C2) |
+  U8T(U8_ED, U8_C1) | U8T(U8_F4, U8_C2),                      /* 80-8F */
+  U8T(U8_C1, U8_ACC) | U8T(U8_C2, U8_C1) | U8T(U8_C3, U8_C2) |
+  U8T(U8_ED, U8_C1) | U8T(U8_F0, U8_C2),                      /* 90-9F */
+  U8T(U8_C1, U8_ACC) | U8T(U8_C2, U8_C1) | U8T(U8_C3, U8_C2) |
+  U8T(U8_E0, U8_C1) | U8T(U8_F0, U8_C2),                      /* A0-BF */
+  0,                                                          /* C0 C1 F5-FF */
+  U8T(U8_ACC, U8_C1),                                         /* C2-DF */
+  U8T(U8_ACC, U8_E0),                                         /* E0 */
+  U8T(U8_ACC, U8_C2),                                         /* E1-EC EE EF */
+  U8T(U8_ACC, U8_ED),                                         /* ED */
+  U8T(U8_ACC, U8_F0),                                         /* F0 */
+  U8T(U8_ACC, U8_C3),                                         /* F1-F3 */
+  U8T(U8_ACC, U8_F4),                                         /* F4 */
+};
+#undef U8T
+
+#define U8R(k) k,k,k,k,k,k,k,k,k,k,k,k,k,k,k,k
+static const uint8_t utf8_dfa_class[256] = {
+  U8R(0), U8R(0), U8R(0), U8R(0), U8R(0), U8R(0), U8R(0), U8R(0),  /* 00-7F */
+  U8R(1), U8R(2), U8R(3), U8R(3),                                  /* 80-BF */
+  4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, U8R(5),          /* C0-DF */
+  6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 8, 7, 7,                  /* E0-EF */
+  9, 10, 10, 10, 11, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4,              /* F0-FF */
+};
+#undef U8R
+
+/* Whether the bytes read as UTF-8, and if they do and `lenp` is given, how
+   many characters they are: one for each byte that is not a continuation
+   byte, counted on the way, off the chain the steps make. The count costs a
+   reader that does not want it, so each caller gets the loop it asks for. */
+static inline mrb_bool
+utf8_valid_count(const char *p, const char *e, mrb_int *lenp)
 {
-  return utf8_strlen_check(str, byte_len, NULL);
+  const unsigned char *q = (const unsigned char*)p;
+  const unsigned char *qe = (const unsigned char*)e;
+  uint64_t s = U8_ACC;
+  ptrdiff_t blk = 4;
+  mrb_int cont = 0;
+
+  while (q < qe) {
+    /* A run of ASCII between characters is crossed a word or more at once.
+       The bytes after it are stepped through in blocks, with the error state
+       looked for once a block rather than once a byte; a block starts short,
+       since a few characters before the next run of ASCII are the common case
+       in text that is mostly ASCII, and doubles while the run goes on. */
+    if ((s & 63) == U8_ACC && q[0] < 0x80) {
+      q = (const unsigned char*)search_nonascii((const char*)q, e);
+      if (q == qe) break;
+      blk = 4;
+    }
+    const unsigned char *be = qe - q > blk ? q + blk : qe;
+    for (; q < be; q++) {
+      s = utf8_dfa_word[utf8_dfa_class[*q]] >> (s & 63);
+      if (lenp) cont += (*q & 0xc0) == 0x80;
+    }
+    if ((s & 63) == U8_ERR) return FALSE;
+    if (blk < 64) blk *= 2;
+  }
+  if ((s & 63) != U8_ACC) return FALSE;
+  if (lenp) *lenp = (mrb_int)(e - p) - cont;
+  return TRUE;
+}
+
+/* A character of valid UTF-8 is one lead byte and the continuation bytes after
+   it, so a string of it holds one character per byte that is not 10xxxxxx.
+   Counting that way reads a word at a time and decodes nothing, which is what
+   a string already read as UTF-8 is counted with below. */
+#define UTF8_LEAD_SHIFT (8 * sizeof(bitint) - 8)
+#define UTF8_LEAD_P(c) (((unsigned char)(c) & 0xc0) != 0x80)
+
+static inline mrb_int
+utf8_word_leads(bitint w)
+{
+  /* Each byte of `cont` is one where the byte of `w` is a continuation byte,
+     and the multiplication sums the bytes into the top one. A word holds
+     sizeof(bitint) bytes, so the sum cannot carry out of that byte. */
+  const bitint cont = (w >> 7) & ~(w >> 6) & MASK01;
+  return (mrb_int)sizeof(bitint) - (mrb_int)((cont * MASK01) >> UTF8_LEAD_SHIFT);
+}
+
+/* the characters of bytes known to spell them */
+static mrb_int
+utf8_valid_strlen(const char *p, mrb_int byte_len)
+{
+  const char *e = p + byte_len;
+  mrb_int len = 0;
+
+  while (e - p >= (ptrdiff_t)sizeof(bitint)) {
+    bitint w;
+
+    memcpy(&w, p, sizeof(bitint));
+    /* A word of nothing but ASCII is one character per byte, and
+       search_nonascii() crosses a run of those faster than a word at a time
+       where the machine has an instruction for it. */
+    if (w & (MASK01*0x80)) {
+      len += utf8_word_leads(w);
+      p += sizeof(bitint);
+    }
+    else {
+      const char *np = search_nonascii(p, e);
+
+      len += np - p;
+      p = np;
+    }
+  }
+  if (p < e) {
+    /* The bytes left over are counted as a word padded with zeros, which are
+       lead bytes of their own and are taken off again. */
+    bitint w = 0;
+    const mrb_int rest = (mrb_int)(e - p);
+
+    memcpy(&w, p, (size_t)rest);
+    len += utf8_word_leads(w) - ((mrb_int)sizeof(bitint) - rest);
+  }
+  return len;
 }
 
 /* count the characters of a string */
@@ -658,6 +740,11 @@ mrb_str_char_len(mrb_state *mrb, mrb_value str)
   if (RSTR_SINGLE_BYTE_P(s)) {
     return byte_len;
   }
+  /* A string that has been read already says what its bytes spell, and what
+     they spell says how many characters they are without decoding one. */
+  else if (RSTR_CODERANGE(s) == MRB_STR_CODERANGE_VALID) {
+    return utf8_valid_strlen(RSTR_PTR(s), byte_len);
+  }
   else {
     const char *p = RSTR_PTR(s);
     const char *e = p + byte_len;
@@ -673,7 +760,31 @@ mrb_str_char_len(mrb_state *mrb, mrb_value str)
       RSTR_CODERANGE_SET(s, MRB_STR_CODERANGE_7BIT);
       return byte_len;
     }
-    mrb_int utf8_len = (mrb_int)(np - p) + mrb_utf8_strlen(np, (mrb_int)(e - np));
+
+    /* A string already known to be broken has nothing left to learn here, and
+       the count of one is the walk that reads every byte through. */
+    if (RSTR_CODERANGE(s) == MRB_STR_CODERANGE_BROKEN) {
+      mrb_int utf8_len = (mrb_int)(np - p) + mrb_utf8_strlen(np, (mrb_int)(e - np));
+      mrb_assert(utf8_len <= byte_len);
+      return utf8_len;
+    }
+
+    /* Counting asks whether the string reads as UTF-8 on the way, and the
+       answer is recorded here, which spares the next reader of the same string
+       a second walk of it: character indexing asks that question of every
+       string it is given. A string that reads as UTF-8 is counted by its lead
+       bytes; a broken one by the walk that reads each byte spelling no
+       character as one, which is what its length has always been. */
+    mrb_int utf8_len;
+
+    if (utf8_valid_count(np, e, &utf8_len)) {
+      RSTR_CODERANGE_SET(s, MRB_STR_CODERANGE_VALID);
+      utf8_len += (mrb_int)(np - p);
+    }
+    else {
+      RSTR_CODERANGE_SET(s, MRB_STR_CODERANGE_BROKEN);
+      utf8_len = (mrb_int)(np - p) + mrb_utf8_strlen(np, (mrb_int)(e - np));
+    }
     mrb_assert(utf8_len <= byte_len);
     return utf8_len;
   }
@@ -697,16 +808,19 @@ mrb_str_valid_encoding_p(mrb_state *mrb, mrb_value str)
   if (cr == MRB_STR_CODERANGE_7BIT || cr == MRB_STR_CODERANGE_VALID) return TRUE;
   if (cr == MRB_STR_CODERANGE_BROKEN) return FALSE;
 
-  mrb_int byte_len = RSTR_LEN(s);
-  mrb_bool valid = TRUE;
-  mrb_int utf8_len = utf8_strlen_check(RSTR_PTR(s), byte_len, &valid);
+  const char *p = RSTR_PTR(s);
+  const char *e = p + RSTR_LEN(s);
+  const char *np = search_nonascii(p, e);
 
-  if (!valid) {
+  if (np == e) {
+    RSTR_CODERANGE_SET(s, MRB_STR_CODERANGE_7BIT);
+    return TRUE;
+  }
+  if (!utf8_valid_count(np, e, NULL)) {
     RSTR_CODERANGE_SET(s, MRB_STR_CODERANGE_BROKEN);
     return FALSE;
   }
-  RSTR_CODERANGE_SET(s, byte_len == utf8_len ? MRB_STR_CODERANGE_7BIT
-                                             : MRB_STR_CODERANGE_VALID);
+  RSTR_CODERANGE_SET(s, MRB_STR_CODERANGE_VALID);
   return TRUE;
 }
 
@@ -757,6 +871,48 @@ mrb_str_char_to_byte(mrb_state *mrb, mrb_value str, mrb_int off, mrb_int idx)
   const char *e = o + RSTR_LEN(s);
   mrb_int i = 0;
 
+  /* Where the bytes are known to spell characters, a word of them says how
+     many it holds, and a word holding fewer than the index still has to reach
+     is a word to step over whole. What the walk below decodes to step one
+     character, this reads. */
+  if (RSTR_CODERANGE(s) == MRB_STR_CODERANGE_VALID) {
+    if (idx <= 0) return 0;
+    /* A word spells two characters or more, so one character is stepped by
+       the loop after this rather than by reading a word to step nothing. */
+    while (idx > 1 && e - p >= (ptrdiff_t)sizeof(bitint)) {
+      bitint w;
+
+      memcpy(&w, p, sizeof(bitint));
+      if (w & (MASK01*0x80)) {
+        const mrb_int n = utf8_word_leads(w);
+
+        if (i + n > idx) break;
+        i += n;
+        p += sizeof(bitint);
+      }
+      else {
+        /* see the ASCII run below */
+        if (i == idx) break;
+        const char *lim = (e - p) > (idx - i) ? p + (idx - i) : e;
+        const char *np = search_nonascii(p, lim);
+
+        i += np - p;
+        p = np;
+      }
+    }
+    /* The word the loop stopped at holds the character asked for, and a
+       character starts where a continuation byte does not. */
+    for (; p < e; p++) {
+      if (UTF8_LEAD_P(*p)) {
+        if (i == idx) break;
+        i++;
+      }
+    }
+    mrb_int len = (mrb_int)(p-p0);
+    if (i<idx) len++;
+    return len;
+  }
+
   while (p<e && i<idx) {
     if ((*p & 0x80) == 0) {
       /* Every ASCII byte stands for a character of its own, so the run only
@@ -794,6 +950,14 @@ mrb_str_byte_to_char(mrb_state *mrb, mrb_value str, mrb_int bi)
   const char *e = p + RSTR_LEN(s);
   const char *pivot = p + bi;
   mrb_int i = 0;
+
+  /* Where the bytes are known to spell characters, the characters before the
+     offset are the bytes before it that no character continues, and the offset
+     is inside a character exactly when a continuation byte stands there. */
+  if (RSTR_CODERANGE(s) == MRB_STR_CODERANGE_VALID) {
+    if (pivot < e && !UTF8_LEAD_P(*pivot)) return -1;
+    return utf8_valid_strlen(p, bi);
+  }
 
   while (p < pivot) {
     if ((*p & 0x80) == 0) {
@@ -1001,7 +1165,7 @@ str_share(mrb_state *mrb, struct RString *orig, struct RString *s)
  * based on byte offsets and length. This function may share the underlying
  * buffer with the original string if possible.
  */
-mrb_value
+MRB_API mrb_value
 mrb_str_byte_subseq(mrb_state *mrb, mrb_value str, mrb_int beg, mrb_int len)
 {
   struct RString *orig = mrb_str_ptr(str);
@@ -3022,11 +3186,29 @@ mrb_str_intern(mrb_state *mrb, mrb_value self)
  * For strings, it returns the object itself.
  * For symbols, it returns the symbol's name as a string.
  * For integers, it converts the integer to a string (base 10).
- * For classes/modules, it returns their name.
  * For other types, it calls the `to_s` method on the object.
+ *
+ * The line is between a value and an object. A value is spelled by what it
+ * is, and the spelling is written here with the same C function the type's
+ * own `to_s` is, so an override installed on one of those core classes is
+ * not read back -- the way mruby's other C paths over built-ins
+ * (`mrb_cmp()`, the index opcodes before #7198) do not read one either.
+ * Everything else is an object that may answer for itself, a class among
+ * them: `def self.to_s` is a method on one object rather than an override
+ * of a core class, and it is answered here.
  */
 MRB_API mrb_value
 mrb_obj_as_string(mrb_state *mrb, mrb_value obj)
+{
+  mrb_value ret = mrb_obj_as_string_nomethod(mrb, obj);
+  if (mrb_undef_p(ret)) {
+    ret = mrb_type_convert(mrb, obj, MRB_TT_STRING, MRB_SYM(to_s));
+  }
+  return ret;
+}
+
+mrb_value
+mrb_obj_as_string_nomethod(mrb_state *mrb, mrb_value obj)
 {
   switch (mrb_type(obj)) {
   case MRB_TT_STRING:
@@ -3035,12 +3217,20 @@ mrb_obj_as_string(mrb_state *mrb, mrb_value obj)
     return mrb_sym_str(mrb, mrb_symbol(obj));
   case MRB_TT_INTEGER:
     return mrb_integer_to_str(mrb, obj, 10);
-  case MRB_TT_SCLASS:
-  case MRB_TT_CLASS:
-  case MRB_TT_MODULE:
-    return mrb_mod_to_s(mrb, obj);
+#ifdef MRB_USE_BIGINT
+  case MRB_TT_BIGINT:
+    return mrb_bint_to_s(mrb, obj, 10);
+#endif
+#ifndef MRB_NO_FLOAT
+  case MRB_TT_FLOAT:
+    return mrb_flo_to_s(mrb, obj);
+#endif
+  case MRB_TT_FALSE:
+    return mrb_nil_p(obj) ? mrb_nil_to_s(mrb, obj) : mrb_false_to_s(mrb, obj);
+  case MRB_TT_TRUE:
+    return mrb_true_to_s(mrb, obj);
   default:
-    return mrb_type_convert(mrb, obj, MRB_TT_STRING, MRB_SYM(to_s));
+    return mrb_undef_value();
   }
 }
 
@@ -3572,9 +3762,14 @@ mrb_str_len_to_integer(mrb_state *mrb, const char *str, size_t len, mrb_int base
     if (mrb_int_mul_overflow(n, base, &n)) goto overflow;
     if (MRB_INT_MAX - c < n) {
       if (sign == 0 && MRB_INT_MAX - n == c - 1) {
-        n = MRB_INT_MIN;
-        sign = 1;
-        break;
+        /* MRB_INT_MIN fits, if no digit follows (past one '_') */
+        const char *q = (p+1 < pend && p[1] == '_') ? p+2 : p+1;
+        if (q >= pend || conv_digit(*q) < 0 || conv_digit(*q) >= base) {
+          n = MRB_INT_MIN;
+          sign = 1;
+          p++;                  /* past the last digit, for trailingbad() */
+          break;
+        }
       }
     overflow:
 #ifdef MRB_USE_BIGINT
@@ -3582,12 +3777,19 @@ mrb_str_len_to_integer(mrb_state *mrb, const char *str, size_t len, mrb_int base
       const char *p3 = p2;
       while (p3 < pend) {
         char c = TOLOWER(*p3);
+        if (c == '_') {
+          /* "__" ends the number, as in the loop above */
+          if (p3 + 1 < pend && p3[1] == '_') break;
+          p3++;
+          continue;
+        }
         const char *p4 = strchr(mrb_digitmap, c);
-        if (p4 == NULL && c != '_') break;
+        if (p4 == NULL) break;
         if (p4 - mrb_digitmap >= base) break;
         p3++;
       }
-      if (badcheck && trailingbad(str, p, pend)) goto bad;
+      /* p is where the overflow was found, not where the digits end */
+      if (badcheck && trailingbad(str, p3, pend)) goto bad;
       return mrb_bint_new_str(mrb, p2, (mrb_int)(p3-p2), sign ? base : -base);
 #else
       mrb_raisef(mrb, E_RANGE_ERROR, "string (%l) too big for integer", str, pend-str);
@@ -3721,14 +3923,18 @@ mrb_str_to_i(mrb_state *mrb, mrb_value self)
 static double
 mrb_str_len_to_dbl(mrb_state *mrb, const char *s, size_t len, mrb_bool badcheck)
 {
-  char buf[DBL_DIG * 4 + 20];
+  char sbuf[DBL_DIG * 4 + 20];
+  char *heap = NULL;
+  char *buf = sbuf;
   const char *p = s, *p2;
   const char *pend = p + len;
+  const char *parse;
+  const char *parse_end;
   char *end;
   char *n;
   char prev = 0;
   double d;
-  mrb_bool dot = FALSE;
+  mrb_bool strip_us = FALSE;
 
   if (!p) return 0.0;
   while (p<pend && ISSPACE(*p)) p++;
@@ -3739,11 +3945,11 @@ mrb_str_len_to_dbl(mrb_state *mrb, const char *s, size_t len, mrb_bool badcheck)
 
     if (!badcheck) return 0.0;
     x = mrb_str_len_to_integer(mrb, p, pend-p, 0, badcheck);
-    if (mrb_integer_p(x))
-      d = (double)mrb_integer(x);
-    else /* if (mrb_float_p(x)) */
-      d = mrb_float(x);
-    return d;
+#ifdef MRB_USE_BIGINT
+    if (mrb_bigint_p(x))
+      return mrb_bint_as_float(mrb, x);
+#endif
+    return (double)mrb_integer(x);
   }
   while (p < pend) {
     if (!*p) {
@@ -3752,57 +3958,73 @@ mrb_str_len_to_dbl(mrb_state *mrb, const char *s, size_t len, mrb_bool badcheck)
         /* not reached */
       }
       pend = p;
-      p = p2;
-      goto nocopy;
+      parse = p2;
+      parse_end = pend;
+      goto parse;
     }
     if (!badcheck && *p == ' ') {
       pend = p;
-      p = p2;
-      goto nocopy;
+      parse = p2;
+      parse_end = pend;
+      goto parse;
     }
-    if (*p == '_') break;
+    if (*p == '_') {
+      strip_us = TRUE;
+      break;
+    }
     p++;
   }
-  p = p2;
-  n = buf;
-  while (p < pend) {
-    char c = *p++;
-    if (c == '.') dot = TRUE;
-    if (c == '_') {
-      /* remove an underscore between digits */
-      if (n == buf || !ISDIGIT(prev) || p == pend) {
-        if (badcheck) goto bad;
-        break;
-      }
+  {
+    size_t copylen = (size_t)(pend - p2);
+    size_t bufsize = copylen + 1;
+
+    if (bufsize > sizeof(sbuf))
+      buf = heap = (char*)mrb_malloc(mrb, bufsize);
+    if (!strip_us) {
+      memcpy(buf, p2, copylen);
+      buf[copylen] = '\0';
+      parse = buf;
+      parse_end = buf + copylen;
     }
-    else if (badcheck && prev == '_' && !ISDIGIT(c)) goto bad;
     else {
-      const char *bend = buf+sizeof(buf)-1;
-      if (n==bend) {            /* buffer overflow */
-        if (dot) break;         /* cut off remaining fractions */
-        return INFINITY;
+      p = p2;
+      n = buf;
+      while (p < pend) {
+        char c = *p++;
+
+        if (c == '_') {
+          /* remove an underscore between digits */
+          if (n == buf || !ISDIGIT(prev) || p == pend) {
+            if (badcheck) goto bad;
+            break;
+          }
+        }
+        else if (badcheck && prev == '_' && !ISDIGIT(c)) goto bad;
+        else *n++ = c;
+        prev = c;
       }
-      *n++ = c;
+      *n = '\0';
+      parse = buf;
+      parse_end = n;
     }
-    prev = c;
   }
-  *n = '\0';
-  p = buf;
-  pend = n;
-nocopy:
-  if (mrb_read_float(p, &end, &d) == FALSE) {
+parse:
+  if (mrb_read_float(parse, &end, &d) == FALSE) {
     if (badcheck) {
 bad:
+      if (heap) mrb_free(mrb, heap);
       mrb_raisef(mrb, E_ARGUMENT_ERROR, "invalid string for float(%!s)", s);
       /* not reached */
     }
+    if (heap) mrb_free(mrb, heap);
     return 0.0;
   }
   if (badcheck) {
-    if (!end || p == end) goto bad;
-    while (end<pend && ISSPACE(*end)) end++;
-    if (end<pend) goto bad;
+    if (!end || parse == end) goto bad;
+    while (end<parse_end && ISSPACE(*end)) end++;
+    if (end<parse_end) goto bad;
   }
+  if (heap) mrb_free(mrb, heap);
   return d;
 }
 
@@ -4377,6 +4599,13 @@ str_bytesplice(mrb_state *mrb, mrb_value str, mrb_int idx1, mrb_int len1, mrb_va
      mrb_str_modify() would have made is not lost. */
   if (idx1 == RSTR_LEN(s)) {
     return mrb_str_cat(mrb, str, RSTRING_PTR(replace) + idx2, (size_t)len2);
+  }
+
+  /* The bytes spliced in are read after the tail has moved to make room for
+     them. When they are the receiver's own, those past the range replaced
+     have moved with it, so keep what the receiver held at the call. */
+  if (mrb_str_ptr(replace) == s) {
+    replace = mrb_str_dup(mrb, replace);
   }
 
   mrb_str_modify(mrb, s);

@@ -49,8 +49,17 @@ mrb_state *mrb = mrb_open_core();  /* create state without gems */
 mrb_close(mrb);                    /* close and free state */
 ```
 
-`mrb_open()` returns `NULL` on allocation failure. Always check the
-return value.
+When initialization fails, `mrb_open()` and `mrb_open_core()` return
+`NULL`, or a state with `mrb->exc` set to the error. Always check the
+return value with `MRB_OPEN_FAILURE()`, and close a state that came back:
+
+```c
+mrb_state *mrb = mrb_open();
+if (MRB_OPEN_FAILURE(mrb)) {
+  if (mrb) mrb_close(mrb);
+  return EXIT_FAILURE;
+}
+```
 
 ## Values
 
@@ -710,6 +719,10 @@ mrbc -Bscript_bytecode script.rb
 #include "script.mrb.h"
 
 mrb_state *mrb = mrb_open_core();  /* no compiler needed */
+if (MRB_OPEN_FAILURE(mrb)) {
+  if (mrb) mrb_close(mrb);
+  return EXIT_FAILURE;
+}
 mrb_load_irep(mrb, script_bytecode);
 ```
 
@@ -831,7 +844,7 @@ mrb_cmp(mrb, a, b)      /* Ruby <=> (returns mrb_int) */
 mrb_obj_classname(mrb, obj)          /* class name as C string */
 mrb_obj_class(mrb, obj)              /* class as RClass* */
 mrb_obj_is_kind_of(mrb, obj, klass)  /* is_a? / kind_of? */
-mrb_obj_respond_to(mrb, klass, mid)  /* respond_to? */
+mrb_obj_respond_to(mrb, klass, mid)  /* implemented? any visibility */
 mrb_obj_id(obj)                      /* object_id */
 mrb_obj_freeze(mrb, obj)             /* freeze */
 mrb_obj_dup(mrb, obj)                /* dup */

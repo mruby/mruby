@@ -8,6 +8,7 @@
 #include <mruby/class.h>
 #include <mruby/numeric.h>
 #include <mruby/string.h>
+#include <mruby/proc.h>
 #include <mruby/class.h>
 #include <mruby/internal.h>
 #include <string.h>
@@ -71,43 +72,79 @@ mrb_obj_equal(mrb_state *mrb, mrb_value v1, mrb_value v2)
 }
 
 /*
- * Checks for equality between `obj1` and `obj2`.
+ * What `mrb_equal()` answers without entering the VM: TRUE or FALSE once the
+ * pair is answered here or by a `==` written in C, and -1 when the `==` of
+ * `obj1` is written in Ruby, which only the VM can run. A C method that the
+ * VM called hands such a pair back to Ruby, which sends `==` in the VM it is
+ * already in rather than nesting one, as `Array#__svalue_eq` does.
  *
- * It first uses `mrb_obj_eq` for an identity check. If that fails,
- * it handles cases like mixed integer/float comparisons.
- * If `MRB_USE_BIGINT` is defined, it also considers comparisons
- * involving BigInts against Integers, other BigInts, or Floats.
- * Finally, if none of the above apply, it attempts to call the
- * `==` operator (MRB_OPSYM(eq)) on `obj1` with `obj2` as an argument,
- * unless `obj1`'s `==` method is the default `mrb_obj_equal_m`.
+ * An object is equal to itself before `==` is asked, as `rb_equal()` takes
+ * it in CRuby. A pair of Integers or of Symbols is answered from the values
+ * while the builtin `==` of the class stands, which `mrb->bop_redefined`
+ * records as it does for `OP_EQ`; a mixed Integer and Float pair, and a
+ * BigInt against a number, are compared as numbers; and an `obj1` whose `==`
+ * is the default `mrb_obj_equal_m` is unequal to whatever it is not identical
+ * to.
+ */
+int
+mrb_equal_in_c(mrb_state *mrb, mrb_value obj1, mrb_value obj2)
+{
+  if (mrb_obj_eq(mrb, obj1, obj2)) return TRUE;
+  if (mrb_integer_p(obj1) && mrb_integer_p(obj2)) {
+    if (!(mrb->bop_redefined & MRB_BOP_INTEGER(MRB_BOP_EQ))) {
+      return mrb_integer(obj1) == mrb_integer(obj2);
+    }
+  }
+#ifndef MRB_NO_FLOAT
+  /* value mixing with integer and float */
+  else if (mrb_integer_p(obj1) && mrb_float_p(obj2)) {
+    return mrb_int_float_cmp(mrb_integer(obj1), mrb_float(obj2)) == 0;
+  }
+  else if (mrb_float_p(obj1) && mrb_integer_p(obj2)) {
+    return mrb_int_float_cmp(mrb_integer(obj2), mrb_float(obj1)) == 0;
+  }
+#endif
+  else if (mrb_symbol_p(obj1) && mrb_symbol_p(obj2)) {
+    if (!(mrb->bop_redefined & MRB_BOP_SYMBOL_EQ)) return FALSE;
+  }
+#ifdef MRB_USE_BIGINT
+  else if (mrb_bigint_p(obj1) &&
+      (mrb_integer_p(obj2) || mrb_bigint_p(obj2) || mrb_float_p(obj2))) {
+    return mrb_bint_cmp(mrb, obj1, obj2) == 0;
+  }
+#endif
+  /* A String whose class is exactly `String` is compared by the builtin
+     while `String#==` is the builtin: a subclass or a singleton may
+     override `==`, and the slot is NULL while `String#==` is redefined,
+     so one compare rejects all three (see `OP_ADD` for `String#+`).
+     The builtin answers false for a non-String `obj2`, as
+     `mrb_str_equal()` does. This saves `Array#include?`, `Array#index`,
+     `Array#delete` and their kin a method search, and the call frame,
+     for every String element they compare. */
+  else if (mrb_string_p(obj1) &&
+           mrb_str_ptr(obj1)->c == mrb->idx_class[MRB_IDX_OP_STR_EQ]) {
+    return mrb_str_equal(mrb, obj1, obj2);
+  }
+  struct RClass *c = mrb_class(mrb, obj1);
+  mrb_method_t m = mrb_method_search_vm(mrb, &c, MRB_OPSYM(eq));
+  if (MRB_METHOD_UNDEF_P(m) || !MRB_METHOD_CFUNC_P(m)) return -1;
+  if (MRB_METHOD_CFUNC(m) == mrb_obj_equal_m) return FALSE;
+  mrb_value result = mrb_funcall_argv(mrb, obj1, MRB_OPSYM(eq), 1, &obj2);
+  return mrb_test(result);
+}
+
+/*
+ * Checks for equality between `obj1` and `obj2` as `rb_equal()` does in
+ * CRuby: what `mrb_equal_in_c()` answers, and otherwise the answer of the
+ * `==` written in Ruby, called from here.
  */
 MRB_API mrb_bool
 mrb_equal(mrb_state *mrb, mrb_value obj1, mrb_value obj2)
 {
-  if (mrb_obj_eq(mrb, obj1, obj2)) return TRUE;
-#ifndef MRB_NO_FLOAT
-  /* value mixing with integer and float */
-  else if (mrb_integer_p(obj1) && mrb_float_p(obj2)) {
-    if (mrb_int_float_cmp(mrb_integer(obj1), mrb_float(obj2)) == 0)
-      return TRUE;
-  }
-  else if (mrb_float_p(obj1) && mrb_integer_p(obj2)) {
-    if (mrb_int_float_cmp(mrb_integer(obj2), mrb_float(obj1)) == 0)
-      return TRUE;
-  }
-#endif
-#ifdef MRB_USE_BIGINT
-  else if (mrb_bigint_p(obj1) &&
-      (mrb_integer_p(obj2) || mrb_bigint_p(obj2) || mrb_float_p(obj2))) {
-    if (mrb_bint_cmp(mrb, obj1, obj2) == 0)
-      return TRUE;
-  }
-#endif
-  else if (!mrb_func_basic_p(mrb, obj1, MRB_OPSYM(eq), mrb_obj_equal_m)) {
-    mrb_value result = mrb_funcall_argv(mrb, obj1, MRB_OPSYM(eq), 1, &obj2);
-    if (mrb_test(result)) return TRUE;
-  }
-  return FALSE;
+  int r = mrb_equal_in_c(mrb, obj1, obj2);
+  if (r >= 0) return (mrb_bool)r;
+  mrb_value result = mrb_funcall_argv(mrb, obj1, MRB_OPSYM(eq), 1, &obj2);
+  return mrb_test(result);
 }
 
 /*
@@ -138,8 +175,8 @@ mrb_true(mrb_state *mrb, mrb_value obj)
  *  Always returns the empty string.
  */
 
-static mrb_value
-nil_to_s(mrb_state *mrb, mrb_value obj)
+mrb_value
+mrb_nil_to_s(mrb_state *mrb, mrb_value obj)
 {
   mrb_value str = mrb_str_new_frozen(mrb, NULL, 0);
   RSTR_CODERANGE_SET(mrb_str_ptr(str), MRB_STR_CODERANGE_7BIT);
@@ -226,8 +263,8 @@ true_xor(mrb_state *mrb, mrb_value obj)
  * The string representation of `true` is "true".
  */
 
-static mrb_value
-true_to_s(mrb_state *mrb, mrb_value obj)
+mrb_value
+mrb_true_to_s(mrb_state *mrb, mrb_value obj)
 {
   mrb_value str = mrb_str_new_lit_frozen(mrb, "true");
   RSTR_CODERANGE_SET(mrb_str_ptr(str), MRB_STR_CODERANGE_7BIT);
@@ -335,8 +372,8 @@ false_or(mrb_state *mrb, mrb_value obj)
  * 'nuf said...
  */
 
-static mrb_value
-false_to_s(mrb_state *mrb, mrb_value obj)
+mrb_value
+mrb_false_to_s(mrb_state *mrb, mrb_value obj)
 {
   mrb_value str = mrb_str_new_lit_frozen(mrb, "false");
   RSTR_CODERANGE_SET(mrb_str_ptr(str), MRB_STR_CODERANGE_7BIT);
@@ -349,7 +386,7 @@ static const mrb_mt_entry nil_rom_entries[] = {
   MRB_MT_ENTRY(false_or,    MRB_OPSYM(or), MRB_ARGS_REQ(1)),  /* 15.2.4.3.2  */
   MRB_MT_ENTRY(false_xor,   MRB_OPSYM(xor), MRB_ARGS_REQ(1)),  /* 15.2.4.3.3  */
   MRB_MT_ENTRY(mrb_true,    MRB_SYM_Q(nil), MRB_ARGS_NONE()),  /* 15.2.4.3.4  */
-  MRB_MT_ENTRY(nil_to_s,    MRB_SYM(to_s),  MRB_ARGS_NONE()),  /* 15.2.4.3.5  */
+  MRB_MT_ENTRY(mrb_nil_to_s,    MRB_SYM(to_s),  MRB_ARGS_NONE()),  /* 15.2.4.3.5  */
   MRB_MT_ENTRY(nil_inspect, MRB_SYM(inspect), MRB_ARGS_NONE()),
   MRB_MT_ENTRY(nil_match,   MRB_OPSYM(match), MRB_ARGS_REQ(1)),
 };
@@ -358,16 +395,16 @@ static const mrb_mt_entry true_rom_entries[] = {
   MRB_MT_ENTRY(true_and,  MRB_OPSYM(and), MRB_ARGS_REQ(1)),  /* 15.2.5.3.1  */
   MRB_MT_ENTRY(true_or,   MRB_OPSYM(or), MRB_ARGS_REQ(1)),  /* 15.2.5.3.2  */
   MRB_MT_ENTRY(true_xor,  MRB_OPSYM(xor), MRB_ARGS_REQ(1)),  /* 15.2.5.3.3  */
-  MRB_MT_ENTRY(true_to_s, MRB_SYM(to_s),  MRB_ARGS_NONE()),  /* 15.2.5.3.4  */
-  MRB_MT_ENTRY(true_to_s, MRB_SYM(inspect), MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(mrb_true_to_s, MRB_SYM(to_s),  MRB_ARGS_NONE()),  /* 15.2.5.3.4  */
+  MRB_MT_ENTRY(mrb_true_to_s, MRB_SYM(inspect), MRB_ARGS_NONE()),
 };
 
 static const mrb_mt_entry false_rom_entries[] = {
   MRB_MT_ENTRY(false_and,  MRB_OPSYM(and), MRB_ARGS_REQ(1)),  /* 15.2.4.3.1  */
   MRB_MT_ENTRY(false_or,   MRB_OPSYM(or), MRB_ARGS_REQ(1)),  /* 15.2.4.3.2  */
   MRB_MT_ENTRY(false_xor,  MRB_OPSYM(xor), MRB_ARGS_REQ(1)),  /* 15.2.4.3.3  */
-  MRB_MT_ENTRY(false_to_s, MRB_SYM(to_s),  MRB_ARGS_NONE()),  /* 15.2.6.3.4  */
-  MRB_MT_ENTRY(false_to_s, MRB_SYM(inspect), MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(mrb_false_to_s, MRB_SYM(to_s),  MRB_ARGS_NONE()),  /* 15.2.6.3.4  */
+  MRB_MT_ENTRY(mrb_false_to_s, MRB_SYM(inspect), MRB_ARGS_NONE()),
 };
 
 void
@@ -689,6 +726,15 @@ mrb_ensure_int_type(mrb_state *mrb, mrb_value val)
 }
 
 #ifndef MRB_NO_FLOAT
+/* whether a Numeric answers to_f, its respond_to_missing? having a say */
+static mrb_bool
+numeric_to_f_p(mrb_state *mrb, mrb_value val)
+{
+  if (mrb_respond_to(mrb, val, MRB_SYM(to_f))) return TRUE;
+  return mrb_test(mrb_funcall_id(mrb, val, MRB_SYM_Q(respond_to_missing), 2,
+                                 mrb_symbol_value(MRB_SYM(to_f)), mrb_true_value()));
+}
+
 /*
  * Ensures that the given mruby value `val` is a Float.
  *
@@ -705,6 +751,9 @@ mrb_ensure_int_type(mrb_state *mrb, mrb_value val)
  *   using `mrb_complex_to_f` (typically requires the imaginary part to be zero).
  * - `MRB_TT_BIGINT` (if `MRB_USE_BIGINT` is defined): Converted to Float
  *   using `mrb_bint_as_float`.
+ *
+ * Another Numeric is converted with its `to_f`, as in CRuby, which must
+ * answer a Float.
  *
  * If `val` cannot be converted to a Float (e.g., it's a String, Array, or
  * an incompatible Complex number), a `TypeError` is raised.
@@ -740,6 +789,14 @@ mrb_ensure_float_type(mrb_state *mrb, mrb_value val)
 #endif
 
     default:
+      if (mrb_obj_is_kind_of(mrb, val, mrb_class_get_id(mrb, MRB_SYM(Numeric))) &&
+          numeric_to_f_p(mrb, val)) {
+        mrb_value f = mrb_funcall_argv(mrb, val, MRB_SYM(to_f), 0, NULL);
+        if (!mrb_float_p(f)) {
+          mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %T into Float (%T#to_f gives %T)", val, val, f);
+        }
+        return f;
+      }
       mrb_raisef(mrb, E_TYPE_ERROR, "%Y cannot be converted to Float", val);
       /* not reached */
       return val;

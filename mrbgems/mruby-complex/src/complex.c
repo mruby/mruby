@@ -337,6 +337,7 @@ complex_s_rect(mrb_state *mrb, mrb_value self)
 static mrb_value
 complex_float_to_i(mrb_state *mrb, mrb_value self, mrb_float f)
 {
+  mrb_check_num_exact(mrb, f);
 #ifdef MRB_USE_BIGINT
   if (!FIXABLE_FLOAT(f)) {
     return mrb_bint_new_float(mrb, f);
@@ -845,15 +846,17 @@ mrb_complex_div(mrb_state *mrb, mrb_value self, mrb_value rhs)
     return complex_new(mrb, F(ldexp)(zr_p.s, zr_p.x), F(ldexp)(zi_p.s, zi_p.x));
   }
   else {
+    /* mrb_div_float(): a zero divisor (both parts zero) is NaN, as
+       elsewhere, without a C division by zero */
     if (F(fabs)(br) > F(fabs)(bi)) {
       r = bi / br;
       den = br + r * bi;
-      return complex_new(mrb, (ar + ai * r) / den, (ai - ar * r) / den);
+      return complex_new(mrb, mrb_div_float(ar + ai * r, den), mrb_div_float(ai - ar * r, den));
     }
     else {
-      r = br / bi;
+      r = mrb_div_float(br, bi);
       den = bi + r * br;
-      return complex_new(mrb, (ar * r + ai) / den, (ai * r - ar) / den);
+      return complex_new(mrb, mrb_div_float(ar * r + ai, den), mrb_div_float(ai * r - ar, den));
     }
   }
 }
@@ -970,6 +973,28 @@ complex_one(mrb_state *mrb)
 #endif
 }
 
+#if defined(MRB_USE_BIGINT) && !defined(MRB_COMPLEX_FLOAT_ONLY)
+/* Integer#** refuses a result past a million bits ("exponent too large").
+   Exact parts grow the same way under repeated multiplying, a bit or more
+   per unit of the exponent, so they are held to the same size here: without
+   it a large exponent multiplies ever longer integers for good. */
+#define COMPLEX_POW_MAX_BYTES (1000000 / 8)
+
+static void
+complex_pow_check(mrb_state *mrb, mrb_value z)
+{
+  if (mrb_type(z) != MRB_TT_COMPLEX || !COMP_VALUE_P(z)) return;
+
+  struct mrb_complex *p = complex_ptr(mrb, z);
+  if ((mrb_bigint_p(p->v.real) && mrb_bint_memsize(p->v.real) > COMPLEX_POW_MAX_BYTES) ||
+      (mrb_bigint_p(p->v.imaginary) && mrb_bint_memsize(p->v.imaginary) > COMPLEX_POW_MAX_BYTES)) {
+    mrb_raise(mrb, E_RANGE_ERROR, "exponent too large");
+  }
+}
+#else
+#define complex_pow_check(mrb, z) ((void)0)
+#endif
+
 /* Square-and-multiply, n >= 0.  Exact parts stay exact; float parts repeat
    the same float multiply, which still beats the polar arm's transcendental
    round trip: (1+2i)**2 is (-3+4i), not (-3+4.000000000000002i). */
@@ -983,7 +1008,10 @@ complex_pow_int(mrb_state *mrb, mrb_value x, mrb_int n)
   while (n > 0) {
     if (n & 1) r = mrb_complex_mul(mrb, r, z);
     n >>= 1;
-    if (n) z = mrb_complex_mul(mrb, z, z);
+    if (n) {
+      z = mrb_complex_mul(mrb, z, z);
+      complex_pow_check(mrb, z);
+    }
     mrb_gc_arena_restore(mrb, ai);
     mrb_gc_protect(mrb, r);
     mrb_gc_protect(mrb, z);

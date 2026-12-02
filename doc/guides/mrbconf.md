@@ -74,6 +74,26 @@ end
 - Default value is `0x40000 - MRB_STACK_GROWTH`.
 - Raises `RuntimeError` when stack size exceeds this value.
 
+`MRB_USE_C_STACK_CHECK`
+
+- Compiles a check of the machine (C) stack into the paths where C enters
+  the VM (`mrb_funcall`, `mrb_yield` and their kin, `mrb_vm_run`); a send
+  from Ruby to Ruby is not checked, as it grows no machine stack.
+- The host sets the floor with `mrb_c_stack_limit_set(mrb, limit)`; an
+  entry that finds the stack below it raises `SystemStackError` instead of
+  running off the stack. NULL (the default) turns the check off at run time.
+- For a target with a small fixed stack, where a block called from a C
+  method, or a C method that recurses, nests the VM on the machine stack.
+- Without this macro `mrb_c_stack_limit_set` and `mrb_c_stack_check` are
+  macros that do nothing.
+
+`MRB_C_STACK_GROWS_UP`
+
+- Tells the check of `MRB_USE_C_STACK_CHECK` that the machine stack grows
+  toward higher addresses, so the limit is a ceiling.
+- Undefined by default: the stack grows downward and the limit is a floor,
+  as on x86, ARM, RISC-V, Xtensa and WebAssembly.
+
 ## Primitive type configuration
 
 `MRB_USE_FLOAT32`
@@ -86,11 +106,13 @@ end
 - When defined removes floating-point numbers from mruby.
 - It makes mruby easier to handle in "Micro-controller without FPU" and "Kernel Space".
 - A floating-point literal in Ruby source is read as the Integer `0`, with a compiler warning.
+- Bytecode from an `mrbc` built with floating-point numbers still loads. Running one of its floating-point literals raises `NotImplementedError`, and code that does not reach one runs.
 
 `MRB_INT32`
 
 - When defined, or `MRB_INT64` are not defined on 32-bit CPU mode, `mrb_int` will be defined as `int32_t`.
 - Conflicts with `MRB_INT64`.
+- Bytecode from an `mrbc` whose integers are 64 bits wide still loads. Running one of its integer literals past 32 bits gives an Integer from `mruby-bigint`, or raises `RangeError` without it.
 
 `MRB_INT64`
 
@@ -127,6 +149,33 @@ end
 
 - Default value is `1024`.
 - Specifies number of `RBasic` per each heap page.
+
+`MRB_USE_REDUCTION`
+
+- Counts reductions in the VM, one for each method call and each taken jump.
+- With `mruby-task`, a task runs for `MRB_REDUCTION_BUDGET` reductions and then
+  gives way, in place of the time slice counted by the tick. The same program
+  then switches tasks at the same places on every run. The tick still drives
+  `sleep` and the other timed waits, and a task woken by it still preempts.
+- A C function counts as one reduction however long it runs, so a task that
+  spends its time in one is not preempted meanwhile.
+- The GC step an allocation owes is taken at the next method call or jump
+  rather than inside the allocation.
+- Costs one decrement and one branch at each method call and taken jump.
+
+`MRB_REDUCTION_BUDGET`
+
+- Default value is `4000`.
+- Ignored when `MRB_USE_REDUCTION` isn't defined.
+- Specifies the number of reductions in a slice. Must be between `1` and
+  `32767`.
+
+`MRB_GC_REDUCTION_SLACK`
+
+- Default value is `64`.
+- Ignored when `MRB_USE_REDUCTION` isn't defined.
+- Specifies the GC debt, in objects, that code allocating without a method call
+  or a jump may run up before an allocation takes the GC step itself.
 
 `MRB_GC_MALLOC_THRESHOLD`
 
@@ -227,6 +276,18 @@ end
 
 ## Other configuration
 
+`MRC_USE_THREAD_LOCAL`
+
+- Makes the state of `mruby-compiler` per-thread, so that several threads can
+  compile at once, each on an `mrb_state` of its own.
+- Without it the compiler keeps the `mrb_state` it allocates through, the
+  arena of the parse under way and the symbol ids of that parse in
+  process-wide variables, and two threads compiling at the same time corrupt
+  each other's parse.
+- Needs thread-local storage from the compiler and its runtime, which is why
+  it is not the default. `MRC_THREAD_LOCAL` names the storage class where the
+  compiler is not one `include/mruby/common.h` knows.
+
 `MRB_USE_MALLOC_TRIM`
 
 - Call `malloc_trim(0)` for each `mrb_full_gc()` call.
@@ -303,6 +364,38 @@ end
 `MRB_NO_METHOD_CACHE`
 
 - Disable method cache to save memory.
+
+`MRB_USE_REFINEMENTS`
+
+- Adds refinements: `Module#refine`, `Module#refinements`, `main.using`,
+  `Module#using`, `Module.used_modules`, `Module.used_refinements`,
+  `Proc#refined`, and the `Refinement` class with `#target`, `#refined_class`
+  and `#import_methods`.
+- `Proc#refined(*modules)` returns a copy of a proc with the modules'
+  refinements active in its body, as in CRuby, including the `ArgumentError`
+  for `define_method` with such a proc; with no modules it returns the proc
+  itself. One difference: the procs of
+  `Symbol#to_proc` and `Method#to_proc`, Ruby lambdas here, are accepted.
+- Scope is lexical, as in CRuby: from the `using` call to the end of the file
+  or of the class or module body. A method defined before the `using` does not
+  see it; a block written in the scope does. `super` in a refined method
+  reaches the refined class, and refinements come before the class's prepended
+  modules. Each `mrb_load_*` call is a separate file, so `using` in one mirb
+  line does not reach the next.
+- Honored by the sends the VM makes, the operator instructions, `__send__`,
+  `send`, `public_send`, `respond_to?` and `defined?(obj.method)`. Not honored
+  by `Kernel#method`, `Module#instance_method`, `method_defined?`,
+  `Symbol#to_proc`, string interpolation's `to_s`, `==` asked by containers,
+  or any `mrb_funcall()` made from C.
+- `using` written in a block given a class to run under (`class_eval {}`,
+  `Class.new {}`, a `refine` block) is kept to that block, as CRuby keeps it.
+  One written in an `eval` string installs into the enclosing file or class
+  body, where CRuby keeps it to the string.
+- A refinement of a guarded operator (`Integer#+`, `String#[]`, `==` and the
+  like) turns that operator's fast path off for every caller, as CRuby's
+  `opt_plus` is; sends under a `using` skip the method cache.
+- A proc carries its scope by index in flag bits, so `struct RProc` does not
+  grow; at most 2047 scopes can be alive at once.
 
 `MRB_METHOD_CACHE_SIZE`
 

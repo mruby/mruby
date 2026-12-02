@@ -23,10 +23,12 @@ module MRuby
       end
     end
 
-    # Bind every cross build to the build it borrows `mrbc` from.
+    # Bind every build that borrows `mrbc` to the build it borrows it from:
+    # each cross build, and each other build that compiles Ruby without an
+    # `mrbc` of its own (see `Build#borrows_mrbc?`).
     #
-    # A cross build cannot settle this as it is declared, because the `host`
-    # it would borrow from may be written after it, and `Build.new` reopens a
+    # A build cannot settle this as it is declared, because the `host` it
+    # would borrow from may be written after it, and `Build.new` reopens a
     # name already taken rather than initialising it afresh: a build generated
     # then to fill the gap would swallow the `host` the config goes on to
     # declare. So the question is asked here instead, once from the Rakefile,
@@ -36,7 +38,7 @@ module MRuby
     # config alone has written this early.
     def resolve_mrbc_hosts
       mrbc_builds = {}
-      targets.values.grep(CrossBuild).each{|target| target.bind_mrbc_host(mrbc_builds)}
+      targets.values.select(&:borrows_mrbc?).each{|target| target.bind_mrbc_host(mrbc_builds)}
     end
   end
 
@@ -95,7 +97,8 @@ module MRuby
 
     include Rake::DSL
     include LoadGems
-    attr_accessor :name, :bins, :exts, :file_separator, :build_dir, :gem_clone_dir, :libdir_name
+    attr_accessor :name, :bins, :exts, :file_separator, :gem_clone_dir, :libdir_name
+    attr_reader :build_dir
     attr_reader :defines
     attr_reader :products, :libmruby_core_objs, :libmruby_objs, :gems, :toolchains, :presym, :mrbc_build, :gem_dir_to_repo_url
     attr_reader :compile_rules
@@ -247,11 +250,14 @@ module MRuby
     # it takes when nothing moves it, so that a build with `MRUBY_BUILD_DIR`
     # pointing anywhere else compiles what a build inside the tree compiles.
     #
-    # The tree is written as `.`, and under that name the build compiles the
-    # sources by the names they have from the tree, so that what it compiles
-    # is the same wherever the tree sits. A config that writes another name
-    # for the tree is asking for that name in the output, which no relative
-    # name carries, and its build compiles with the paths as they are.
+    # The tree is written as `.`, and under that name the build compiles by
+    # relative names: it runs the compilers from the build directory and
+    # names the sources and the generated files by where they sit from
+    # there, `../src/vm.c` and `host/src/symbol.c`, which is the same
+    # wherever the tree sits as long as the build directory sits at the
+    # same depth. A config that writes another name for the tree is asking
+    # for that name in the output, which no relative name carries, and its
+    # build compiles with the paths as they are.
     #
     # The two maps overlap where the build directory is inside the tree, and
     # both `gcc` and `clang` answer a path both cover with the longer prefix,
@@ -261,7 +267,8 @@ module MRuby
     #
     # No compiler flag reaches the file names `mrbc` records for a backtrace
     # under `enable_debug`: those are the names the build passes it, and the
-    # build passes the names of the tree wherever it compiles by them.
+    # build passes the names of the tree wherever it compiles by relative
+    # names.
     def enable_file_prefix_map(source: ".", build: source == "." ? "build" : "#{source}/build")
       file_prefix_map(MRUBY_ROOT, source)
       file_prefix_map(@build_root, build)
@@ -278,26 +285,59 @@ module MRuby
       @file_prefix_map_source = nil
     end
 
-    # Whether the compilers are handed the names the sources have from the
-    # tree, instead of the paths they have on this machine.
+    # Whether the compilers are handed relative names for the sources and
+    # the build directory, instead of the paths they have on this machine.
     #
     # This is the same question as whether the tree is written as `.`: a
-    # relative name is what a path under the tree looks like once the tree
-    # itself is dropped from it, so the build compiles under that name what
-    # the map would otherwise write. A build that keeps its paths, or that
-    # writes another name for the tree, has no such name to compile with.
+    # relative name is what a path looks like once the directory it is
+    # named from is dropped from it, so the build compiles under such names
+    # what the map would otherwise write. A build that keeps its paths, or
+    # that writes another name for the tree, has no such name to compile
+    # with.
     def compile_relative?
       @file_prefix_map_source == "."
     end
 
-    # The name a compile is given for +path+: the one it has from the tree,
-    # where it sits under the tree and the build compiles by such names, and
-    # the path as it is anywhere else.
+    # The directory a compile of this build runs from, which a relative name
+    # in the flags is written against: the build directory where the build
+    # compiles by relative names, so that the objects and the generated
+    # files are named from where they are and the tree from beside them,
+    # and the tree anywhere else.
+    def compile_dir
+      compile_relative? ? @build_root : MRUBY_ROOT
+    end
+
+    # The name a compile is given for +path+: the one it has from the
+    # directory the compile runs from, where the path sits under the tree or
+    # the build directory and the build compiles by relative names, and the
+    # path as it is anywhere else.
     #
     # A path this leaves alone is one no build of this tree can name the same
-    # way twice, an external gem or a build directory somewhere else, and it
-    # reaches the compiler as the machine spells it.
+    # way twice, an external gem outside both, and it reaches the compiler
+    # as the machine spells it. A relative path is one a config wrote, and
+    # a config writes it against the tree.
     def compile_path(path)
+      return path unless compile_relative?
+      path = File.expand_path(path, MRUBY_ROOT) unless Pathname.new(path).absolute?
+      return path unless [MRUBY_ROOT, @build_root].any? {|dir| path == dir || path.start_with?("#{dir}/") }
+      path.relative_path_from(@build_root)
+    rescue ArgumentError
+      # Another drive on Windows, which no relative name reaches.
+      path
+    end
+
+    # The path a name in a dependency file stands for: what the compiler was
+    # given, read back against the directory it ran from.
+    def resolve_compile_path(name)
+      File.expand_path(name, compile_dir)
+    end
+
+    # The name a path has from the tree, where the build compiles by
+    # relative names, and the path as it is anywhere else. This is what
+    # `mrbc` is given, since the name it records for a backtrace is read by
+    # people and not by the compiler; a path outside the tree is left as it
+    # is.
+    def tree_path(path)
       return path unless compile_relative?
       return "." if path == MRUBY_ROOT
       prefix = "#{MRUBY_ROOT}/"
@@ -544,6 +584,8 @@ EOS
 
       if (gem = @gems["mruby-bin-mrbc"])
         @mrbcfile = exefile("#{gem.build.build_dir}/bin/mrbc")
+      elsif @mrbc_host
+        @mrbcfile = MRuby.targets[@mrbc_host].mrbcfile
       elsif !host? && (host = MRuby.targets["host"])
         if (gem = host.gems["mruby-bin-mrbc"])
           @mrbcfile = exefile("#{gem.build.build_dir}/bin/mrbc")
@@ -552,6 +594,15 @@ EOS
         end
       end
       @mrbcfile || fail("external mrbc or mruby-bin-mrbc gem in current('#{@name}') or 'host' build is required")
+    end
+
+    # Named against the directory the build was started from, as the one
+    # given to `new` is, and expanded the same way: the rules of the build are
+    # keyed by the names they are defined under, and the `mrbc` it makes for
+    # itself is named to it in full (`mrbcfile=`), so the two have to agree
+    # on the spelling of the directory.
+    def build_dir=(dir)
+      @build_dir = File.expand_path(dir)
     end
 
     def mrbcfile=(path)
@@ -565,8 +616,8 @@ EOS
     # Whether this build has a `mrbc` to lend: one it was given, one it
     # generated for itself (`create_mrbc_build` hands that one over through
     # `mrbcfile=`), or one it builds from the gem. This is the question
-    # `mrbcfile` asks of `host` on behalf of a native build; a build with
-    # `disable_libmruby` and no `mruby-bin-mrbc` answers no.
+    # `bind_mrbc_host` asks of `host` on behalf of a build that borrows; a
+    # build with `disable_libmruby` and no `mruby-bin-mrbc` answers no.
     def supplies_mrbc?
       mrbcfile_external? || !@gems['mruby-bin-mrbc'].nil?
     end
@@ -574,6 +625,102 @@ EOS
     def mrbcfile_external?
       @mrbcfile_external
     end
+
+    # Whether this build compiles Ruby with an `mrbc` it does not make, and so
+    # has one bound to it by `MRuby.resolve_mrbc_hosts`: a build that makes
+    # `libmruby` without `mruby-bin-mrbc` or an `mrbc` it was given. `host`
+    # makes its own (`create_mrbc_build`), as a build generated here does.
+    # A cross build always borrows, since the `mrbc` it would make runs on
+    # the target; see `CrossBuild#borrows_mrbc?`.
+    def borrows_mrbc?
+      !host? && !internal? && libmruby_enabled? && !supplies_mrbc?
+    end
+
+    # The defines a target and the `mrbc` it borrows have to agree on.
+    #
+    # The bytecode `mrbc` emits has to be loadable on the target, and
+    # `src/load.c` refuses a whole irep over a single pool entry the target
+    # cannot represent: under `MRB_NO_FLOAT` a float literal is one, and under
+    # `MRB_INT32` an integer literal wider than 32 bits, which an `mrbc` whose
+    # integers are 64 bits wide writes as `IREP_TT_INT64`. A define that
+    # decides what a pool entry may hold belongs in this list, which is where
+    # the comparison below, the name of a generated build and the defines it
+    # carries all read the question from.
+    #
+    # The list answers for what a build config writes. A target whose
+    # integers are 32 bits wide without saying so (a 32-bit machine, or
+    # `MRB_NAN_BOXING`) is not told apart from one whose integers are 64.
+    MRBC_DEFINES = %w[MRB_NO_FLOAT MRB_INT32].freeze
+
+    # Bind this target to the build it borrows `mrbc` from, generating one
+    # where none will do.
+    #
+    # A `host` the build config declares is borrowed as it is written. Where
+    # there is none, where it has no `mrbc` to lend, or where it answers
+    # otherwise, the target borrows a build generated here, named for the
+    # answer it carries rather than for the target that asked for it: targets
+    # that agree share one, and it belongs to none of them. `mrbc_builds`
+    # carries the ones this pass has generated, so a config with several
+    # targets that borrow builds `mrbc` once per answer.
+    #
+    # The name is one the build config does not write, so a build generated
+    # here cannot take a name the config wants, and `build/mrbc` is where
+    # `mrbc` built for its own sake goes, which is where `build_config/mrbc.rb`
+    # already puts it. `build/host` is left to a `host` the config declares.
+    def bind_mrbc_host(mrbc_builds)
+      return if mrbcfile_external?
+      needed = mrbc_defines(self)
+      host = MRuby.targets['host']
+      if host && host.supplies_mrbc? && mrbc_defines(host) == needed
+        @mrbc_host = 'host'
+      else
+        @mrbc_host = (mrbc_builds[needed] ||= generate_mrbc_build(needed))
+        # `tasks/presym.rake` reads this to leave the generated build's
+        # objects to it, which a target named `mrbc` would otherwise scan as
+        # its own.
+        @mrbc_build = MRuby.targets[@mrbc_host]
+      end
+    end
+
+    def generate_mrbc_build(needed)
+      name = mrbc_build_name(needed)
+      if MRuby.targets[name]
+        fail "cannot generate the `mrbc' build for '#{@name}': " \
+             "the build config already declares a build named '#{name}'"
+      end
+      MRuby::Build.new(name, internal: true) do |conf|
+        conf.toolchain
+        conf.build_mrbc_exec
+        conf.disable_libmruby
+        conf.compilers.each {|c| c.defines.concat(needed)}
+      end
+      name
+    end
+
+    # The answer `build` gives to every question in `MRBC_DEFINES`, as the
+    # defines it says yes to.
+    #
+    # Both lists a build config writes answer, the way `Build#has_define?`
+    # reads them, because `Command::Compiler#all_flags` puts `build.defines`
+    # on the same command line as a compiler's own. `Build#has_define?` itself
+    # cannot be asked here: it refuses until the gems are set up, and every
+    # `mrbc` is bound before that.
+    def mrbc_defines(build)
+      own = build.defines.flatten.map {|d| d.to_s.split('=', 2).first}
+      MRBC_DEFINES.select do |d|
+        own.include?(d) || build.compilers.any? {|c| c.has_define?(d)}
+      end
+    end
+
+    # Name a generated build after the defines it carries, so that the name
+    # says which targets can borrow it. A build that carries none is the one a
+    # plain `host` would have been.
+    def mrbc_build_name(defines)
+      answer = defines.empty? ? 'default' :
+               defines.map {|d| d.delete_prefix('MRB_').downcase.tr('_', '-')}.join('+')
+      "mrbc/#{answer}"
+    end
+    private :generate_mrbc_build, :mrbc_defines, :mrbc_build_name
 
     def compilers
       COMPILERS.map do |c|
@@ -916,6 +1063,10 @@ EOS
       super
     end
 
+    def borrows_mrbc?
+      true
+    end
+
     def mrbcfile
       return super if mrbcfile_external?
       unless @mrbc_host
@@ -923,46 +1074,6 @@ EOS
              "binds it once the whole build config has been read"
       end
       MRuby::targets[@mrbc_host].mrbcfile
-    end
-
-    # The defines a target and the `mrbc` it borrows have to agree on.
-    #
-    # The bytecode `mrbc` emits has to be loadable on the target, and
-    # `src/load.c` refuses a whole irep over a single pool entry the target
-    # cannot represent: under `MRB_NO_FLOAT` a float literal is one. A define
-    # that decides what a pool entry may hold belongs in this list, which is
-    # where the comparison below, the name of a generated build and the
-    # defines it carries all read the question from.
-    MRBC_DEFINES = %w[MRB_NO_FLOAT].freeze
-
-    # Bind this target to the build it borrows `mrbc` from, generating one
-    # where none will do.
-    #
-    # A `host` the build config declares is borrowed as it is written. Where
-    # there is none, where it has no `mrbc` to lend, or where it answers
-    # otherwise, the target borrows a build generated here, named for the
-    # answer it carries rather than for the target that asked for it: targets
-    # that agree share one, and it belongs to none of them. `mrbc_builds`
-    # carries the ones this pass has generated, so a config with several
-    # cross targets builds `mrbc` once per answer.
-    #
-    # The name is one the build config does not write, so a build generated
-    # here cannot take a name the config wants, and `build/mrbc` is where
-    # `mrbc` built for its own sake goes, which is where `build_config/mrbc.rb`
-    # already puts it. `build/host` is left to a `host` the config declares.
-    def bind_mrbc_host(mrbc_builds)
-      return if mrbcfile_external?
-      needed = mrbc_defines(self)
-      host = MRuby.targets['host']
-      if host && host.supplies_mrbc? && mrbc_defines(host) == needed
-        @mrbc_host = 'host'
-      else
-        @mrbc_host = (mrbc_builds[needed] ||= generate_mrbc_build(needed))
-        # `tasks/presym.rake` reads this to leave the generated build's
-        # objects to it, which a target named `mrbc` would otherwise scan as
-        # its own.
-        @mrbc_build = MRuby.targets[@mrbc_host]
-      end
     end
 
     def run_test
@@ -994,46 +1105,5 @@ EOS
     protected
 
     def create_mrbc_build; end
-
-    private
-
-    def generate_mrbc_build(needed)
-      name = mrbc_build_name(needed)
-      if MRuby.targets[name]
-        fail "cannot generate the `mrbc' build for '#{@name}': " \
-             "the build config already declares a build named '#{name}'"
-      end
-      MRuby::Build.new(name, internal: true) do |conf|
-        conf.toolchain
-        conf.build_mrbc_exec
-        conf.disable_libmruby
-        conf.compilers.each {|c| c.defines.concat(needed)}
-      end
-      name
-    end
-
-    # The answer `build` gives to every question in `MRBC_DEFINES`, as the
-    # defines it says yes to.
-    #
-    # Both lists a build config writes answer, the way `Build#has_define?`
-    # reads them, because `Command::Compiler#all_flags` puts `build.defines`
-    # on the same command line as a compiler's own. `Build#has_define?` itself
-    # cannot be asked here: it refuses until the gems are set up, and every
-    # `mrbc` is bound before that.
-    def mrbc_defines(build)
-      own = build.defines.flatten.map {|d| d.to_s.split('=', 2).first}
-      MRBC_DEFINES.select do |d|
-        own.include?(d) || build.compilers.any? {|c| c.has_define?(d)}
-      end
-    end
-
-    # Name a generated build after the defines it carries, so that the name
-    # says which targets can borrow it. A build that carries none is the one a
-    # plain `host` would have been.
-    def mrbc_build_name(defines)
-      answer = defines.empty? ? 'default' :
-               defines.map {|d| d.delete_prefix('MRB_').downcase.tr('_', '-')}.join('+')
-      "mrbc/#{answer}"
-    end
   end # CrossBuild
 end # MRuby

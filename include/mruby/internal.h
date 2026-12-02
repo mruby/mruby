@@ -37,6 +37,17 @@ void mrb_ci_svar_set(mrb_state *mrb, struct mrb_context *c, mrb_callinfo *ci, st
    recording itself runs inside marking and cannot allocate. */
 void mrb_svars_reserve(mrb_state *mrb, struct mrb_context *c);
 
+#ifdef MRUBY_COMPILE_H
+/* Walk the top-level local variables of a parsed program, which is how
+   `eval` carries the caller's variables into the block it compiles.
+   Written by mruby-compiler and called by mruby-eval, so the typedef its
+   callback is spelled with is declared here rather than in each of them:
+   the amalgamation puts both in one translation unit, where a second copy
+   of a typedef is a redefinition. */
+typedef mrb_bool mrb_parser_foreach_top_variable_func(mrb_state *mrb, mrb_sym sym, void *user);
+void mrb_parser_foreach_top_variable(mrb_state *mrb, struct mrb_parser_state *p, mrb_parser_foreach_top_variable_func *func, void *user);
+#endif
+
 #ifdef MRUBY_CLASS_H
 struct RClass *mrb_vm_define_class(mrb_state*, mrb_value, mrb_value, mrb_sym);
 struct RClass *mrb_vm_define_module(mrb_state*, mrb_value, mrb_sym);
@@ -45,18 +56,45 @@ void mrb_class_name_class(mrb_state*, struct RClass*, struct RClass*, mrb_sym);
 mrb_bool mrb_const_name_p(mrb_state*, const char*, mrb_int);
 mrb_value mrb_class_find_path(mrb_state*, struct RClass*);
 mrb_value mrb_mod_to_s(mrb_state *, mrb_value);
+mrb_value mrb_nil_to_s(mrb_state *, mrb_value);
+mrb_value mrb_true_to_s(mrb_state *, mrb_value);
+mrb_value mrb_false_to_s(mrb_state *, mrb_value);
+#ifndef MRB_NO_FLOAT
+mrb_value mrb_flo_to_s(mrb_state *, mrb_value);
+#endif
 void mrb_method_added(mrb_state *mrb, struct RClass *c, mrb_sym mid);
+mrb_value mrb_mod_define_method_m(mrb_state *mrb, struct RClass *c);
+void mrb_mod_define_method_scoped(mrb_state *mrb, struct RClass *c, mrb_sym mid, mrb_method_t m);
 mrb_noreturn void mrb_method_missing(mrb_state *mrb, mrb_sym name, mrb_value self, mrb_value args);
 mrb_method_t mrb_vm_find_method(mrb_state *mrb, struct RClass *c, struct RClass **cp, mrb_sym mid);
+void mrb_vm_context_nest(mrb_state *mrb, struct mrb_context *c);
+#ifdef MRB_USE_REFINEMENTS
+/* refinement.c / class.c / proc.c */
+struct RArray *mrb_vm_refinements(mrb_state *mrb, const mrb_callinfo *ci);
+struct RArray *mrb_proc_refinements(mrb_state *mrb, const struct RProc *p);
+mrb_bool mrb_proc_refined_p(mrb_state *mrb, const struct RProc *p);
+struct RArray *mrb_vm_caller_refinements(mrb_state *mrb);
+mrb_method_t mrb_vm_find_refined_method(mrb_state *mrb, struct RArray *scope, struct RClass *c, struct RClass **cp, mrb_sym mid, struct RClass *exclude);
+mrb_method_t mrb_vm_find_method_in_scope(mrb_state *mrb, struct RArray *scope, struct RClass *c, struct RClass **cp, mrb_sym mid);
+mrb_bool mrb_refined_mid_p(mrb_state *mrb, mrb_sym mid);
+void mrb_refinement_method_added(mrb_state *mrb, struct RClass *refinement, mrb_sym mid);
+void mrb_refinement_ancestry_changed(mrb_state *mrb, struct RClass *c, struct RClass *m);
+void mrb_proc_set_refscope(mrb_state *mrb, struct RProc *p, struct RArray *scope);
+struct RArray *mrb_refscope_at(mrb_state *mrb, uint32_t idx);
+struct RProc *mrb_scope_proc_new(mrb_state *mrb, const mrb_irep *irep);
+void mrb_gc_clear_dead_refscopes(mrb_state *mrb);
+#endif
 mrb_value mrb_mod_const_missing(mrb_state *mrb, mrb_value mod);
+int mrb_mod_method_visibility(mrb_state *mrb, mrb_value mod);
 mrb_value mrb_const_missing(mrb_state *mrb, mrb_value mod, mrb_sym sym);
 size_t mrb_class_mt_memsize(mrb_state*, struct RClass*);
 mrb_value mrb_obj_extend(mrb_state*, mrb_value obj);
 #endif
 
-/* inline index opcode guards (class.c); see `idx_class` in `struct mrb_state` */
-void mrb_idx_op_init(mrb_state *mrb);
-void mrb_idx_op_update(mrb_state *mrb, mrb_sym mid);
+/* builtin operator guards (class.c); see `idx_class` and `bop_redefined` in
+   `struct mrb_state` */
+void mrb_builtin_op_init(mrb_state *mrb);
+void mrb_builtin_op_update(mrb_state *mrb, mrb_sym mid);
 void mrb_idx_op_rearm(mrb_state *mrb, enum mrb_idx_op_slot slot);
 
 mrb_value mrb_obj_equal_m(mrb_state *mrb, mrb_value);
@@ -64,14 +102,8 @@ mrb_value mrb_obj_equal_m(mrb_state *mrb, mrb_value);
 /* debug */
 size_t mrb_packed_int_len(uint32_t num);
 size_t mrb_packed_int_encode(uint32_t num, uint8_t *p);
-uint32_t mrb_packed_int_decode(const uint8_t *p, const uint8_t **newpos);
+uint32_t mrb_packed_int_decode(const uint8_t *p, const uint8_t *end, const uint8_t **newpos);
 
-/* dump */
-#ifdef MRUBY_IREP_H
-int mrb_dump_irep(mrb_state *mrb, const mrb_irep *irep, uint8_t flags, uint8_t **bin, size_t *bin_size);
-#ifndef MRB_NO_STDIO
-#endif
-#endif
 
 /* codedump */
 void mrb_codedump_all(mrb_state *mrb, struct RProc *proc);
@@ -81,9 +113,16 @@ void mrb_codedump_all_file(mrb_state *mrb, struct RProc *proc, FILE *out);
 
 /* error */
 mrb_noreturn void mrb_raise_nomemory(mrb_state *mrb);
+mrb_noreturn void mrb_no_method_error_recv(mrb_state *mrb, mrb_sym id, mrb_value recv, mrb_value args, const char *fmt, ...);
+mrb_noreturn void mrb_name_error_recv(mrb_state *mrb, mrb_sym id, mrb_value recv, const char *fmt, ...);
 mrb_value mrb_exc_inspect(mrb_state *mrb, mrb_value exc);
 mrb_value mrb_exc_backtrace(mrb_state *mrb, mrb_value exc);
+mrb_noreturn void mrb_exc_raise_with_cause(mrb_state *mrb, mrb_value exc, mrb_value cause);
 mrb_value mrb_get_backtrace(mrb_state *mrb);
+mrb_value mrb_get_packed_backtrace(mrb_state *mrb);
+mrb_value mrb_exc_packed_backtrace(mrb_state *mrb, mrb_value exc);
+mrb_int mrb_backtrace_len(mrb_value bt);
+mrb_bool mrb_backtrace_location(mrb_state *mrb, mrb_value bt, mrb_int i, const char **file, int32_t *lineno, mrb_sym *mid, mrb_value *str);
 void mrb_exc_mesg_set(mrb_state *mrb, struct RException *exc, mrb_value mesg);
 mrb_value mrb_exc_mesg_get(mrb_state *mrb, struct RException *exc);
 mrb_value mrb_f_raise(mrb_state*, mrb_value);
@@ -104,7 +143,36 @@ struct mrb_backtrace_location {
 
 /* gc */
 size_t mrb_gc_mark_mt(mrb_state*, struct RClass*);
+int mrb_equal_in_c(mrb_state*, mrb_value, mrb_value);
+void mrb_gc_each_live_object(mrb_state*, int (*)(mrb_state*, struct RBasic*, void*), void*);
 void mrb_gc_free_mt(mrb_state*, struct RClass*);
+#ifdef MRB_USE_REDUCTION
+void mrb_gc_reduction_step(mrb_state*);
+#endif
+#ifdef MRB_USE_GC_WEAK
+/* A table that holds objects weakly, defined by a gem that sets
+   MRB_USE_GC_WEAK: what it holds is not marked through it, and `clear` is
+   called once marking is complete, before the sweep, to drop each object
+   mrb_gc_weak_dead_p() reports. `clear` may neither allocate nor run Ruby
+   code. `after`, unless NULL, is called by GC.start once it has collected,
+   and may run Ruby code. `syms`, unless NULL, is called by the symbol GC,
+   and calls `mark` with each value the table keeps that may be a Symbol:
+   an immediate is never dropped, so the table may be its only holder. The
+   table owns the node and links it with mrb_gc_weak_add(), and unlinks it
+   before the node is freed. */
+struct mrb_gc_weak {
+  struct mrb_gc_weak *prev, *next;
+  void (*clear)(mrb_state *mrb, struct mrb_gc_weak *weak);
+  void (*after)(mrb_state *mrb, struct mrb_gc_weak *weak);
+  void (*syms)(mrb_state *mrb, struct mrb_gc_weak *weak,
+               void (*mark)(mrb_state *mrb, mrb_value v));
+};
+void mrb_gc_weak_add(mrb_state *mrb, struct mrb_gc_weak *weak);
+void mrb_gc_weak_remove(mrb_state *mrb, struct mrb_gc_weak *weak);
+/* Only in a `clear` callback: whether `v`, which the table holds, is to be
+   freed by this sweep. An immediate value never is. */
+mrb_bool mrb_gc_weak_dead_p(mrb_state *mrb, mrb_value v);
+#endif
 
 /* hash */
 size_t mrb_hash_memsize(mrb_value obj);
@@ -116,6 +184,12 @@ uint32_t mrb_obj_hash_code(mrb_state *mrb, mrb_value key);
 /* irep */
 struct mrb_insn_data mrb_decode_insn(const mrb_code *pc);
 #ifdef MRUBY_IREP_H
+#define MRB_MAKE_STATIC_IREP(nlocals, nregs, iseq, syms) { \
+  nlocals, nregs, 0, MRB_IREP_STATIC, \
+  iseq, NULL, syms, NULL, NULL, NULL, \
+  sizeof(iseq), 0, sizeof((syms)) / sizeof((syms)[0]), 0, 0, \
+}
+
 void mrb_irep_free(mrb_state*, struct mrb_irep*);
 
 static inline const struct mrb_irep_catch_handler *
@@ -179,8 +253,13 @@ mrb_value mrb_rational_hash(mrb_state *mrb, mrb_value rat);
 void mrb_rational_copy(mrb_state *mrb, mrb_value x, mrb_value y);
 int mrb_rational_mark(mrb_state *mrb, struct RBasic *rat);
 #endif
+#ifdef MRB_USE_COERCE
+mrb_value mrb_num_coerce_bin(mrb_state *mrb, mrb_value x, mrb_value y, mrb_sym op);
+#endif
 #ifdef MRB_USE_SET
 size_t mrb_gc_mark_set(mrb_state *mrb, struct RBasic *set);
+/* calls `func` with each element of a Set, for the symbol GC */
+void mrb_set_foreach(mrb_state *mrb, struct RBasic *set, void (*func)(mrb_state*, mrb_value, void*), void *data);
 void mrb_gc_free_set(mrb_state *mrb, struct RBasic *set);
 size_t mrb_set_memsize(mrb_value);
 #endif
@@ -238,6 +317,53 @@ mrb_value mrb_vm_svar_get(mrb_state *mrb, enum mrb_svar_index key);
 void mrb_vm_svar_set(mrb_state *mrb, enum mrb_svar_index key, mrb_value v);
 
 #ifdef MRUBY_PROC_H
+#define MRB_MAKE_STATIC_PROC_FROM_IREP(irep) { \
+  NULL, MRB_TT_PROC, MRB_GC_RED, MRB_OBJ_IS_FROZEN, MRB_PROC_SCOPE | MRB_PROC_STRICT | MRB_PROC_ORPHAN, \
+  { &irep }, NULL, { NULL } \
+}
+
+#if !defined(__cplusplus) || __cplusplus >= 202002L
+/* The parameter is not spelled `func`: a macro parameter is replaced in the
+   member designator too, so that name would rewrite `.func` into `..` the
+   argument. Naming the member is what this needs, rather than writing a
+   function pointer through the union's first member, which is an object
+   pointer: C gives that conversion no meaning, and a target whose function
+   pointers are wider than its object pointers (the small cores mruby is
+   built for among them) would lose half of it. */
+#define MRB_MAKE_STATIC_PROC_FROM_FUNC(cfunc) { \
+  NULL, MRB_TT_PROC, MRB_GC_RED, MRB_OBJ_IS_FROZEN, MRB_PROC_CFUNC_FL | MRB_PROC_ORPHAN, \
+  { .func = cfunc }, NULL, { NULL } \
+}
+#else
+/*
+ *  In C++ older than C++20, "designated initializer" is not available.
+ *  Instead, use the function-based initialization method.
+ *
+ *  However, this approach may require dynamic initialization at runtime even
+ *  for variables modified with `static const`, so the following precautions
+ *  should be taken:
+ *    - `static const`-qualified function-local variables are initialized
+ *      during the first function call. Checking whether they have been
+ *      initialized also incurs overhead associated with ensuring thread
+ *      safety.
+ *    - `static const`-qualified global variables are included as part of the
+ *      program’s initialization process. To minimize the impact of
+ *      initialization order, it is strongly recommended to keep external
+ *      references to a minimum.
+ */
+#define MRB_MAKE_STATIC_PROC_FROM_FUNC(func) mrb_make_static_proc_from_func(func)
+static inline struct RProc
+mrb_make_static_proc_from_func(mrb_func_t func)
+{
+  struct RProc p = {
+    NULL, MRB_TT_PROC, MRB_GC_RED, MRB_OBJ_IS_FROZEN, MRB_PROC_CFUNC_FL | MRB_PROC_ORPHAN,
+    {}, NULL, { NULL }
+  };
+  p.body.func = func;
+  return p;
+}
+#endif
+
 /* A closed env may carry one slot past its locals: the special-variable
  * container of the scope the env escapes from, which mrb_env_detach()
  * moves there and svar_owner() reads back, or, for a scope that holds no
@@ -293,6 +419,10 @@ void mrb_env_detach_all(mrb_state *mrb, struct mrb_context *c, mrb_bool resolve)
 struct RBasic *mrb_svar_frame_container(struct mrb_context *c, mrb_callinfo *ci);
 void mrb_proc_merge_lvar(mrb_state *mrb, mrb_irep *irep, struct REnv *env, int num, const mrb_sym *lv, const mrb_value *stack);
 mrb_value mrb_proc_local_variables(mrb_state *mrb, const struct RProc *proc);
+/* The env of `ci`'s frame, made if the frame has none; NULL where the frame
+   is a cfunc's and has no locals to keep.  A scope that has to outlive its
+   frame asks for one. */
+struct REnv *mrb_vm_ci_env_reify(mrb_state *mrb, struct mrb_context *c, mrb_callinfo *ci);
 const struct RProc *mrb_proc_get_caller(mrb_state *mrb, struct REnv **env);
 mrb_value mrb_proc_get_self(mrb_state *mrb, const struct RProc *p, struct RClass **target_class_p);
 mrb_bool mrb_proc_eql(mrb_state *mrb, mrb_value self, mrb_value other);
@@ -305,6 +435,14 @@ size_t mrb_gc_mark_range(mrb_state *mrb, struct RRange *r);
 #endif
 
 /* string */
+
+/*
+ *  Converts `obj` to a string.
+ *  The difference from `mrb_obj_as_string()` is that, if there is no
+ *  mruby's built-in function to convert the object to a string, it returns
+ *  `mrb_undef_value()` instead of calling the `#to_s` method.
+ */
+mrb_value mrb_obj_as_string_nomethod(mrb_state *mrb, mrb_value obj);
 
 /* Writing what a string's bytes are read as, and what reading them came back
    with. mruby/string.h hands both fields back to anyone who asks, since what
@@ -378,7 +516,6 @@ uint32_t mrb_str_hash(mrb_state *mrb, mrb_value str);
 mrb_value mrb_str_dump(mrb_state *mrb, mrb_value str);
 mrb_value mrb_str_inspect(mrb_state *mrb, mrb_value str);
 mrb_bool mrb_str_beg_len(mrb_int str_len, mrb_int *begp, mrb_int *lenp);
-mrb_value mrb_str_byte_subseq(mrb_state *mrb, mrb_value str, mrb_int beg, mrb_int len);
 mrb_value mrb_str_aref(mrb_state *mrb, mrb_value str, mrb_value idx, mrb_value len);
 void mrb_str_aset(mrb_state *mrb, mrb_value str, mrb_value idx, mrb_value len, mrb_value replace);
 
@@ -460,13 +597,115 @@ void mrb_str_check_byte_pos(mrb_state *mrb, mrb_value str, mrb_int pos);
 /* Write the UTF-8 spelling of a codepoint into a buffer of at least four
    bytes, and return how many it took (1-4), or 0 for a value that spells no
    character. What counts as one, and why a surrogate does spell one here
-   while mrb_utf8len() says it does not, is in the definition in string.c. */
+   while mrb_utf8len() says it does not, is in the definition in string.c.
+   A build that indexes by byte has one writer, mruby-regexp, which spells a
+   named codepoint as the bytes it matches; a byte build without the gem
+   carries none of it. */
+#if defined(MRB_UTF8_STRING) || defined(HAVE_MRUBY_REGEXP_GEM)
 mrb_int mrb_utf8_to_buf(char *buf, mrb_int cp);
+#endif
 
-/* UTF-8: what a run of bytes spells, and how many characters a string holds.
-   Only a build that indexes strings by character has to answer either, so a
-   build without MRB_UTF8_STRING carries none of them. What has to read a
-   string whatever the build encodes it in asks through mrb_enc_* below. */
+/* UTF-8: what a run of bytes spells. A build that indexes strings by
+   character reads through this on every character, so it is compiled
+   wherever that build compiles. A build that indexes by byte has one
+   reader, unpack("U") in mruby-pack, which reads UTF-8 whatever the build
+   indexes by: the gem defines HAVE_MRUBY_PACK_GEM for its own files alone,
+   so that build compiles the scan there and nowhere else, and a byte
+   build without the gem compiles none of it. What a caller reading a
+   string whatever the build encodes it in asks is mrb_enc_* below. */
+#if defined(MRB_UTF8_STRING) || defined(HAVE_MRUBY_PACK_GEM)
+/* What the sequence at `p`, which has to be a byte of the string rather than
+   `e` itself, has the form of. Which forms spell a character is a view the
+   scan keeps none of: it reads the length the lead byte claims, asks that
+   every byte after the lead continue it, and holds the byte after the lead
+   inside the bounds the caller's table gives for that lead. Everything a
+   view has to say about a sequence shows in those two bytes, so the table
+   is the view, one pair {lo, hi} per lead byte from 0xC0 that admits no
+   byte outside the continuation bytes 0x80-0xBF, and the answer is
+     n > 0               the shortest spelling, over n (1-4) bytes, of the
+                         value stored through `uv`
+     MRB_UTF8_MALFORMED  a byte that leads nothing, or a byte inside the
+                         claimed length that is no continuation byte
+     MRB_UTF8_TRUNCATED  fewer bytes before `e` than the lead byte claims
+     MRB_UTF8_REDUNDANT  a second byte below the table's lower bound, which
+                         a table set at the floor of each length makes the
+                         form of a value that has a shorter spelling
+     MRB_UTF8_EXCLUDED   a second byte above the table's upper bound
+     MRB_UTF8_LONG       a lead byte claiming five or six bytes, the lengths
+                         RFC 3629 withdrew, which a reader that admits them
+                         reads for itself
+   Nothing is stored through `uv` for a negative answer, and a caller that
+   wants the form alone passes NULL for it. The tables sit above: string.c
+   holds RFC 3629's for mrb_utf8len() below, and mruby-pack holds
+   unpack("U")'s. The scan is inline so that each reader takes it with its
+   table folded in, and one that counts characters pays nothing for the
+   value it never asked for. */
+#define MRB_UTF8_MALFORMED (-1)
+#define MRB_UTF8_TRUNCATED (-2)
+#define MRB_UTF8_REDUNDANT (-3)
+#define MRB_UTF8_EXCLUDED  (-4)
+#define MRB_UTF8_LONG      (-5)
+
+static inline mrb_int
+mrb_utf8_scan(const char *p, const char *e, uint32_t *uv, const uint8_t bounds[][2])
+{
+  /* the byte length a lead byte claims, by its top five bits; the last entry
+     folds 0xF8-0xFF together and they are told apart below. The table lives
+     in the function, as the lookup tables of boxing_word.h do, so that a
+     translation unit that never reads through the scan emits neither, at
+     any optimization level. */
+  static const uint8_t lead[32] = {
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 2, 3, 3, 4, 0
+  };
+  const unsigned char *q = (const unsigned char*)p;
+  unsigned char c = q[0];
+  mrb_int n = lead[c >> 3];
+
+  if (n <= 1) {
+    if (n == 1) {
+      if (uv) *uv = c;
+      return 1;
+    }
+    /* a continuation byte leads nothing; 0xF8-0xFD claim five or six,
+       the lengths RFC 3629 withdrew, which a reader that wants them reads
+       for itself */
+    return (c < 0xF8 || c >= 0xFE) ? MRB_UTF8_MALFORMED : MRB_UTF8_LONG;
+  }
+  if (n > e - p) return MRB_UTF8_TRUNCATED;
+
+  /* Each byte after the lead has to continue it. A second byte inside its
+     bounds has, since the table admits nothing else, so only one outside
+     them walks the sequence to tell a malformed one from a bounded one. The
+     later checks nest in the order the bytes come, so a length costs the
+     compares up to its own and none past it. Read as a signed char, a
+     continuation byte is one below -0x40, a single compare where the mask
+     takes three. A caller that wants the form alone passes no `uv`, and the
+     value is dead code the compiler drops. */
+  const uint8_t *b = bounds[c - 0xC0];
+  if (q[1] < b[0] || q[1] > b[1]) {
+    for (mrb_int i = 1; i < n; i++) {
+      if ((signed char)q[i] >= -0x40) return MRB_UTF8_MALFORMED;
+    }
+    return q[1] < b[0] ? MRB_UTF8_REDUNDANT : MRB_UTF8_EXCLUDED;
+  }
+  uint32_t v = ((c & (0x7F >> n)) << 6) | (q[1] & 0x3F);
+  if (n > 2) {
+    if ((signed char)q[2] >= -0x40) return MRB_UTF8_MALFORMED;
+    v = (v << 6) | (q[2] & 0x3F);
+    if (n > 3) {
+      if ((signed char)q[3] >= -0x40) return MRB_UTF8_MALFORMED;
+      v = (v << 6) | (q[3] & 0x3F);
+    }
+  }
+  if (uv) *uv = v;
+  return n;
+}
+#endif
+
+/* How many characters a string holds, and where each one is. Only a build
+   that indexes strings by character has to answer, so a build without
+   MRB_UTF8_STRING carries none of them. */
 #ifdef MRB_UTF8_STRING
 /* The byte length of the character at `str`, which has to be a byte of the
    string rather than `end` itself, and 1 for a run of bytes that spells no
@@ -488,6 +727,7 @@ uint32_t mrb_utf8_decode(const char *p, const char *e, mrb_int *lenp);
 mrb_int mrb_utf8_strlen(const char *str, mrb_int byte_len);
 #endif
 
+#ifdef HAVE_MRUBY_REGEXP_GEM
 /* Whether more than one byte can spell one character in what this build
    reads. The three functions below answer what a given run of bytes spells,
    which is what a reader wants; this is for the few places that have to know
@@ -543,6 +783,8 @@ mrb_enc_decode(const char *p, const char *e, mrb_int *lenp)
   return (uint8_t)*p;
 #endif
 }
+#endif  /* HAVE_MRUBY_REGEXP_GEM */
+
 /* What a case conversion makes of each character. `capitalize` asks two things
    of one string, title case at the front and lower case behind it, and `swap`
    asks per character, so a mode is what a method does rather than one case. */
@@ -563,7 +805,14 @@ enum mrb_case_mode {
    or empty. A caller takes -1 as "the ASCII loop I have is the whole answer",
    which is what every build without the tables answers to every string.
    `swapcase` lives in mruby-string-ext and reaches the tables through this, so
-   they are asked about in one place. */
+   they are asked about in one place.
+   The walk raises rather than answering in two cases: `ArgumentError` for a
+   run of bytes that spells no character, which is what CRuby answers for the
+   same input, and `FrozenError` for a frozen receiver it would convert, raised
+   before anything is read. A string it answers -1 for is not looked at for
+   freezing: the caller's own loop is the one that writes it, and the one that
+   refuses it. A refused conversion leaves the receiver as it was: the answer
+   is built beside the string and taken only at the end. */
 #if defined(MRB_UTF8_STRING) && !defined(MRB_USE_ASCII_CTYPE)
 int mrb_str_case_convert_unicode(mrb_state *mrb, mrb_value str, enum mrb_case_mode mode);
 #else
@@ -635,15 +884,43 @@ void mrb_uni_case_unfold_range(uint32_t lo, uint32_t hi,
 mrb_value mrb_attr_reader(mrb_state *mrb, mrb_value obj);
 mrb_value mrb_attr_writer(mrb_state *mrb, mrb_value obj);
 
+/* symbol */
+/* How many symbols are preallocated, the largest of their numbers; a
+   dynamic symbol is numbered from there. The count is a macro of the presym
+   table header, which symbol.c alone includes (see there). */
+mrb_sym mrb_presym_max(void);
+/* keeps a dynamic symbol from the symbol GC for good */
+void mrb_sym_pin(mrb_state *mrb, mrb_sym sym);
+
 /* variable */
 mrb_value mrb_vm_special_get(mrb_state*, mrb_sym);
 void mrb_vm_special_set(mrb_state*, mrb_sym, mrb_value);
 mrb_value mrb_vm_cv_get(mrb_state*, mrb_sym);
 void mrb_vm_cv_set(mrb_state*, mrb_sym, mrb_value);
-mrb_value mrb_vm_const_get(mrb_state*, mrb_sym);
-mrb_bool mrb_vm_const_defined_p(mrb_state *mrb, const struct RProc *proc, mrb_sym sym);
-mrb_value mrb_vm_const_get_noraise(mrb_state *mrb, const struct RProc *proc, mrb_sym sym);
+mrb_value mrb_vm_const_get(mrb_state*, mrb_sym, mrb_bool *cachep);
+mrb_bool mrb_vm_const_defined_p(mrb_state *mrb, mrb_callinfo *ci, mrb_sym sym);
+mrb_value mrb_vm_const_get_noraise(mrb_state *mrb, mrb_callinfo *ci, mrb_sym sym, mrb_bool load);
+mrb_value mrb_const_get_noraise(mrb_state *mrb, struct RClass *mod, mrb_sym sym, mrb_bool load);
+mrb_value mrb_vm_const_get_path(mrb_state *mrb, mrb_value mod, mrb_sym sym);
+/* the marks Module#private_constant and #deprecate_constant leave */
+#define MRB_CONST_PRIVATE    1
+#define MRB_CONST_DEPRECATED 2
+int mrb_const_flags(mrb_state *mrb, struct RClass *c, mrb_sym sym);
+void mrb_const_flags_set(mrb_state *mrb, struct RClass *c, mrb_sym sym, int flag, mrb_bool on);
+void mrb_const_flags_copy(mrb_state *mrb, struct RClass *dst, struct RClass *src);
+mrb_bool mrb_const_lookup_at(mrb_state *mrb, struct RClass *c, mrb_sym sym, mrb_value *vp, mrb_bool load);
+void mrb_autoload_define(mrb_state *mrb, struct RClass *c, mrb_sym sym, mrb_value path);
+mrb_value mrb_autoload_path(mrb_state *mrb, struct RClass *c, mrb_sym sym, mrb_bool inherit);
+mrb_bool mrb_autoload_p(mrb_value v);
 mrb_bool mrb_vm_cv_defined_p(mrb_state *mrb, const struct RProc *proc, mrb_sym sym);
+struct RClass *mrb_vm_cref_class(mrb_state *mrb, mrb_callinfo *ci);
+struct RClass *mrb_vm_definee_class(mrb_state *mrb, mrb_callinfo *ci);
+#ifndef MRB_NO_CONST_CACHE
+void mrb_const_cache_forget_irep(mrb_state *mrb, const struct mrb_irep *irep);
+#else
+#define mrb_const_cache_forget_irep(mrb, irep) ((void)0)
+#endif
+struct RProc *mrb_method_proc_new(mrb_state *mrb, const mrb_irep *irep);
 mrb_bool mrb_gv_defined(mrb_state *mrb, mrb_sym sym);
 #ifdef MRUBY_VARIABLE_H
 void mrb_gv_foreach(mrb_state *mrb, mrb_iv_foreach_func *func, void *p);
@@ -662,6 +939,52 @@ mrb_value mrb_exc_const_get(mrb_state *mrb, mrb_sym sym);
 
 /* GC functions */
 void mrb_gc_mark_gv(mrb_state*);
+/* A String, Array, Struct, Set, Fiber, Proc or inline struct has no iv slot in
+   its struct, so its instance variables live in a side table keyed by the
+   object (variable.c). The table exists only once such an object has been
+   given an ivar. */
+static inline mrb_bool
+mrb_obj_iv_slot_p(enum mrb_vtype tt)
+{
+  switch (tt) {
+    case MRB_TT_OBJECT:
+    case MRB_TT_CLASS:
+    case MRB_TT_MODULE:
+    case MRB_TT_SCLASS:
+    case MRB_TT_HASH:
+    case MRB_TT_CDATA:
+    case MRB_TT_EXCEPTION:
+      return TRUE;
+    default:
+      return FALSE;
+  }
+}
+/* Set on an object with an entry in the side table, so that nothing else has
+   to look it up. A Proc uses every flag bit, this one included (see
+   MRB_PROC_CASPEC_MASK), so Procs are looked up, but only once a Proc has been
+   given an ivar (mrb_gc.giv_proc). */
+#define MRB_FL_HAS_GIV (1 << 19)
+static inline mrb_bool
+mrb_gc_giv_p(mrb_state *mrb, struct RBasic *obj)
+{
+  if (!mrb->giv) return FALSE;
+  switch (obj->tt) {
+    case MRB_TT_STRING:
+    case MRB_TT_ARRAY:
+    case MRB_TT_STRUCT:
+    case MRB_TT_SET:
+    case MRB_TT_FIBER:
+    case MRB_TT_ISTRUCT:
+      return MRB_FLAG_TEST(obj, MRB_FL_HAS_GIV) != 0;
+    case MRB_TT_PROC:
+      return mrb->gc.giv_proc;
+    default:
+      return FALSE;
+  }
+}
+size_t mrb_gc_mark_giv(mrb_state *mrb, struct RBasic *obj);
+void mrb_gc_free_giv(mrb_state *mrb, struct RBasic *obj);
+void mrb_gc_free_giv_all(mrb_state *mrb);
 void mrb_gc_free_gv(mrb_state*);
 size_t mrb_gc_mark_iv(mrb_state*, struct RObject*);
 void mrb_gc_free_iv(mrb_state*, struct RObject*);
@@ -751,6 +1074,14 @@ mrb_shape_lookup(mrb_state *mrb, mrb_iv_shape *shape, mrb_sym sym)
 #define MRB_CI_MODFUNC_P(ci) MRB_FLAG_CHECK((ci)->vis, 3)
 #define MRB_CI_SET_MODFUNC(ci) MRB_FLAG_ON((ci)->vis, 3)
 #define MRB_CI_CLEAR_MODFUNC(ci) MRB_FLAG_OFF((ci)->vis, 3)
+/* The frame was given the class to define in rather than finding a method
+   in it: `class_eval` and its kin run a block this way.  A `def` written in
+   the block adds to that class, and so does one written in a block inside
+   it, which carries the class as MRB_PROC_GIVEN_CLASS.  Not copied to the
+   env, unlike the flags below bit 4; the walk reads the procs. */
+#define MRB_CI_GIVEN_CLASS_P(ci) MRB_FLAG_CHECK((ci)->vis, 4)
+#define MRB_CI_SET_GIVEN_CLASS(ci) MRB_FLAG_ON((ci)->vis, 4)
+void mrb_vm_ci_inherit_visibility(mrb_state *mrb, const struct RProc *p);
 mrb_int mrb_ci_bidx(mrb_callinfo *ci);
 mrb_int mrb_ci_nregs(mrb_callinfo *ci);
 mrb_value mrb_exec_irep(mrb_state *mrb, mrb_value self, const struct RProc *p);
@@ -808,10 +1139,19 @@ mrb_int mrb_bint_cmp(mrb_state *mrb, mrb_value x, mrb_value y);
 void mrb_gc_free_bint(mrb_state *mrb, struct RBasic *x);
 void mrb_bint_copy(mrb_state *mrb, mrb_value x, mrb_value y);
 size_t mrb_bint_memsize(mrb_value x);
+size_t mrb_bint_abs_bytes(mrb_value x);
 mrb_value mrb_bint_hash(mrb_state *mrb, mrb_value x);
 mrb_value mrb_bint_sqrt(mrb_state *mrb, mrb_value x);
-mrb_int mrb_bint_size(mrb_state *mrb, mrb_value bint);
-mrb_value mrb_bint_from_bytes(mrb_state *mrb, const uint8_t *bytes, mrb_int len);
+/* The bytes mrb_bint_new_bytes() takes to build a Bignum the size of this
+   one.  Rounded up to a whole number of limbs, so it is not the length of the
+   value: a Bignum of 9 significant bytes answers 12 where a limb is 4. */
+mrb_int mrb_bint_bytes_size(mrb_state *mrb, mrb_value bint);
+/* Build a Bignum out of `len` bytes taken as they lie, straight into the
+   limbs: which digit a byte lands in follows sizeof(mp_limb) and the host's
+   byte order, and the answer is always positive.  So the bytes are bits to
+   fill a Bignum with, not a number written down; a caller reading a number
+   off a wire wants a spelled byte order and is not served by this. */
+mrb_value mrb_bint_new_bytes(mrb_state *mrb, const uint8_t *bytes, mrb_int len);
 mrb_int mrb_bint_sign(mrb_state *mrb, mrb_value bint);
 mrb_value mrb_bint_gcd(mrb_state *mrb, mrb_value x, mrb_value y);
 mrb_value mrb_bint_lcm(mrb_state *mrb, mrb_value x, mrb_value y);
@@ -821,6 +1161,12 @@ mrb_value mrb_bint_abs(mrb_state *mrb, mrb_value x);
 #ifdef MRB_USE_TASK_SCHEDULER
 /* GC marking for task scheduler */
 void mrb_task_mark_all(mrb_state *mrb);
+/* calls `ctx` with each task's context and `val` with its values, for the
+   symbol GC */
+void mrb_task_foreach(mrb_state *mrb, void (*ctx)(mrb_state*, struct mrb_context*),
+                      void (*val)(mrb_state*, mrb_value));
+/* vm.c: whether the running task can be switched away from here */
+mrb_bool mrb_task_across_c_boundary(mrb_state *mrb);
 #endif
 
 /* Internal object allocation without type validation (gc.c) */

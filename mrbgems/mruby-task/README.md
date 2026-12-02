@@ -40,6 +40,22 @@ scheduler automatically switches to the next ready task when:
 - A task calls `sleep`, `Task.pass`, or `join`.
 - A task finishes execution.
 
+A task whose timeslice has expired gives way at its next taken jump, method or
+block entry, or return from a C function, not in the middle of straight-line
+code. A task that calls `sleep`, `Task.pass`, or `join` stops there.
+
+### Reduction-Based Preemption
+
+When mruby is built with `MRB_USE_REDUCTION`, a timeslice is a count instead of
+a time: a task runs for `MRB_REDUCTION_BUDGET` reductions (default: 4000), one
+for each method call and each taken jump, and then gives way. The same program
+then switches tasks at the same places on every run, which makes a scheduling
+bug repeatable. The tick is still needed: it drives `sleep` and the other timed
+waits, and a task it wakes still preempts the running one.
+
+A C function counts as one reduction however long it runs, so a task that
+spends its time inside one is not preempted meanwhile.
+
 ## Functionality
 
 ### Creating Tasks
@@ -179,6 +195,22 @@ Task.run
 
   ```ruby
   task.terminate
+  ```
+
+- **`#raise`**: Raises an exception in the task, at the place it stopped. A
+  task that waits or is suspended is made ready to take it, and the `rescue`
+  and `ensure` clauses around that place run. The arguments are those of
+  `Kernel#raise`. A finished task ignores it.
+
+  A task can hold such an exception back with `Task.__raise_mode = mode`,
+  the modes of CRuby's `Thread.handle_interrupt`: `0` takes it wherever the
+  task stopped (the default), `1` only at a wait (a sleep, a join, a blocking
+  pop), and `2` not until the mode changes. Code that changes several pieces
+  of state together runs with `1`, so that an exception cannot arrive
+  between two of them.
+
+  ```ruby
+  task.raise(IOError, "connection lost")
   ```
 
 - **`#join`**: Blocks the current task until the target task completes.
@@ -357,6 +389,9 @@ Timing parameters can be configured via C defines:
 ```
 
 Default timeslice: `MRB_TICK_UNIT * MRB_TIMESLICE_TICK_COUNT = 12ms`
+
+`MRB_TIMESLICE_TICK_COUNT` is not used under `MRB_USE_REDUCTION`, where
+`MRB_REDUCTION_BUDGET` sets the length of a timeslice.
 
 ### Stack Configuration
 
@@ -565,6 +600,38 @@ MRB_API void mrb_task_proc_set(mrb_state *mrb, mrb_value task,
 ```
 
 These functions are designed for **picoruby-sandbox** to reuse task objects for multiple executions without reallocating memory. `mrb_task_init_context()` fully reinitializes the context, while `mrb_task_proc_set()` only updates the proc pointer.
+
+### Trace Hook API (`MRB_USE_TASK_TRACE`)
+
+```c
+enum mrb_task_trace_event {
+  MRB_TASK_TRACE_CREATE,      /* created and queued (READY) */
+  MRB_TASK_TRACE_SWITCH_IN,   /* the scheduler is about to run the task */
+  MRB_TASK_TRACE_SWITCH_OUT,  /* the task returned; t->status / t->reason say why */
+  MRB_TASK_TRACE_STATE,       /* another context changed the task's status */
+  MRB_TASK_TRACE_FREE,        /* the task is about to be freed */
+};
+
+typedef void (*mrb_task_trace_func)(mrb_state *mrb, const mrb_task *t,
+                                    int event, void *ud);
+
+MRB_API void mrb_task_set_trace_hook(mrb_state *mrb, mrb_task_trace_func fn,
+                                     void *ud);
+```
+
+Enabled only when the build defines `MRB_USE_TASK_TRACE`; otherwise the hook
+points compile to nothing. The define changes the layout of `mrb_state`, so
+put it in `conf.defines` for the whole build, not in one gem's flags:
+
+```ruby
+conf.defines << 'MRB_USE_TASK_TRACE'
+```
+
+Events come only from the VM's own thread: wakeups by the tick interrupt show
+up as the next `SWITCH_IN`, and `mrb_execute_proc_synchronously()` is not
+traced. The hook may run inside the scheduler's critical section or the GC,
+so it must be cheap and must not allocate, raise, or call into the VM.
+Setting a hook replaces the previous one; `NULL` clears it.
 
 ### Example: Event Loop Integration (WASM)
 
@@ -824,11 +891,28 @@ The equivalent C entry points are `mrb_gc_scheduler_driven()`,
 
 ### Relationship with Fiber
 
-Tasks and Fibers both use `mrb_context` but are **not compatible**:
+A fiber works as it does in any other build: create one, resume it, let it
+finish, inside a task body or outside one. Adding this gem takes nothing away.
 
-- Tasks are scheduled automatically by the preemptive scheduler.
-- Fibers require explicit `Fiber.yield` and `resume` calls.
-- Do not mix Tasks and Fibers in the same application.
+What the two cannot do is share a context. A `mrb_context` carries a 4-bit
+`status`, and the scheduler reads the same field mruby-fiber writes, down to
+the same value: `MRB_TASK_STOPPED` is `MRB_FIBER_TERMINATED`. So a context is
+either a fiber's or a task's, and code that arranges for one context to be both
+leaves the scheduler unable to tell which it is looking at.
+
+- Tasks are scheduled by the scheduler; fibers are driven by `Fiber.yield` and
+  `#resume`. Each owns its context for as long as it lives.
+- Do not hand a task's context to a fiber or the other way round.
+
+A task can be switched away from inside a fiber it resumed: a timeslice may
+expire there, and `sleep`, `Task.pass`, `Task#join` and `Queue#pop` park the
+task as they do outside one, which resumes in that fiber. The exceptions
+follow the rule for a C function that re-entered the VM, where `sleep` blocks
+the whole VM and `Task.pass`, `Task#join` and a blocking `Queue#pop` raise
+`RuntimeError`: a fiber resumed under such a C function or with
+`mrb_fiber_resume()`, and a fiber entered with `Fiber#transfer`, which has no
+resumer to lead back to the task. A fiber left unfinished when its task stops
+is over: it answers `alive?` with `false`.
 
 ### Relationship with mruby-sleep
 

@@ -465,3 +465,525 @@ assert('next inside rescue continues the loop') do
   end
   assert_equal 300, v
 end
+
+assert('$! names the exception a rescue clause is running') do
+  # `$!` is read where a clause is entered and put back where it is left, so
+  # it names the exception only for as long as a clause of that begin runs.
+  # The restore is also an ensure over the clauses, so `return`, `break` and a
+  # raise of the clause's own leave the name as they found it.
+  assert_equal 'a', (begin; raise 'a'; rescue; $!.message; end)
+  assert_nil $!
+
+  # `rescue => e` names the same object
+  assert_true (begin; raise 'b'; rescue => e; e.equal?($!); end)
+
+  # a nested rescue puts back what the outer one set
+  outer = begin
+            raise 'outer'
+            rescue
+              begin; raise 'inner'; rescue; end
+              $!.message
+            end
+  assert_equal 'outer', outer
+  assert_nil $!
+
+  # the clause that matches is the one that names it
+  assert_equal TypeError, (begin; raise TypeError, 't'; rescue ArgumentError; nil; rescue TypeError; $!.class; end)
+  assert_nil $!
+
+  # a clause left by return or break is left restored
+  def self.__bang_ret; begin; raise 'r'; rescue; return $!.message; end; end
+  assert_equal 'r', __bang_ret
+  assert_nil $!
+
+  # an exception no clause matches carries on with the name untouched
+  assert_equal 'inner', (begin
+                           begin; raise TypeError, 'inner'; rescue ArgumentError; nil; end
+                         rescue TypeError
+                           $!.message
+                         end)
+  assert_nil $!
+end
+
+assert('$! names the exception a rescue modifier is running') do
+  # The modifier is a begin with one StandardError clause, so `$!` names the
+  # exception in the rescue expression and is put back afterwards.
+  assert_equal 'a', (raise('a') rescue $!.message)
+  assert_nil $!
+  assert_equal TypeError, ((raise TypeError, 't') rescue $!.class)
+  assert_nil $!
+  x = raise('b') rescue "#{$!.message}!"
+  assert_equal 'b!', x
+  assert_nil $!
+
+  # the value lands where the expression's own would have
+  assert_equal 42, 1 + (raise('a') rescue 41)
+  assert_equal ['a', 2], [(raise('a') rescue $!.message), 2]
+  assert_equal [1, nil], [(1 rescue $!), $!]
+
+  # a nested modifier puts back what the outer clause set
+  outer = begin
+            raise 'outer'
+          rescue
+            inner = (raise('inner') rescue $!.message)
+            [inner, $!.message]
+          end
+  assert_equal ['inner', 'outer'], outer
+  assert_nil $!
+
+  # an exception the modifier does not catch carries on with the name untouched
+  assert_equal 'big', (begin; raise Exception, 'big' rescue nil; rescue Exception; $!.message; end)
+  assert_nil $!
+
+  # a rescue expression left by return, break or a raise of its own is left restored
+  def self.__bang_mod_ret; raise('r') rescue return($!.message); end
+  assert_equal 'r', __bang_mod_ret
+  assert_nil $!
+  assert_equal 5, [1, 2].each { raise('x') rescue break 5 }
+  assert_nil $!
+  assert_equal 'ab', ((raise('a') rescue raise($!.message + 'b')) rescue $!.message)
+  assert_nil $!
+  outer = begin
+            raise 'outer'
+          rescue
+            begin; raise('a') rescue raise('b'); rescue; inner = $!.message; end
+            [inner, $!.message]
+          end
+  assert_equal ['b', 'outer'], outer
+  assert_nil $!
+
+  # so a bare raise in the rescue expression re-raises it
+  assert_raise_with_message(RuntimeError, 'a') { raise('a') rescue raise }
+  assert_nil $!
+end
+
+assert('$! names the exception an ensure is unwinding') do
+  # An ensure entered by an exception names it for as long as the ensure
+  # runs, and puts back what `$!` held before on the way out.
+  seen = nil
+  caught = begin
+             begin; raise 'e'; ensure; seen = $!; end
+           rescue => e
+             e
+           end
+  assert_true seen.equal?(caught)
+  assert_nil $!
+
+  # an ensure entered normally, or after a clause of its own begin ran,
+  # leaves the name alone
+  seen = :unset
+  begin; 1; ensure; seen = $!; end
+  assert_nil seen
+  seen = :unset
+  begin; raise 'e'; rescue; nil; ensure; seen = $!; end
+  assert_nil seen
+  assert_nil $!
+  outer = begin
+            raise 'outer'
+          rescue
+            seen = :unset
+            begin; 1; ensure; seen = $!.message; end
+            [seen, $!.message]
+          end
+  assert_equal ['outer', 'outer'], outer
+
+  # so does one entered by return or break
+  def self.__bang_ens_ret(s); begin; return 1; ensure; s << $!; end; end
+  s = []
+  assert_equal 1, __bang_ens_ret(s)
+  assert_equal [nil], s
+  s = []
+  while true
+    begin; break; ensure; s << $!; end
+  end
+  assert_equal [nil], s
+  assert_nil $!
+
+  # a nested raise names its own exception in its ensure and the outer clause
+  # gets its own back
+  outer = begin
+            raise 'outer'
+          rescue
+            seen = nil
+            begin
+              begin; raise 'inner'; ensure; seen = $!.message; end
+            rescue
+            end
+            [seen, $!.message]
+          end
+  assert_equal ['inner', 'outer'], outer
+  assert_nil $!
+
+  # an ensure left by return, break or a raise of its own is left restored
+  def self.__bang_ens_raise_ret; begin; raise 'e'; ensure; return $!.message; end; end
+  assert_equal 'e', __bang_ens_raise_ret
+  assert_nil $!
+  v = while true
+        begin; raise 'e'; ensure; break $!.message; end
+      end
+  assert_equal 'e', v
+  assert_nil $!
+  assert_equal ['f', 'f'], (begin; begin; raise 'e'; ensure; raise 'f'; end; rescue => e; [e.message, $!.message]; end)
+  assert_nil $!
+  outer = begin
+            raise 'outer'
+          rescue
+            begin; begin; 1; ensure; raise 'f'; end; rescue; inner = $!.message; end
+            [inner, $!.message]
+          end
+  assert_equal ['f', 'outer'], outer
+  assert_nil $!
+
+  # a method body's ensure is the same, and one entered by a raise of the
+  # method's own rescue clause names that
+  def self.__bang_def_ens(s); raise 'd'; rescue; s << $!.message; ensure; s << $!; end
+  s = []
+  __bang_def_ens(s)
+  assert_equal ['d', nil], s
+  assert_nil $!
+  def self.__bang_def_ens_raise(s); raise 'a'; rescue; raise 'b'; ensure; s << $!.message; end
+  s = []
+  assert_raise_with_message(RuntimeError, 'b') { __bang_def_ens_raise(s) }
+  assert_equal ['b'], s
+  assert_nil $!
+
+  # so a bare raise in the ensure re-raises the exception it is unwinding
+  assert_raise_with_message(RuntimeError, 'e') { begin; raise 'e'; ensure; raise; end }
+  assert_nil $!
+
+  # an exception that is not a StandardError is named too
+  s = []
+  hard = Class.new(Exception)
+  begin; begin; raise hard; ensure; s << $!.class; end; rescue hard; end
+  assert_equal [hard], s
+  assert_nil $!
+
+  # the class the ensure asks about is `::Exception`, whatever the scope names
+  module BangEnsureShadow
+    Exception = Class.new(StandardError)
+    def self.run(s); begin; raise 'e'; ensure; s << $!.message; end; end
+  end
+  s = []
+  assert_raise_with_message(RuntimeError, 'e') { BangEnsureShadow.run(s) }
+  assert_equal ['e'], s
+  assert_nil $!
+end
+
+assert('raise without arguments re-raises the exception being rescued') do
+  # Inside a rescue clause it is that exception, which `$!` names, and so
+  # it works across a method boundary too.
+  e = nil
+  begin
+    begin
+      raise TypeError, "inner"
+    rescue
+      raise
+    end
+  rescue => ex
+    e = ex
+  end
+  assert_equal TypeError, e.class
+  assert_equal "inner", e.message
+
+  def reraise_now
+    raise
+  end
+  begin
+    begin
+      raise ArgumentError, "through a method"
+    rescue
+      reraise_now
+    end
+  rescue => ex
+    e = ex
+  end
+  assert_equal ArgumentError, e.class
+  assert_equal "through a method", e.message
+
+  # Where there is nothing being rescued there is nothing to re-raise, and
+  # that is a RuntimeError: outside any clause, and after one has finished.
+  assert_raise(RuntimeError) { raise }
+  begin
+    raise TypeError, "done with"
+  rescue
+  end
+  assert_raise(RuntimeError) { raise }
+end
+
+assert('Exception#cause') do
+  assert_nil RuntimeError.new("x").cause
+  e = begin
+    raise "b"
+  rescue => x
+    x
+  end
+  assert_nil e.cause
+end
+
+assert('Exception#cause is what $! names when it is raised') do
+  e = begin
+    begin
+      raise "a"
+    rescue
+      raise "b"
+    end
+  rescue => x
+    x
+  end
+  assert_equal "b", e.message
+  assert_equal "a", e.cause.message
+  # an exception raised in C from a rescue clause, too
+  e = begin
+    begin
+      raise "a"
+    rescue
+      nil.no_such_method
+    end
+  rescue NoMethodError => x
+    x
+  end
+  assert_equal "a", e.cause.message
+  # from an ensure clause, the exception unwinding through it
+  e = begin
+    begin
+      raise "a"
+    ensure
+      raise "b" rescue nil
+      raise "c"
+    end
+  rescue => x
+    x
+  end
+  assert_equal "c", e.message
+  assert_equal "a", e.cause.message
+  # none once the rescue clause is left
+  e = begin
+    begin
+      raise "a"
+    rescue
+    end
+    raise "b"
+  rescue => x
+    x
+  end
+  assert_nil e.cause
+end
+
+assert('Exception#cause is kept when the exception is raised again') do
+  b = begin
+    begin
+      raise "a"
+    rescue
+      raise "b"
+    end
+  rescue => x
+    x
+  end
+  e = begin
+    begin
+      raise "z"
+    rescue
+      raise b
+    end
+  rescue => x
+    x
+  end
+  assert_same b, e
+  assert_equal "a", e.cause.message
+  # one raised with no cause takes the one at hand when raised again
+  n = begin; raise "n"; rescue => x; x; end
+  e = begin
+    begin
+      raise "z"
+    rescue
+      raise n
+    end
+  rescue => x
+    x
+  end
+  assert_equal "z", e.cause.message
+  # raising $! itself gives it no cause
+  e = begin
+    begin
+      raise "a"
+    rescue => y
+      raise y
+    end
+  rescue => x
+    x
+  end
+  assert_nil e.cause
+end
+
+assert('Exception#cause does not make a cycle') do
+  a = RuntimeError.new("a")
+  b = begin
+    begin
+      raise a
+    rescue
+      raise "b"
+    end
+  rescue => x
+    x
+  end
+  assert_same a, b.cause
+  e = begin
+    begin
+      raise b
+    rescue
+      raise a
+    end
+  rescue => x
+    x
+  end
+  assert_same a, e
+  assert_nil a.cause
+end
+
+assert('Kernel#raise with cause:') do
+  c = RuntimeError.new("c")
+  e = begin; raise "b", cause: c; rescue => x; x; end
+  assert_same c, e.cause
+  e = begin; raise ArgumentError, "b", cause: c; rescue => x; x; end
+  assert_kind_of ArgumentError, e
+  assert_same c, e.cause
+  # nil takes no cause from $!, for this raise only
+  e = begin
+    begin
+      raise "a"
+    rescue
+      raise "b", cause: nil
+    end
+  rescue => x
+    x
+  end
+  assert_nil e.cause
+  e2 = begin
+    begin
+      raise "z"
+    rescue
+      raise e
+    end
+  rescue => x
+    x
+  end
+  assert_equal "z", e2.cause.message
+  # an explicit cause replaces the one there was, and nil leaves it
+  q = begin; raise "q", cause: RuntimeError.new("c1"); rescue => x; x; end
+  e = begin; raise q, cause: nil; rescue => x; x; end
+  assert_equal "c1", e.cause.message
+  e = begin; raise q, cause: RuntimeError.new("c2"); rescue => x; x; end
+  assert_equal "c2", e.cause.message
+  # the exception itself as its cause is ignored
+  s = RuntimeError.new("s")
+  e = begin; raise s, cause: s; rescue => x; x; end
+  assert_nil e.cause
+end
+
+assert('Kernel#raise refuses a bad cause:') do
+  assert_raise_with_message(ArgumentError, "only cause is given with no arguments") do
+    raise cause: RuntimeError.new
+  end
+  assert_raise_with_message(TypeError, "exception object expected") do
+    raise "b", cause: 1
+  end
+  a = RuntimeError.new("a")
+  b = begin; raise "b", cause: a; rescue => x; x; end
+  assert_raise_with_message(ArgumentError, "circular causes") do
+    raise a, cause: b
+  end
+end
+
+assert('Kernel#raise takes other keywords as a Hash argument') do
+  e = begin; raise RuntimeError, foo: 1; rescue => x; x; end
+  assert_kind_of RuntimeError, e
+  assert_equal({foo: 1}.to_s, e.message)
+end
+
+assert('Kernel#raise with cause: nil holds on the way up') do
+  # past an ensure, where $! names "a" again as the exception is handed on
+  e = begin
+    begin
+      raise "a"
+    rescue
+      begin
+        raise "b", cause: nil
+      ensure
+        nil
+      end
+    end
+  rescue => x
+    x
+  end
+  assert_equal "b", e.message
+  assert_nil e.cause
+  # past a C function that called back into Ruby
+  o = Object.new
+  def o.to_s; raise "b", cause: nil; end
+  e = begin
+    begin
+      raise "a"
+    rescue
+      [o].join
+    end
+  rescue => x
+    x
+  end
+  assert_equal "b", e.message
+  assert_nil e.cause
+  # the next raise of it settles the cause anew
+  e = begin
+    begin
+      raise "z"
+    rescue
+      raise e
+    end
+  rescue => x
+    x
+  end
+  assert_equal "z", e.cause.message
+end
+
+def exc_cause_overflow
+  exc_cause_overflow
+end
+
+assert('Exception#cause stays off what every SystemStackError shares') do
+  e = begin
+    begin
+      raise "a"
+    rescue
+      exc_cause_overflow
+    end
+  rescue SystemStackError => x
+    x
+  end
+  assert_nil e.cause
+end
+
+assert('Kernel#raise with cause: leaves a frozen exception as it is') do
+  f = RuntimeError.new("f").freeze
+  e = begin
+    raise f, cause: RuntimeError.new("c")
+  rescue => x
+    x
+  end
+  assert_same f, e
+  assert_nil e.cause
+end
+
+assert('Exception#dup and #clone keep the message and the backtrace') do
+  e = begin
+    raise "msg"
+  rescue => x
+    x
+  end
+  [e.dup, e.clone].each do |c|
+    assert_equal "msg", c.message
+    assert_equal e.backtrace, c.backtrace
+  end
+  e2 = RuntimeError.new("set")
+  e2.set_backtrace(["a:1"])
+  assert_equal "set", e2.dup.message
+  assert_equal ["a:1"], e2.dup.backtrace
+end

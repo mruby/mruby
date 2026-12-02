@@ -210,6 +210,7 @@ ensure
 end
 
 assert('symbol GC keeps the symbols a suspended fiber holds') do
+  stress
   # A fiber that is not running is neither the current context nor the root
   # one, so its stack is a root of its own.
   f = Fiber.new do
@@ -226,4 +227,76 @@ assert('symbol GC keeps the symbols a suspended fiber holds') do
   end
   GC.start
   assert_true f.resume
+end
+
+assert('Fiber instance variables') do
+  c = Class.new(Fiber) { attr_accessor :tag }
+  f = c.new { Fiber.yield 1; 2 }
+  f.tag = "tag"
+  assert_equal 1, f.resume
+  GC.start
+  assert_equal "tag", f.tag
+  assert_equal 2, f.resume
+  assert_equal "tag", f.tag
+end
+
+assert('Fiber[] and Fiber[]=') do
+  Fiber[:fiber_test_key] = 1
+  assert_equal 1, Fiber[:fiber_test_key]
+  assert_equal 1, Fiber["fiber_test_key"]
+  GC.start
+  assert_equal 1, Fiber[:fiber_test_key]
+  assert_raise(TypeError) { Fiber[1] }
+
+  # a new fiber starts from a copy of the storage of the one that makes it
+  seen = Fiber.new do
+    s = Fiber[:fiber_test_key]
+    Fiber[:fiber_test_key] = 2
+    Fiber[:fiber_test_child] = 3
+    s
+  end.resume
+  assert_equal 1, seen
+  assert_equal 1, Fiber[:fiber_test_key]
+  assert_nil Fiber[:fiber_test_child]
+
+  Fiber[:fiber_test_key] = nil
+  assert_false Fiber.current.storage.key?(:fiber_test_key)
+end
+
+assert('Fiber.new(storage:)') do
+  assert_equal({a: 1}, Fiber.new(storage: {a: 1}) { Fiber.current.storage }.resume)
+  assert_nil Fiber.new(storage: nil) { Fiber.current.storage }.resume
+  assert_raise(TypeError) { Fiber.new(storage: 1) { } }
+  assert_raise(TypeError) { Fiber.new(storage: {"a" => 1}) { } }
+end
+
+assert('Fiber#storage and Fiber#storage=') do
+  f = Fiber.current
+  saved = f.storage
+  f.storage = {fiber_test_s: 1}
+  copy = f.storage
+  copy[:fiber_test_s] = 2
+  assert_equal 1, Fiber[:fiber_test_s]
+  assert_raise(ArgumentError) { Fiber.new { }.storage }
+  f.storage = saved
+end
+
+assert('call level limit counts nested fibers') do
+  # each level yields from C, so it nests on the C stack; the fibers must not
+  # reset the depth count that stops the recursion
+  o = Object.new
+  def o.down
+    instance_eval { Fiber.new { down }.resume }
+  end
+  assert_raise(SystemStackError) { o.down }
+
+  # resuming the same fiber again and again does not add up
+  gen = Fiber.new { loop { Fiber.yield 1 } }
+  t = 0
+  Fiber.new { 2000.times { t += gen.resume } }.resume
+  assert_equal 2000, t
+  a = b = nil
+  a = Fiber.new { 1000.times { b.transfer }; :a }
+  b = Fiber.new { loop { a.transfer } }
+  assert_equal :a, a.resume
 end
