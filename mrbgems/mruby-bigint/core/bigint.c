@@ -25,6 +25,13 @@
 #define imin(x,y) (((x)<(y))?(x):(y))
 #define dg(x,i) (((size_t)i < (x)->sz)?(x)->p[i]:0)
 
+/* Forward declarations */
+static void mpz_mul_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e);
+static void mpz_div_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e);
+static void mpz_mod_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e);
+static void mpz_set_int(mpz_ctx_t *ctx, mpz_t *y, mrb_int v);
+static void mpz_mul(mpz_ctx_t *ctx, mpz_t *ww, mpz_t *u, mpz_t *v);
+
 #if MRB_BIGINT_POOL_SIZE != 0
 static size_t
 pool_save(mpz_ctx_t *ctx)
@@ -41,13 +48,6 @@ pool_restore(mpz_ctx_t *ctx, size_t state)
     pool->used = state;
   }
 }
-
-/* Forward declarations */
-static void mpz_mul_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e);
-static void mpz_div_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e);
-static void mpz_mod_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e);
-static void mpz_set_int(mpz_ctx_t *ctx, mpz_t *y, mrb_int v);
-static void mpz_mul(mpz_ctx_t *ctx, mpz_t *ww, mpz_t *u, mpz_t *v);
 
 static mp_limb*
 pool_alloc(mpz_pool_t *pool, size_t limbs)
