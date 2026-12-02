@@ -81,9 +81,9 @@ forwards every argument to the class's own), by `extend`, or by the first
 
 ## What differs from CRuby
 
-| CRuby                                                                    | mruby-task-monitor                                                                                                                                                                                                                                             |
-| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A `Monitor` can be frozen                                                | `freeze` raises `TypeError`, as `Queue#freeze` does in mruby-task-thread: the owner and the count are instance variables and must stay writable.                                                                                                               |
+| CRuby                     | mruby-task-monitor                                                                                                                               |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A `Monitor` can be frozen | `freeze` raises `TypeError`, as `Queue#freeze` does in mruby-task-thread: the owner and the count are instance variables and must stay writable. |
 
 Everything else is as CRuby 4.1, where `Monitor` lives at `Thread::Monitor`
 and the owner is the fiber: the messages are `"current fiber not owner"` and
