@@ -1,4 +1,4 @@
-MRuby::Gem::Specification.new('mruby-monitor') do |spec|
+MRuby::Gem::Specification.new('mruby-task-monitor') do |spec|
   spec.license = 'MIT'
   spec.author  = 'mruby developers'
   spec.summary = 'Monitor and MonitorMixin over mruby-task-thread'

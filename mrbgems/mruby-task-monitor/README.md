@@ -1,4 +1,4 @@
-# mruby-monitor
+# mruby-task-monitor
 
 CRuby's `Monitor`, `Monitor::ConditionVariable` and `MonitorMixin` over the
 `Mutex` and `ConditionVariable` of mruby-task-thread. A monitor is a mutex
@@ -16,7 +16,7 @@ on `mruby-task-thread`.
 MRuby::Build.new do |conf|
   conf.gem core: 'mruby-task'
   conf.gem core: 'mruby-task-thread'
-  conf.gem core: 'mruby-monitor'
+  conf.gem core: 'mruby-task-monitor'
   conf.gem core: 'mruby-io'      # for the puts in the example below
 end
 ```
@@ -81,7 +81,7 @@ forwards every argument to the class's own), by `extend`, or by the first
 
 ## What differs from CRuby
 
-| CRuby                                                                    | mruby-monitor                                                                                                                                                                                                                                                  |
+| CRuby                                                                    | mruby-task-monitor                                                                                                                                                                                                                                             |
 | ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A condition wait takes the mutex back with interrupts off                | The relock is a wait like any other, so a `Thread#raise` or `kill` can cut it. The thread then gets the exception without the monitor: `synchronize` leaves nothing and passes the exception on, and an `exit` written after such a wait raises `ThreadError`. |
 | `Monitor::ConditionVariable#wait(timeout)` returns false at the deadline | Returns true whatever ended the wait: `ConditionVariable#wait` of mruby-task-thread returns itself at the deadline too. `wait_while` and `wait_until` are unaffected.                                                                                          |
