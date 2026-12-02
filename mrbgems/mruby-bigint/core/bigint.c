@@ -5548,8 +5548,8 @@ int_fit_limb_p(mrb_int i)
   // if mp_limb is int32_t
   return (i > INT32_MIN && i <= INT32_MAX);
 # else
-  // if mp_limb is also int32_t, it always fits
-  return TRUE;
+  // every mrb_int fits but INT32_MIN, which callers negate as an mrb_int
+  return i > INT32_MIN;
 # endif
 #else /* if DIG_SIZE == 16 */
   // if mp_limb is int16_t

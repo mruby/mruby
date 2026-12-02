@@ -126,6 +126,14 @@ assert 'Bigint <=>' do
   end
 end
 
+assert 'Bigint plus or minus -2**31' do
+  # -2**31 fits a limb as a magnitude but not as a negated 32-bit mrb_int
+  big = 2**40
+  assert_equal 1097364144128, big + -2147483648
+  assert_equal 1101659111424, big - -2147483648
+  assert_equal(-1097364144128, -big - -2147483648)
+end
+
 assert 'Bigint normalizes the smallest Integer' do
   # An Integer's negative range is one wider than its positive one: where
   # mrb_int is 64 bits the smallest Integer is -(2**63), and it cannot stay a
