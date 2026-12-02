@@ -632,8 +632,12 @@ giv_tbl(mrb_state *mrb, mrb_value obj, mrb_bool create)
     h = mrb->giv = kh_init(giv, mrb);
   }
   khiter_t k = kh_get(giv, mrb, h, key);
-  if (k != kh_end(h)) return kh_value(giv, h, k);
-  if (!create) return NULL;
+  if (k != kh_end(h)) {
+    /* an entry left NULL by a failed allocation gets its table now */
+    iv_tbl *t = kh_value(giv, h, k);
+    if (t || !create) return t;
+  }
+  else if (!create) return NULL;
   return giv_store(mrb, key, giv_new_tbl, NULL);
 }
 
