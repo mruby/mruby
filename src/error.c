@@ -973,7 +973,8 @@ mrb_protect_atexit(mrb_state *mrb)
 
     struct mrb_jmpbuf *prev_jmp = mrb->jmp;
     struct mrb_jmpbuf c_jmp;
-    int i = mrb->atexit_stack_len;
+    /* volatile: a raise longjmps back with the count the handler left */
+    volatile int i = mrb->atexit_stack_len;
     while (i > 0) {
       MRB_TRY(&c_jmp) {
         mrb->jmp = &c_jmp;
