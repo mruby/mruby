@@ -499,7 +499,28 @@ int mrb_hal_io_spawn_process(mrb_state *mrb, const char *cmd,
                                int *pid);
 
 /**
- * Wait for a process mrb_hal_io_spawn_process() started
+ * Fork the process without running a command, for `IO.popen("-")`
+ *
+ * Both processes return 0, the parent with the child's pid in *pid and the
+ * child with 0 there. In the child, stdin_fd and stdout_fd (-1 = don't
+ * redirect) become the standard input and output and are then closed; the
+ * other descriptors stay open, as fork(2) leaves them.
+ *
+ * POSIX: Uses fork() + dup2()
+ * Windows: Fails with ENOSYS, as a process there cannot be forked
+ *
+ * @param mrb mruby state
+ * @param stdin_fd File descriptor the child reads as stdin
+ * @param stdout_fd File descriptor the child writes as stdout
+ * @param pid Output parameter for process ID
+ * @return 0 on success, -1 on error (sets errno)
+ */
+int mrb_hal_io_fork_process(mrb_state *mrb, int stdin_fd, int stdout_fd,
+                            int *pid);
+
+/**
+ * Wait for a process mrb_hal_io_spawn_process() or
+ * mrb_hal_io_fork_process() started
  *
  * The pid is the one that function handed out, whatever it stands for on
  * this port (a process ID on POSIX, a process handle on Windows): the gem

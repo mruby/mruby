@@ -710,6 +710,14 @@ mrb_hal_io_spawn_process(mrb_state *mrb, const char *cmd,
 }
 
 int
+mrb_hal_io_fork_process(mrb_state *mrb, int stdin_fd, int stdout_fd, int *pid)
+{
+  (void)mrb; (void)stdin_fd; (void)stdout_fd; (void)pid;
+  errno = ENOSYS;
+  return -1;
+}
+
+int
 mrb_hal_io_waitpid(mrb_state *mrb, int pid, int *status, int options)
 {
   HANDLE h = (HANDLE)(intptr_t)pid;

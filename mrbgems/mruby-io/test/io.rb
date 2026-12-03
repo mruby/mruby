@@ -953,6 +953,33 @@ assert('IO.popen with err option') do
   end
 end
 
+assert('IO.popen("-")') do
+  # The command was spawned as a shell command line instead of forking, so
+  # the child never ran and a read waited for a writer that was the parent.
+  begin
+    out = IO.popen("-", "r+") do |io|
+      if io
+        io.write "ping\n"
+        io.close_write
+        io.read
+      else
+        $stdout.write "got #{$stdin.gets}"
+      end
+    end
+    assert_equal "got ping\n", out
+    if Object.const_defined? :Process
+      assert_true $?.success?
+    end
+  rescue NotImplementedError => e
+    skip e.message
+  end
+end
+
+assert('Kernel#` with "-"') do
+  skip "no popen" unless IO.respond_to?(:_popen)
+  assert_raise(IOError) { Kernel.`("-") }
+end
+
 assert('IO#write to a duplex stream after a buffered read') do
   # The read caught more than the line it handed out, and what stayed behind
   # says nothing about where the write end stands.

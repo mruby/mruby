@@ -45,6 +45,12 @@ class IO
   # Runs the specified command as a subprocess; the subprocess's standard input
   # and output will be connected to the returned IO object.
   #
+  # A command of "-" forks this program instead: the parent gets the IO
+  # object and the child nil, its standard input and output being the
+  # other ends. With a block the child runs the block with nil and exits.
+  # Where a process cannot fork, as on Windows, it raises
+  # NotImplementedError.
+  #
   #   p IO.popen("date").read   #=> "Wed Apr  9 08:56:30 CDT 2003\n"
   #   IO.popen("dc", "r+") {|f|
   #     f.puts "5 2 *"
@@ -57,6 +63,16 @@ class IO
       raise NotImplementedError, "popen is not supported on this platform"
     end
     io = self._popen(command, mode, **opts)
+    if io.nil?                  # the child of IO.popen("-")
+      $$ = Process.pid if $$    # mruby-process keeps $$, as Process.fork does
+      return nil unless block
+      begin
+        yield nil
+      rescue Exception => e
+        __exit_child(e)
+      end
+      __exit_child(nil)
+    end
     return io unless block
 
     begin

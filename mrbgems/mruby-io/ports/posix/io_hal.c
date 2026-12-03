@@ -33,6 +33,7 @@
 # endif
 #endif
 #include <errno.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <pwd.h>
@@ -703,6 +704,30 @@ mrb_hal_io_spawn_process(mrb_state *mrb, const char *cmd,
   }
 
   /* Parent process */
+  *pid = (int)child_pid;
+  return 0;
+}
+
+int
+mrb_hal_io_fork_process(mrb_state *mrb, int stdin_fd, int stdout_fd, int *pid)
+{
+  pid_t child_pid;
+  (void)mrb;
+
+  /* what stdio holds would otherwise be written by both processes */
+  fflush(NULL);
+  child_pid = fork();
+  if (child_pid == -1) return -1;
+  if (child_pid == 0) {
+    if (stdin_fd != -1 && stdin_fd != STDIN_FILENO) {
+      dup2(stdin_fd, STDIN_FILENO);
+      close(stdin_fd);
+    }
+    if (stdout_fd != -1 && stdout_fd != STDOUT_FILENO) {
+      dup2(stdout_fd, STDOUT_FILENO);
+      close(stdout_fd);
+    }
+  }
   *pid = (int)child_pid;
   return 0;
 }

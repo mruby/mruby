@@ -42,6 +42,7 @@ typedef mrb_int pid_t;
 #include <fcntl.h>
 
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define OPEN_ACCESS_MODE_FLAGS (O_RDONLY | O_WRONLY | O_RDWR)
@@ -508,13 +509,41 @@ io_s_popen(mrb_state *mrb, mrb_value klass)
       mrb_raisef(mrb, E_IO_ERROR, "command not found: %s", p.cmd);
     }
 
-    /* Close child ends of pipes in parent */
-    if (readable) {
-      mrb_hal_io_close(mrb, pr[1]);  /* close write end */
+  }
+  else {
+    /* "-": the child is this program, reading and writing the pipes as its
+       standard input and output */
+    if (mrb_hal_io_fork_process(mrb, writable ? pw[0] : -1,
+                                readable ? pr[1] : -1, &pid) == -1) {
+      int saved_errno = errno;
+      if (readable) {
+        mrb_hal_io_close(mrb, pr[0]);
+        mrb_hal_io_close(mrb, pr[1]);
+      }
+      if (writable) {
+        mrb_hal_io_close(mrb, pw[0]);
+        mrb_hal_io_close(mrb, pw[1]);
+      }
+      if (saved_errno == ENOSYS) {
+        mrb_raise(mrb, E_NOTIMP_ERROR, "fork() function is unimplemented on this machine");
+      }
+      errno = saved_errno;
+      mrb_sys_fail(mrb, "fork");
     }
-    if (writable) {
-      mrb_hal_io_close(mrb, pw[0]);  /* close read end */
+    if (pid == 0) {
+      /* the child: the port has moved its ends onto stdin and stdout */
+      if (readable) mrb_hal_io_close(mrb, pr[0]);
+      if (writable) mrb_hal_io_close(mrb, pw[1]);
+      return mrb_nil_value();
     }
+  }
+
+  /* Close child ends of pipes in parent */
+  if (readable) {
+    mrb_hal_io_close(mrb, pr[1]);  /* close write end */
+  }
+  if (writable) {
+    mrb_hal_io_close(mrb, pw[0]);  /* close read end */
   }
 
   /* Set up parent IO object */
@@ -542,6 +571,36 @@ io_s_popen(mrb_state *mrb, mrb_value klass)
   DATA_TYPE(io) = &mrb_io_type;
   DATA_PTR(io)  = fptr;
   return io;
+}
+
+/*
+ * call-seq:
+ *   IO.__exit_child(exc) -> never returns
+ *
+ * Ends the child IO.popen("-") ran a block in, as Process.fork does: _exc_
+ * is nil when the block finished, and the exception that ended it
+ * otherwise, a SystemExit giving its status and anything else reported
+ * and giving failure.
+ */
+static mrb_value
+io_s_exit_child(mrb_state *mrb, mrb_value klass)
+{
+  mrb_value exc = mrb_get_arg1(mrb);
+  int status = EXIT_SUCCESS;
+
+  if (mrb_exception_p(exc)) {
+    struct RObject *e = mrb_obj_ptr(exc);
+    if (MRB_EXC_EXIT_P(e)) {
+      status = MRB_EXC_EXIT_STATUS(mrb, e);
+    }
+    else {
+      mrb->exc = e;
+      mrb_print_error(mrb);
+      status = EXIT_FAILURE;
+    }
+  }
+  exit(status);
+  return mrb_nil_value();       /* not reached */
 }
 #endif /* MRB_HAL_IO_HAS_SPAWN_PROCESS */
 
@@ -2661,6 +2720,9 @@ mrb_init_io(mrb_state *mrb)
 
   mrb_include_module(mrb, io, mrb_module_get_id(mrb, MRB_SYM(Enumerable))); /* 15.2.20.3 */
   mrb_define_class_method_id(mrb, io, MRB_SYM(_popen),  io_s_popen,   MRB_ARGS_ARG(1,2));
+#ifdef MRB_HAL_IO_HAS_SPAWN_PROCESS
+  mrb_define_class_method_id(mrb, io, MRB_SYM(__exit_child), io_s_exit_child, MRB_ARGS_REQ(1));
+#endif
   mrb_define_class_method_id(mrb, io, MRB_SYM(_sysclose),  io_s_sysclose, MRB_ARGS_REQ(1));
   mrb_define_class_method_id(mrb, io, MRB_SYM(for_fd),  io_s_for_fd,   MRB_ARGS_ARG(1,2));
   mrb_define_class_method_id(mrb, io, MRB_SYM(select),  io_s_select,  MRB_ARGS_ARG(1,3));

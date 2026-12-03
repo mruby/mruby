@@ -11,6 +11,9 @@ module Kernel
   #   `echo oops && exit 99`   #=> "oops\n"
   #
   module_function def `(cmd) #`
+    # "-" names a command here, not IO.popen's fork, and no shell runs one
+    # by that name
+    raise IOError, "command not found: -" if cmd == "-"
     IO.popen(cmd) {|io| io.read }
   end
 
