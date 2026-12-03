@@ -1539,6 +1539,9 @@ mrb_task_raise(mrb_state *mrb, mrb_value self)
     mesg = mrb_str_new_lit(mrb, "unhandled exception");
   }
   exc = mrb_make_exception(mrb, exc, mesg);
+  /* making the exception runs its #initialize, which can close the task:
+     take the pointer again rather than trust the one fetched before */
+  TASK_GET_PTR_OR_RAISE(t, self);
   if (t->status == MRB_TASK_STATUS_DORMANT) return mrb_nil_value();
   if (t == mrb_task_running(mrb)) {
     if (t->raise_mode == MRB_TASK_RAISE_IMMEDIATE) mrb_exc_raise(mrb, exc);

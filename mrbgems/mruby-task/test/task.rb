@@ -1398,3 +1398,34 @@ assert("Task.__raise_mode on the root context and its range") do
   Task.run
   assert_equal 0, mode
 end
+
+assert("Task#raise on a task the exception's #initialize closes") do
+  # the raise kept the task it fetched before making the exception, and
+  # wrote to it after #initialize had freed it
+  victim = nil
+  killer = Class.new(StandardError) do
+    define_method(:initialize) do |msg = nil|
+      v = victim
+      if v
+        victim = nil
+        v.close
+      end
+      super(msg)
+    end
+  end
+  q = Task::Queue.new
+  victim = Task.new { q.pop }
+  v = victim
+  err = nil
+  Task.new do
+    Task.pass
+    begin
+      v.raise(killer, "boom")
+    rescue ArgumentError => e
+      err = e
+    end
+  end
+  Task.run
+  assert_kind_of ArgumentError, err
+  assert_raise(ArgumentError) { v.status }
+end
