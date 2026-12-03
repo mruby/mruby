@@ -4756,7 +4756,9 @@ const_get_sym(mrb_state *mrb, mrb_value mod, mrb_sym id, mrb_bool inherit, mrb_b
   return mrb_funcall_argv(mrb, mod, MRB_SYM(const_missing), 1, &name);
 }
 
-static mrb_value
+/* Module#const_defined?; mruby-metaprog's const_source_location shares the
+   lookup, so a module that redefines const_defined? cannot change it */
+mrb_value
 mrb_mod_const_defined(mrb_state *mrb, mrb_value mod)
 {
   mrb_value path;
