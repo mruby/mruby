@@ -723,6 +723,31 @@ mrb_mod_s_constants(mrb_state *mrb, mrb_value mod)
   return ary;
 }
 
+/*
+ *  call-seq:
+ *     mod.const_source_location(name, inherit=true)  -> [] or nil
+ *
+ *  Where the constant +name+ was defined. CRuby answers a [path, line]
+ *  pair for a constant defined in Ruby and an empty array for one defined
+ *  in C; mruby keeps no record of where a constant was defined, so every
+ *  defined constant answers the empty array here. An undefined constant
+ *  answers +nil+. +name+ is a Symbol or a "A::B" String, and +inherit+
+ *  reaches the ancestors, as for +const_defined?+, whose core lookup
+ *  decides (a +const_defined?+ the module redefines does not).
+ *
+ *     module M; X = 1; end
+ *     M.const_source_location(:X)         #=> []
+ *     Object.const_source_location("M::X") #=> []
+ *     M.const_source_location(:Nope)      #=> nil
+ */
+static mrb_value
+mrb_mod_const_source_location(mrb_state *mrb, mrb_value mod)
+{
+  /* the arguments are const_defined?'s, read by it from this frame */
+  mrb_value defined = mrb_mod_const_defined(mrb, mod);
+  return mrb_test(defined) ? mrb_ary_new(mrb) : mrb_nil_value();
+}
+
 static mrb_value
 mrb_mod_s_nesting(mrb_state *mrb, mrb_value mod)
 {
@@ -792,6 +817,7 @@ static const mrb_mt_entry metaprog_mod_rom_entries[] = {
   MRB_MT_ENTRY(mrb_mod_remove_method,            MRB_SYM(remove_method),  MRB_ARGS_ANY()),  /* 15.2.2.4.41 */
   MRB_MT_ENTRY(mrb_f_nil,                        MRB_SYM(method_removed), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(mrb_mod_constants,                MRB_SYM(constants),     MRB_ARGS_OPT(1)),  /* 15.2.2.4.24 */
+  MRB_MT_ENTRY(mrb_mod_const_source_location,    MRB_SYM(const_source_location), MRB_ARGS_ARG(1,1)),
 };
 
 void

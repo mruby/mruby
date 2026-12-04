@@ -347,6 +347,32 @@ assert('Module#class_variables', '15.2.2.4.19') do
   assert_equal [:@@var3], c.class_variables
 end
 
+assert('Module#const_source_location') do
+  module TestCSL
+    C = 1
+  end
+  # mruby keeps no location for a constant: a defined one answers [], as
+  # CRuby does for a constant defined in C; an undefined one nil
+  assert_equal [], TestCSL.const_source_location(:C)
+  assert_equal [], TestCSL.const_source_location("C")
+  assert_equal [], Object.const_source_location("TestCSL::C")
+  assert_equal [], Object.const_source_location(:String)
+  assert_equal [], TestCSL.const_source_location(:String)
+  assert_nil TestCSL.const_source_location(:String, false)
+  assert_nil TestCSL.const_source_location(:Nope)
+  assert_nil Object.const_source_location("TestCSL::Nope")
+  assert_raise(NameError) { Object.const_source_location("") }
+  assert_raise(NameError) { Object.const_source_location(:lower) }
+
+  # the lookup is the core one, not a const_defined? the module redefines
+  module TestCSLOverride
+    D = 1
+    def self.const_defined?(*) = false
+  end
+  assert_equal [], TestCSLOverride.const_source_location(:D)
+  assert_nil TestCSLOverride.const_source_location(:Nope)
+end
+
 assert('Module#constants', '15.2.2.4.24') do
   $n = []
   module TestA

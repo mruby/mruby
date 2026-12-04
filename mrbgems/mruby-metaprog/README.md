@@ -36,6 +36,7 @@ The `mruby-metaprog` mrbgem offers methods for:
   - `remove_method(symbol)`: Removes a method from a class.
 - **Constant Inspection:**
   - `constants(inherit=true)`: Returns an array of constant names defined in a module.
+  - `const_source_location(name, inherit=true)`: Returns `[]` for a defined constant and `nil` for an undefined one. mruby keeps no record of where a constant was defined, so the answer for a defined constant is the one CRuby gives for a constant defined in C. `name` is a Symbol or a `"A::B"` String, as for `const_defined?`.
 - **Module Nesting:**
   - `Module.nesting()`: Returns an array representing the current module nesting.
 - **Message Sending:**
