@@ -13,6 +13,8 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <time.h>
+#include <stdint.h>
 #include <sys/wait.h>
 #include <sys/file.h>
 #include <sys/param.h>
@@ -812,6 +814,21 @@ mrb_hal_io_fdset_isset(mrb_state *mrb, int fd, mrb_io_fdset *fdset)
   return 0;
 }
 
+/* now in microseconds, from a clock that does not jump */
+static int64_t
+monotonic_us(void)
+{
+#if defined(CLOCK_MONOTONIC)
+  struct timespec ts;
+  if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0) {
+    return (int64_t)ts.tv_sec * 1000000 + ts.tv_nsec / 1000;
+  }
+#endif
+  struct timeval tv;
+  gettimeofday(&tv, NULL);
+  return (int64_t)tv.tv_sec * 1000000 + tv.tv_usec;
+}
+
 int
 mrb_hal_io_select(mrb_state *mrb, int nfds,
                    mrb_io_fdset *readfds,
@@ -826,13 +843,42 @@ mrb_hal_io_select(mrb_state *mrb, int nfds,
   struct timeval tv_storage;
   (void)mrb;
 
-  if (timeout) {
+  if (timeout == NULL) {
+    return select(nfds, r, w, e, tv);
+  }
+  if (timeout->tv_sec < 0 || timeout->tv_usec < 0) {
+    /* select refuses it (EINVAL), as it always did */
     tv_storage.tv_sec = (time_t)timeout->tv_sec;
     tv_storage.tv_usec = (suseconds_t)timeout->tv_usec;
-    tv = &tv_storage;
+    return select(nfds, r, w, e, &tv_storage);
   }
 
-  return select(nfds, r, w, e, tv);
+  /* A signal cuts select short with EINTR, and the sets are then undefined:
+     the wait is taken up again for what is left of its time, from the sets
+     as they were asked for, so a caller never gets an early answer because
+     of a signal. */
+  fd_set r0, w0, e0;
+  if (r) r0 = *r;
+  if (w) w0 = *w;
+  if (e) e0 = *e;
+  int64_t start = monotonic_us();
+  int64_t span = INT64_MAX - start;   /* the furthest deadline there is */
+  if ((int64_t)timeout->tv_sec <= (span - (int64_t)timeout->tv_usec) / 1000000) {
+    span = (int64_t)timeout->tv_sec * 1000000 + (int64_t)timeout->tv_usec;
+  }
+  int64_t deadline = start + span;
+  for (;;) {
+    int64_t left = deadline - monotonic_us();
+    if (left < 0) left = 0;
+    tv_storage.tv_sec = (time_t)(left / 1000000);
+    tv_storage.tv_usec = (suseconds_t)(left % 1000000);
+    tv = &tv_storage;
+    int n = select(nfds, r, w, e, tv);
+    if (n != -1 || errno != EINTR) return n;
+    if (r) *r = r0;
+    if (w) *w = w0;
+    if (e) *e = e0;
+  }
 }
 
 /*
