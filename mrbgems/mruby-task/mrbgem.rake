@@ -22,6 +22,12 @@ MRuby::Gem::Specification.new('mruby-task') do |spec|
 
     ports = spec.build.effective_ports
 
+    # ports/posix/ runs its ticker on a pthread; a libc older than glibc
+    # 2.34 keeps pthread_create in a library of its own
+    if ports.include?('posix') && !spec.for_windows?
+      spec.linker.libraries << 'pthread'
+    end
+
     # ports/glib/ needs glib-2.0 (GSource, GMainContext, GRecMutex) and
     # gthread-2.0 (GThread). On modern distros gthread-2.0 is a transparent
     # alias for glib-2.0; on older ones it's a separate .pc that pulls in

@@ -417,7 +417,8 @@ port is selected at build configuration time.
 
 **`ports/posix/`** - For POSIX systems (Linux, macOS, BSD, Unix)
 
-- Uses `SIGALRM` and `setitimer()` for the timer
+- A ticker thread sends `SIGALRM` to the VM thread every tick; not an
+  interval timer, which would survive `exec` and kill the new program
 - Uses `sigprocmask()` for interrupt protection
 - Uses `SA_RESTART` to prevent `EINTR` on system calls
 - Supports multiple VMs per process

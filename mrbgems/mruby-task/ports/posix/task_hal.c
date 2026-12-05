@@ -3,12 +3,17 @@
 **
 ** See Copyright Notice in mruby.h
 **
-** POSIX implementation using SIGALRM and setitimer() for timer,
-** and sigprocmask() for interrupt protection.
+** POSIX implementation: a ticker thread sends SIGALRM to the VM thread
+** every MRB_TICK_UNIT ms, and sigprocmask() protects against it.
+**
+** The tick is a thread and not an interval timer (setitimer) because an
+** interval timer survives execve: the program exec replaces this one with
+** would receive the SIGALRM, whose handler did not survive, and be killed
+** by it. A thread ends with the process image. A child of fork has neither.
 **
 ** Supported platforms: Linux, macOS, BSD, Unix
 **
-** Note: When compiled for Emscripten/WASM, the SIGALRM timer is disabled
+** Note: When compiled for Emscripten/WASM, the SIGALRM tick is disabled
 ** because JavaScript handles tick calls via setInterval. Using both would
 ** cause tick_ to increment twice as fast, making sleep wake up early.
 */
@@ -16,8 +21,10 @@
 #include <mruby.h>
 #include "task_hal.h"
 #ifndef __EMSCRIPTEN__
+#include <errno.h>
+#include <pthread.h>
 #include <signal.h>
-#include <sys/time.h>
+#include <string.h>
 #endif
 #include <time.h>
 #include <unistd.h>
@@ -51,6 +58,78 @@ sigalrm_handler(int sig)
     }
   }
 }
+
+/* The ticker thread: SIGALRM to the VM thread every MRB_TICK_UNIT ms until
+   told to stop. The thread the first VM registers from is the VM thread.
+   The running flag is read by the ticker and written by the VM thread, so
+   a mutex orders the two. */
+static pthread_t vm_thread;
+static pthread_t ticker_thread;
+static pthread_mutex_t ticker_lock = PTHREAD_MUTEX_INITIALIZER;
+static int ticker_running = 0;  /* under ticker_lock */
+
+static int
+ticker_is_running(void)
+{
+  int running;
+  pthread_mutex_lock(&ticker_lock);
+  running = ticker_running;
+  pthread_mutex_unlock(&ticker_lock);
+  return running;
+}
+
+static void
+set_ticker_running(int running)
+{
+  pthread_mutex_lock(&ticker_lock);
+  ticker_running = running;
+  pthread_mutex_unlock(&ticker_lock);
+}
+
+static void *
+ticker(void *arg)
+{
+  const struct timespec unit = {
+    (time_t)(MRB_TICK_UNIT / 1000),
+    (long)(MRB_TICK_UNIT % 1000) * (long)NSEC_PER_MSEC
+  };
+  (void)arg;
+  while (ticker_is_running()) {
+    struct timespec left = unit;
+    int r;
+    while ((r = nanosleep(&left, &left)) != 0 && errno == EINTR) {}
+    /* an interval nanosleep refuses gives no ticks, as a refused
+       setitimer gave none, rather than a tick as fast as it can */
+    if (r != 0) break;
+    if (ticker_is_running()) {
+      pthread_kill(vm_thread, SIGALRM);
+    }
+  }
+  return NULL;
+}
+
+/* Called with SIGALRM blocked; the thread inherits that mask, so the tick
+   is for the VM thread alone. 0, or the error of pthread_create. */
+static int
+start_ticker(void)
+{
+  int err;
+  vm_thread = pthread_self();
+  set_ticker_running(1);
+  err = pthread_create(&ticker_thread, NULL, ticker, NULL);
+  if (err != 0) {
+    set_ticker_running(0);
+  }
+  return err;
+}
+
+static void
+stop_ticker(void)
+{
+  if (!ticker_is_running()) return;
+  set_ticker_running(0);
+  pthread_join(ticker_thread, NULL);
+}
 #endif /* __EMSCRIPTEN__ */
 
 /*
@@ -71,9 +150,8 @@ mrb_hal_task_init(mrb_state *mrb)
   mrb->task.switching = FALSE;
 
 #ifndef __EMSCRIPTEN__
-  /* POSIX: Set up SIGALRM timer for tick handling */
+  /* POSIX: Set up the SIGALRM tick */
   struct sigaction sa;
-  struct itimerval timer;
   int vm_index = -1;
 
   /* Block SIGALRM during registration to avoid race */
@@ -101,20 +179,25 @@ mrb_hal_task_init(mrb_state *mrb)
     vm_count++;
   }
 
-  /* Set up signal handler and timer only for first VM */
-  if (vm_count == 1) {
+  /* Set up signal handler and ticker only for first VM */
+  if (vm_count == 1 && !ticker_is_running()) {
+    int err;
     /* Set up signal handler - SA_RESTART to avoid breaking IO operations */
     sa.sa_handler = sigalrm_handler;
     sa.sa_flags = SA_RESTART;
     sigemptyset(&sa.sa_mask);
     sigaction(SIGALRM, &sa, NULL);
 
-    /* Start timer */
-    timer.it_value.tv_sec = 0;
-    timer.it_value.tv_usec = MRB_TICK_UNIT * 1000;
-    timer.it_interval.tv_sec = 0;
-    timer.it_interval.tv_usec = MRB_TICK_UNIT * 1000;
-    setitimer(ITIMER_REAL, &timer, NULL);
+    err = start_ticker();
+    if (err != 0) {
+      /* no tick source: a VM registered here would wait forever */
+      if (vm_index < 0) {
+        vm_count--;
+        vm_list[vm_count] = NULL;
+      }
+      sigprocmask(SIG_UNBLOCK, &alarm_mask, NULL);
+      mrb_raisef(mrb, E_RUNTIME_ERROR, "cannot start the tick thread: %s", strerror(err));
+    }
   }
 
   /* Unblock SIGALRM */
@@ -201,7 +284,6 @@ void
 mrb_hal_task_final(mrb_state *mrb)
 {
 #ifndef __EMSCRIPTEN__
-  struct itimerval timer;
   int i, j;
 
   /* Block SIGALRM during unregistration */
@@ -220,13 +302,9 @@ mrb_hal_task_final(mrb_state *mrb)
     }
   }
 
-  /* Stop timer if last VM */
+  /* Stop the ticker if last VM */
   if (vm_count == 0) {
-    timer.it_value.tv_sec = 0;
-    timer.it_value.tv_usec = 0;
-    timer.it_interval.tv_sec = 0;
-    timer.it_interval.tv_usec = 0;
-    setitimer(ITIMER_REAL, &timer, NULL);
+    stop_ticker();
   }
 
   /* Unblock SIGALRM */
