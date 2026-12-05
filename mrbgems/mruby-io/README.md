@@ -75,12 +75,12 @@ Add the line below to your build configuration.
 | IO#putc                    |          |          |
 | IO#puts                    | o        |          |
 | IO#read                    | o        |          |
-| IO#read_nonblock           |          |          |
+| IO#read_nonblock           | o        |          |
 | IO#readbyte                | o        |          |
 | IO#readchar                | o        |          |
 | IO#readline                | o        |          |
 | IO#readlines               | o        |          |
-| IO#readpartial             |          |          |
+| IO#readpartial             | o        |          |
 | IO#reopen                  |          |          |
 | IO#rewind                  |          |          |
 | IO#seek                    | o        |          |
@@ -91,11 +91,11 @@ Add the line below to your build configuration.
 | IO#sysread                 | o        |          |
 | IO#sysseek                 | o        |          |
 | IO#syswrite                | o        |          |
-| IO#to_io                   |          |          |
+| IO#to_io                   | o        |          |
 | IO#ungetbyte               | o        |          |
 | IO#ungetc                  | o        |          |
 | IO#write                   | o        |          |
-| IO#write_nonblock          |          |          |
+| IO#write_nonblock          | o        |          |
 
 ### File
 

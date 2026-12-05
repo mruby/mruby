@@ -1445,4 +1445,79 @@ assert('IO#initialize does not adopt a descriptor an option lookup closed') do
   assert_true io.closed?
 end
 
+# readpartial, read_nonblock, write_nonblock and to_io, as CRuby has them
+
+assert("IO#readpartial answers what is there, the bytes read ahead first") do
+  IO.pipe do |r, w|
+    w.write("ab\ncd")
+    assert_equal "ab\n", r.gets
+    assert_equal "cd", r.readpartial(10)
+    w.write("efg")
+    buf = "xxxxxx"
+    assert_same buf, r.readpartial(2, buf)
+    assert_equal "ef", buf
+    assert_equal "g", r.readpartial(10)
+    assert_equal "", r.readpartial(0)
+    assert_raise(IOError) { w.readpartial(1) }
+    w.close
+    buf = "zz"
+    assert_raise(EOFError) { r.readpartial(10, buf) }
+    assert_equal "", buf
+  end
+end
+
+assert("IO#read_nonblock answers what is there without waiting") do
+  skip "no O_NONBLOCK on Windows" if MRubyIOTestUtil.win?
+  IO.pipe do |r, w|
+    assert_equal :wait_readable, r.read_nonblock(8, exception: false)
+    e = nil
+    begin
+      r.read_nonblock(8)
+    rescue IO::WaitReadable => e
+    end
+    assert_kind_of IO::EAGAINWaitReadable, e
+    assert_true IO::EAGAINWaitReadable.ancestors.include?(Errno::EAGAIN) if Object.const_defined?(:Errno)
+    buf = "zz"
+    assert_equal :wait_readable, r.read_nonblock(8, buf, exception: false)
+    assert_equal "", buf
+    w.write("ab\ncd")
+    assert_equal "ab\n", r.gets
+    assert_same buf, r.read_nonblock(8, buf, exception: false)
+    assert_equal "cd", buf
+    w.write("more")
+    assert_equal "more", r.read_nonblock(8)
+    w.close
+    assert_nil r.read_nonblock(8, exception: false)
+    assert_raise(EOFError) { r.read_nonblock(8) }
+  end
+end
+
+assert("IO#write_nonblock writes what fits without waiting") do
+  skip "no O_NONBLOCK on Windows" if MRubyIOTestUtil.win?
+  IO.pipe do |r, w|
+    assert_equal 3, w.write_nonblock("abc")
+    assert_equal "abc", r.read(3)
+    chunk = "x" * 65536
+    written = 0
+    while (n = w.write_nonblock(chunk, exception: false)) != :wait_writable
+      written += n
+      break if 8 * 1024 * 1024 < written
+    end
+    assert_true 0 < written
+    e = nil
+    begin
+      w.write_nonblock("y")
+    rescue IO::WaitWritable => e
+    end
+    assert_kind_of IO::EAGAINWaitWritable, e
+    assert_raise(IOError) { r.write_nonblock("y") }
+  end
+end
+
+assert("IO#to_io is the IO itself") do
+  IO.pipe do |r, w|
+    assert_same r, r.to_io
+  end
+end
+
 MRubyIOTestUtil.io_test_cleanup
