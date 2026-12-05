@@ -9,6 +9,9 @@ MRuby::Gem::Specification.new('mruby-task-thread') do |spec|
   spec.add_dependency 'mruby-fiber', core: 'mruby-fiber'
   # mruby-thread on mgem-list defines the same classes over OS threads
   spec.add_conflict 'mruby-thread'
+  # IO.select is made to wait as a thread does where mruby-io is in the build
+  # (initialized before this gem, as a gembox lists it); its tests need it
+  spec.add_test_dependency 'mruby-io', core: 'mruby-io'
 
   # test/helper.rb holds what the other test files share, so it loads first
   helper = "#{spec.dir}/test/helper.rb"
