@@ -1543,4 +1543,20 @@ assert("IO.select still refuses a negative timeout") do
   end
 end
 
+# wait_readable, wait_writable and ready? (CRuby: io/wait)
+
+assert("IO#wait_readable answers the IO once readable, nil at the timeout") do
+  skip "select takes no pipe on Windows" if MRubyIOTestUtil.win?
+  IO.pipe do |r, w|
+    assert_nil r.wait_readable(0.01)
+    w.write("x")
+    assert_same r, r.wait_readable(1)
+    assert_same r, r.wait_readable
+    assert_same w, w.wait_writable(1)
+    assert_true r.ready?
+    r.read(1)
+    assert_false r.ready?
+  end
+end
+
 MRubyIOTestUtil.io_test_cleanup

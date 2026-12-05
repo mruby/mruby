@@ -417,6 +417,42 @@ class IO
   alias_method :tty?, :isatty
 end
 
+class IO
+  ##
+  # call-seq:
+  #   io.wait_readable(timeout = nil) -> io or nil
+  #
+  # Waits until the stream can be read without blocking, for at most
+  # timeout seconds (nil: as long as it takes), and answers the stream, or
+  # nil when the time ran out. CRuby has it in io/wait. The answer is read
+  # off this stream's own entry in what IO.select answers, which can be
+  # empty lists where a port's select is cut short.
+  def wait_readable(timeout = nil)
+    ready = IO.select([self], nil, nil, timeout)
+    ready && !ready[0].empty? ? self : nil
+  end
+
+  ##
+  # call-seq:
+  #   io.wait_writable(timeout = nil) -> io or nil
+  #
+  # The same for a write.
+  def wait_writable(timeout = nil)
+    ready = IO.select(nil, [self], nil, timeout)
+    ready && !ready[1].empty? ? self : nil
+  end
+
+  ##
+  # call-seq:
+  #   io.ready? -> true or false
+  #
+  # Whether a read would not block now.
+  def ready?
+    ready = IO.select([self], nil, nil, 0)
+    ready ? !ready[0].empty? : false
+  end
+end
+
 # Standard input stream - connected to file descriptor 0
 STDIN  = IO.open(0, "r")
 # Standard output stream - connected to file descriptor 1
