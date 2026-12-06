@@ -1278,12 +1278,13 @@ mrb_stat_sub(mrb_state *mrb, mrb_task *queue)
   return stat;
 }
 
+/* Body of Task.stat, run inside the exclusion. It allocates, and an
+   allocation that fails raises, so mrb_task_s_stat() leaves the exclusion
+   through MRB_ENSURE; a leaked one would stop the tick for good. */
 static mrb_value
-mrb_task_s_stat(mrb_state *mrb, mrb_value self)
+task_stat_body(mrb_state *mrb, void *ud)
 {
-  mrb_value data = mrb_hash_new(mrb);
-
-  mrb_task_excl_enter(mrb);
+  mrb_value data = *(mrb_value*)ud;
 
   /* Add global scheduler state */
   mrb_hash_set(mrb, data, mrb_symbol_value(MRB_SYM(tick)), mrb_fixnum_value(tick_));
@@ -1295,9 +1296,21 @@ mrb_task_s_stat(mrb_state *mrb, mrb_value self)
   mrb_hash_set(mrb, data, mrb_symbol_value(MRB_SYM(waiting)), mrb_stat_sub(mrb, q_waiting_));
   mrb_hash_set(mrb, data, mrb_symbol_value(MRB_SYM(suspended)), mrb_stat_sub(mrb, q_suspended_));
 
-  mrb_task_excl_exit(mrb);
-
   return data;
+}
+
+static mrb_value
+mrb_task_s_stat(mrb_state *mrb, mrb_value self)
+{
+  mrb_value data = mrb_hash_new(mrb);
+  mrb_value result;
+
+  mrb_task_excl_enter(mrb);
+  MRB_ENSURE(mrb, result, task_stat_body, &data) {
+    mrb_task_excl_exit(mrb);
+  }
+
+  return result;
 }
 
 static mrb_value
