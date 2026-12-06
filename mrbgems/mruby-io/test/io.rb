@@ -621,6 +621,23 @@ assert('IO#sysread into a shared buffer') do
   end
 end
 
+assert('IO#sysread, IO#pread leave a buffer alone where the stream cannot be read') do
+  # The buffer is grown to the length asked for before the read, and growing
+  # a string does not clear the bytes it adds: they are whatever the heap
+  # left there. Where the stream cannot be read nothing writes over them, so
+  # the buffer has to be left as it was.
+  fd = IO.sysopen $mrbtest_io_rfname
+  io = IO.new(fd)
+  io.close
+  buf = "ab"
+  assert_raise(IOError) { io.sysread(64, buf) }
+  assert_equal "ab", buf
+  if MRubyIOTestUtil::MRB_USE_IO_PREAD_PWRITE
+    assert_raise(IOError) { io.pread(64, 0, buf) }
+    assert_equal "ab", buf
+  end
+end
+
 assert('IO.sysopen, IO#syswrite') do
   fd = IO.sysopen $mrbtest_io_wfname, "w"
   io = IO.new(fd, "w")
@@ -1463,6 +1480,18 @@ assert("IO#readpartial answers what is there, the bytes read ahead first") do
     buf = "zz"
     assert_raise(EOFError) { r.readpartial(10, buf) }
     assert_equal "", buf
+  end
+end
+
+assert("IO#readpartial, IO#read_nonblock leave a buffer alone where the stream cannot be read") do
+  IO.pipe do |r, w|
+    buf = "ab"
+    assert_raise(IOError) { w.readpartial(64, buf) }
+    assert_equal "ab", buf
+    unless MRubyIOTestUtil.win?
+      assert_raise(IOError) { w.read_nonblock(64, buf) }
+      assert_equal "ab", buf
+    end
   end
 end
 
