@@ -24,6 +24,9 @@ assert('a forked child ticks') do
 
   code = 'pid = Process.fork { Task.new { sleep 0.05; print "woke" }; Task.run }; Process.wait(pid)'
   out, err, stat = Open3.capture3(*cmd_list("mruby"), "-e", code)
+  # LeakSanitizer in the child still lists the parent's ticker thread,
+  # which fork did not copy, and says so on exit
+  err = err.lines.reject { |l| l.include?("was not suspended. False leaks are possible.") }.join
   assert_equal "", err
   assert_equal "woke", out
   assert_true stat.success?, "exit status #{stat.inspect}"
