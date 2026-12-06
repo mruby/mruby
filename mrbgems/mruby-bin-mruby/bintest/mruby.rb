@@ -104,6 +104,36 @@ assert('an irep record claiming more locals than registers is refused') do
   assert_true s.success?, o
 end
 
+assert('OP_ENTER ASPEC exceeding nregs is refused') do
+  # vm_op_enter writes to register indices derived from the ASPEC field:
+  # the block register sits at m1+o+r+m2+kd+1. When a crafted binary sets
+  # nregs too small for the ASPEC layout, those writes land past the frame
+  # boundary on the VM stack.
+  script, bin = Tempfile.new('aspec.rb'), Tempfile.new('aspec.mrb')
+  File.write script.path, "def m(a,b,c,d,e,f,g,h,i,j, k=nil); a; end\nm(1,2,3,4,5,6,7,8,9,10)\n"
+  assert_run('mrbc', '--remove-lv', '-o', bin.path, script.path)
+  image = File.binread(bin.path)
+
+  # Find the method irep (second record) and shrink its nregs so the
+  # ASPEC layout (m1=10, o=1, blk_pos=12) exceeds the frame.
+  irep = image.index('IREP')
+  first = irep + 12
+  second = first + image[first, 4].unpack1('N')
+  nlocals, nregs = image[second + 4, 4].unpack('nn')
+  assert_true nregs >= 13, "compiler emitted nregs=#{nregs}, expected >= 13"
+
+  forged = image.dup
+  forged[second + 6, 2] = [2].pack('n')  # nregs = 2
+  forged_file = Tempfile.new('aspec_forged.mrb')
+  File.binwrite(forged_file.path, forged)
+  o, s = Open3.capture2e(*(cmd_list(MRUBY_BIN) + ['-b', forged_file.path]))
+  assert_false s.success?, o
+
+  # The original image still runs.
+  o, s = Open3.capture2e(*(cmd_list(MRUBY_BIN) + ['-b', bin.path]))
+  assert_true s.success?, o
+end
+
 assert('regression for #1572') do
   script, bin = Tempfile.new('test.rb'), Tempfile.new('test.mrb')
   File.write script.path, 'p "ok"'

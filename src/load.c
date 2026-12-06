@@ -242,7 +242,12 @@ read_irep_record_1(mrb_state *mrb, const uint8_t *bin, const uint8_t *end, size_
        parameter layout: the block register sits at m1+o+r+m2+kd+1.
        nregs must be large enough to cover that index; a crafted binary
        that sets nregs too small would cause vm_op_enter to write past
-       the frame the caller allocated. */
+       the frame the caller allocated.
+       When MRB_BYTECODE_DECODE_OPTION is enabled, stored opcodes are
+       scrambled and decoded at dispatch time, so matching the stored
+       byte against OP_ENTER is unreliable in both directions; the
+       runtime check in vm_op_enter still catches the mismatch. */
+#ifndef MRB_BYTECODE_DECODE_OPTION
     if (irep->iseq[0] == OP_ENTER && irep->ilen >= 4) {
       uint32_t ax = PEEK_W(irep->iseq + 1);
       uint16_t m1 = MRB_ASPEC_REQ(ax);
@@ -253,6 +258,7 @@ read_irep_record_1(mrb_state *mrb, const uint8_t *bin, const uint8_t *end, size_
       uint16_t blk = m1 + o + r + m2 + kd + 1;
       if (blk + 1 > nregs) return FALSE;
     }
+#endif
   }
 
   /* POOL BLOCK */
