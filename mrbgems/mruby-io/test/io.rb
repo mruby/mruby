@@ -1520,4 +1520,27 @@ assert("IO#to_io is the IO itself") do
   end
 end
 
+assert("IO.select with a timeout waits it out when a signal interrupts it") do
+  skip "no interval timer on Windows" if MRubyIOTestUtil.win?
+  IO.pipe do |r, w|
+    skip "cannot take SIGALRM here" unless MRubyIOTestUtil.start_interval_timer(1)
+    begin
+      # an interrupted wait is taken up again for what is left of its time:
+      # nil at the timeout, never an empty answer before it
+      assert_nil IO.select([r], nil, nil, 0.05)
+      w.write("x")
+      assert_equal [[r], [], []], IO.select([r], nil, nil, 0.05)
+    ensure
+      MRubyIOTestUtil.stop_interval_timer
+    end
+  end
+end
+
+assert("IO.select still refuses a negative timeout") do
+  skip "no pipe select on Windows" if MRubyIOTestUtil.win?
+  IO.pipe do |r, w|
+    assert_raise(StandardError) { IO.select([r], nil, nil, -1) }
+  end
+end
+
 MRubyIOTestUtil.io_test_cleanup

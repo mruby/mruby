@@ -189,6 +189,79 @@ mrb_io_test_io_cleanup(mrb_state *mrb, mrb_value self)
   return mrb_nil_value();
 }
 
+/* An interval timer whose signal interrupts a blocking call every few
+   milliseconds, to see that a wait is retried for what is left of its time
+   (POSIX; nothing on Windows) */
+#if !defined(_WIN32)
+#include <signal.h>
+#include <sys/time.h>
+
+static void
+mrb_io_test_on_alarm(int sig)
+{
+  (void)sig;
+}
+
+/* What SIGALRM and ITIMER_REAL were before the helper took them (a tick
+   source in the process may own both), put back when it stops */
+static struct sigaction io_test_saved_action;
+static struct itimerval io_test_saved_timer;
+static int io_test_timer_running = 0;
+
+static mrb_value
+mrb_io_test_start_interval_timer(mrb_state *mrb, mrb_value klass)
+{
+  mrb_int ms;
+  mrb_get_args(mrb, "i", &ms);
+  if (io_test_timer_running) return mrb_false_value();
+  struct sigaction sa;
+  memset(&sa, 0, sizeof(sa));
+  sa.sa_handler = mrb_io_test_on_alarm;
+  sigemptyset(&sa.sa_mask);
+  sa.sa_flags = 0;   /* no SA_RESTART: the call is interrupted, as the test wants */
+  if (sigaction(SIGALRM, &sa, &io_test_saved_action) != 0) return mrb_false_value();
+  struct itimerval it;
+  it.it_interval.tv_sec = 0;
+  it.it_interval.tv_usec = (suseconds_t)(ms * 1000);
+  it.it_value = it.it_interval;
+  if (setitimer(ITIMER_REAL, &it, &io_test_saved_timer) != 0) {
+    sigaction(SIGALRM, &io_test_saved_action, NULL);
+    return mrb_false_value();
+  }
+  io_test_timer_running = 1;
+  return mrb_true_value();
+}
+
+static mrb_value
+mrb_io_test_stop_interval_timer(mrb_state *mrb, mrb_value klass)
+{
+  if (!io_test_timer_running) return mrb_false_value();
+  io_test_timer_running = 0;
+  /* the timer that ran before goes on; one that was due while the helper
+     held it fires at once rather than never */
+  struct itimerval *it = &io_test_saved_timer;
+  if (it->it_value.tv_sec == 0 && it->it_value.tv_usec == 0 &&
+      (it->it_interval.tv_sec != 0 || it->it_interval.tv_usec != 0)) {
+    it->it_value.tv_usec = 1;
+  }
+  sigaction(SIGALRM, &io_test_saved_action, NULL);
+  setitimer(ITIMER_REAL, it, NULL);
+  return mrb_true_value();
+}
+#else
+static mrb_value
+mrb_io_test_start_interval_timer(mrb_state *mrb, mrb_value klass)
+{
+  return mrb_false_value();
+}
+
+static mrb_value
+mrb_io_test_stop_interval_timer(mrb_state *mrb, mrb_value klass)
+{
+  return mrb_false_value();
+}
+#endif
+
 static mrb_value
 mrb_io_test_mkdtemp(mrb_state *mrb, mrb_value klass)
 {
@@ -320,6 +393,8 @@ mrb_mruby_io_gem_test(mrb_state* mrb)
 
   mrb_define_class_method(mrb, io_test, "getwd", mrb_io_test_getwd, MRB_ARGS_NONE());
   mrb_define_class_method(mrb, io_test, "mkdtemp", mrb_io_test_mkdtemp, MRB_ARGS_REQ(1));
+  mrb_define_class_method(mrb, io_test, "start_interval_timer", mrb_io_test_start_interval_timer, MRB_ARGS_REQ(1));
+  mrb_define_class_method(mrb, io_test, "stop_interval_timer", mrb_io_test_stop_interval_timer, MRB_ARGS_NONE());
   mrb_define_class_method(mrb, io_test, "mkdir", mrb_io_test_mkdir, MRB_ARGS_REQ(1));
   mrb_define_class_method(mrb, io_test, "rmdir", mrb_io_test_rmdir, MRB_ARGS_REQ(1));
   mrb_define_class_method(mrb, io_test, "win?", mrb_io_win_p, MRB_ARGS_NONE());

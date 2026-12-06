@@ -594,7 +594,9 @@ int mrb_hal_io_fdset_isset(mrb_state *mrb, int fd, mrb_io_fdset *fdset);
  * @param readfds Set of descriptors to check for reading (NULL = ignore)
  * @param writefds Set of descriptors to check for writing (NULL = ignore)
  * @param errorfds Set of descriptors to check for errors (NULL = ignore)
- * @param timeout Timeout (NULL = block indefinitely)
+ * @param timeout Timeout (NULL = block indefinitely). A wait a signal cuts
+ *        short is taken up again for the time left; the caller never gets
+ *        an early answer because of a signal.
  * @return Number of ready descriptors, 0 on timeout, -1 on error (sets errno)
  */
 int mrb_hal_io_select(mrb_state *mrb, int nfds,
