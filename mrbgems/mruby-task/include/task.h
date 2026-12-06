@@ -264,7 +264,7 @@ MRB_API mrb_task_queue_push_result mrb_task_queue_push(mrb_state *mrb, mrb_value
  * Nesting-safe scheduler-IRQ exclusion.
  *
  * The HAL primitives (mrb_task_disable_irq/mrb_task_enable_irq) are not
- * required to nest (sigprocmask on POSIX, plain interrupt enable/disable
+ * required to nest (plain interrupt enable/disable
  * on microcontrollers): a naive inner enable would reopen the exclusion
  * for its outer section. Nesting does happen — GC marking
  * (mrb_task_mark_all) excludes the tick, and a GC cycle can be triggered

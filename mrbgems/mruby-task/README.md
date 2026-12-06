@@ -417,13 +417,16 @@ port is selected at build configuration time.
 
 **`ports/posix/`** - For POSIX systems (Linux, macOS, BSD, Unix)
 
-- Uses `SIGALRM` and `setitimer()` for the timer
-- Uses `sigprocmask()` for interrupt protection
-- Uses `SA_RESTART` to prevent `EINTR` on system calls
+- A ticker thread calls `mrb_tick()` every tick, holding a recursive mutex
+  that `mrb_task_disable_irq()` and `mrb_task_enable_irq()` take and
+  release; no signal is used, so the VM thread's system calls are not
+  interrupted and `SIGALRM` and `ITIMER_REAL` stay the program's
+- Not an interval timer, which would survive `exec` and kill the new
+  program
 - Supports multiple VMs per process
 - **WASM/Emscripten support**: When compiled with Emscripten
-  (`__EMSCRIPTEN__` defined), the SIGALRM timer is automatically
-  disabled. JavaScript handles tick calls via `setInterval`,
+  (`__EMSCRIPTEN__` defined), there is no ticker thread:
+  JavaScript handles tick calls via `setInterval`,
   preventing double-increment of the tick counter
 
 **`ports/win/`** - For Windows
