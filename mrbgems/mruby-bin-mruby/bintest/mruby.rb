@@ -122,12 +122,15 @@ assert('OP_ENTER ASPEC exceeding nregs is refused') do
   nlocals, nregs = image[second + 4, 4].unpack('nn')
   assert_true nregs >= 13, "compiler emitted nregs=#{nregs}, expected >= 13"
 
+  # Set both nlocals and nregs to 2 so the nlocals<=nregs check passes
+  # and the ASPEC check is what rejects the binary.
   forged = image.dup
-  forged[second + 6, 2] = [2].pack('n')  # nregs = 2
+  forged[second + 4, 4] = [2, 2].pack('nn')  # nlocals = 2, nregs = 2
   forged_file = Tempfile.new('aspec_forged.mrb')
   File.binwrite(forged_file.path, forged)
   o, s = Open3.capture2e(*(cmd_list(MRUBY_BIN) + ['-b', forged_file.path]))
   assert_false s.success?, o
+  assert_include o, 'irep load error'
 
   # The original image still runs.
   o, s = Open3.capture2e(*(cmd_list(MRUBY_BIN) + ['-b', bin.path]))
