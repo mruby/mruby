@@ -7,6 +7,23 @@ class IOError < StandardError; end
 class EOFError < IOError; end
 
 class IO
+  # What read_nonblock and write_nonblock raise when nothing can be done
+  # without waiting: IO::WaitReadable and IO::WaitWritable are what a caller
+  # rescues, and the EAGAIN errors are them, under Errno::EAGAIN where
+  # mruby-errno is in the build, else under IOError.
+  module WaitReadable; end
+  module WaitWritable; end
+
+  class EAGAINWaitReadable < (Object.const_defined?(:Errno) ? Errno::EAGAIN : IOError)
+    include WaitReadable
+  end
+
+  class EAGAINWaitWritable < (Object.const_defined?(:Errno) ? Errno::EAGAIN : IOError)
+    include WaitWritable
+  end
+end
+
+class IO
   #
   # call-seq:
   #   IO.open(fd, mode="r" [, opt])                -> io
