@@ -1084,14 +1084,25 @@ io_sysread_buf(mrb_state *mrb, mrb_value io, mrb_value buf, mrb_int maxlen,
   return buf;
 }
 
+/* Raises SystemCallError for errno after emptying `buf`, which a failed
+   read wrote nothing into. Shrinking the string may realloc, so errno is
+   kept across it. */
+static mrb_noreturn void
+io_buf_sys_fail(mrb_state *mrb, mrb_value buf, const char *mesg)
+{
+  int e = errno;
+  mrb_str_resize(mrb, buf, 0);
+  errno = e;
+  mrb_sys_fail(mrb, mesg);
+}
+
 static mrb_value
 io_sysread_done(mrb_state *mrb, struct mrb_io *fptr, mrb_value buf, mrb_int n)
 {
   if (n < 0) {
     /* The read wrote none of the bytes the string was sized for; they are
        the heap's, so the buffer is emptied as it is at the end of a stream. */
-    mrb_str_resize(mrb, buf, 0);
-    mrb_sys_fail(mrb, "sysread failed");
+    io_buf_sys_fail(mrb, buf, "sysread failed");
   }
   if (RSTRING_LEN(buf) != n) {
     buf = mrb_str_resize(mrb, buf, n);
@@ -1158,8 +1169,7 @@ io_readpartial(mrb_state *mrb, mrb_value io)
       n = mrb_hal_io_read(mrb, fptr->fd, RSTRING_PTR(buf), (size_t)maxlen);
     } while (n == -1 && errno == EINTR);
     if (n == -1) {
-      mrb_str_resize(mrb, buf, 0);
-      mrb_sys_fail(mrb, "readpartial");
+      io_buf_sys_fail(mrb, buf, "readpartial");
     }
     if (n == 0) {
       fptr->eof = 1;
@@ -1240,8 +1250,7 @@ io_read_nonblock(mrb_state *mrb, mrb_value io)
   if (n == 0) {
     int saved;
     if (io_set_nonblock(mrb, fptr->fd, &saved) == -1) {
-      mrb_str_resize(mrb, buf, 0);
-      mrb_sys_fail(mrb, "fcntl");
+      io_buf_sys_fail(mrb, buf, "fcntl");
     }
     do {
       n = mrb_hal_io_read(mrb, fptr->fd, RSTRING_PTR(buf), (size_t)maxlen);
@@ -1253,8 +1262,7 @@ io_read_nonblock(mrb_state *mrb, mrb_value io)
         if (!exception) return mrb_symbol_value(MRB_SYM(wait_readable));
         mrb_raise(mrb, io_wait_error(mrb, MRB_SYM(EAGAINWaitReadable)), "Resource temporarily unavailable - read would block");
       }
-      mrb_str_resize(mrb, buf, 0);
-      mrb_sys_fail(mrb, "read_nonblock");
+      io_buf_sys_fail(mrb, buf, "read_nonblock");
     }
     if (n == 0) {
       fptr->eof = 1;

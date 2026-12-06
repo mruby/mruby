@@ -25,6 +25,7 @@
   typedef size_t fsize_t;
 #endif
 
+#include <errno.h>
 #include <limits.h>
 #include <string.h>
 
@@ -1337,8 +1338,14 @@ mrb_basicsocket_recv_sysread(mrb_state *mrb, mrb_value self)
       }
       break;
     case -1: /* Error */
-      mrb_str_resize(mrb, buf, 0);
-      sock_sys_fail(mrb, "recv");
+      {
+        /* the error is read before the resize, which may realloc */
+        mrb_hal_socket_set_errno_from_last_error();
+        int e = errno;
+        mrb_str_resize(mrb, buf, 0);
+        errno = e;
+        mrb_sys_fail(mrb, "recv");
+      }
       break;
     default:
       if (RSTRING_LEN(buf) != ret) {
