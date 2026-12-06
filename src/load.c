@@ -15,6 +15,7 @@
 #include <mruby/data.h>
 #include <mruby/endian.h>
 #include <mruby/internal.h>
+#include <mruby/opcode.h>
 #include <string.h>
 
 #if SIZE_MAX < UINT32_MAX
@@ -236,6 +237,22 @@ read_irep_record_1(mrb_state *mrb, const uint8_t *bin, const uint8_t *end, size_
       memcpy(buf, src, data_len);
     }
     src += data_len;
+
+    /* When the first instruction is OP_ENTER, its ASPEC encodes the
+       parameter layout: the block register sits at m1+o+r+m2+kd+1.
+       nregs must be large enough to cover that index; a crafted binary
+       that sets nregs too small would cause vm_op_enter to write past
+       the frame the caller allocated. */
+    if (irep->iseq[0] == OP_ENTER && irep->ilen >= 4) {
+      uint32_t ax = PEEK_W(irep->iseq + 1);
+      uint16_t m1 = MRB_ASPEC_REQ(ax);
+      uint16_t o  = MRB_ASPEC_OPT(ax);
+      uint16_t r  = MRB_ASPEC_REST(ax);
+      uint16_t m2 = MRB_ASPEC_POST(ax);
+      uint16_t kd = (MRB_ASPEC_KEY(ax) > 0 || MRB_ASPEC_KDICT(ax)) ? 1 : 0;
+      uint16_t blk = m1 + o + r + m2 + kd + 1;
+      if (blk + 1 > nregs) return FALSE;
+    }
   }
 
   /* POOL BLOCK */
@@ -497,6 +514,7 @@ read_debug_record(mrb_state *mrb, const uint8_t *start, const uint8_t *end, mrb_
         size_t c = (size_t)file->line_entry_count;
         size_t n = sizeof(mrb_irep_debug_info_line);
 
+        if (SIZE_ERROR_MUL(c, n)) return MRB_DUMP_GENERAL_FAILURE;
         if (bin + c*n > end) return MRB_DUMP_GENERAL_FAILURE;
         mrb_irep_debug_info_line *flat_map = (mrb_irep_debug_info_line*)mrb_calloc(mrb, c, n);
         for (size_t l = 0; l < file->line_entry_count; l++) {

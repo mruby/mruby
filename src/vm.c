@@ -2997,6 +2997,16 @@ vm_op_enter(mrb_state *mrb, uint32_t a)
   */
   mrb_int const len = m1 + o + r + m2;
 
+  /* The block register sits at len+kd+1; every path below writes up to
+     that index.  A well-formed binary always has nregs > blk_pos, but a
+     crafted binary may set nregs too small for the ASPEC it encodes,
+     causing out-of-bounds writes on the VM stack. */
+  if (len + kd + 2 > irep->nregs) {
+    mrb_exc_set(mrb, mrb_exc_new_lit(mrb, E_SCRIPT_ERROR,
+                "bytecode error: OP_ENTER parameters exceed nregs"));
+    return VM_RAISE;
+  }
+
   mrb_value * const argv0 = argv;
   mrb_value blk = regs[ci_bidx(ci)];
 
