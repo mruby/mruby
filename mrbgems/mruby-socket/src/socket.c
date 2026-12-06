@@ -1310,6 +1310,13 @@ mrb_basicsocket_recv_sysread(mrb_state *mrb, mrb_value self)
     return mrb_nil_value();
   }
 
+  /* The socket comes before the string is sized, as in IO#sysread: growing a
+     string hands it whatever the heap left in the new bytes, and only the
+     recv writes over them, so a socket that cannot be read must leave a
+     caller's buffer as it was rather than filled with that memory. The same
+     reason empties it where the recv wrote nothing. */
+  int sd = socket_fd(mrb, self);
+
   if (mrb_nil_p(buf)) {
     buf = mrb_str_new(mrb, NULL, maxlen);
   }
@@ -1317,7 +1324,6 @@ mrb_basicsocket_recv_sysread(mrb_state *mrb, mrb_value self)
     buf = mrb_str_resize(mrb, buf, maxlen);
   }
 
-  int sd = socket_fd(mrb, self);
   int ret = recv(sd, RSTRING_PTR(buf), (int)maxlen, 0);
 
   switch (ret) {
@@ -1326,10 +1332,12 @@ mrb_basicsocket_recv_sysread(mrb_state *mrb, mrb_value self)
         buf = mrb_str_new_cstr(mrb, "");
       }
       else {
+        mrb_str_resize(mrb, buf, 0);
         mrb_raise(mrb, E_EOF_ERROR, "sysread failed: End of File");
       }
       break;
     case -1: /* Error */
+      mrb_str_resize(mrb, buf, 0);
       sock_sys_fail(mrb, "recv");
       break;
     default:

@@ -1050,18 +1050,26 @@ io_str_bytes(mrb_value str, mrb_bool outbuf_given)
 }
 
 /* The unbuffered readers (#sysread, #pread) hand the descriptor a string of
-   `maxlen` bytes and trim it to what arrived. Sizing the string comes first;
-   a read of nothing is answered here with an empty string and asks the
-   stream for nothing, not even to be open. */
+   `maxlen` bytes and trim it to what arrived. A read of nothing is answered
+   here with an empty string and asks the stream for nothing, not even to be
+   open. Everything else takes the stream first and sizes the string after:
+   growing a string hands it whatever the heap left in the new bytes, and
+   only the read writes over them, so a stream that cannot be read must
+   leave a caller's buffer as it was rather than filled with that memory.
+   The stream is answered through `fptr`, NULL for the read of nothing. */
 static mrb_value
-io_sysread_buf(mrb_state *mrb, mrb_value buf, mrb_int maxlen)
+io_sysread_buf(mrb_state *mrb, mrb_value io, mrb_value buf, mrb_int maxlen,
+               struct mrb_io **fptr)
 {
+  *fptr = NULL;
   if (maxlen < 0) {
     mrb_raise(mrb, E_ARGUMENT_ERROR, "negative expanding string size");
   }
   else if (maxlen == 0) {
     return mrb_str_new(mrb, NULL, 0);
   }
+
+  *fptr = io_get_read_fptr(mrb, io);
 
   if (mrb_nil_p(buf)) {
     buf = mrb_str_new(mrb, NULL, maxlen);
@@ -1080,6 +1088,9 @@ static mrb_value
 io_sysread_done(mrb_state *mrb, struct mrb_io *fptr, mrb_value buf, mrb_int n)
 {
   if (n < 0) {
+    /* The read wrote none of the bytes the string was sized for; they are
+       the heap's, so the buffer is emptied as it is at the end of a stream. */
+    mrb_str_resize(mrb, buf, 0);
     mrb_sys_fail(mrb, "sysread failed");
   }
   if (RSTRING_LEN(buf) != n) {
@@ -1101,9 +1112,9 @@ io_sysread(mrb_state *mrb, mrb_value io)
   mrb_get_args(mrb, "i|S", &maxlen, &buf);
 
   mrb_bool given = !mrb_nil_p(buf);
-  buf = io_sysread_buf(mrb, buf, maxlen);
+  struct mrb_io *fptr;
+  buf = io_sysread_buf(mrb, io, buf, maxlen, &fptr);
   if (maxlen == 0) return io_str_binary(buf);
-  struct mrb_io *fptr = io_get_read_fptr(mrb, io);
   mrb_int n = mrb_hal_io_read(mrb, fptr->fd, RSTRING_PTR(buf), (size_t)maxlen);
   return io_str_bytes(io_sysread_done(mrb, fptr, buf, n), given);
 }
@@ -1138,15 +1149,16 @@ io_readpartial(mrb_state *mrb, mrb_value io)
   mrb_get_args(mrb, "i|S!", &maxlen, &buf);
 
   mrb_bool given = !mrb_nil_p(buf);
-  buf = io_sysread_buf(mrb, buf, maxlen);
+  struct mrb_io *fptr;
+  buf = io_sysread_buf(mrb, io, buf, maxlen, &fptr);
   if (maxlen == 0) return io_str_bytes(buf, given);
-  struct mrb_io *fptr = io_get_read_fptr(mrb, io);
   mrb_int n = io_take_buffered(fptr, RSTRING_PTR(buf), maxlen);
   if (n == 0) {
     do {   /* retried when a signal interrupts the wait */
       n = mrb_hal_io_read(mrb, fptr->fd, RSTRING_PTR(buf), (size_t)maxlen);
     } while (n == -1 && errno == EINTR);
     if (n == -1) {
+      mrb_str_resize(mrb, buf, 0);
       mrb_sys_fail(mrb, "readpartial");
     }
     if (n == 0) {
@@ -1221,13 +1233,14 @@ io_read_nonblock(mrb_state *mrb, mrb_value io)
 
   mrb_bool exception = io_kw_exception(kw_values);
   mrb_bool given = !mrb_nil_p(buf);
-  buf = io_sysread_buf(mrb, buf, maxlen);
+  struct mrb_io *fptr;
+  buf = io_sysread_buf(mrb, io, buf, maxlen, &fptr);
   if (maxlen == 0) return io_str_bytes(buf, given);
-  struct mrb_io *fptr = io_get_read_fptr(mrb, io);
   mrb_int n = io_take_buffered(fptr, RSTRING_PTR(buf), maxlen);
   if (n == 0) {
     int saved;
     if (io_set_nonblock(mrb, fptr->fd, &saved) == -1) {
+      mrb_str_resize(mrb, buf, 0);
       mrb_sys_fail(mrb, "fcntl");
     }
     do {
@@ -1240,6 +1253,7 @@ io_read_nonblock(mrb_state *mrb, mrb_value io)
         if (!exception) return mrb_symbol_value(MRB_SYM(wait_readable));
         mrb_raise(mrb, io_wait_error(mrb, MRB_SYM(EAGAINWaitReadable)), "Resource temporarily unavailable - read would block");
       }
+      mrb_str_resize(mrb, buf, 0);
       mrb_sys_fail(mrb, "read_nonblock");
     }
     if (n == 0) {
@@ -2292,9 +2306,9 @@ io_pread(mrb_state *mrb, mrb_value io)
 
   off_t offset = (off_t)mrb_as_int(mrb, off);
   mrb_bool given = !mrb_nil_p(buf);
-  buf = io_sysread_buf(mrb, buf, maxlen);
+  struct mrb_io *fptr;
+  buf = io_sysread_buf(mrb, io, buf, maxlen, &fptr);
   if (maxlen == 0) return io_str_binary(buf);
-  struct mrb_io *fptr = io_get_read_fptr(mrb, io);
   mrb_int n = (mrb_int)pread(fptr->fd, RSTRING_PTR(buf), (size_t)maxlen, offset);
   return io_str_bytes(io_sysread_done(mrb, fptr, buf, n), given);
 }
