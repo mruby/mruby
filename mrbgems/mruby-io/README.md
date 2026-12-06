@@ -81,6 +81,7 @@ Add the line below to your build configuration.
 | IO#readline                | o        |          |
 | IO#readlines               | o        |          |
 | IO#readpartial             | o        |          |
+| IO#ready?                  | o        | io/wait  |
 | IO#reopen                  |          |          |
 | IO#rewind                  |          |          |
 | IO#seek                    | o        |          |
@@ -94,6 +95,8 @@ Add the line below to your build configuration.
 | IO#to_io                   | o        |          |
 | IO#ungetbyte               | o        |          |
 | IO#ungetc                  | o        |          |
+| IO#wait_readable           | o        | io/wait  |
+| IO#wait_writable           | o        | io/wait  |
 | IO#write                   | o        |          |
 | IO#write_nonblock          | o        |          |
 
