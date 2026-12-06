@@ -63,6 +63,12 @@ threads run while one sleeps and `Thread#wakeup` ends the sleep. With no
 duration it lasts until a wakeup. Where the thread cannot give the CPU away
 (inside a block called from C) it is the blocking sleep of mruby-task.
 
+`IO.select` waits the same way where mruby-io is in the build (initialized
+before this gem): it asks with no timeout and sleeps a tick between the asks,
+so the other threads run while a server waits for a connection, and the
+deadline is kept here. Inside a block called from C it is mruby-io's own
+select, which blocks.
+
 A `Mutex` is one token in a `Task::Queue`: `lock` takes it and `unlock`
 gives it back, so a contended lock waits in the scheduler. A
 `ConditionVariable` parks each waiter on a queue of its own. `Queue` wraps a

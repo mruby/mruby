@@ -92,7 +92,12 @@ class Thread
     # No duration means until woken, or until nothing is left to run.
     # Answers true when woken, nil when the duration ran out.
     def __sleep(seconds = nil)
-      ms = seconds && __ms(seconds)
+      __sleep_ms(seconds && __ms(seconds))
+    end
+
+    # __sleep for Integer milliseconds (nil: until woken), which a build
+    # with no Float can spell
+    def __sleep_ms(ms)
       if __on_task?
         th = current
         th.__sleep_on_queue(ms)
