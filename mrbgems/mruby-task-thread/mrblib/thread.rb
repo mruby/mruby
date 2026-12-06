@@ -410,6 +410,7 @@ class Thread
     begin
       Thread.__sweep
       __init(nil)
+      @group = Thread.current.group   # a new thread starts in its parent's group
       @owned = true
       @report_on_exception = Thread.report_on_exception
       @abort_on_exception = Thread.abort_on_exception
@@ -449,6 +450,7 @@ class Thread
     @killed = false
     @name = nil
     @priority = 0
+    @group = nil        # ThreadGroup::Default until added to another (thread_group.rb)
   end
 
   def __task
@@ -852,10 +854,6 @@ class Thread
     task = @task
     task.priority = 128 - value if task && !equal?(Thread.main)
     value
-  end
-
-  def group
-    nil
   end
 
   def backtrace(*)
