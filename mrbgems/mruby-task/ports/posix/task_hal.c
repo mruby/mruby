@@ -15,6 +15,12 @@
 ** exec replaces this one with. A thread ends with the process image. A
 ** child of fork has no ticker thread; its lock is made usable again.
 **
+** The thread starts at the first exclusion (mrb_task_disable_irq), which
+** is the first thing a task, a sleep or a wait does, rather than when a
+** VM opens: a program that never uses the scheduler has no thread and
+** no wakeups. A thread that cannot be made then is reported where the
+** scheduler would wait for a tick that is not coming (idle_cpu).
+**
 ** What the tick changes (the tick count, the queues, the switch request)
 ** is changed on the VM side only inside the exclusion, which every caller
 ** enters through mrb_task_excl_enter(); the VM reads the switch request
@@ -64,7 +70,7 @@ static pthread_mutex_t irq_lock;
 static pthread_once_t irq_lock_once = PTHREAD_ONCE_INIT;
 static pthread_t ticker_thread;
 static int ticker_running = 0;          /* under irq_lock */
-static int ticker_owed = 0;             /* a forked child with VMs and no ticker */
+static int ticker_owed = 0;             /* VMs registered and no ticker yet */
 
 static void
 init_irq_lock(void)
@@ -79,9 +85,8 @@ init_irq_lock(void)
 /* fork: the forking thread takes the lock around it, so no ticker holds it
    at the moment of the fork. The child, whose only thread is the forking
    one, makes its lock anew (it cannot always release one locked in the
-   parent: macOS refuses). It has no ticker thread, and a thread is not to
-   be made in this handler, so the child starts one at its first exclusion
-   (mrb_task_disable_irq). */
+   parent: macOS refuses). It has no ticker thread, and starts one at its
+   first exclusion (mrb_task_disable_irq), as a new VM does. */
 static void
 atfork_prepare(void)
 {
@@ -245,17 +250,8 @@ mrb_hal_task_init(mrb_state *mrb)
     vm_list[vm_count++] = mrb;
   }
 
-  if (!ticker_running) {
-    int err = start_ticker();
-    if (err != 0) {
-      /* no tick source: a VM registered here would wait forever */
-      if (!registered) {
-        vm_list[--vm_count] = NULL;
-      }
-      pthread_mutex_unlock(&irq_lock);
-      mrb_raisef(mrb, E_RUNTIME_ERROR, "cannot start the tick thread: %s", strerror(err));
-    }
-  }
+  /* the ticker waits for the first exclusion */
+  if (!ticker_running) ticker_owed = 1;
 
   pthread_mutex_unlock(&irq_lock);
 #endif
@@ -276,8 +272,9 @@ mrb_task_disable_irq(void)
   pthread_once(&irq_lock_once, init_once);
   pthread_mutex_lock(&irq_lock);
   if (ticker_owed) {
-    /* a forked child's first exclusion: its VMs tick again. Should the
-       thread not start, the next exclusion tries again. */
+    /* the first exclusion of a VM, or of a forked child: the VMs tick from
+       here. Should the thread not start, the next exclusion tries again,
+       and idle_cpu reports it. */
     if (vm_count == 0 || ticker_running || start_ticker() == 0) {
       ticker_owed = 0;
     }
@@ -288,7 +285,22 @@ mrb_task_disable_irq(void)
 void
 mrb_hal_task_idle_cpu(mrb_state *mrb)
 {
+#ifndef __EMSCRIPTEN__
+  /* Every task waits for a tick here, so a ticker that could not be made
+     would leave them waiting for good: try once more, and raise if not. */
+  int err = 0;
+  pthread_mutex_lock(&irq_lock);
+  if (ticker_owed && vm_count > 0 && !ticker_running) {
+    err = start_ticker();
+    if (err == 0) ticker_owed = 0;
+  }
+  pthread_mutex_unlock(&irq_lock);
+  if (err != 0) {
+    mrb_raisef(mrb, E_RUNTIME_ERROR, "cannot start the tick thread: %s", strerror(err));
+  }
+#else
   (void)mrb;
+#endif
   /* On POSIX, just pause briefly */
   usleep(MRB_TICK_UNIT * 1000);
 }
@@ -366,9 +378,12 @@ mrb_hal_task_final(mrb_state *mrb)
 
   /* The last VM stops the ticker; it is joined with the lock released,
      which the ticker takes to see it is to stop */
-  if (vm_count == 0 && ticker_running) {
-    ticker_running = 0;
-    stop = 1;
+  if (vm_count == 0) {
+    ticker_owed = 0;
+    if (ticker_running) {
+      ticker_running = 0;
+      stop = 1;
+    }
   }
   pthread_mutex_unlock(&irq_lock);
   if (stop) {
