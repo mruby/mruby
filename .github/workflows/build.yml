@@ -83,7 +83,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          submodules: true
       # The toolchain is about 65 MB of .deb files, and the runner's Ubuntu
       # mirror has served them at 40 kB/s while its package index came at
       # 10 MB/s, timing the install out on most pushes.  The files are kept
@@ -164,7 +163,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          submodules: true
       - name: Ruby version
         run: ruby -v
       - name: Cache cosmocc
@@ -202,7 +200,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          submodules: true
       - name: Ruby version
         run: ruby -v
       - name: Defines

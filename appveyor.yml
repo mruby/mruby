@@ -1,10 +1,5 @@
 version: "{build}"
 
-# Do not use shallow_clone: it fetches a source archive with no .git, so the
-# Prism compiler submodule (mrbgems/mruby-compiler/lib/prism) cannot be checked
-# out and the build aborts on "git submodule update". A normal clone keeps .git
-# so the submodule can be initialized in install below.
-#
 # Clone by script instead of clone_depth: a depth-limited clone holds only the
 # newest commits of the branch, so a build that waited in the queue while the
 # branch moved on can no longer check out its commit. Fetching the queued
@@ -38,11 +33,6 @@ environment:
 init:
   - call "%visualcpp%" %machine%
   - ruby --version
-
-install:
-  # Fetch the Prism compiler submodule (init runs before the clone, so this
-  # must be here, after the repository is checked out).
-  - git submodule update --init --recursive
 
 build_script:
   - set MRUBY_CONFIG=ci/msvc

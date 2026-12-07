@@ -55,7 +55,8 @@ MRuby::Gem::Specification.new('mruby-compiler') do |spec|
   # invocation is purely cleaning. Checking just the first task would also skip
   # it for "rake clean test" (clean followed by a build in one process), which
   # would leave the Prism objects out of objs and break the link.
-  next if (Rake.application.top_level_tasks - %w(clean deep_clean)).empty?
+  # prism:vendor is skipped too, since it is what puts the Prism sources there.
+  next if (Rake.application.top_level_tasks - %w(clean deep_clean prism:vendor)).empty?
 
   prism_template_names = %w[
     ext/prism/api_node.c
@@ -68,34 +69,25 @@ MRuby::Gem::Specification.new('mruby-compiler') do |spec|
     src/serialize.c
     src/tokens.c
   ]
-  # Written where the build writes, not into the submodule: a checkout is not
+  # Written where the build writes, not into lib/prism: a checkout is not
   # the build's to change, and an out-of-source build left it holding the
   # generated sources. `build_root` rather than `build_dir` because every
   # target of the config reads the same ones, the mrbc sub-build included.
   prism_gen_dir = "#{build.build_root}/prism"
   prism_generated_files = prism_template_names.map { |path| "#{prism_gen_dir}/#{path}" }
 
-  task :prism_submodule do
+  # The Prism sources are in the repository (`rake prism:vendor` puts them
+  # there). A tree without them is one that cannot build; say which.
+  task :prism_sources do
     next if File.exist?("#{prism_dir}/templates/template.rb")
-
-    # A source archive (GitHub's "Download ZIP", `git archive`) carries the
-    # empty submodule directory and no .git to fill it from; say so rather
-    # than let `git submodule` fail on a tree that is not a checkout.
-    unless File.exist?("#{MRUBY_ROOT}/.git")
-      abort <<~MSG
-        mruby-compiler: #{prism_dir} is empty, and this source tree is not a git
-        checkout, so the Prism parser it comes from cannot be fetched. A source
-        archive of the repository leaves the submodule out: clone the repository
-        instead (`git clone --recursive https://github.com/mruby/mruby.git`), or
-        put the Prism sources the submodule pins (see .gitmodules) there.
-      MSG
-    end
-    FileUtils.cd dir do
-      sh 'git submodule update --init lib/prism'
-    end
+    abort <<~MSG
+      mruby-compiler: #{prism_dir} holds no Prism sources. They are part of the
+      mruby source tree; a checkout that once had Prism as a git submodule may
+      have left the directory empty: `git checkout -- #{prism_dir}` restores it.
+    MSG
   end
 
-  task prism_templates: :prism_submodule do
+  task prism_templates: :prism_sources do
     # A Prism upgrade can retire a template (2.1.0 turned include/prism/
     # diagnostic.h into a plain header and generates internal/diagnostic.h
     # instead). The file an earlier build generated from it stays in
@@ -181,17 +173,10 @@ MRuby::Gem::Specification.new('mruby-compiler') do |spec|
   prism_gen_src_dir = "#{prism_gen_dir}/src"
   cc.define_rules(prism_obj_dir, prism_gen_src_dir, &prism_compiler)
   cc.define_rules(prism_obj_dir, prism_src_dir, &prism_compiler)
-  # Only the sources git tracks: the stale generated ones above are ignored
-  # files in the checkout, and the build is not the one to delete them.
-  # Without git (sources put in place by hand) every file is taken.
-  prism_srcs = nil
-  if File.exist?("#{prism_dir}/.git")
-    tracked = IO.popen(%W(git -C #{prism_dir} ls-files -z src), err: File::NULL, &:read)
-    if $?.success?
-      prism_srcs = tracked.split("\0").grep(/\.c\z/).map { |path| "#{prism_dir}/#{path}" }
-    end
-  end
-  prism_srcs ||= Dir.glob("#{prism_src_dir}/**/*.c")
+  # Not the sources the templates write: a tree that once ran Prism's own
+  # make holds stale ones in place, which the build is not the one to delete.
+  prism_gen_srcs = prism_template_names.grep(%r{\Asrc/.*\.c\z}).map { |path| "#{prism_dir}/#{path}" }
+  prism_srcs = Dir.glob("#{prism_src_dir}/**/*.c") - prism_gen_srcs
   prism_srcs.each do |src|
     objs << objfile(src.relative_path_from(prism_src_dir).pathmap("#{prism_obj_dir}/%X"))
   end

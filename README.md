@@ -53,18 +53,20 @@ command. You can also install and compile mruby using [ruby-install](https://git
 Releases, including release candidates, are published on the releases page:
 [https://github.com/mruby/mruby/releases](https://github.com/mruby/mruby/releases).
 Download the `mruby-<version>.tar.gz`, `.tar.xz` or `.zip` attached to a
-release. The "Source code" archives GitHub generates for a tag, and the ZIP
-of the master branch, leave out the Prism parser that mruby-compiler carries
-as a git submodule, so they do not build.
+release. Releases up to 4.1 carried the Prism parser as a git submodule, so
+the "Source code" archives GitHub generates for their tags do not build;
+from 4.2 on, Prism is part of the source tree and any archive builds.
 
 The trunk of the mruby source tree can be checked out with the following
-command; the `--recursive` fetches that submodule as well:
+command:
 
 ```console
-$ git clone --recursive https://github.com/mruby/mruby.git
+$ git clone https://github.com/mruby/mruby.git
 ```
 
-In a clone made without it, `rake` fetches the submodule on the first build.
+A clone made while Prism was a submodule may be left with an empty
+`mrbgems/mruby-compiler/lib/prism` after a pull; run
+`git checkout -- mrbgems/mruby-compiler/lib/prism` to fill it.
 
 ## mruby homepage
 

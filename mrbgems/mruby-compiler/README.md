@@ -48,21 +48,23 @@ The Prism route currently includes:
 - `mruby-bin-mirb`
 - `mruby-eval`
 
-## Prism submodule and bootstrap
+## Vendored Prism and bootstrap
 
-`lib/prism` is a git submodule pointing at `ruby/prism`. Pin it at a released tag, Prism 2.1.0 or later.
+`lib/prism` holds the sources of a released `ruby/prism`, Prism 2.1.0 or later, that the build reads: the C sources and headers, `config.yml`, and the templates that generate the rest. `lib/prism/REVISION` names the tag and commit they come from. They are not edited here. To move to another release, run from the top of the mruby tree:
 
-Prism 2 keeps the parser, the options and the constant pool opaque. The compiler reads the internal headers (`prism/internal/*.h`) for the constant pool and the parser state, so the compiler and the vendored Prism must always be built together. Do not point the submodule at a Prism the compiler was not tested with.
+```sh
+rake prism:vendor TAG=vX.Y.Z [PRISM=<checkout or URL of ruby/prism>]
+```
 
-The gem bootstrap runs before `mrbgem.rake` collects Prism C sources with `Dir.glob`. This matters for fresh checkouts, where the submodule may not yet be initialized and generated Prism files may be absent.
+Then build and run the tests, and commit `lib/prism` as a whole.
+
+Prism 2 keeps the parser, the options and the constant pool opaque. The compiler reads the internal headers (`prism/internal/*.h`) for the constant pool and the parser state, so the compiler and the vendored Prism must always be built together. Do not vendor a Prism the compiler was not tested with.
+
+The gem bootstrap runs before `mrbgem.rake` collects Prism C sources with `Dir.glob`. This matters for fresh checkouts, where generated Prism files are absent.
 
 During normal build setup, `mrbgem.rake` does the following:
 
-1. If `lib/prism/templates/template.rb` is missing, run:
-
-   ```sh
-   git submodule update --init lib/prism
-   ```
+1. If `lib/prism/templates/template.rb` is missing, stop and say how to restore it.
 
 2. If generated Prism files such as `src/node.c`, `src/serialize.c`, `include/prism/ast.h`, or `include/prism/internal/diagnostic.h` are missing, run:
 

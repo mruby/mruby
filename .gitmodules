@@ -1,3 +1,0 @@
-[submodule "mrbgems/mruby-compiler/lib/prism"]
-  path = mrbgems/mruby-compiler/lib/prism
-  url = https://github.com/ruby/prism

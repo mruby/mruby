@@ -92,7 +92,7 @@ management.
 
 The compiler transforms Ruby source code through three stages:
 
-1. **Parser** (Prism): the `lib/prism` submodule parses the source
+1. **Parser** (Prism): the vendored `lib/prism` parses the source
    into a `pm_node_t` tree, with local variables already resolved per
    scope.
 2. **Code Generator** (`codegen.c`): walks the tree and emits bytecode
@@ -147,7 +147,7 @@ See [compiler.md](compiler.md) for detailed compiler internals,
 | `dump.c`         | `.mrb` writer for the compiler's irep |
 | `mruby_compat.c` | `mrb_parser_state` API over the above |
 
-The parser itself is Prism, vendored as the `lib/prism` submodule.
+The parser itself is Prism, vendored in `lib/prism`.
 
 ### Key Headers (`include/mruby/`)
 
