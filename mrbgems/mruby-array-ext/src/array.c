@@ -1077,11 +1077,8 @@ ary_fill_parse_arg(mrb_state *mrb, mrb_value self)
     }
     else if (argc >= 1 && mrb_range_p(arg0)) {
       /* fill(range) { |index| block } */
-      mrb_int range_beg, range_end;
-
-      if (mrb_range_beg_len(mrb, arg0, &range_beg, &range_end, ary_len, 1)) {
-        start = range_beg;
-        length = range_end;
+      if (mrb_range_beg_len(mrb, arg0, &start, &length, ary_len, FALSE) != MRB_RANGE_OK) {
+        mrb_raisef(mrb, E_RANGE_ERROR, "%v out of range", arg0);
       }
     }
     else if (argc >= 1 && !mrb_nil_p(arg0)) {
@@ -1108,11 +1105,8 @@ ary_fill_parse_arg(mrb_state *mrb, mrb_value self)
       }
       else if (argc >= 2 && mrb_range_p(arg1)) {
         /* fill(obj, range) */
-        mrb_int range_beg, range_end;
-
-        if (mrb_range_beg_len(mrb, arg1, &range_beg, &range_end, ary_len, 1)) {
-          start = range_beg;
-          length = range_end;
+        if (mrb_range_beg_len(mrb, arg1, &start, &length, ary_len, FALSE) != MRB_RANGE_OK) {
+          mrb_raisef(mrb, E_RANGE_ERROR, "%v out of range", arg1);
         }
       }
       else if (argc >= 2 && !mrb_nil_p(arg1)) {
