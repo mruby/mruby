@@ -4607,7 +4607,12 @@ mpz_powm(mpz_ctx_t *ctx, mpz_t *zz, mpz_t *x, mpz_t *ex, mpz_t *n)
 {
   /* Handle special cases */
   if (zero_p(ex) || uzero_p(ex)) {
-    mpz_set_int(ctx, zz, 1);
+    if (digits(n) == 1 && n->p[0] == 1) {
+      zero(zz);
+    }
+    else {
+      mpz_set_int(ctx, zz, 1);
+    }
     return;
   }
 
@@ -4694,7 +4699,12 @@ static void
 mpz_powm_i(mpz_ctx_t *ctx, mpz_t *zz, mpz_t *x, mrb_int ex, mpz_t *n)
 {
   if (ex == 0) {
-    mpz_set_int(ctx, zz, 1);
+    if (digits(n) == 1 && n->p[0] == 1) {
+      zero(zz);
+    }
+    else {
+      mpz_set_int(ctx, zz, 1);
+    }
     return;
   }
 
