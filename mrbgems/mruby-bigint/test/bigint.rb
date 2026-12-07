@@ -932,3 +932,13 @@ assert('Integer#truncate of a Bigint') do
   assert_true (big + 123).truncate(-3).equal?(big) == false
   assert_equal 123000, ((1 << 64) + 123456 - (1 << 64)).truncate(-3)
 end
+
+assert('Bigint shift with MRB_INT_MIN') do
+  big = 1 << 100
+  assert_equal 0, BigintTest.lshift_min(big)
+  assert_equal(-1, BigintTest.lshift_min(-big))
+  assert_equal 0, BigintTest.lshift_min(BigintTest.unnormalized(0))
+  assert_equal 0, BigintTest.rshift_min(BigintTest.unnormalized(0))
+  assert_raise(RangeError) { BigintTest.rshift_min(big) }
+  assert_raise(RangeError) { BigintTest.rshift_min(-big) }
+end

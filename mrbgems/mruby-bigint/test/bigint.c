@@ -121,6 +121,8 @@ test_to_bytes_short(mrb_state *mrb, mrb_value self)
  * where Ruby code would only ever pass a Fixnum.
  */
 mrb_value mrb_bint_new_int(mrb_state *mrb, mrb_int x);
+mrb_value mrb_bint_lshift(mrb_state *mrb, mrb_value x, mrb_int width);
+mrb_value mrb_bint_rshift(mrb_state *mrb, mrb_value x, mrb_int width);
 
 static mrb_value
 test_unnormalized(mrb_state *mrb, mrb_value self)
@@ -129,6 +131,26 @@ test_unnormalized(mrb_state *mrb, mrb_value self)
 
   mrb_get_args(mrb, "i", &i);
   return mrb_bint_new_int(mrb, i);
+}
+
+static mrb_value
+test_lshift_min(mrb_state *mrb, mrb_value self)
+{
+  mrb_value v;
+
+  mrb_get_args(mrb, "o", &v);
+  if (!mrb_bigint_p(v)) mrb_raise(mrb, E_TYPE_ERROR, "expected Bigint");
+  return mrb_bint_lshift(mrb, v, MRB_INT_MIN);
+}
+
+static mrb_value
+test_rshift_min(mrb_state *mrb, mrb_value self)
+{
+  mrb_value v;
+
+  mrb_get_args(mrb, "o", &v);
+  if (!mrb_bigint_p(v)) mrb_raise(mrb, E_TYPE_ERROR, "expected Bigint");
+  return mrb_bint_rshift(mrb, v, MRB_INT_MIN);
 }
 
 void
@@ -145,5 +167,9 @@ mrb_mruby_bigint_gem_test(mrb_state *mrb)
   mrb_define_module_function(mrb, test, "to_bytes_short", test_to_bytes_short,
                              MRB_ARGS_REQ(1));
   mrb_define_module_function(mrb, test, "unnormalized", test_unnormalized,
+                             MRB_ARGS_REQ(1));
+  mrb_define_module_function(mrb, test, "lshift_min", test_lshift_min,
+                             MRB_ARGS_REQ(1));
+  mrb_define_module_function(mrb, test, "rshift_min", test_rshift_min,
                              MRB_ARGS_REQ(1));
 }
