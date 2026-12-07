@@ -559,21 +559,103 @@ assert("Regexp literal /regex/") do
 end
 
 assert("Regexp literal - an encoding flag") do
-  # n, e, s and u name an encoding, which this Regexp has none of; the
-  # literal compiles as if the flag were not there, in every shape it comes in
+  # n and u are options, NOENCODING and FIXEDENCODING; e and s name
+  # encodings mruby does not have, and the literal compiles as if they were
+  # not there. The pattern matches the same, in every shape it comes in.
   tail = "bc"
   assert_true /abc/n.match?("abc")
   assert_true /abc/u.match?("abc")
   assert_true /a#{tail}/n.match?("abc")
   assert_true /a#{tail}/e.match?("abc")
   assert_true /a#{tail}/s.match?("abc")
-  assert_equal 0, /abc/n.options
-  assert_equal 0, /a#{tail}/u.options
+  assert_equal Regexp::NOENCODING, /abc/n.options
+  assert_equal Regexp::FIXEDENCODING, /a#{tail}/u.options
+  assert_equal 0, /a#{tail}/e.options
   # the flags that are not an encoding stay in effect beside one
   assert_true /abc/in.match?("ABC")
   assert_true /a#{tail}/ni.match?("ABC")
-  assert_equal Regexp::IGNORECASE, /abc/ui.options
-  assert_equal Regexp::IGNORECASE | Regexp::MULTILINE, /a#{tail}/nim.options
+  assert_equal Regexp::IGNORECASE | Regexp::FIXEDENCODING, /abc/ui.options
+  assert_equal Regexp::IGNORECASE | Regexp::MULTILINE | Regexp::NOENCODING, /a#{tail}/nim.options
+end
+
+assert("Regexp - the encoding options") do
+  assert_equal 16, Regexp::FIXEDENCODING
+  assert_equal 32, Regexp::NOENCODING
+  # A pattern of ASCII alone is fixed to no encoding, //n or not; a character
+  # past ASCII fixes it to UTF-8, however it is spelled.
+  assert_equal [0, false], [/a/.options, /a/.fixed_encoding?]
+  assert_equal [32, false], [/a/n.options, /a/n.fixed_encoding?]
+  assert_equal [16, true], [/a/u.options, /a/u.fixed_encoding?]
+  assert_equal 16, /é/.options
+  assert_equal 16, /\u3042/.options
+  assert_equal 16, /\xE3\x81\x82/.options
+  assert_equal 16, Regexp.new("é").options
+  assert_equal 16, Regexp.new("a", Regexp::FIXEDENCODING).options
+  # A byte past ASCII that an escape spells fixes a //n pattern to BINARY;
+  # one within ASCII does not.
+  assert_equal 48, /\xFF/n.options
+  assert_equal 48, /[\x80-\xBF]/n.options
+  assert_equal 48, /\377/n.options
+  assert_equal 32, /\x41/n.options
+  assert_equal 48, Regexp.new('\xff', Regexp::NOENCODING).options
+  assert_equal 33, /a/in.options
+  # \R spells U+0085 for itself, which fixes nothing
+  assert_equal 32, /\R/n.options
+  assert_equal 0, /\R/.options
+  # what a copy or a recompile of one carries
+  assert_equal 48, /\xFF/n.dup.options
+  assert_equal 48, Regexp.new(/\xFF/n).options
+  assert_equal 0, Regexp.new(/a/n.to_s).options
+end
+
+assert("Regexp - a //n pattern refuses a character past ASCII") do
+  assert_raise(RegexpError) { Regexp.new("é", Regexp::NOENCODING) }
+  assert_raise(RegexpError) { Regexp.new("\\u3042", Regexp::NOENCODING) }
+  assert_raise(RegexpError) { Regexp.new("\\u{e9}", Regexp::NOENCODING) }
+end
+
+assert("Regexp - the encoding options in ==, hash and inspect") do
+  # equal where the options and the encoding are: /a/ and /a/n are both
+  # US-ASCII, /a/u is UTF-8
+  assert_true(/a/ == /a/n)
+  assert_true(/a/.eql?(/a/n))
+  assert_equal(/a/.hash, /a/n.hash)
+  assert_false(/a/ == /a/u)
+  assert_true(/é/ == /é/u)
+  assert_true(/\xFF/n == Regexp.new('\xFF', Regexp::NOENCODING))
+  assert_equal "/a/n", /a/n.inspect
+  assert_equal "/a/in", /a/in.inspect
+  assert_equal "/a/xn", /a/xn.inspect
+  assert_equal "/a/", /a/u.inspect
+  assert_equal "(?-mix:a)", /a/n.to_s
+end
+
+assert("Regexp.union - BINARY over a BINARY operand") do
+  # a BINARY operand makes the union BINARY and fixed, with no //n of its own
+  assert_equal 16, Regexp.union(/\xFF/n, "a").options
+  assert_equal 16, Regexp.union("\xFF".b, "a").options
+  assert_equal 0, "\xFFa".b =~ Regexp.union("\xFF".b, "a")
+  assert_equal 0, Regexp.union(/a/n, "b").options
+  assert_equal 0, Regexp.union(/a/u, "b").options
+  assert_equal 16, Regexp.union("é", "b").options
+  assert_equal 16, Regexp.new(Regexp.union(/\xFF/n, "a")).options
+end
+
+assert("Regexp#encoding") do
+  skip "needs mruby-encoding" unless Object.const_defined?(:Encoding)
+  assert_equal Encoding::US_ASCII, /a/.encoding
+  assert_equal Encoding::US_ASCII, /a/n.encoding
+  assert_equal Encoding::US_ASCII, /\x41/n.encoding
+  assert_equal Encoding::UTF_8, /a/u.encoding
+  assert_equal Encoding::UTF_8, /é/.encoding
+  assert_equal Encoding::BINARY, /\xFF/n.encoding
+  assert_equal Encoding::BINARY, Regexp.new("\xff".b).encoding
+  assert_equal Encoding::US_ASCII, Regexp.new("a".b).encoding
+  assert_equal Encoding::BINARY, Regexp.new("a", Regexp::FIXEDENCODING | Regexp::NOENCODING).encoding
+  assert_equal Encoding::BINARY, Regexp.union(/\xFF/n, "a").encoding
+  assert_equal Encoding::BINARY, Regexp.union("\xFF".b, "a").encoding
+  assert_equal Encoding::UTF_8, Regexp.union("é", "b").encoding
+  assert_equal Encoding::US_ASCII, Regexp.union.encoding
 end
 
 assert('Regexp - a literal is found wherever the scan on its ends leaves it') do

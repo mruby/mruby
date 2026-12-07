@@ -161,6 +161,8 @@ typedef struct {
   mrb_bool needs_backtrack;
   mrb_bool binary;      /* the pattern string is byte-indexed: its bytes
                             spell no characters (see mrb_re_compile()) */
+  mrb_bool synthetic;   /* reading a spelling the engine substitutes (`\R`),
+                           not the pattern's own source */
   mrb_bool dont_capture;    /* pattern declares a named group: plain (...) does not capture */
   uint16_t max_backref;     /* the largest group number the pattern refers
                                back to, whichever of `\NN` and `\k<n>` spelled
@@ -1191,6 +1193,18 @@ parse_control_escape(re_compiler *c)
   return ch & 0x1f;
 }
 
+/* A byte past ASCII that an escape spells (`\xFF`, `\377`) in a //n pattern
+   fixes the pattern to BINARY, as it does in CRuby: /\xFF/n is ASCII-8BIT,
+   where /\x41/n stays US-ASCII. Answers the byte. */
+static int
+note_escaped_byte(re_compiler *c, int val)
+{
+  if (val >= 0x80 && !c->synthetic && (c->orig_flags & RE_FLAG_NOENCODING)) {
+    c->pat->flags |= RE_FLAG_FIXEDENCODING;
+  }
+  return val;
+}
+
 static int
 parse_escape(re_compiler *c)
 {
@@ -1237,7 +1251,7 @@ parse_escape(re_compiler *c)
       n++;
     }
     if (val > 0xff) compile_error(c, "invalid escape code");
-    return val;
+    return note_escaped_byte(c, val);
   }
   /* Hex escape `\xHH` (1-2 hex digits, value 0-255). The `\x{HHHH}` form
      for codepoints above 0xff is not implemented, and it is not read as
@@ -1255,7 +1269,7 @@ parse_escape(re_compiler *c)
       n++;
     }
     if (n == 0) compile_error(c, "invalid hex escape");
-    return val & 0xff;
+    return note_escaped_byte(c, val & 0xff);
   }
   default: return ch;  /* literal: \., \\, \/, \(, etc. */
   }
@@ -1271,6 +1285,14 @@ check_unicode_cp(re_compiler *c, uint32_t cp)
 {
   if (cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
     compile_error(c, "invalid Unicode range");
+  }
+  /* A character past ASCII fixes the pattern to UTF-8, which a //n pattern
+     cannot be, as CRuby answers both. */
+  if (cp >= 0x80 && !c->synthetic) {
+    if (c->orig_flags & RE_FLAG_NOENCODING) {
+      compile_error(c, "incompatible character encoding");
+    }
+    c->pat->flags |= RE_FLAG_FIXEDENCODING;
   }
 }
 
@@ -3036,6 +3058,9 @@ emit_escaped_byte(re_compiler *c, int ch)
     if (n == need + 1 && mrb_re_charlen(buf, buf + n, FALSE) == n) {
       int len = 0;
       uint32_t cp = mrb_re_decode_char(buf, buf + n, &len, FALSE);
+      /* a character spelled in escapes fixes the pattern to UTF-8 as the
+         character itself does: /\xE3\x81\x82/ is /あ/ to CRuby */
+      if (!c->synthetic) c->pat->flags |= RE_FLAG_FIXEDENCODING;
       emit_codepoint(c, cp);
       return;
     }
@@ -4087,9 +4112,12 @@ compile_atom(re_compiler *c)
       next_char(c);
       const char *sub = c->binary ? lb_bytes : lb_utf8;
       const char *sv_p = c->p, *sv_end = c->src_end;
+      mrb_bool sv_synthetic = c->synthetic;
       c->p = sub;
       c->src_end = sub + strlen(sub);
+      c->synthetic = TRUE;
       compile_levels(c);
+      c->synthetic = sv_synthetic;
       c->p = sv_p;
       c->src_end = sv_end;
     }

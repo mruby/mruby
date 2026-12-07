@@ -116,6 +116,8 @@ parse_flags(mrb_state *mrb, mrb_value flags_val)
     if (f & 1) flags |= RE_FLAG_IGNORECASE;
     if (f & 2) flags |= RE_FLAG_EXTENDED;
     if (f & 4) flags |= RE_FLAG_MULTILINE | RE_FLAG_DOTALL;
+    if (f & 16) flags |= RE_FLAG_FIXEDENCODING;
+    if (f & 32) flags |= RE_FLAG_NOENCODING;
     return flags;
   }
   if (mrb_string_p(flags_val)) {
@@ -126,12 +128,71 @@ parse_flags(mrb_state *mrb, mrb_value flags_val)
       case 'i': flags |= RE_FLAG_IGNORECASE; break;
       case 'm': flags |= RE_FLAG_MULTILINE | RE_FLAG_DOTALL; break;
       case 'x': flags |= RE_FLAG_EXTENDED; break;
+      /* the encoding letters a literal's flags carry (see the compiler's
+         regex_set_flags()); //e and //s name encodings mruby does not have,
+         and are passed over */
+      case 'n': flags |= RE_FLAG_NOENCODING; break;
+      case 'u': flags |= RE_FLAG_FIXEDENCODING; break;
       }
     }
     return flags;
   }
   if (mrb_test(flags_val)) flags |= RE_FLAG_IGNORECASE;
   return flags;
+}
+
+/* The encoding a pattern is read in, out of its flags: 0 for US-ASCII, which
+   a pattern of ASCII alone answers and which any String it is matched against
+   can hold, 1 for UTF-8 and 2 for ASCII-8BIT. A pattern of either of the last
+   two is fixed to it. */
+static int
+re_encoding_kind(uint32_t flags)
+{
+  if (flags & RE_FLAG_ENC_BINARY) return 2;
+  if (!(flags & RE_FLAG_FIXEDENCODING)) return 0;
+  return (flags & RE_FLAG_NOENCODING) ? 2 : 1;
+}
+
+/* What Regexp#== and #hash compare of the flags: the options and the
+   encoding, so /a/ and /a/n, both US-ASCII, are equal and /a/ and /a/u are
+   not, as CRuby answers. */
+static uint32_t
+re_eq_flags(uint32_t flags)
+{
+  uint32_t mix = RE_FLAG_IGNORECASE | RE_FLAG_MULTILINE | RE_FLAG_DOTALL | RE_FLAG_EXTENDED;
+  return (flags & mix) | ((uint32_t)re_encoding_kind(flags) << 8);
+}
+
+/* Whether `str` holds a byte past ASCII. */
+static mrb_bool
+re_has_high_byte(mrb_value str)
+{
+  const unsigned char *p = (const unsigned char*)RSTRING_PTR(str);
+  mrb_int len = RSTRING_LEN(str);
+  for (mrb_int i = 0; i < len; i++) {
+    if (p[i] >= 0x80) return TRUE;
+  }
+  return FALSE;
+}
+
+/* The flags the bytes of `pattern` add: a byte past ASCII fixes the encoding,
+   to BINARY in a binary String and to UTF-8 elsewhere, which a //n pattern
+   refuses as CRuby does. What an escape spells the compiler reads. */
+static uint32_t
+re_source_flags(mrb_state *mrb, mrb_value pattern, uint32_t flags)
+{
+  if (!re_has_high_byte(pattern)) return flags;
+  if (re_pattern_binary(pattern)) {
+    flags |= RE_FLAG_FIXEDENCODING;
+    if (!(flags & RE_FLAG_NOENCODING)) flags |= RE_FLAG_ENC_BINARY;
+    return flags;
+  }
+  if (flags & RE_FLAG_NOENCODING) {
+    mrb_raisef(mrb, E_REGEXP_ERROR,
+               "/.../n has a non escaped non ASCII character in non ASCII-8BIT script: /%v/",
+               pattern);
+  }
+  return flags | RE_FLAG_FIXEDENCODING;
 }
 
 /* Compile `pattern` under `flags` into `self` and publish everything a Regexp
@@ -155,6 +216,7 @@ re_initialize(mrb_state *mrb, mrb_value self, mrb_value pattern, uint32_t flags)
   /* Set @source and @flags before mrb_re_compile() so a Regexp that survives
      a compile-time exception (e.g. picked up by ObjectSpace.each_object)
      still has usable IVs for hash/eql?/inspect. */
+  flags = re_source_flags(mrb, pattern, flags);
   mrb_iv_set(mrb, self, MRB_IVSYM(source), pattern);
   mrb_iv_set(mrb, self, MRB_IVSYM(flags), mrb_int_value(mrb, (mrb_int)flags));
 
@@ -170,6 +232,10 @@ re_initialize(mrb_state *mrb, mrb_value self, mrb_value pattern, uint32_t flags)
 
   mrb_re_compile(mrb, pat, RSTRING_PTR(pattern), RSTRING_LEN(pattern), flags,
                  re_pattern_binary(pattern));
+  /* the compile adds what the escapes fixed the encoding to */
+  if (pat->flags != flags) {
+    mrb_iv_set(mrb, self, MRB_IVSYM(flags), mrb_int_value(mrb, (mrb_int)pat->flags));
+  }
 
   /* Store named captures as a hash of name -> [group, ...]. A name may be
      given to several groups, and each keeps its own number, so the table
@@ -715,6 +781,7 @@ regexp_source(mrb_state *mrb, mrb_value self)
  * Regexp#options - convert internal flags to Ruby constants
  * Internal: IGNORECASE=1, MULTILINE=2, DOTALL=4, EXTENDED=8
  * Ruby:     IGNORECASE=1, EXTENDED=2, MULTILINE=4
+ * Both:     FIXEDENCODING=16, NOENCODING=32
  */
 static mrb_value
 regexp_options(mrb_state *mrb, mrb_value self)
@@ -725,7 +792,38 @@ regexp_options(mrb_state *mrb, mrb_value self)
   if (iflags & RE_FLAG_IGNORECASE) opts |= 1;  /* Regexp::IGNORECASE */
   if (iflags & RE_FLAG_EXTENDED) opts |= 2;     /* Regexp::EXTENDED */
   if (iflags & RE_FLAG_MULTILINE) opts |= 4;    /* Regexp::MULTILINE */
+  if (iflags & RE_FLAG_FIXEDENCODING) opts |= 16;
+  if (iflags & RE_FLAG_NOENCODING) opts |= 32;
   return mrb_fixnum_value(opts);
+}
+
+/*
+ * Regexp#fixed_encoding? - whether only a String of the pattern's encoding
+ * matches it: true for a pattern holding a character past ASCII, for //u and
+ * for a BINARY one, false for one of ASCII alone, //n included.
+ */
+static mrb_value
+regexp_fixed_encoding_p(mrb_state *mrb, mrb_value self)
+{
+  re_check_initialized(mrb, self);
+  return mrb_bool_value((get_iflags(mrb, self) & RE_FLAG_FIXEDENCODING) != 0);
+}
+
+/*
+ * Regexp#encoding - US-ASCII, UTF-8 or ASCII-8BIT, as re_encoding_kind()
+ * reads the flags. The Encoding objects are mruby-encoding's.
+ */
+static mrb_value
+regexp_encoding(mrb_state *mrb, mrb_value self)
+{
+  static const mrb_sym names[] = { MRB_SYM(US_ASCII), MRB_SYM(UTF_8), MRB_SYM(BINARY) };
+
+  re_check_initialized(mrb, self);
+  if (!mrb_class_defined_id(mrb, MRB_SYM(Encoding))) {
+    mrb_raise(mrb, E_NOTIMP_ERROR, "Regexp#encoding needs mruby-encoding");
+  }
+  struct RClass *enc = mrb_module_get_id(mrb, MRB_SYM(Encoding));
+  return mrb_const_get(mrb, mrb_obj_value(enc), names[re_encoding_kind(get_iflags(mrb, self))]);
 }
 
 /*
@@ -971,6 +1069,7 @@ regexp_inspect(mrb_state *mrb, mrb_value self)
   mrb_str_cat_str(mrb, result, src);
   mrb_str_cat_lit(mrb, result, "/");
   mrb_re_flags_cat(mrb, result, flags);
+  if (flags & RE_FLAG_NOENCODING) mrb_str_cat_lit(mrb, result, "n");
   return result;
 }
 
@@ -991,7 +1090,7 @@ regexp_eql(mrb_state *mrb, mrb_value self)
   mrb_value src1 = re_check_initialized(mrb, self);
   mrb_value src2 = re_check_initialized(mrb, other);
   if (!mrb_str_equal(mrb, src1, src2)) return mrb_false_value();
-  return mrb_bool_value(get_iflags(mrb, self) == get_iflags(mrb, other));
+  return mrb_bool_value(re_eq_flags(get_iflags(mrb, self)) == re_eq_flags(get_iflags(mrb, other)));
 }
 
 /*
@@ -1002,7 +1101,7 @@ regexp_hash(mrb_state *mrb, mrb_value self)
 {
   mrb_value src = re_check_initialized(mrb, self);
   uint32_t h = mrb_str_hash(mrb, src);
-  h ^= get_iflags(mrb, self) * 0x9e3779b9;  /* mix flags into hash */
+  h ^= re_eq_flags(get_iflags(mrb, self)) * 0x9e3779b9;  /* mix flags into hash */
   return mrb_int_value(mrb, (mrb_int)h);
 }
 
@@ -1095,17 +1194,33 @@ regexp_union(mrb_state *mrb, mrb_value self)
   }
 
   mrb_value src = mrb_str_new(mrb, NULL, 0);
+  uint32_t flags = 0;
+  mrb_bool binary = FALSE;
   int ai = mrb_gc_arena_save(mrb);
   for (mrb_int i = 0; i < argc; i++) {
     mrb_value e = argv[i];
     if (i > 0) mrb_str_cat_lit(mrb, src, "|");
     if (mrb_obj_is_kind_of(mrb, e, re_class)) {
       mrb_str_cat_str(mrb, src, regexp_to_s(mrb, e));
+      /* A BINARY operand's to_s spells its bytes as escapes, so the union
+         is told: it is BINARY too, with no //n of its own, as in CRuby. */
+      if (re_encoding_kind(get_iflags(mrb, e)) == 2) {
+        flags |= RE_FLAG_FIXEDENCODING | RE_FLAG_ENC_BINARY;
+      }
     }
     else {
-      mrb_str_cat_str(mrb, src, re_escape_str(mrb, mrb_ensure_string_type(mrb, e)));
+      mrb_value str = mrb_ensure_string_type(mrb, e);
+      /* a BINARY String keeps its bytes past ASCII as they are, so the
+         source is read by byte, which makes the union BINARY */
+      if (re_pattern_binary(str) && re_has_high_byte(str)) binary = TRUE;
+      mrb_str_cat_str(mrb, src, re_escape_str(mrb, str));
     }
     mrb_gc_arena_restore(mrb, ai);
+  }
+  if (binary) RSTR_ENCODING_SET(mrb_str_ptr(src), MRB_STR_ENCODING_BINARY);
+  if (flags) {
+    mrb_value re = mrb_obj_value(mrb_data_object_alloc(mrb, re_class, NULL, NULL));
+    return re_initialize(mrb, re, src, flags);
   }
   return mrb_obj_new(mrb, re_class, 1, &src);
 }
@@ -1655,14 +1770,14 @@ matchdata_eql(mrb_state *mrb, mrb_value self)
     return mrb_false_value();
   }
   if (!mrb_str_equal(mrb, m1->source, m2->source)) return mrb_false_value();
-  /* Regexp#== read directly: the same source and the same flags. */
+  /* Regexp#== read directly: the same source, options and encoding. */
   mrb_value re1 = matchdata_regexp(mrb, self);
   mrb_value re2 = matchdata_regexp(mrb, other);
   if (mrb_obj_eq(mrb, re1, re2)) return mrb_true_value();
   if (!mrb_str_equal(mrb, re_check_initialized(mrb, re1), re_check_initialized(mrb, re2))) {
     return mrb_false_value();
   }
-  return mrb_bool_value(get_iflags(mrb, re1) == get_iflags(mrb, re2));
+  return mrb_bool_value(re_eq_flags(get_iflags(mrb, re1)) == re_eq_flags(get_iflags(mrb, re2)));
 }
 
 /*
@@ -3643,6 +3758,8 @@ mrb_mruby_regexp_gem_init(mrb_state *mrb)
   mrb_define_const(mrb, re, "IGNORECASE", mrb_fixnum_value(1));
   mrb_define_const(mrb, re, "EXTENDED", mrb_fixnum_value(2));
   mrb_define_const(mrb, re, "MULTILINE", mrb_fixnum_value(4));
+  mrb_define_const(mrb, re, "FIXEDENCODING", mrb_fixnum_value(16));
+  mrb_define_const(mrb, re, "NOENCODING", mrb_fixnum_value(32));
   /* The two limits of the backtracking engine, which a build sets (see
      re_internal.h) and a `RegexpError` names: the value behind the name, for
      whoever has to size a subject or a pattern to the build it runs on. */
@@ -3677,6 +3794,8 @@ mrb_mruby_regexp_gem_init(mrb_state *mrb)
   mrb_define_method(mrb, re, "hash", regexp_hash, MRB_ARGS_NONE());
   mrb_define_method(mrb, re, "options", regexp_options, MRB_ARGS_NONE());
   mrb_define_method(mrb, re, "casefold?", regexp_casefold_p, MRB_ARGS_NONE());
+  mrb_define_method(mrb, re, "fixed_encoding?", regexp_fixed_encoding_p, MRB_ARGS_NONE());
+  mrb_define_method(mrb, re, "encoding", regexp_encoding, MRB_ARGS_NONE());
 
   /* The String methods whose regexp form this gem answers. Every core or
      mruby-string-ext method a non-Regexp argument goes back to is captured
