@@ -932,3 +932,29 @@ assert('Integer#truncate of a Bigint') do
   assert_true (big + 123).truncate(-3).equal?(big) == false
   assert_equal 123000, ((1 << 64) + 123456 - (1 << 64)).truncate(-3)
 end
+
+assert('Bigint#pow with zero exponent and unit modulus') do
+  big = 1 << 100
+  [big, -big, BigintTest.unnormalized(0)].each do |x|
+    [0, BigintTest.unnormalized(0)].each do |e|
+      [1, -1, BigintTest.unnormalized(1), BigintTest.unnormalized(-1)].each do |m|
+        assert_equal 0, x.pow(e, m)
+      end
+    end
+  end
+  assert_equal 1, big.pow(0, 5)
+  assert_equal(-4, big.pow(0, -5))
+  assert_raise(ArgumentError) { big.pow(-1, 1) }
+  assert_raise(ArgumentError) { big.pow(-1, -1) }
+end
+
+assert('Bigint shift with MRB_INT_MIN and zero base') do
+  big = 1 << 100
+  assert_equal 0, BigintTest.lshift_min(big)
+  assert_equal(-1, BigintTest.lshift_min(-big))
+  assert_equal 0, BigintTest.lshift_min(BigintTest.unnormalized(0))
+  assert_equal 0, BigintTest.rshift_min(BigintTest.unnormalized(0))
+  assert_raise(RangeError) { BigintTest.rshift_min(big) }
+  assert_raise(RangeError) { BigintTest.rshift_min(-big) }
+  assert_equal 0, BigintTest.unnormalized(0) << (1 << 30)
+end
