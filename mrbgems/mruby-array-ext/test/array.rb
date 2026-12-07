@@ -492,6 +492,17 @@ assert("Array#fill") do
   a = [1, 2]
   assert_equal [1, 2, nil, nil, "x"], a.fill("x", 4, 1)
 
+  # A range past the end extends the array, like start and length do
+  assert_equal [1, 2, 3, 0, 0, 0], [1, 2, 3].fill(0, 3..5)
+  assert_equal [1, 2, 3, nil, 0, 0], [1, 2, 3].fill(0, 4..5)
+  assert_equal [1, 0, 0, 0, 0, 0], [1, 2, 3].fill(0, -2..5)
+  assert_equal [0, 0, 0, 0, 0], [1, 2, 3].fill(0, ..4)
+  assert_equal [1, 2, 3, nil], [1, 2, 3].fill(0, 4..2)
+  assert_equal [1, 2, 3, nil, nil], [1, 2, 3].fill(0, 5..)
+  assert_equal [1, 2, 3, nil, nil, 5, 6], [1, 2, 3].fill(5..6) { |i| i }
+  assert_raise(RangeError) { [1, 2, 3].fill(0, -5..1) }
+  assert_raise(RangeError) { [1, 2, 3].fill(-5..1) { |i| i } }
+
   # start + length must not overflow mrb_int
   # (shift width via a variable; the folded literal is unrepresentable on MRB_INT32)
   bits = 63
