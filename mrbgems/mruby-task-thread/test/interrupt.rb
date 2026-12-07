@@ -120,7 +120,9 @@ end
 
 def raise_in_main
   main = Thread.current
-  Thread.new { main.raise(ArgumentError, "to main") }
+  # raise only once main sleeps: raised before it is inside the block, the
+  # exception would escape the assertion
+  Thread.new { Thread.pass until main.stop?; main.raise(ArgumentError, "to main") }
   assert_raise_with_message(ArgumentError, "to main") { sleep 10 }
 end
 assert("Thread#raise reaches the main thread where it waits (root)") { raise_in_main }
