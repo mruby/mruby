@@ -79,7 +79,7 @@ and the one next to a `-` bounds the range, so `/[\u{61 62}-z]/` is `a` plus
 `\p{name}` holds the characters with the property, and `\P{name}` or
 `\p{^name}` the ones without it. The name is read as CRuby reads it: case,
 `_`, `-` and spaces make no difference, so `\p{extended pictographic}` is
-`\p{Extended_Pictographic}`. Three kinds of name are known:
+`\p{Extended_Pictographic}`. Four kinds of name are known:
 
 - The POSIX names `Alpha`, `Alnum`, `Word`, `Space`, `Upper`, `Lower`, `Digit`,
   `Punct`, `Graph`, `Print`, `Blank`, `Cntrl`, `XDigit` and `ASCII`, which are
@@ -94,6 +94,10 @@ and the one next to a `-` bounds the range, so `/[\u{61 62}-z]/` is `a` plus
   `C`).
 - The emoji properties `Emoji`, `Emoji_Presentation` and
   `Extended_Pictographic`.
+- The scripts, by their long names (`Latin`, `Hiragana`, `Han`, `Old_Italic`,
+  and `Common`, `Inherited` and `Unknown`) or their short ones (`Latn`,
+  `Hira`, `Hani`, `Ital`, `Zyyy`, `Zinh`, `Zzzz`), every script of the Unicode
+  release the tables are generated from.
 
 Under `/i` a property folds as the class of its members would, so `\p{Lu}`
 under `/i` holds `"e"`. A property outside a class negates after the fold, as
@@ -477,7 +481,9 @@ property is spelled out as the ranges of a class when the pattern is compiled,
 so matching one costs what matching a class of the same ranges does. Without
 the table `\p{Lu}`, `\p{Emoji}` and the rest of them raise `RegexpError`
 rather than answer from ASCII alone, and the POSIX names hold their ASCII as
-the brackets do. Both tables are generated from the same Unicode release
+the brackets do. The scripts read `re_script.h`, 11.5KB more (1,717 runs and
+the names, the short ones included), the same way and on the same builds.
+The tables are generated from the same Unicode release
 (`rake unicode:generate`), the one CRuby 4.0 carries.
 
 ## Checking against CRuby

@@ -3438,10 +3438,10 @@ assert("Regexp - a character property escape is read, not taken as letters") do
   # A property names a set, so it cannot end a range, and the name has to be
   # one this engine knows; the one refused is named in the message.
   assert_raise_with_message(RegexpError,
-                            "character property {Han} is not supported: /\\p{Han}/") do
-    Regexp.new("\\p{Han}")
+                            "character property {Alphabetic} is not supported: /\\p{Alphabetic}/") do
+    Regexp.new("\\p{Alphabetic}")
   end
-  ["\\p{Alphabetic}", "[\\p{Han}]", "\\p{Age=1.1}", "\\p{In_Basic_Latin}", "\\p{}",
+  ["[\\p{Alphabetic}]", "\\p{Age=1.1}", "\\p{In_Basic_Latin}", "\\p{}",
    "\\p{^}", "\\p{", "\\p{Alpha", "[a-\\p{Alpha}]", "[\\p{Alpha}-z]"].each do |src|
     assert_raise(RegexpError, src) { Regexp.new(src) }
   end

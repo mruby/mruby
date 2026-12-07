@@ -4,4 +4,5 @@ ignore-words = .github/linters/codespell.txt
 # database's own names for the scripts, which read as misspelled English: Vai
 # as "via". Nothing in it is prose. re_prop.h is generated from it too, and
 # names a codepoint in hex beside every entry, U+AADD read as a misspelling.
-skip = ./build,./doc/api,./doc/capi,*/difftest/corpus.rb,*/src/re_prop.h
+# re_script.h carries the script names and their short ones (Beng, Maka).
+skip = ./build,./doc/api,./doc/capi,*/difftest/corpus.rb,*/src/re_prop.h,*/src/re_script.h

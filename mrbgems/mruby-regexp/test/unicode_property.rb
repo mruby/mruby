@@ -1,6 +1,6 @@
 # Only compiled into mrbtest when the build classifies characters by Unicode;
-# see the gem's mrbgem.rake. Elsewhere the general categories and the emoji
-# properties are refused, and ascii_ctype.rb asserts that.
+# see the gem's mrbgem.rake. Elsewhere the general categories, the emoji
+# properties and the scripts are refused, and ascii_ctype.rb asserts that.
 
 assert("Regexp - \\p reads the general categories") do
   skip unless __ENCODING__ == "UTF-8"
@@ -124,4 +124,58 @@ assert("Regexp - \\p{RI} reads the regional indicators") do
   assert_equal 7, s.scan(/[\p{RI}a]/).size
   assert_nil "x" =~ /\p{Regional_Indicator}/
   assert_equal 0, "\u{1F1E6}" =~ /\p{regional-indicator}/
+end
+
+assert("Regexp - \\p reads the scripts") do
+  skip unless __ENCODING__ == "UTF-8"
+  s = "Ruby ルビー るびー 松本 루비 Ωμέγα Привет שלום ไทย ۩ 1."
+  assert_equal ["るび"], s.scan(/\p{Hiragana}+/)
+  assert_equal ["ルビ"], s.scan(/\p{Katakana}+/)
+  assert_equal ["松本"], s.scan(/\p{Han}+/)
+  assert_equal ["루비"], s.scan(/\p{Hangul}+/)
+  assert_equal ["Ωμέγα"], s.scan(/\p{Greek}+/)
+  assert_equal ["Привет"], s.scan(/\p{Cyrillic}+/)
+  assert_equal ["שלום"], s.scan(/\p{Hebrew}+/)
+  assert_equal ["ไทย"], s.scan(/\p{Thai}+/)
+  assert_equal ["۩"], s.scan(/\p{Arabic}/)
+  assert_equal ["Ruby"], s.scan(/\p{Latin}+/)
+  assert_equal 10, s.scan(/\p{Common}+/).size
+  # The prolonged sound mark is shared by both kana, so it is Common.
+  assert_equal 0, "ー" =~ /\p{Common}/
+  assert_nil "ー" =~ /\p{Katakana}/
+  # Unknown is every codepoint no script holds; Inherited the marks that take
+  # the script of what they follow.
+  assert_equal 0, "\u0378" =~ /\p{Unknown}/
+  assert_equal 1, "a\u0301" =~ /\p{Inherited}/
+  # one added in Unicode 16
+  assert_equal 0, "\u{16D40}" =~ /\p{Kirat_Rai}/
+end
+
+assert("Regexp - \\p reads a script by its short name and in any spelling") do
+  skip unless __ENCODING__ == "UTF-8"
+  s = "Ruby るびー"
+  assert_equal s.scan(/\p{Hiragana}+/), s.scan(/\p{Hira}+/)
+  assert_equal ["Ruby"], s.scan(/\p{Latn}+/)
+  assert_equal 2, s.scan(/\p{Zyyy}/).size
+  assert_equal 0, "\u0378" =~ /\p{Zzzz}/
+  assert_equal 0, "\u0301" =~ /\p{Zinh}/
+  assert_equal 0, "\u0301" =~ /\p{Qaai}/
+  assert_equal 0, "\u{16D40}" =~ /\p{Krai}/
+  ["Old_Italic", "OLD_italic", "Old Italic", "old-italic", "Ital"].each do |name|
+    assert_equal 0, "\u{10300}" =~ Regexp.new("\\p{#{name}}"), name
+  end
+  # Katakana_Or_Hiragana is a script name with no codepoint, which CRuby
+  # refuses.
+  assert_raise(RegexpError) { Regexp.new("\\p{Katakana_Or_Hiragana}") }
+  assert_raise(RegexpError) { Regexp.new("\\p{Hrkt}") }
+end
+
+assert("Regexp - \\p of a script in a class, against it and under /i") do
+  skip unless __ENCODING__ == "UTF-8"
+  assert_equal ["Ω"], "aΩ".scan(/[^\p{Latin}]/)
+  assert_equal ["Ω"], "aΩ".scan(/\P{Latin}/)
+  assert_equal ["Ω"], "aΩ".scan(/\p{^Latin}/)
+  assert_equal ["Ω", "1"], "aΩ1".scan(/[\p{Greek}\d]/)
+  assert_equal 0, "ǅ" =~ /\p{latin}/i
+  assert_equal 0, "Ω" =~ /\p{greek}/i
 end
