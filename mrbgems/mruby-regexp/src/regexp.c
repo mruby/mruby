@@ -1066,7 +1066,25 @@ regexp_inspect(mrb_state *mrb, mrb_value self)
   flags = get_iflags(mrb, self);
 
   mrb_value result = mrb_str_new_lit(mrb, "/");
-  mrb_str_cat_str(mrb, result, src);
+  if (re_pattern_binary(src)) {
+    /* A BINARY pattern's bytes past ASCII spell no character, so they are
+       written as the escapes that match them, as CRuby writes /\xFF/. */
+    const unsigned char *p = (const unsigned char*)RSTRING_PTR(src);
+    mrb_int len = RSTRING_LEN(src);
+    for (mrb_int i = 0; i < len; i++) {
+      if (p[i] < 0x80) {
+        mrb_str_cat(mrb, result, (const char*)&p[i], 1);
+      }
+      else {
+        static const char hex[] = "0123456789ABCDEF";
+        char esc[4] = { '\\', 'x', hex[p[i] >> 4], hex[p[i] & 15] };
+        mrb_str_cat(mrb, result, esc, 4);
+      }
+    }
+  }
+  else {
+    mrb_str_cat_str(mrb, result, src);
+  }
   mrb_str_cat_lit(mrb, result, "/");
   mrb_re_flags_cat(mrb, result, flags);
   if (flags & RE_FLAG_NOENCODING) mrb_str_cat_lit(mrb, result, "n");

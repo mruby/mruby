@@ -629,6 +629,10 @@ assert("Regexp - the encoding options in ==, hash and inspect") do
   assert_equal "/a/xn", /a/xn.inspect
   assert_equal "/a/", /a/u.inspect
   assert_equal "(?-mix:a)", /a/n.to_s
+  # a BINARY pattern writes its bytes past ASCII as escapes
+  assert_equal "/\\xFF\\x80a/", Regexp.new("\xff\x80a".b).inspect
+  assert_equal "/a\\xFF/i", Regexp.new("a\xff".b, Regexp::IGNORECASE).inspect
+  assert_equal "/\\xFF|a/", Regexp.union("\xFF".b, "a").inspect
 end
 
 assert("Regexp.union - BINARY over a BINARY operand") do
