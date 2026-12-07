@@ -244,8 +244,12 @@ mrb_io_test_stop_interval_timer(mrb_state *mrb, mrb_value klass)
       (it->it_interval.tv_sec != 0 || it->it_interval.tv_usec != 0)) {
     it->it_value.tv_usec = 1;
   }
-  sigaction(SIGALRM, &io_test_saved_action, NULL);
+  /* the timer first: with the action put back first, a SIGALRM of ours
+     due in between meets the default action, which ends the process. A
+     signal queued before the timer stops (QEMU user mode delivers them
+     late) is taken by our handler on the way out of this setitimer. */
   setitimer(ITIMER_REAL, it, NULL);
+  sigaction(SIGALRM, &io_test_saved_action, NULL);
   return mrb_true_value();
 }
 #else
