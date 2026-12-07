@@ -306,6 +306,35 @@ assert 'Bigint divmod' do
   assert_equal [0, 18446744073709551616], (n / 2).divmod(n)
 end
 
+assert 'Integer#fdiv with a Bigint too big for a Float' do
+  skip unless Object.const_defined?(:Float)
+  # Both operands were converted to Float first, so a Bigint past the largest
+  # Float became Infinity: Infinity / Infinity is NaN, and a finite Integer
+  # divided by Infinity is 0.0.
+  big = 2**1100
+  assert_equal 1024.0, big.fdiv(2**1090)
+  assert_equal(-1024.0, (-big).fdiv(2**1090))
+  assert_equal(-1024.0, big.fdiv(-(2**1090)))
+  assert_equal 1.5, (3 * big).fdiv(2 * big)
+  assert_equal 1024.0 + 2.0**-42, (big + 2**1048).fdiv(2**1090)
+  assert_equal 10.0, (10**400).fdiv(10**399)
+  assert_equal 10.0 / 3, (10**400).fdiv(3 * 10**399)
+  assert_equal 2.0**990, (2**1030).fdiv(2**40)
+  assert_equal 2.0**990, (2**1030).fdiv(2.0**40)
+  assert_equal 5 * 2.0**-1030, 5.fdiv(2**1030)
+  assert_equal(-5 * 2.0**-1030, 5.fdiv(-(2**1030)))
+  assert_equal(-Float::INFINITY, 1 / 0.fdiv(-big))
+  assert_equal Float::INFINITY, 1 / big.fdiv(Float::INFINITY)
+  assert_equal(-Float::INFINITY, 1 / big.fdiv(-Float::INFINITY))
+  assert_true big.fdiv(Float::NAN).nan?
+  assert_raise(ZeroDivisionError) { big.fdiv(0) }
+  # 1 + 1 / (2**m - 2) is just above the halfway point between 1.0 and the
+  # next Float, so a remainder must not be rounded as a tie.
+  m = Float::MANT_DIG
+  assert_equal 1.0 + Float::EPSILON, ((2**m - 1) * 2**12).fdiv((2**m - 2) * 2**12)
+  assert_equal 1.0 + Float::EPSILON, ((2**m - 1) * 2**2000).fdiv((2**m - 2) * 2**2000)
+end
+
 assert 'Float#divmod with a quotient past fixnum' do
   skip unless Object.const_defined?(:Float)
   q, r = (2.0**65).divmod(3.0)
