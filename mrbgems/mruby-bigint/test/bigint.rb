@@ -947,3 +947,15 @@ assert('Bigint#pow with zero exponent and unit modulus') do
   assert_raise(ArgumentError) { big.pow(-1, 1) }
   assert_raise(ArgumentError) { big.pow(-1, -1) }
 end
+||||||| 30c56bac7
+
+
+assert('Bigint shift with MRB_INT_MIN') do
+  big = 1 << 100
+  assert_equal 0, BigintTest.lshift_min(big)
+  assert_equal(-1, BigintTest.lshift_min(-big))
+  assert_equal 0, BigintTest.lshift_min(BigintTest.unnormalized(0))
+  assert_equal 0, BigintTest.rshift_min(BigintTest.unnormalized(0))
+  assert_raise(RangeError) { BigintTest.rshift_min(big) }
+  assert_raise(RangeError) { BigintTest.rshift_min(-big) }
+end
