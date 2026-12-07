@@ -82,8 +82,8 @@ MRuby::Gem::Specification.new('mruby-compiler') do |spec|
     next if File.exist?("#{prism_dir}/templates/template.rb")
     abort <<~MSG
       mruby-compiler: #{prism_dir} holds no Prism sources. They are part of the
-      mruby source tree; a checkout that once had Prism as a git submodule may
-      have left the directory empty: `git checkout -- #{prism_dir}` restores it.
+      mruby source tree since Prism stopped being a git submodule; a checkout
+      of an older commit fills it with `git submodule update --init`.
     MSG
   end
 

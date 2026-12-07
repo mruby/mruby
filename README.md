@@ -64,9 +64,14 @@ command:
 $ git clone https://github.com/mruby/mruby.git
 ```
 
-A clone made while Prism was a submodule may be left with an empty
-`mrbgems/mruby-compiler/lib/prism` after a pull; run
-`git checkout -- mrbgems/mruby-compiler/lib/prism` to fill it.
+A clone made while Prism was a submodule refuses to pull the commit that
+put it in the tree, since the submodule's files are in the way. Remove the
+submodule's checkout once, then pull:
+
+```console
+$ git submodule deinit -f mrbgems/mruby-compiler/lib/prism
+$ git pull
+```
 
 ## mruby homepage
 
