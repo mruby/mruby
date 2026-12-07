@@ -11,6 +11,10 @@
 #endif
 
 #include <mruby/array.h>
+#ifdef MRB_USE_BIGINT
+#include <mruby/numeric.h>
+#include <mruby/internal.h>
+#endif
 
 static void
 domain_error(mrb_state *mrb, const char *func)
@@ -174,6 +178,38 @@ log2(double x)
 #endif
 
 #define get_float_arg(mrb) mrb_as_float((mrb), mrb_get_arg1(mrb))
+
+/*
+ * The argument of a logarithm as a Float, divided by 2**shift. A Bigint too
+ * big for a Float would become Infinity, so it is shifted right until it fits,
+ * and the caller adds *shift times the logarithm of 2 back.
+ */
+static mrb_float
+log_arg(mrb_state *mrb, mrb_value v, mrb_int *shift)
+{
+  *shift = 0;
+#ifdef MRB_USE_BIGINT
+  if (mrb_bigint_p(v)) {
+    mrb_float f = mrb_bint_as_float(mrb, v);
+
+    if (isinf(f) && mrb_bint_sign(mrb, v) > 0) {
+      /* Keep MRB_FLT_MANT_DIG significant bits, as CRuby does, so the
+         Float is exact. The bit length comes from a first shift that
+         keeps about twice as many, which fits a float as well as a double.
+         The bytes are counted down before they become bits, so that the
+         product fits a 32-bit mrb_int too. */
+      mrb_int coarse = ((mrb_int)mrb_bint_abs_bytes(v) - (2 * MRB_FLT_MANT_DIG + 7) / 8) * 8;
+      int exp;
+
+      frexp(mrb_as_float(mrb, mrb_bint_rshift(mrb, v, coarse)), &exp);
+      *shift = coarse + exp - MRB_FLT_MANT_DIG;
+      return mrb_as_float(mrb, mrb_bint_rshift(mrb, v, *shift));
+    }
+    return f;
+  }
+#endif
+  return mrb_as_float(mrb, v);
+}
 
 /*
   TRIGONOMETRIC FUNCTIONS
@@ -476,18 +512,22 @@ math_log1p(mrb_state *mrb, mrb_value obj)
 static mrb_value
 math_log(mrb_state *mrb, mrb_value obj)
 {
-  mrb_float x, base;
-  mrb_int argc = mrb_get_args(mrb, "f|f", &x, &base);
+  mrb_value xv, basev;
+  mrb_int argc = mrb_get_args(mrb, "o|o", &xv, &basev);
+  mrb_int shift;
+  mrb_float x = log_arg(mrb, xv, &shift);
 
   if (x < 0.0) {
     domain_error(mrb, "log");
   }
-  x = log(x);
+  x = log(x) + (mrb_float)shift * log(2.0);
   if (argc == 2) {
+    mrb_float base = log_arg(mrb, basev, &shift);
+
     if (base < 0.0) {
       domain_error(mrb, "log");
     }
-    x /= log(base);
+    x /= log(base) + (mrb_float)shift * log(2.0);
   }
   return mrb_float_value(mrb, x);
 }
@@ -507,12 +547,13 @@ math_log(mrb_state *mrb, mrb_value obj)
 static mrb_value
 math_log2(mrb_state *mrb, mrb_value obj)
 {
-  mrb_float x = get_float_arg(mrb);
+  mrb_int shift;
+  mrb_float x = log_arg(mrb, mrb_get_arg1(mrb), &shift);
 
   if (x < 0.0) {
     domain_error(mrb, "log2");
   }
-  x = log2(x);
+  x = log2(x) + (mrb_float)shift;
 
   return mrb_float_value(mrb, x);
 }
@@ -531,12 +572,13 @@ math_log2(mrb_state *mrb, mrb_value obj)
 static mrb_value
 math_log10(mrb_state *mrb, mrb_value obj)
 {
-  mrb_float x = get_float_arg(mrb);
+  mrb_int shift;
+  mrb_float x = log_arg(mrb, mrb_get_arg1(mrb), &shift);
 
   if (x < 0.0) {
     domain_error(mrb, "log10");
   }
-  x = log10(x);
+  x = log10(x) + (mrb_float)shift * log10(2.0);
 
   return mrb_float_value(mrb, x);
 }

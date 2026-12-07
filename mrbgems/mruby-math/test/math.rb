@@ -52,6 +52,28 @@ assert('Math.log') do
   assert_float(3.0, Math.log(Math::E**3))
 end
 
+assert('Math.log of an Integer too big for a Float') do
+  begin
+    big = 1 << 1100
+  rescue RangeError
+    skip 'requires mruby-bigint'
+  end
+  assert_float(1100 * Math.log(2), Math.log(big))
+  assert_float(1100.0, Math.log(big, 2))
+  assert_float(1.0, Math.log(big, big))
+  assert_float(400.0, Math.log(10**400, 10))
+  assert_float(1100.0, Math.log2(big))
+  assert_float(400.0, Math.log10(10**400))
+  # around where a Float overflows, and far past it
+  assert_float(1024.0, Math.log2((1 << 1024) - 1))
+  assert_float(1023.0, Math.log2(1 << 1023))
+  assert_float(129.0, Math.log2(1 << 129))
+  assert_float(100_000.0, Math.log2(1 << 100_000))
+  assert_raise(Math::DomainError) { Math.log(-big) }
+  assert_raise(Math::DomainError) { Math.log2(-big) }
+  assert_raise(Math::DomainError) { Math.log10(-big) }
+end
+
 assert('Math.log2') do
   assert_float(0.0, Math.log2(1))
   assert_float(1.0, Math.log2(2))
