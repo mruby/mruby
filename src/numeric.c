@@ -463,6 +463,8 @@ int_bit_length(mrb_state *mrb, mrb_value x)
   return bits;
 }
 
+static mrb_bool int_zero_p(mrb_state *mrb, mrb_value x);
+
 /* The positive Integer z as the nearest Float, ties to even. */
 static mrb_float
 int_round_to_float(mrb_state *mrb, mrb_value z)
@@ -502,10 +504,23 @@ int_fdiv_scaled(mrb_state *mrb, mrb_value x, mrb_value y, mrb_int ey, mrb_bool n
   mrb_int ex = int_bit_length(mrb, x) - 2 * FDIV_DIVISOR_BITS;
   if (ex > FDIV_DIGIT_BITS) ex -= FDIV_DIGIT_BITS;
   else if (ex > 0) ex = 0;
-  x = mrb_as_bint(mrb, mrb_bint_rshift(mrb, x, ex));
+  mrb_value xs = mrb_as_bint(mrb, mrb_bint_rshift(mrb, x, ex));
 
-  mrb_float q = int_round_to_float(mrb, mrb_bint_div(mrb, x, y));
+  /* The quotient is truncated, so a remainder, or bits cut from x, would be
+     lost when it is rounded: keep them as one more bit below the quotient,
+     set when anything was cut, so that what looks like a tie rounds up. */
+  mrb_value z = mrb_bint_div(mrb, xs, y);
+  mrb_value r = mrb_bint_sub(mrb, xs, mrb_bint_mul(mrb, mrb_as_bint(mrb, z), y));
+  mrb_bool cut = !int_zero_p(mrb, r) ||
+    (ex > 0 && mrb_bint_cmp(mrb, mrb_as_bint(mrb, mrb_bint_lshift(mrb, xs, ex)), x) != 0);
   mrb_int e = ex - ey;
+  if (cut) {
+    z = mrb_bint_add(mrb, mrb_as_bint(mrb, mrb_bint_lshift(mrb, mrb_as_bint(mrb, z), 1)),
+                     mrb_bint_new_int(mrb, 1));
+    e--;
+  }
+
+  mrb_float q = int_round_to_float(mrb, z);
 #if MRB_INT_MAX > INT_MAX
   if (e > INT_MAX) q = HUGE_VAL;
   else if (e < INT_MIN) q = 0;

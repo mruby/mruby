@@ -328,6 +328,11 @@ assert 'Integer#fdiv with a Bigint too big for a Float' do
   assert_equal(-Float::INFINITY, 1 / big.fdiv(-Float::INFINITY))
   assert_true big.fdiv(Float::NAN).nan?
   assert_raise(ZeroDivisionError) { big.fdiv(0) }
+  # 1 + 1 / (2**m - 2) is just above the halfway point between 1.0 and the
+  # next Float, so a remainder must not be rounded as a tie.
+  m = Float::MANT_DIG
+  assert_equal 1.0 + Float::EPSILON, ((2**m - 1) * 2**12).fdiv((2**m - 2) * 2**12)
+  assert_equal 1.0 + Float::EPSILON, ((2**m - 1) * 2**2000).fdiv((2**m - 2) * 2**2000)
 end
 
 assert 'Float#divmod with a quotient past fixnum' do
