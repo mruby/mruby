@@ -4205,22 +4205,22 @@ mpz_get_int(mpz_t *y, mrb_int *v)
 static void
 mpz_mul_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e)
 {
-  if (e==0) {
+  if (e == 0 || zero_p(x) || uzero_p(x)) {
     mpz_set(ctx, z, x);
     trim(z);
   }
   else {
-    short sn = x->sn;
-    size_t digs = e / DIG_SIZE;
-    size_t bs = e % DIG_SIZE;
-    mpz_t y;
-
-    /* Check for result size overflow before allocation */
-    size_t result_bits = (size_t)x->sz * DIG_SIZE + (size_t)e;
-    if ((size_t)e > MRB_BIGINT_BIT_LIMIT || result_bits > MRB_BIGINT_BIT_LIMIT) {
+    /* Check shift width before narrowing to size_t or computing result bits */
+    if (e < 0 || (uint64_t)e > MRB_BIGINT_BIT_LIMIT ||
+        (size_t)x->sz > (MRB_BIGINT_BIT_LIMIT - (size_t)e) / DIG_SIZE) {
       mrb_state *mrb = MPZ_MRB(ctx);
       mrb_raise(mrb, E_RANGE_ERROR, "shift width too large");
     }
+    short sn = x->sn;
+    size_t digs = (size_t)e / DIG_SIZE;
+    size_t bs = (size_t)e % DIG_SIZE;
+    mpz_t y;
+
     mpz_init_heap(ctx, &y, x->sz+digs);
     for (size_t i=0;i<x->sz;i++)
       y.p[i+digs] = x->p[i];

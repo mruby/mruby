@@ -959,3 +959,10 @@ assert('Bigint shift with MRB_INT_MIN') do
   assert_raise(RangeError) { BigintTest.rshift_min(big) }
   assert_raise(RangeError) { BigintTest.rshift_min(-big) }
 end
+||||||| 30c56bac7
+
+
+assert('Bigint left shift of zero base with large width') do
+  assert_equal 0, BigintTest.unnormalized(0) << (1 << 30)
+  assert_raise(RangeError) { (1 << 100) << (1 << 30) }
+end
