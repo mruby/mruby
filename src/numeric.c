@@ -445,6 +445,104 @@ int_idiv(mrb_state *mrb, mrb_value x)
 }
 
 #ifndef MRB_NO_FLOAT
+#ifdef MRB_USE_BIGINT
+/* The number of bits in the magnitude of the Integer x. */
+static mrb_int
+int_bit_length(mrb_state *mrb, mrb_value x)
+{
+  x = mrb_as_bint(mrb, mrb_bint_abs(mrb, mrb_as_bint(mrb, x)));
+  mrb_int bytes = (mrb_int)mrb_bint_abs_bytes(x);
+  if (bytes == 0) return 0;
+
+  mrb_int bits = (bytes - 1) * 8;
+  mrb_int top = mrb_as_int(mrb, mrb_bint_rshift(mrb, x, bits));
+  while (top > 0) {
+    bits++;
+    top >>= 1;
+  }
+  return bits;
+}
+
+/* The positive Integer z as the nearest Float, ties to even. */
+static mrb_float
+int_round_to_float(mrb_state *mrb, mrb_value z)
+{
+  mrb_int shift = int_bit_length(mrb, z) - MRB_FLT_MANT_DIG;
+  if (shift <= 0) return mrb_as_float(mrb, z);
+
+  z = mrb_as_bint(mrb, z);
+  mrb_value m = mrb_bint_rshift(mrb, z, shift);
+  mrb_value low = mrb_bint_sub(mrb, z, mrb_bint_lshift(mrb, mrb_as_bint(mrb, m), shift));
+  mrb_value half = mrb_bint_lshift(mrb, mrb_bint_new_int(mrb, 1), shift - 1);
+  mrb_int cmp = mrb_bint_cmp(mrb, mrb_as_bint(mrb, low), half);
+  mrb_float f = mrb_as_float(mrb, m);  /* exact: m has MRB_FLT_MANT_DIG bits */
+
+  if (cmp > 0 || (cmp == 0 && fmod(f, 2) != 0)) f += 1;
+  return ldexp(f, (int)shift);
+}
+
+/* The bits CRuby's big_fdiv cuts the divisor to: those of a Float's
+   mantissa, rounded past a whole number of 32-bit digits. */
+#define FDIV_DIGIT_BITS 32
+#define FDIV_DIVISOR_BITS   ((MRB_FLT_MANT_DIG + FDIV_DIGIT_BITS) / FDIV_DIGIT_BITS * FDIV_DIGIT_BITS)
+
+/* x / (y * 2**ey), negated if neg, for an Integer x and a positive Integer y
+   of FDIV_DIVISOR_BITS bits, as CRuby's big_fdiv: x is cut to about twice
+   as many bits and the quotient of the Integers rounded to a Float, so
+   neither operand has to fit a Float. */
+static mrb_float
+int_fdiv_scaled(mrb_state *mrb, mrb_value x, mrb_value y, mrb_int ey, mrb_bool neg)
+{
+  x = mrb_as_bint(mrb, x);
+  if (mrb_bint_sign(mrb, x) < 0) {
+    x = mrb_bint_neg(mrb, x);
+    neg = !neg;
+  }
+
+  mrb_int ex = int_bit_length(mrb, x) - 2 * FDIV_DIVISOR_BITS;
+  if (ex > FDIV_DIGIT_BITS) ex -= FDIV_DIGIT_BITS;
+  else if (ex > 0) ex = 0;
+  x = mrb_as_bint(mrb, mrb_bint_rshift(mrb, x, ex));
+
+  mrb_float q = int_round_to_float(mrb, mrb_bint_div(mrb, x, y));
+  mrb_int e = ex - ey;
+#if MRB_INT_MAX > INT_MAX
+  if (e > INT_MAX) q = HUGE_VAL;
+  else if (e < INT_MIN) q = 0;
+  else
+#endif
+  q = ldexp(q, (int)e);
+  return neg ? -q : q;
+}
+
+/* x.fdiv(y) for an Integer y, as CRuby's big_fdiv_int. */
+static mrb_float
+int_fdiv_int(mrb_state *mrb, mrb_value x, mrb_value y)
+{
+  mrb_bool neg = FALSE;
+
+  y = mrb_as_bint(mrb, y);
+  if (mrb_bint_sign(mrb, y) < 0) {
+    y = mrb_bint_neg(mrb, y);
+    neg = TRUE;
+  }
+  mrb_int ey = int_bit_length(mrb, y) - FDIV_DIVISOR_BITS;
+  y = mrb_bint_rshift(mrb, y, ey);
+  return int_fdiv_scaled(mrb, x, y, ey, neg);
+}
+
+/* x.fdiv(y) for a finite, non-zero Float y, as CRuby's big_fdiv_float. */
+static mrb_float
+int_fdiv_float(mrb_state *mrb, mrb_value x, mrb_float y)
+{
+  int e;
+  mrb_float m = ldexp(frexp(fabs(y), &e), MRB_FLT_MANT_DIG);
+
+  return int_fdiv_scaled(mrb, x, mrb_bint_new_float(mrb, m),
+                         (mrb_int)e - MRB_FLT_MANT_DIG, y < 0);
+}
+#endif
+
 static mrb_value
 int_fdiv(mrb_state *mrb, mrb_value x)
 {
@@ -456,8 +554,27 @@ int_fdiv(mrb_state *mrb, mrb_value x)
     mrb_int_zerodiv(mrb);
   }
 #ifdef MRB_USE_BIGINT
+  /* A Bignum too big for a Float converts to Infinity, so CRuby divides as
+     Integers instead when y is a Bignum, or x is one too big. */
+  if (mrb_bigint_p(other)) {
+    return mrb_float_value(mrb, int_fdiv_int(mrb, x, other));
+  }
   if (mrb_bigint_p(x)) {
-    return mrb_float_value(mrb, mrb_bint_as_float(mrb, x) / y);
+    mrb_float fx = mrb_bint_as_float(mrb, x);
+
+    if (isinf(fx)) {
+      if (mrb_integer_p(other)) {
+        return mrb_float_value(mrb, int_fdiv_int(mrb, x, other));
+      }
+      if (isinf(y)) {
+        /* x is finite, however big */
+        return mrb_float_value(mrb, (fx < 0) != (y < 0) ? -0.0 : 0.0);
+      }
+      if (!isnan(y)) {
+        return mrb_float_value(mrb, int_fdiv_float(mrb, x, y));
+      }
+    }
+    return mrb_float_value(mrb, fx / y);
   }
 #endif
   return mrb_float_value(mrb, mrb_integer(x) / y);
