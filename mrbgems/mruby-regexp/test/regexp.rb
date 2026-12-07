@@ -588,7 +588,8 @@ assert("Regexp - the encoding options") do
   assert_equal [16, true], [/a/u.options, /a/u.fixed_encoding?]
   assert_equal 16, /é/.options
   assert_equal 16, /\u3042/.options
-  assert_equal 16, /\xE3\x81\x82/.options
+  # escapes that spell a character are one only where strings are UTF-8
+  assert_equal 16, /\xE3\x81\x82/.options if __ENCODING__ == "UTF-8"
   assert_equal 16, Regexp.new("é").options
   assert_equal 16, Regexp.new("a", Regexp::FIXEDENCODING).options
   # A byte past ASCII that an escape spells fixes a //n pattern to BINARY;
