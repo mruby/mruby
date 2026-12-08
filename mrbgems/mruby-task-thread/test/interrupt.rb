@@ -132,7 +132,13 @@ def abort_on_exception_reaches_main
   prev = Thread.report_on_exception
   Thread.report_on_exception = false
   begin
-    t = Thread.new { Thread.current.abort_on_exception = true; raise RangeError, "fatal" }
+    main = Thread.current
+    # raise only once main sleeps, as in raise_in_main
+    t = Thread.new do
+      Thread.current.abort_on_exception = true
+      Thread.pass until main.stop?
+      raise RangeError, "fatal"
+    end
     assert_raise_with_message(RangeError, "fatal") { sleep 10 }
     assert_nil t.status
   ensure
