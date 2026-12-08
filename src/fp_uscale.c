@@ -1115,18 +1115,58 @@ static const char i2a[] =
   "80818283848586878889"
   "90919293949596979899";
 
-static void format_base10(char *buf, int nd, uint64_t u)
+static inline void
+format_digits4(char *buf, uint32_t u)
 {
-  int idx;
-  while (nd >= 2) {
+  uint32_t hi = u / 100U;
+  uint32_t lo = u - hi * 100U;
+  memcpy(buf, &i2a[hi * 2], 2);
+  memcpy(buf + 2, &i2a[lo * 2], 2);
+}
+
+static inline void
+format_digits8(char *buf, uint32_t u)
+{
+  uint32_t hi = u / 10000U;
+  uint32_t lo = u - hi * 10000U;
+  format_digits4(buf, hi);
+  format_digits4(buf + 4, lo);
+}
+
+static void
+format_base10(char *buf, int nd, uint64_t u)
+{
+  uint32_t v;
+
+  while (nd > 9) {
+    uint64_t q = u / 100000000ULL;
+    uint32_t r = (uint32_t)(u - q * 100000000ULL);
+    u = q;
+    nd -= 8;
+    format_digits8(buf + nd, r);
+  }
+
+  v = (uint32_t)u;
+  if (nd >= 8) {
+    uint32_t q = v / 100000000U;
+    nd -= 8;
+    format_digits8(buf + nd, v - q * 100000000U);
+    v = q;
+  }
+  if (nd >= 4) {
+    uint32_t q = v / 10000U;
+    nd -= 4;
+    format_digits4(buf + nd, v - q * 10000U);
+    v = q;
+  }
+  if (nd >= 2) {
+    uint32_t q = v / 100U;
     nd -= 2;
-    idx = (int)(u % 100) * 2;
-    u /= 100;
-    buf[nd] = i2a[idx];
-    buf[nd + 1] = i2a[idx + 1];
+    memcpy(buf + nd, &i2a[(v - q * 100U) * 2], 2);
+    v = q;
   }
   if (nd > 0) {
-    buf[0] = '0' + (char)u;
+    buf[0] = (char)('0' + v);
   }
 }
 
@@ -1134,20 +1174,24 @@ static int
 emit_exp(char *s, char e_char, int exp)
 {
   char *p = s;
+  unsigned uexp;
+
   *p++ = e_char;
   if (exp < 0) {
     *p++ = '-';
-    exp = -exp;
+    uexp = 0U - (unsigned)exp;
   }
   else {
     *p++ = '+';
+    uexp = (unsigned)exp;
   }
-  if (exp >= 100) {
-    *p++ = '0' + exp / 100;
-    exp %= 100;
+  if (uexp >= 100U) {
+    unsigned h = uexp / 100U;
+    *p++ = (char)('0' + h);
+    uexp -= h * 100U;
   }
-  *p++ = '0' + exp / 10;
-  *p++ = '0' + exp % 10;
+  memcpy(p, &i2a[uexp * 2], 2);
+  p += 2;
   return (int)(p - s);
 }
 
