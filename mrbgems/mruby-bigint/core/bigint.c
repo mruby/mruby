@@ -978,48 +978,29 @@ mpz_sqr_basic_limbs(mp_limb *result, const mp_limb *x, size_t n)
   mpn_zero(result, result_len);
 
   /* Step 1: Compute off-diagonal terms xi * xj for i < j */
-  for (size_t i = 0; i < n; i++) {
+  for (size_t i = 0; i + 1 < n; i++) {
     mp_limb xi = x[i];
     if (xi == 0) continue;
 
-    if (i + 1 < n) {
-      /* Compute xi * x[i+1..n-1] and add at position 2*i+1 */
-      mp_limb carry = mpn_addmul_1(result + 2*i + 1, x + i + 1, n - i - 1, xi);
-
-      /* Propagate carry */
-      size_t k = 2*i + 1 + (n - i - 1);
-      while (carry && k < result_len) {
-        mp_dbl_limb sum = (mp_dbl_limb)result[k] + carry;
-        result[k] = LOW(sum);
-        carry = HIGH(sum);
-        k++;
-      }
-    }
+    /* Compute xi * x[i+1..n-1] and add at position 2*i+1;
+       result[n + i] was never written by earlier iterations. */
+    mp_limb carry = mpn_addmul_1(result + 2*i + 1, x + i + 1, n - i - 1, xi);
+    result[n + i] = carry;
   }
 
-  /* Step 2: Double the off-diagonal sum (shift left by 1) */
-  mp_limb carry = 0;
-  for (size_t i = 0; i < result_len; i++) {
-    mp_dbl_limb val = ((mp_dbl_limb)result[i] << 1) | carry;
-    result[i] = LOW(val);
-    carry = HIGH(val);
-  }
-
-  /* Step 3: Add diagonal terms xi^2 */
+  /* Step 2+3: Double off-diagonal sum and add diagonal terms xi^2 in one pass */
+  mp_dbl_limb carry = 0;
   for (size_t i = 0; i < n; i++) {
-    mp_limb xi = x[i];
-    if (xi == 0) continue;
+    mp_dbl_limb xi = x[i];
+    mp_dbl_limb sq = xi * xi;
 
-    mp_dbl_limb sq = (mp_dbl_limb)xi * xi;
-    mp_dbl_limb acc = (mp_dbl_limb)result[2*i] + LOW(sq);
-    result[2*i] = LOW(acc);
-    acc = (acc >> DIG_SIZE) + HIGH(sq);
+    carry += ((mp_dbl_limb)result[2*i] << 1) + LOW(sq);
+    result[2*i] = LOW(carry);
+    carry = HIGH(carry);
 
-    for (size_t k = 2*i + 1; acc && k < result_len; k++) {
-      acc += result[k];
-      result[k] = LOW(acc);
-      acc >>= DIG_SIZE;
-    }
+    carry += ((mp_dbl_limb)result[2*i + 1] << 1) + HIGH(sq);
+    result[2*i + 1] = LOW(carry);
+    carry = HIGH(carry);
   }
 }
 
@@ -2210,22 +2191,24 @@ mpz_sqr(mpz_ctx_t *ctx, mpz_t *ww, mpz_t *u)
     return;
   }
 
-  /* Fast path for power of 2: (2^n)^2 = 2^(2n) */
-  size_t u_pow2 = mpz_power_of_2_exp(u);
-  if (u_pow2) {
-    mpz_t one;
-    mpz_init(ctx, &one);
-    mpz_set_int(ctx, &one, 1);
-    mpz_mul_2exp(ctx, ww, &one, 2 * u_pow2);
-    mpz_clear(ctx, &one);
-    return;
-  }
+  if (u->sz >= KARATSUBA_THRESHOLD) {
+    /* Fast path for power of 2: (2^n)^2 = 2^(2n) */
+    size_t u_pow2 = mpz_power_of_2_exp(u);
+    if (u_pow2) {
+      mpz_t one;
+      mpz_init(ctx, &one);
+      mpz_set_int(ctx, &one, 1);
+      mpz_mul_2exp(ctx, ww, &one, 2 * u_pow2);
+      mpz_clear(ctx, &one);
+      return;
+    }
 
-  /* Fast path for all-ones: (2^n - 1)^2 = 2^(2n) - 2^(n+1) + 1 */
-  size_t u_ones = mpz_all_ones_p(u);
-  if (u_ones) {
-    mpz_mul_all_ones(ctx, ww, u_ones, u_ones);
-    return;
+    /* Fast path for all-ones: (2^n - 1)^2 = 2^(2n) - 2^(n+1) + 1 */
+    size_t u_ones = mpz_all_ones_p(u);
+    if (u_ones) {
+      mpz_mul_all_ones(ctx, ww, u_ones, u_ones);
+      return;
+    }
   }
 
   /* Use schoolbook squaring for small numbers */
@@ -2288,74 +2271,36 @@ mpz_mul_balance(mpz_ctx_t *ctx, mpz_t *ww, mpz_t *a, mpz_t *b)
   }
 
   size_t bsize = b->sz;             /* chunk size = smaller operand size */
-  size_t nblocks = a->sz / bsize;   /* number of full chunks */
+  size_t result_len = a->sz + b->sz;
 
   size_t pool_state = pool_save(ctx);
-  mpz_t chunk, tmp, result;
-  mpz_init(ctx, &result);
-  mpz_init_heap(ctx, &chunk, bsize);
+  mpz_t tmp, result;
+  mpz_init_heap(ctx, &result, result_len);
   mpz_init(ctx, &tmp);
 
-  size_t j = 0;
-  for (size_t i = 0; i < nblocks; i++) {
-    /* Copy chunk from a */
-    memcpy(chunk.p, a->p + j, bsize * sizeof(mp_limb));
-    chunk.sz = bsize;
-    chunk.sn = 1;
-    trim(&chunk);
-    j += bsize;
+  /* View b with positive sign so partial products are always non-negative */
+  mpz_t b_pos = { b->p, 1, b->sz };
 
-    if (!zero_p(&chunk)) {
-      /* Multiply chunk * b */
-      mpz_mul(ctx, &tmp, &chunk, b);
-
-      /* Shift tmp left by (i * bsize) limbs */
-      if (i > 0) {
-        size_t shift_limbs = i * bsize;
-        size_t old_sz = tmp.sz;
-        size_t new_sz = old_sz + shift_limbs;
-        mpz_realloc(ctx, &tmp, new_sz);
-        memmove(tmp.p + shift_limbs, tmp.p, old_sz * sizeof(mp_limb));
-        memset(tmp.p, 0, shift_limbs * sizeof(mp_limb));
-        tmp.sz = new_sz;
-      }
-
-      /* Add to result */
-      mpz_add(ctx, &result, &result, &tmp);
-    }
-  }
-
-  /* Handle leftover (remaining limbs after full chunks) */
-  if (j < a->sz) {
-    size_t remaining = a->sz - j;
-    mpz_realloc(ctx, &chunk, remaining);
-    memcpy(chunk.p, a->p + j, remaining * sizeof(mp_limb));
-    chunk.sz = remaining;
-    chunk.sn = 1;
+  for (size_t j = 0; j < a->sz; j += bsize) {
+    size_t chunk_len = (a->sz - j < bsize) ? (a->sz - j) : bsize;
+    mpz_t chunk = { a->p + j, 1, chunk_len };
     trim(&chunk);
 
     if (!zero_p(&chunk)) {
-      mpz_mul(ctx, &tmp, &chunk, b);
-
-      /* Shift by j limbs */
-      if (j > 0) {
-        size_t old_sz = tmp.sz;
-        size_t new_sz = old_sz + j;
-        mpz_realloc(ctx, &tmp, new_sz);
-        memmove(tmp.p + j, tmp.p, old_sz * sizeof(mp_limb));
-        memset(tmp.p, 0, j * sizeof(mp_limb));
-        tmp.sz = new_sz;
+      /* Multiply chunk * |b| and accumulate directly at offset j */
+      mpz_mul(ctx, &tmp, &chunk, &b_pos);
+      if (!zero_p(&tmp)) {
+        limb_add_at(result.p, result_len, tmp.p, tmp.sz, j);
       }
-
-      mpz_add(ctx, &result, &result, &tmp);
     }
   }
 
   /* Apply sign: result sign = a->sn * b->sn */
+  result.sz = result_len;
   result.sn = a->sn * b->sn;
+  trim(&result);
 
   mpz_move(ctx, ww, &result);
-  mpz_clear(ctx, &chunk);
   mpz_clear(ctx, &tmp);
   pool_restore(ctx, pool_state);
 }
@@ -2370,63 +2315,67 @@ mpz_mul(mpz_ctx_t *ctx, mpz_t *ww, mpz_t *u, mpz_t *v)
   }
 
   /* Fast path for squaring: u * u uses optimized squaring algorithm */
-  if (u == v) {
+  if (u == v || (u->p == v->p && u->sz == v->sz && u->sn == v->sn)) {
     mpz_sqr(ctx, ww, u);
-    return;
-  }
-
-  /* Fast path for "all ones" numbers (2^n - 1) */
-  size_t u_ones = mpz_all_ones_p(u);
-  size_t v_ones = mpz_all_ones_p(v);
-  if (u_ones && v_ones) {
-    mpz_mul_all_ones(ctx, ww, u_ones, v_ones);
-    return;
-  }
-
-  /* Fast path: (2^n - 1) * y = (y << n) - y */
-  if (u_ones && u_ones >= TOOM3_THRESHOLD * DIG_SIZE) {
-    mpz_t shifted;
-    mpz_init(ctx, &shifted);
-    mpz_mul_2exp(ctx, &shifted, v, u_ones);
-    mpz_sub(ctx, ww, &shifted, v);
-    mpz_clear(ctx, &shifted);
-    return;
-  }
-  if (v_ones && v_ones >= TOOM3_THRESHOLD * DIG_SIZE) {
-    mpz_t shifted;
-    mpz_init(ctx, &shifted);
-    mpz_mul_2exp(ctx, &shifted, u, v_ones);
-    mpz_sub(ctx, ww, &shifted, u);
-    mpz_clear(ctx, &shifted);
-    return;
-  }
-
-  /* Fast path for power of 2: x * 2^n = x << n */
-  size_t u_pow2 = mpz_power_of_2_exp(u);
-  if (u_pow2) {
-    mpz_mul_2exp(ctx, ww, v, u_pow2);
-    return;
-  }
-  size_t v_pow2 = mpz_power_of_2_exp(v);
-  if (v_pow2) {
-    mpz_mul_2exp(ctx, ww, u, v_pow2);
-    return;
-  }
-
-  /* Fast path for sparse numbers (few bits set): use shift-add */
-  size_t u_sparse = mpz_sparse_p(u);
-  if (u_sparse) {
-    mpz_mul_sparse(ctx, ww, u, v);
-    return;
-  }
-  size_t v_sparse = mpz_sparse_p(v);
-  if (v_sparse) {
-    mpz_mul_sparse(ctx, ww, v, u);
     return;
   }
 
   size_t min_sz = (u->sz < v->sz) ? u->sz : v->sz;
   size_t max_sz = (u->sz > v->sz) ? u->sz : v->sz;
+
+  /* Skip special-case scans when both operands are small (schoolbook is faster),
+     while keeping them for unbalanced pairs like large * 2^k. */
+  if (max_sz >= KARATSUBA_THRESHOLD) {
+    /* Fast path for "all ones" numbers (2^n - 1) */
+    size_t u_ones = mpz_all_ones_p(u);
+    size_t v_ones = mpz_all_ones_p(v);
+    if (u_ones && v_ones) {
+      mpz_mul_all_ones(ctx, ww, u_ones, v_ones);
+      return;
+    }
+
+    /* Fast path: (2^n - 1) * y = (y << n) - y */
+    if (u_ones && u_ones >= TOOM3_THRESHOLD * DIG_SIZE) {
+      mpz_t shifted;
+      mpz_init(ctx, &shifted);
+      mpz_mul_2exp(ctx, &shifted, v, u_ones);
+      mpz_sub(ctx, ww, &shifted, v);
+      mpz_clear(ctx, &shifted);
+      return;
+    }
+    if (v_ones && v_ones >= TOOM3_THRESHOLD * DIG_SIZE) {
+      mpz_t shifted;
+      mpz_init(ctx, &shifted);
+      mpz_mul_2exp(ctx, &shifted, u, v_ones);
+      mpz_sub(ctx, ww, &shifted, u);
+      mpz_clear(ctx, &shifted);
+      return;
+    }
+
+    /* Fast path for power of 2: x * 2^n = x << n */
+    size_t u_pow2 = mpz_power_of_2_exp(u);
+    if (u_pow2) {
+      mpz_mul_2exp(ctx, ww, v, u_pow2);
+      return;
+    }
+    size_t v_pow2 = mpz_power_of_2_exp(v);
+    if (v_pow2) {
+      mpz_mul_2exp(ctx, ww, u, v_pow2);
+      return;
+    }
+
+    /* Fast path for sparse numbers (few bits set): use shift-add */
+    size_t u_sparse = mpz_sparse_p(u);
+    if (u_sparse) {
+      mpz_mul_sparse(ctx, ww, u, v);
+      return;
+    }
+    size_t v_sparse = mpz_sparse_p(v);
+    if (v_sparse) {
+      mpz_mul_sparse(ctx, ww, v, u);
+      return;
+    }
+  }
 
   /*
    * Balance multiplication for highly asymmetric operands.
