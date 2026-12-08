@@ -229,23 +229,28 @@ class IO
 
   #
   # call-seq:
-  #   IO.write(name, string, [offset], mode: mode)   -> integer
+  #   IO.write(name, string, [offset], mode: mode, perm: perm)   -> integer
   #
   # Opens the file, writes string to it and closes it, and returns the
   # number of bytes written. Without an offset the file is truncated
   # first; with one, string is written there and the rest of the file is
-  # kept. The file is created when it does not exist.
+  # kept. The file is created when it does not exist, with the permission
+  # bits of perm (0666 by default) less the umask; an existing file keeps
+  # its own.
   #
   #   IO.write("testfile", "abc")      #=> 3
   #   IO.write("testfile", "Z", 1)     #=> 1, the file holds "aZc"
+  #   IO.write("secret", "k", perm: 0600)
   #
-  def self.write(path, string, offset=nil, mode: nil, **opts)
+  def self.write(path, string, offset=nil, mode: nil, perm: nil, **opts)
     mode ||= offset ? File::WRONLY | File::CREAT : "w"
     fd = -1
     io = nil
     n = 0
     begin
-      fd = IO.sysopen(path, mode)
+      fd = IO.sysopen(path, mode, perm)
+      # the descriptor is ours, so the close closes it whatever autoclose: says
+      opts[:autoclose] = true
       io = IO.open(fd, mode, **opts)
       io.seek(offset) if offset
       n = io.write(string.to_s)
@@ -261,12 +266,14 @@ class IO
 
   #
   # call-seq:
-  #   IO.binwrite(name, string, [offset])   -> integer
+  #   IO.binwrite(name, string, [offset], mode: mode, perm: perm)   -> integer
   #
   # IO.write in binary mode.
   #
-  def self.binwrite(path, string, offset=nil)
-    write(path, string, offset, mode: offset ? File::WRONLY | File::CREAT | File::BINARY : "wb")
+  def self.binwrite(path, string, offset=nil, mode: nil, **opts)
+    mode ||= offset ? File::WRONLY | File::CREAT | File::BINARY : "wb"
+    opts[:binmode] = true
+    write(path, string, offset, mode: mode, **opts)
   end
 
 

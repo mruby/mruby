@@ -1325,6 +1325,60 @@ assert('IO.write, IO.binread and IO.binwrite') do
   File.open($mrbtest_io_wfname, "w") {}  # other tests expect it empty
 end
 
+assert('IO.write and IO.binwrite take perm:') do
+  path = "#{$mrbtest_io_wfname}.write-perm"
+  bin = "#{$mrbtest_io_wfname}.binwrite-perm"
+  probe = "#{$mrbtest_io_wfname}.write-perm-probe"
+  begin
+    # where the caller writes whatever the bits say (root), a read-only
+    # file tells nothing
+    File.open(probe, 'w') {}
+    File.chmod(0400, probe)
+    enforced = begin
+      File.open(probe, 'w') {}
+      false
+    rescue Errno::EACCES
+      true
+    end
+
+    assert_equal 1, IO.write(path, "a", perm: 0400)
+    assert_equal "a", File.read(path)
+    assert_raise(Errno::EACCES) { File.open(path, 'w') {} } if enforced
+    assert_equal 2, IO.binwrite(bin, "\xff\xfe", perm: 0400)
+    assert_equal [0xff, 0xfe], IO.binread(bin).bytes
+    assert_raise(Errno::EACCES) { File.open(bin, 'w') {} } if enforced
+  ensure
+    File.chmod(0600, path) rescue nil
+    File.chmod(0600, bin) rescue nil
+    File.chmod(0600, probe) rescue nil
+    File.delete(path) rescue nil
+    File.delete(bin) rescue nil
+    File.delete(probe) rescue nil
+  end
+end
+
+assert('IO.binwrite takes the options of IO.write') do
+  path = $mrbtest_io_wfname
+  assert_equal 2, IO.binwrite(path, "ab")
+  assert_equal 2, IO.binwrite(path, "cd", mode: "a")
+  assert_equal "abcd", IO.binread(path)
+  assert_equal 1, IO.binwrite(path, "Q", 0)
+  assert_equal "Qbcd", IO.binread(path)
+  # a keyword it does not know is ignored, as IO.write ignores it
+  assert_equal 1, IO.binwrite(path, "z", unknown_option: 1)
+  assert_equal "z", IO.binread(path)
+  # the descriptor is theirs to close, whatever autoclose: says: the next
+  # open gets the lowest free one, the same as before
+  fd = IO.sysopen(path)
+  IO._sysclose(fd)
+  IO.write(path, "a", autoclose: false)
+  IO.binwrite(path, "b", autoclose: false)
+  fd2 = IO.sysopen(path)
+  IO._sysclose(fd2)
+  assert_equal fd, fd2
+  File.open(path, "w") {}  # other tests expect it empty
+end
+
 assert('IO.read, IO.write and File.open take an encoding') do
   path = $mrbtest_io_wfname
   assert_equal 5, File.write(path, "hello", encoding: "UTF-8")
