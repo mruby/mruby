@@ -3872,6 +3872,41 @@ assert("Regexp - \\G anchors where the search started") do
   assert_equal 1, "ab" =~ /(?<=\Ga)b/
 end
 
+assert("Regexp - \\G in empty loops, subexpression calls, and literal prefix") do
+  # epsilon_path treats RE_GPOS as zero-width so loops around \G terminate
+  assert_equal ["", ""], /(\G)*/.match("a").to_a
+  assert_equal ["", ""], /(\G)+/.match("a").to_a
+  assert_equal ["a"], /(?:\G)+?a/.match("a").to_a
+  assert_equal ["", ""], /(\G|a)*/.match("aa").to_a
+  assert_equal ["aa", "a"], /(a|\G)*/.match("aa").to_a
+  assert_equal ["a", ""], /(\G)*a/.match("a").to_a
+  assert_equal ["aab", "a"], /(\G|a)+b/.match("aab").to_a
+  assert_equal ["a"], /(?:\Ga?)*/.match("aa").to_a
+
+  # call_walk treats RE_GPOS as zero-width: non-recursive call completes,
+  # while left-recursive call past \G is rejected at compile time
+  assert_equal ["", ""], Regexp.new("(?<a>\\G)\\g<a>").match("a").to_a
+  assert_equal ["x", ""], Regexp.new("(?<a>\\G)\\g<a>x").match("x").to_a
+  assert_nil Regexp.new("(?<a>a\\G\\g<a>?)").match("aa")
+  assert_raise(RegexpError) { Regexp.new("(?<a>\\G\\g<a>|x)") }
+  assert_raise(RegexpError) { Regexp.new("(?<a>\\G(?:x|\\g<a>))") }
+  assert_raise(RegexpError) { Regexp.new("(?<a>\\g<e>\\g<a>)(?<e>\\G)") }
+
+  # anchor_walk and literal prefix extraction past leading \G
+  assert_equal "foo", /\G\Afoo/.match("foo")[0]
+  assert_nil /\G\Afoo/.match("xfoo", 1)
+  assert_nil /\G^foo/.match("bar\nfoo")
+  assert_nil /\G^foo/.match("bar\nfoo", 1)
+  assert_equal [4, 7], /\G^foo/.match("bar\nfoo", 4).offset(0)
+  assert_equal "foo", /\Gfoo/.match("foobar")[0]
+  assert_nil /\Gfoo/.match(("f" * 500) + "foo")
+  assert_equal [2, 5], /\Gfoo/.match("xxfoo", 2).offset(0)
+  assert_nil /\Gfoo/.match("xxfoo", 1)
+  assert_equal ["foo42", "42"], /\Gfoo(\d+)/.match("xxfoo42", 2).to_a
+  assert_equal ["foo", "foo"], "foofoobarfoo".scan(/\Gfoo/)
+  assert_equal "XXbarfoo", "foofoobarfoo".gsub(/\Gfoo/, "X")
+end
+
 assert("Regexp - \\K keeps what came before it out of the match") do
   s = "foobar foobaz"
   r = /foo\Kba./

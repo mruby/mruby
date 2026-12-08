@@ -5245,7 +5245,7 @@ anchor_walk(const re_inst *code, uint32_t code_len, uint32_t pc, uint8_t *seen,
         here = RE_ANCHOR_BOL;
         goto joined;
       case RE_SAVE:
-      case RE_EOL: case RE_EOT: case RE_EOTNL:
+      case RE_EOL: case RE_EOT: case RE_EOTNL: case RE_GPOS:
       case RE_WBOUND: case RE_NWBOUND:
       case RE_ATOMIC: case RE_ATOMIC_END:
         pc++;
@@ -5332,7 +5332,7 @@ epsilon_path(const re_inst *code, uint32_t code_len, uint32_t pc, uint32_t goal,
       seen[pc] = mark;
       switch (code[pc].op) {
       case RE_SAVE:
-      case RE_BOL: case RE_EOL: case RE_BOT: case RE_EOT: case RE_EOTNL:
+      case RE_BOL: case RE_EOL: case RE_BOT: case RE_EOT: case RE_EOTNL: case RE_GPOS:
       case RE_WBOUND: case RE_NWBOUND:
       case RE_ATOMIC: case RE_ATOMIC_END:
       case RE_BACKREF:
@@ -5793,7 +5793,7 @@ call_walk(const re_inst *code, uint32_t code_len, uint32_t start,
         pc++;
         continue;
       case RE_SAVE:
-      case RE_BOL: case RE_EOL: case RE_BOT: case RE_EOT: case RE_EOTNL:
+      case RE_BOL: case RE_EOL: case RE_BOT: case RE_EOT: case RE_EOTNL: case RE_GPOS:
       case RE_WBOUND: case RE_NWBOUND:
       case RE_ATOMIC: case RE_ATOMIC_END:
       case RE_BACKREF: case RE_LOOK_END:
@@ -6228,7 +6228,7 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
       uint8_t op = pat->code[i].op;
       if (op == RE_SAVE ||
           op == RE_BOL || op == RE_EOL || op == RE_BOT || op == RE_EOT ||
-          op == RE_EOTNL || op == RE_WBOUND || op == RE_NWBOUND) {
+          op == RE_EOTNL || op == RE_GPOS || op == RE_WBOUND || op == RE_NWBOUND) {
         continue;
       }
       if (op == RE_CHAR) {
