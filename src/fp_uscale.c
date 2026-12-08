@@ -784,14 +784,15 @@ static inline int log2_pow10(int x)
 }
 
 typedef struct {
-  pow10_entry pm;
+  const pow10_entry *pm;
   int s;
 } scaler;
 
-static inline scaler prescale(int e, int p, int lp)
+static inline scaler
+prescale(int e, int p, int lp)
 {
   scaler c;
-  c.pm = pow10_tab[p - POW10_MIN];
+  c.pm = &pow10_tab[p - POW10_MIN];
   c.s = -(e + lp + 3);
   return c;
 }
@@ -812,11 +813,10 @@ static inline unrounded ur_nudge(unrounded u, int delta)
   return u + delta;
 }
 
-static unrounded uscale(uint64_t x, scaler c)
+static unrounded
+uscale(uint64_t x, scaler c)
 {
-  uint64_t hi, mid, mid2, lo_unused;
-  mul64(x, c.pm.hi, &hi, &mid);
-
+  uint64_t hi, mid, mask;
   uint64_t sticky = 1;
 
   if (c.s >= 64) {
@@ -825,10 +825,12 @@ static unrounded uscale(uint64_t x, scaler c)
     return sticky;
   }
 
-  uint64_t mask = (1ULL << c.s) - 1;
+  mul64(x, c.pm->hi, &hi, &mid);
+  mask = (1ULL << c.s) - 1;
 
   if ((hi & mask) == 0) {
-    mul64(x, c.pm.lo, &mid2, &lo_unused);
+    uint64_t mid2, lo_unused;
+    mul64(x, c.pm->lo, &mid2, &lo_unused);
     sticky = (mid - mid2) > 1 ? 1 : 0;
     hi -= (mid < mid2) ? 1 : 0;
   }
@@ -1076,20 +1078,48 @@ static void shortest(mrb_float f, uint64_t *d, int *p)
   *p = -(*p);
 }
 
-static double parse_decimal(uint64_t d, int p)
+static double
+parse_decimal(uint64_t d, int p)
 {
-  int b, lp, e;
+  int lz, lp, e;
+  const pow10_entry *pm;
+  uint64_t x, hi, mid, m;
+  uint64_t sticky = 1;
   unrounded u;
-  uint64_t m;
 
   if (d == 0) return 0.0;
 
-  b = bits_len64(d);
+  lz = clz64(d);
   lp = log2_pow10(p);
-  e = 53 - b - lp;
-  if (e > 1074) e = 1074;
+  e = lz - lp - 11;
+  x = d << lz;
+  pm = &pow10_tab[p - POW10_MIN];
 
-  u = uscale(d << (64 - b), prescale(e - (64 - b), p, lp));
+  if (e <= 1074) {
+    /* Normal range: prescale shift s == 8, mask == 0xFF */
+    mul64(x, pm->hi, &hi, &mid);
+    if ((hi & 0xFFULL) == 0) {
+      uint64_t mid2, lo_unused;
+      mul64(x, pm->lo, &mid2, &lo_unused);
+      sticky = (mid - mid2) > 1 ? 1 : 0;
+      hi -= (mid < mid2) ? 1 : 0;
+    }
+    u = (hi >> 8) | sticky;
+  }
+  else {
+    int s = e - 1066;
+    if (s >= 64) return 0.0;
+    e = 1074;
+    mul64(x, pm->hi, &hi, &mid);
+    if ((hi & ((1ULL << s) - 1)) == 0) {
+      uint64_t mid2, lo_unused;
+      mul64(x, pm->lo, &mid2, &lo_unused);
+      sticky = (mid - mid2) > 1 ? 1 : 0;
+      hi -= (mid < mid2) ? 1 : 0;
+    }
+    u = (hi >> s) | sticky;
+  }
+
   m = ur_round(u);
 
   if (m >= (1ULL << 53)) {
@@ -1457,13 +1487,14 @@ MRB_API mrb_bool
 mrb_read_float(const char *str, char **endp, double *fp)
 {
   const char *p = str;
-  const char *a = p;
+  const char *a;
+  const char *zstart, *istart;
   uint64_t d = 0;
-  int nd = 0;
+  int rem = 19;
   int dp = 0;
   int trunc = 0;
   int sign = 1;
-  int any_digits = 0;
+  int saw_digits = 0;
 
   while (ISSPACE((unsigned char)*p)) p++;
 
@@ -1471,43 +1502,71 @@ mrb_read_float(const char *str, char **endp, double *fp)
   else if (*p == '+') p++;
 
   /* skip leading zeros */
-  while (*p == '0') { a = ++p; any_digits = 1; }
+  zstart = p;
+  while (*p == '0') p++;
+  if (p != zstart) saw_digits = 1;
 
   /* integer part */
-  while (ISDIGIT(*p)) {
-    if (nd < 19) {
-      d = d * 10 + (*p - '0');
-      nd++;
+  istart = p;
+  for (;;) {
+    unsigned c = (unsigned)(unsigned char)*p - '0';
+    if (c >= 10) break;
+    d = d * 10 + c;
+    p++;
+    if (--rem == 0) {
+      const char *tstart = p;
+      while ((unsigned)(unsigned char)*p - '0' < 10) p++;
+      /* Cap the extra-integer-digit counter. The exponent loop below bounds
+         e <= 99999 (from e < 10000 before the final digit), so 200000
+         guarantees final_p > 308 (HUGE_VAL) while staying far below INT_MAX
+         to prevent signed overflow (#6958). */
+      trunc = (p - tstart > 200000) ? 200000 : (int)(p - tstart);
+      break;
     }
-    else if (trunc < 100000) {
-      /* Cap the extra-integer-digit counter. Past this many digits the
-         result is HUGE_VAL no matter the exponent (bounded by e < 10000
-         below), so counting further only risks signed overflow (#6958). */
-      trunc++;
-    }
-    any_digits = 1;
-    a = ++p;
   }
+  if (p != istart) saw_digits = 1;
 
   /* fractional part */
   if (*p == '.') {
+    const char *fstart;
     p++;
-    if (nd == 0) {
-      while (*p == '0') { dp++; p++; any_digits = 1; }
-    }
-    while (ISDIGIT(*p)) {
-      if (nd < 19) {
-        d = d * 10 + (*p - '0');
-        nd++;
-        dp++;
+    if (rem == 19) {
+      const char *fzstart = p;
+      while (*p == '0') p++;
+      if (p != fzstart) {
+        ptrdiff_t frac_zeros = p - fzstart;
+        saw_digits = 1;
+        /* Cap leading fractional zeros at 200000: since e <= 99999 below,
+           this guarantees final_p < POW10_MIN (0.0) while preventing
+           signed int overflow. */
+        dp = (frac_zeros > 200000) ? 200000 : (int)frac_zeros;
       }
-      any_digits = 1;
-      p++;
     }
-    a = p;
+    fstart = p;
+    if (rem > 0) {
+      for (;;) {
+        unsigned c = (unsigned)(unsigned char)*p - '0';
+        if (c >= 10) break;
+        d = d * 10 + c;
+        p++;
+        if (--rem == 0) {
+          dp += (int)(p - fstart);
+          while ((unsigned)(unsigned char)*p - '0' < 10) p++;
+          break;
+        }
+      }
+      if (rem > 0) {
+        dp += (int)(p - fstart);
+      }
+    }
+    else {
+      while ((unsigned)(unsigned char)*p - '0' < 10) p++;
+    }
+    if (p != fstart) saw_digits = 1;
   }
+  a = p;
 
-  if (!any_digits) {
+  if (!saw_digits) {
     if (endp) *endp = (char*)str;
     *fp = 0.0;
     return FALSE;
@@ -1524,11 +1583,12 @@ mrb_read_float(const char *str, char **endp, double *fp)
     if (*p == '-') { exp_sign = -1; p++; }
     else if (*p == '+') p++;
 
-    if (ISDIGIT(*p)) {
-      while (ISDIGIT(*p)) {
-        if (e < 10000) e = e * 10 + (*p - '0');
+    if ((unsigned)(unsigned char)*p - '0' < 10) {
+      do {
+        unsigned c = (unsigned)(unsigned char)*p - '0';
+        if (e < 10000) e = e * 10 + (int)c;
         p++;
-      }
+      } while ((unsigned)(unsigned char)*p - '0' < 10);
       final_p += e * exp_sign;
       a = p;
     }

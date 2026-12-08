@@ -471,6 +471,23 @@ assert('Float literal underflow') do
   assert_equal(-0.0, -92170141183460469231731687303715884105729e-383)
 end
 
+assert('Float parsing edge cases') do
+  assert_equal 0.0, ".".to_f
+  assert_equal 0.0, "0.".to_f
+  assert_equal 0.5, ".5".to_f
+  assert_equal 5.0, "5e".to_f
+  assert_equal 5.0, "5e+".to_f
+  assert_equal 5.0, "5e-".to_f
+  assert_equal 0.0, ("0." + "0" * 400 + "5").to_f
+  assert_equal 0.0, ("0." + "0" * 200000 + "5e+99999").to_f
+  assert_equal Float::INFINITY, ("1" + "0" * 200000 + "e-99999").to_f
+  unless 4e38.infinite?
+    assert_equal 0.0, "2.4703282292062327e-324".to_f
+    assert_equal 5e-324, "2.4703282292062328e-324".to_f
+    assert_equal 12345678901234567890123.0, "12345678901234567890123".to_f
+  end
+end
+
 assert('Float arithmetic redefined on Float itself reaches the redefinition') do
   # `OP_ADD`, `OP_SUB`, `OP_MUL` and `OP_DIV` answer `a + b` from C for a
   # Float receiver, and `OP_ADDI`, `OP_SUBI`, `OP_ADDILV` and `OP_SUBILV` do
