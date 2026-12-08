@@ -213,6 +213,23 @@ assert("Regexp - the backtracking engine stops a repetition on an empty iteratio
   assert_equal "", /((c*)*)a??/.match("c")[2]
 end
 
+assert("Regexp - an empty iteration that changed a capture is not empty") do
+  need_backtracking_stack
+  # An iteration that consumed nothing but changed a capture group (unmatched
+  # to empty, or non-empty to empty) goes round again, as in Onigmo: a later
+  # iteration can read the group through a backreference.
+  assert_equal ["aaabbb", "", ""], /(a|\2b|())*/.match("aaabbb").to_a
+  assert_equal ["acbbb", "", ""], /(a|\2b|(c?))*/.match("acbbb").to_a
+  assert_equal ["aaa", "a", "", nil], /^(()|a|())*?$/.match("aaa").to_a
+  # The next iteration that changes nothing stops the loop.
+  assert_equal ["aaa", "", ""], /(a|())*/.match("aaa").to_a
+  assert_equal ["", ""], /(|a)*/.match("aaa").to_a
+  # A lookahead writing a different non-empty span into a group at the same
+  # position is not a change of state, so the loop still stops.
+  assert_nil(/(?:(?=(?<a>a))|(?=.\g<a>))*b/ =~ "aa")
+  assert_equal ["a", "a"], /(?:(?=(?<a>a))|(?=.\g<a>))*a/.match("aa").to_a
+end
+
 assert("Regexp - a repetition of a lookaround or a backreference stops the same way") do
   need_backtracking_stack
   # A lookaround is zero-width, and a backreference to a group that
