@@ -31,6 +31,8 @@ module MRuby
       "<=>" => "cmp",
       "===" => "eqq",
       "[]=" => "aset",
+      "$!" => "errinfo",
+      "$~" => "last_match",
     }.freeze
 
     SYMBOL_TO_MACRO = {

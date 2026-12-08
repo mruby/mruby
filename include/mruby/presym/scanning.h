@@ -78,5 +78,7 @@
 #define MRB_OPSYM__cmp(mrb) MRB_PRESYM_SCANNING_TAGGED("<=>")
 #define MRB_OPSYM__eqq(mrb) MRB_PRESYM_SCANNING_TAGGED("===")
 #define MRB_OPSYM__aset(mrb) MRB_PRESYM_SCANNING_TAGGED("[]=")
+#define MRB_OPSYM__errinfo(mrb) MRB_PRESYM_SCANNING_TAGGED("$!")
+#define MRB_OPSYM__last_match(mrb) MRB_PRESYM_SCANNING_TAGGED("$~")
 
 #endif  /* MRUBY_PRESYM_SCANNING_H */
