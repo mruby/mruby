@@ -983,3 +983,85 @@ assert('Bigint left shift of zero base with large width') do
   assert_equal 0, BigintTest.unnormalized(0) << (1 << 30)
   assert_raise(RangeError) { (1 << 100) << (1 << 30) }
 end
+
+assert('Bigint Fixnum operand fast paths, MRB_INT_MIN, and embedded ops') do
+  # Exercise Fixnum overflow into Bignum (mrb_bint_add_ii / sub_ii / mul_ii)
+  # across both 32-bit and 64-bit mrb_int widths.
+  [30, 31, 62, 63].each do |bits|
+    min_v = -(1 << bits)
+    max_v = (1 << bits) - 1
+    assert_equal(-(1 << (bits + 1)), min_v + min_v)
+    assert_equal 0, min_v - min_v
+    assert_equal(-1, min_v + max_v)
+    assert_equal(-(1 << (bits + 1)) + 1, min_v - max_v)
+    assert_equal((1 << (bits + 1)) - 1, max_v - min_v)
+    assert_equal((1 << (bits + 1)) - 2, max_v + max_v)
+    assert_equal(1 << bits, min_v * -1)
+    assert_equal(1 << bits, 0 - min_v)
+    assert_equal min_v, min_v * 1
+    assert_equal 0, min_v * 0
+    assert_equal(1 << (2 * bits), min_v * min_v)
+    assert_equal(-((1 << (2 * bits)) - (1 << bits)), min_v * max_v)
+    begin
+      assert_equal(min_v, BigintTest.unnormalized(min_v))
+    rescue RangeError
+      # min_v exceeds mrb_int on narrower builds (e.g. MRB_INT32)
+    end
+  end
+
+  # Mixed Bignum / Fixnum operations (including values > 2^31 and negative)
+  big = (1 << 100) + 0x123456789abcdef
+  nbig = -big
+  fixnums = [0, 1, -1, 7, -7, (1 << 30) - 1, -(1 << 30), (1 << 40) + 123, -((1 << 40) + 123)]
+  fixnums.each do |f|
+    bf = BigintTest.unnormalized(f) if f.abs < (1 << 30)
+    assert_equal big + (bf || f), big + f
+    assert_equal big - (bf || f), big - f
+    assert_equal big * (bf || f), big * f
+    assert_equal nbig + (bf || f), nbig + f
+    assert_equal nbig - (bf || f), nbig - f
+    assert_equal nbig * (bf || f), nbig * f
+    assert_equal big & (bf || f), big & f
+    assert_equal big | (bf || f), big | f
+    assert_equal big ^ (bf || f), big ^ f
+    assert_equal nbig & (bf || f), nbig & f
+    assert_equal nbig | (bf || f), nbig | f
+    assert_equal nbig ^ (bf || f), nbig ^ f
+    if f != 0
+      q, r = big.divmod(f)
+      assert_equal big / f, q
+      assert_equal big % f, r
+      assert_equal big, q * f + r
+      rem = big.remainder(f)
+      assert_equal big, (big.abs / f.abs) * (f < 0 ? -1 : 1) * f + rem
+
+      nq, nr = nbig.divmod(f)
+      assert_equal nbig / f, nq
+      assert_equal nbig % f, nr
+      assert_equal nbig, nq * f + nr
+      nrem = nbig.remainder(f)
+      assert_equal nbig, -(nbig.abs / f.abs) * (f < 0 ? -1 : 1) * f + nrem
+    end
+  end
+
+  # Non-Integer operands must still raise TypeError
+  ["1", nil, []].each do |bad|
+    assert_raise(TypeError) { big + bad }
+    assert_raise(TypeError) { big - bad }
+    assert_raise(TypeError) { big * bad }
+    assert_raise(TypeError) { big / bad }
+    assert_raise(TypeError) { big % bad }
+    assert_raise(TypeError) { big.remainder(bad) }
+    assert_raise(TypeError) { big.divmod(bad) }
+    assert_raise(TypeError) { big & bad }
+    assert_raise(TypeError) { big | bad }
+    assert_raise(TypeError) { big ^ bad }
+  end
+
+  # Embedded and heap neg / abs / dup
+  [big, nbig, (1 << 300) + 7, -((1 << 300) + 7), BigintTest.unnormalized(0)].each do |v|
+    assert_equal(-v, -v.dup)
+    assert_equal v.abs, (-v).abs
+    assert_equal v, v.dup
+  end
+end
