@@ -812,28 +812,34 @@ static inline unrounded ur_nudge(unrounded u, int delta)
   return u + delta;
 }
 
-static unrounded uscale(uint64_t x, scaler c)
+static inline unrounded
+uscale_finish(uint64_t x, uint64_t hi, uint64_t mid, const pow10_entry *pm, int s, uint64_t mask)
 {
-  uint64_t hi, mid, mid2, lo_unused;
-  mul64(x, c.pm.hi, &hi, &mid);
-
   uint64_t sticky = 1;
 
-  if (c.s >= 64) {
-    /* x * 10^p < 2^(c.s-64), i.e. < 1 in the unrounded "1.0 = 4" encoding;
-       rounds to 0 with sticky=1 */
-    return sticky;
-  }
-
-  uint64_t mask = (1ULL << c.s) - 1;
-
   if ((hi & mask) == 0) {
-    mul64(x, c.pm.lo, &mid2, &lo_unused);
+    uint64_t mid2, lo_unused;
+    mul64(x, pm->lo, &mid2, &lo_unused);
     sticky = (mid - mid2) > 1 ? 1 : 0;
     hi -= (mid < mid2) ? 1 : 0;
   }
 
-  return (hi >> c.s) | sticky;
+  return (hi >> s) | sticky;
+}
+
+static unrounded
+uscale(uint64_t x, scaler c)
+{
+  uint64_t hi, mid;
+
+  if (c.s >= 64) {
+    /* x * 10^p < 2^(c.s-64), i.e. < 1 in the unrounded "1.0 = 4" encoding;
+       rounds to 0 with sticky=1 */
+    return 1;
+  }
+
+  mul64(x, c.pm.hi, &hi, &mid);
+  return uscale_finish(x, hi, mid, &c.pm, c.s, (1ULL << c.s) - 1);
 }
 
 static void unpack64(double f, uint64_t *m, int *e)
@@ -1026,13 +1032,16 @@ static void trim_zeros(uint64_t *x, int *p)
  * shortest computes the shortest formatting of f
  * Returns d and p such that d * 10^p equals f when parsed
  */
-static void shortest(mrb_float f, uint64_t *d, int *p)
+static void
+shortest(mrb_float f, uint64_t *d, int *p)
 {
   const int min_exp = FLO_MIN_EXP;
   uint64_t m, min, max;
-  int e, z, odd, lp;
-  scaler pre;
-  uint64_t dmin, dmax;
+  int e, z, odd, lp, s, skew = 0;
+  const pow10_entry *pm;
+  uint64_t m_hi, m_mid, d_hi, d_lo;
+  uint64_t min_hi, min_mid, max_hi, max_mid;
+  uint64_t mask, dmin, dmax;
 
   unpack_flo(f, &m, &e);
   z = FLO_SHIFT;
@@ -1040,6 +1049,7 @@ static void shortest(mrb_float f, uint64_t *d, int *p)
   if (m == (1ULL << 63) && e > min_exp) {
     *p = -skewed(e + z);
     min = m - (1ULL << (z - 2));
+    skew = 1;
   }
   else {
     if (e < min_exp) {
@@ -1052,10 +1062,29 @@ static void shortest(mrb_float f, uint64_t *d, int *p)
   odd = (int)((m >> z) & 1);
 
   lp = log2_pow10(*p);
-  pre = prescale(e, *p, lp);
+  pm = &pow10_tab[*p - POW10_MIN];
+  s = -(e + lp + 3);
+  mask = (1ULL << s) - 1;
 
-  dmin = ur_ceil(ur_nudge(uscale(min, pre), +odd));
-  dmax = ur_floor(ur_nudge(uscale(max, pre), -odd));
+  /* Share one 64x64->128 multiply of m * pm->hi across min, m, and max.
+     max - m = 2^(z-1), and m - min = 2^(z-1) (or 2^(z-2) when skew == 1),
+     so the offsets are just shifts of pm->hi. */
+  mul64(m, pm->hi, &m_hi, &m_mid);
+  d_hi = pm->hi >> (65 - z);
+  d_lo = pm->hi << (z - 1);
+
+  max_mid = m_mid + d_lo;
+  max_hi = m_hi + d_hi + (max_mid < m_mid ? 1 : 0);
+
+  if (skew) {
+    d_lo = (d_lo >> 1) | (d_hi << 63);
+    d_hi >>= 1;
+  }
+  min_mid = m_mid - d_lo;
+  min_hi = m_hi - d_hi - (m_mid < d_lo ? 1 : 0);
+
+  dmin = ur_ceil(ur_nudge(uscale_finish(min, min_hi, min_mid, pm, s, mask), +odd));
+  dmax = ur_floor(ur_nudge(uscale_finish(max, max_hi, max_mid, pm, s, mask), -odd));
 
   /* check if a multiple of 10 is in range */
   *d = dmax / 10;
@@ -1068,7 +1097,7 @@ static void shortest(mrb_float f, uint64_t *d, int *p)
 
   /* multiple valid values: pick the rounded one */
   if (dmin < dmax) {
-    *d = ur_round(uscale(m, pre));
+    *d = ur_round(uscale_finish(m, m_hi, m_mid, pm, s, mask));
   }
   else {
     *d = dmin;
