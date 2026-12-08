@@ -65,6 +65,24 @@ end
 foo
 ```
 
+### `Thread.each_caller_location(start=1, length=nil) { |loc| ... } -> nil`
+
+### `Thread.each_caller_location(range) { |loc| ... } -> nil`
+
+Yields the locations `caller_locations` returns for the same arguments, one
+at a time, making each as it is yielded, so a block that finds what it
+looks for can `break` or `return` without the rest being made. Raises
+`LocalJumpError` without a block.
+
+Example:
+
+```ruby
+def outside_caller
+  Thread.each_caller_location { |loc| return loc if loc.path != __FILE__ }
+  nil
+end
+```
+
 ### `Exception#backtrace_locations -> array | nil`
 
 Returns the backtrace of a raised exception as `Thread::Backtrace::Location`
