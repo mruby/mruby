@@ -22,15 +22,11 @@ int_bit_length(mrb_state *mrb, mrb_value self)
 {
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(self)) {
-    mrb_int sign = mrb_bint_sign(mrb, self);
-    if (sign == 0) return mrb_fixnum_value(0);
-    mrb_value v = self;
-    if (sign < 0) v = mrb_bint_rev(mrb, self); /* ~self = -self-1 */
-    if (mrb_bigint_p(v)) {
-      mrb_value s = mrb_bint_to_s(mrb, v, 2);
-      return mrb_int_value(mrb, (mrb_int)RSTRING_LEN(s));
+    size_t bits = mrb_bint_bit_length(self);
+    if ((uint64_t)bits > (uint64_t)MRB_INT_MAX) {
+      return mrb_bint_new_uint64(mrb, (uint64_t)bits);
     }
-    self = v;
+    return mrb_int_value(mrb, (mrb_int)bits);
   }
 #endif
   mrb_int x = mrb_integer(self);

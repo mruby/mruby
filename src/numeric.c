@@ -448,17 +448,17 @@ int_idiv(mrb_state *mrb, mrb_value x)
 #ifdef MRB_USE_BIGINT
 /* The number of bits in the magnitude of the Integer x. */
 static mrb_int
-int_bit_length(mrb_state *mrb, mrb_value x)
+int_bit_length(mrb_value x)
 {
-  x = mrb_as_bint(mrb, mrb_bint_abs(mrb, mrb_as_bint(mrb, x)));
-  mrb_int bytes = (mrb_int)mrb_bint_abs_bytes(x);
-  if (bytes == 0) return 0;
-
-  mrb_int bits = (bytes - 1) * 8;
-  mrb_int top = mrb_as_int(mrb, mrb_bint_rshift(mrb, x, bits));
-  while (top > 0) {
+  if (mrb_bigint_p(x)) {
+    return (mrb_int)mrb_bint_abs_bit_length(x);
+  }
+  mrb_int n = mrb_integer(x);
+  mrb_uint u = n < 0 ? (mrb_uint)0 - (mrb_uint)n : (mrb_uint)n;
+  mrb_int bits = 0;
+  while (u > 0) {
     bits++;
-    top >>= 1;
+    u >>= 1;
   }
   return bits;
 }
@@ -469,7 +469,7 @@ static mrb_bool int_zero_p(mrb_state *mrb, mrb_value x);
 static mrb_float
 int_round_to_float(mrb_state *mrb, mrb_value z)
 {
-  mrb_int shift = int_bit_length(mrb, z) - MRB_FLT_MANT_DIG;
+  mrb_int shift = int_bit_length(z) - MRB_FLT_MANT_DIG;
   if (shift <= 0) return mrb_as_float(mrb, z);
 
   z = mrb_as_bint(mrb, z);
@@ -501,7 +501,7 @@ int_fdiv_scaled(mrb_state *mrb, mrb_value x, mrb_value y, mrb_int ey, mrb_bool n
     neg = !neg;
   }
 
-  mrb_int ex = int_bit_length(mrb, x) - 2 * FDIV_DIVISOR_BITS;
+  mrb_int ex = int_bit_length(x) - 2 * FDIV_DIVISOR_BITS;
   if (ex > FDIV_DIGIT_BITS) ex -= FDIV_DIGIT_BITS;
   else if (ex > 0) ex = 0;
   mrb_value xs = mrb_as_bint(mrb, mrb_bint_rshift(mrb, x, ex));
@@ -541,7 +541,7 @@ int_fdiv_int(mrb_state *mrb, mrb_value x, mrb_value y)
     y = mrb_bint_neg(mrb, y);
     neg = TRUE;
   }
-  mrb_int ey = int_bit_length(mrb, y) - FDIV_DIVISOR_BITS;
+  mrb_int ey = int_bit_length(y) - FDIV_DIVISOR_BITS;
   y = mrb_bint_rshift(mrb, y, ey);
   return int_fdiv_scaled(mrb, x, y, ey, neg);
 }
