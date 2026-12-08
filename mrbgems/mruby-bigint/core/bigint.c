@@ -4206,7 +4206,9 @@ static void
 mpz_mul_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e)
 {
   if (e == 0 || zero_p(x) || uzero_p(x)) {
-    mpz_set(ctx, z, x);
+    if (z != x) {
+      mpz_set(ctx, z, x);
+    }
     trim(z);
   }
   else {
@@ -4219,23 +4221,28 @@ mpz_mul_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e)
     short sn = x->sn;
     size_t digs = (size_t)e / DIG_SIZE;
     size_t bs = (size_t)e % DIG_SIZE;
+    size_t y_sz = x->sz + digs + (bs ? 1 : 0);
     mpz_t y;
 
-    mpz_init_heap(ctx, &y, x->sz+digs);
-    for (size_t i=0;i<x->sz;i++)
-      y.p[i+digs] = x->p[i];
+    if (y_sz > SIZE_MAX / sizeof(mp_limb)) {
+      mrb_state *mrb = MPZ_MRB(ctx);
+      mrb_raise(mrb, E_RUNTIME_ERROR, "bigint size too large");
+    }
+    /* Allocate ONE buffer and shift only x->sz limbs (not the low zero limbs). */
+    y.p = temp_alloc(ctx, NULL, y_sz);
+    y.sz = y_sz;
+    y.sn = sn;
+    if (digs > 0) {
+      mpn_zero(y.p, digs);
+    }
     if (bs) {
-      ulshift(ctx, z, &y, bs);
-      mpz_clear(ctx, &y);
+      y.p[digs + x->sz] = mpn_lshift(y.p + digs, x->p, x->sz, (unsigned int)bs);
     }
     else {
-      mpz_move(ctx, z, &y);
-      trim(z);
+      mpn_copyi(y.p + digs, x->p, x->sz);
     }
-    if (uzero_p(z))
-      z->sn = 0;
-    else
-      z->sn = sn;
+    trim(&y);
+    mpz_move(ctx, z, &y);
   }
 }
 
@@ -4245,8 +4252,6 @@ mpz_div_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, size_t e)
   short sn = x->sn;
   if (e == 0) {
     if (z != x) {
-      mpz_clear(ctx, z);
-      mpz_init_heap(ctx, z, x->sz);
       mpz_set(ctx, z, x);
       trim(z);
     }
@@ -4283,27 +4288,17 @@ mpz_div_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, size_t e)
       return;
     }
 
-    /* General case: z != x, use temporary */
-    mpz_t y;
-    mpz_init_temp(ctx, &y, new_size);
-    mpz_realloc(ctx, &y, new_size);
-    for (size_t i = 0; i < new_size; i++)
-      y.p[i] = x->p[i + digs];
+    /* General case: z != x, write directly into z without temporary */
+    mpz_realloc(ctx, z, new_size);
     if (bs) {
-      mpz_clear(ctx, z);
-      mpz_init_heap(ctx, z, new_size);
-      urshift(ctx, z, &y, bs);
-      mpz_clear(ctx, &y);
+      mpn_rshift(z->p, x->p + digs, new_size, (unsigned int)bs);
     }
     else {
-      mpz_move(ctx, z, &y);
-      trim(z);
+      mpn_copyi(z->p, x->p + digs, new_size);
     }
-    if (uzero_p(z))
-      z->sn = 0;
-    else {
-      z->sn = sn;
-    }
+    z->sz = new_size;
+    z->sn = sn;
+    trim(z);
   }
 }
 
@@ -4326,9 +4321,8 @@ static void
 mpz_mod_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e)
 {
   if (e <= 0) {
-    mpz_clear(ctx, z);
-    mpz_init(ctx, z);
     zero(z);
+    trim(z);
     return;
   }
 
@@ -4339,8 +4333,6 @@ mpz_mod_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e)
   if (eint >= sz) {
     /* x < 2^e, so x mod 2^e = x */
     if (z != x) {
-      mpz_clear(ctx, z);
-      mpz_init_heap(ctx, z, x->sz);
       mpz_set(ctx, z, x);
       trim(z);
     }
@@ -4357,25 +4349,22 @@ mpz_mod_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e)
 
     /* Mask partial limb if needed */
     if (bs > 0) {
-      mp_limb mask = (1UL << bs) - 1;
+      mp_limb mask = ((mp_limb)1 << bs) - 1;
       z->p[eint] &= mask;
     }
   }
   else {
-    /* z != x, need to copy */
-    mpz_clear(ctx, z);
-    mpz_init_heap(ctx, z, result_sz);
+    /* z != x, write directly into z without clear + re-init */
+    mpz_realloc(ctx, z, result_sz);
     z->sn = x->sn;
     z->sz = result_sz;
 
     /* Copy full limbs */
-    for (size_t i = 0; i < eint; i++) {
-      z->p[i] = x->p[i];
-    }
+    mpn_copyi(z->p, x->p, eint);
 
     /* Mask partial limb if needed */
     if (bs > 0) {
-      mp_limb mask = (1UL << bs) - 1;
+      mp_limb mask = ((mp_limb)1 << bs) - 1;
       z->p[eint] = x->p[eint] & mask;
     }
   }
