@@ -53,7 +53,7 @@ pool_restore(mpz_ctx_t *ctx, size_t state)
 static mp_limb*
 pool_alloc(mpz_pool_t *pool, size_t limbs)
 {
-  if (!pool || pool->used + limbs > MRB_BIGINT_POOL_SIZE) {
+  if (!pool || limbs > MRB_BIGINT_POOL_SIZE - pool->used) {
     return NULL;  /* Force fallback to heap */
   }
 
@@ -246,10 +246,10 @@ mpz_init_temp(mpz_ctx_t *ctx, mpz_t *s, size_t hint)
 {
   s->sn = 0;
 
-
   if (hint > 0 && MPZ_HAS_POOL(ctx)) {
     mp_limb *pool_ptr = pool_alloc(MPZ_POOL(ctx), hint);
     if (pool_ptr) {
+      mpn_zero(pool_ptr, hint);
       s->p = pool_ptr;
       s->sz = hint;
       return;
@@ -3237,7 +3237,7 @@ mpz_mod(mpz_ctx_t *ctx, mpz_t *r, mpz_t *x, mpz_t *y)
 }
 
 static mrb_int
-mpz_cmp(mpz_ctx_t *ctx, mpz_t *x, mpz_t *y)
+mpz_cmp(mpz_t *x, mpz_t *y)
 {
   if (x->sn < 0 && y->sn > 0)
     return (-1);
@@ -5009,7 +5009,7 @@ mpz_gcd(mpz_ctx_t *ctx, mpz_t *gg, mpz_t *aa, mpz_t *bb)
   /* Stein main loop. Invariant: a and b are positive and odd.
      Euclidean fallback when b has >=2 more limbs than a. */
   while (!zero_p(&b)) {
-    if (mpz_cmp(ctx, &a, &b) > 0) {
+    if (mpz_cmp(&a, &b) > 0) {
       mpz_swap(&a, &b);
     }
     if (b.sz >= a.sz + 2) {
@@ -5073,7 +5073,7 @@ mpz_barrett_reduce(mpz_ctx_t *ctx, mpz_t *r, mpz_t *x, mpz_t *m, mpz_t *mu)
   size_t k = mpz_bits(m);
 
   /* If x < m, then x mod m = x */
-  if (mpz_cmp(ctx, x, m) < 0) {
+  if (mpz_cmp(x, m) < 0) {
     mpz_set(ctx, r, x);
     return;
   }
@@ -5120,7 +5120,7 @@ mpz_barrett_reduce(mpz_ctx_t *ctx, mpz_t *r, mpz_t *x, mpz_t *m, mpz_t *mu)
   mpz_mod_2exp(ctx, &r2, &r2, k + 2);
 
   /* Step 6: r = r1 - r2 */
-  if (mpz_cmp(ctx, &r1, &r2) >= 0) {
+  if (mpz_cmp(&r1, &r2) >= 0) {
     mpz_sub(ctx, r, &r1, &r2);
   }
   else {
@@ -5134,7 +5134,7 @@ mpz_barrett_reduce(mpz_ctx_t *ctx, mpz_t *r, mpz_t *x, mpz_t *m, mpz_t *mu)
   }
 
   /* Step 7: Final correction - ensure 0 <= r < m */
-  while (mpz_cmp(ctx, r, m) >= 0) {
+  while (mpz_cmp(r, m) >= 0) {
     mpz_sub(ctx, r, r, m);
   }
 
@@ -5178,7 +5178,7 @@ mpz_sqrt(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x)
     mpz_add(ctx, &t, &t, &s);     // t = s + x/s
     mpz_div_2exp(ctx, &t, &t, 1); // t = (s + x/s) / 2
 
-    if (mpz_cmp(ctx, &t, &s) >= 0) {
+    if (mpz_cmp(&t, &s) >= 0) {
       // Converged: t >= s
       break;
     }
@@ -5544,10 +5544,10 @@ void
 mrb_gc_free_bint(mrb_state *mrb, struct RBasic *x)
 {
   struct RBigint *b = (struct RBigint*)x;
-  MPZ_CTX_INIT(mrb, ctx, pool);
 
-  if (!RBIGINT_EMBED_P(b)) {
-    mpz_clear(ctx, &b->as.heap);
+  if (!RBIGINT_EMBED_P(b) && b->as.heap.p) {
+    mrb_free(mrb, b->as.heap.p);
+    b->as.heap.p = NULL;
   }
 }
 
@@ -6020,7 +6020,9 @@ mrb_bint_divmod(mrb_state *mrb, mrb_value x, mrb_value y)
 mrb_int
 mrb_bint_cmp(mrb_state *mrb, mrb_value x, mrb_value y)
 {
-#ifndef MRB_NO_FLOAT
+#ifdef MRB_NO_FLOAT
+  (void)mrb;
+#else
   if (mrb_float_p(y)) {
     mrb_float f = mrb_float(y);
     /* NaN and an infinity have no integer part to split off, so both are
@@ -6058,8 +6060,7 @@ mrb_bint_cmp(mrb_state *mrb, mrb_value x, mrb_value y)
   }
   mpz_t b;
   bint_as_mpz(RBIGINT(y), &b);
-  MPZ_CTX_INIT(mrb, ctx, pool);
-  return mpz_cmp(ctx, &a, &b);
+  return mpz_cmp(&a, &b);
 }
 
 /* Maximum bits for power result to prevent resource exhaustion */

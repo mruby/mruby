@@ -152,8 +152,9 @@ typedef struct mpz_context {
  * on legacy toolchains (pre-C++20).  Member order must match the
  * mpz_context struct declaration above. */
 #define MPZ_CTX_INIT(mrb_ptr, ctx, pool_ptr) \
-  mpz_pool_t pool ## _storage = {{0}};\
-  mpz_pool_t *pool_ptr = &pool ## _storage;\
+  mpz_pool_t pool ## _storage; \
+  pool ## _storage.used = 0; \
+  mpz_pool_t *pool_ptr = &pool ## _storage; \
   mpz_ctx_t ctx ## _struct = { (mrb_ptr), (pool_ptr), NULL }; \
   mpz_ctx_t *ctx = &(ctx ## _struct);
 
