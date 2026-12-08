@@ -933,29 +933,32 @@ static const uint64_t uint64_pow10[20] = {
   100000000000000000ULL, 1000000000000000000ULL, 10000000000000000000ULL,
 };
 
-static int count_digits(uint64_t d)
+static inline int
+count_digits(uint64_t d)
 {
-  if (d == 0) return 1;  /* clz64(0) is UB; "0" is one digit */
-  int nd = log10_pow2(bits_len64(d));
-  return nd + (d >= uint64_pow10[nd] ? 1 : 0);
+  uint64_t x = d | 1;
+  int nd = log10_pow2(bits_len64(x));
+  return nd + (x >= uint64_pow10[nd] ? 1 : 0);
 }
 
-static void fixed_width(double f, int n, uint64_t *d, int *p)
+static void
+fixed_width(double f, int n, uint64_t *d, int *exp)
 {
   uint64_t m;
-  int e;
+  int e, k, p;
   unrounded u;
 
   unpack64(f, &m, &e);
-  *p = n - 1 - log10_pow2(e + 63);
-  u = uscale(m, prescale(e, *p, log2_pow10(*p)));
+  k = log10_pow2(e + 63);
+  p = n - 1 - k;
+  u = uscale(m, prescale(e, p, log2_pow10(p)));
   *d = ur_round(u);
 
   if (*d >= uint64_pow10[n]) {
     *d = ur_round(ur_div(u, 10));
-    (*p)--;
+    k++;
   }
-  *p = -(*p);
+  *exp = k;
 }
 
 /*
@@ -989,12 +992,18 @@ static void trim_zeros(uint64_t *x, int *p)
     return;
   }
 
-  /* cut 8 zeros */
+  /* cut 8 zeros (twice if needed, handling up to 24 trailing zeros) */
   d = (*x * inv5p8);
   d = (d >> 8) | (d << 56);
   if (d <= UINT64_MAX / 100000000ULL) {
     *x = d;
     *p += 8;
+    d = (*x * inv5p8);
+    d = (d >> 8) | (d << 56);
+    if (d <= UINT64_MAX / 100000000ULL) {
+      *x = d;
+      *p += 8;
+    }
   }
 
   /* cut 4 zeros */
@@ -1245,204 +1254,275 @@ mrb_format_float(mrb_float f, char *buf, size_t buf_size, char fmt, int prec, ch
   else {
     /* nonzero finite */
     uint64_t d;
-    int p, nd, exp;
-    char digs[20] = {0};  /* gcc -Wmaybe-uninitialized false positive: count_digits() always returns >= 1 */
+    int nd, exp;
 
     if (fmt == 'S') {
       /* shortest representation for to_s */
-      int i;
+      int p;
       shortest(f, &d, &p);
       nd = count_digits(d);
       exp = p + nd - 1;
-      format_base10(digs, nd, d);
-
 #ifdef MRB_USE_FLOAT32
       if (exp < -4 || exp >= 7) {
 #else
       if (exp < -4 || exp >= 15) {
 #endif
-        /* e format */
-        *s++ = digs[0];
-        if (nd > 1) {
-          *s++ = '.';
-          for (i = 1; i < nd; i++) *s++ = digs[i];
-        }
-        s += emit_exp(s, e_char, exp);
+        goto format_compact_e;
       }
-      else {
-        /* f format */
-        if (exp < 0) {
-          *s++ = '0';
-          *s++ = '.';
-          for (i = 0; i < -(exp + 1); i++) *s++ = '0';
-          for (i = 0; i < nd; i++) *s++ = digs[i];
-        }
-        else {
-          for (i = 0; i <= exp && i < nd; i++) *s++ = digs[i];
-          for (; i <= exp; i++) *s++ = '0';
-          if (nd > exp + 1) {
-            *s++ = '.';
-            for (i = exp + 1; i < nd; i++) *s++ = digs[i];
-          }
-        }
-      }
+      goto format_compact_f;
     }
     else if (fmt == 'g') {
       /* g/G format */
-      int fprec, n = prec;
+      int n = prec;
       if (n > 18) n = 18;
       if (n < 1) n = 1;
-      fixed_width((double)f, n, &d, &p);
-      nd = count_digits(d);
-      exp = p + nd - 1;
+      fixed_width((double)f, n, &d, &exp);
+      nd = n;
+
+      if (!alt_form) {
+        int trimmed = 0;
+        trim_zeros(&d, &trimmed);
+        nd -= trimmed;
+        if (exp < -4 || exp >= prec) {
+          goto format_compact_e;
+        }
+        goto format_compact_f;
+      }
 
       if (exp < -4 || exp >= prec) {
-        /* use e format with prec-1 fractional digits */
-        fprec = prec - 1;
-        format_base10(digs, nd, d);
-        *s++ = digs[0];
-        if (fprec > 0 || alt_form) {
-          int i, end = fprec < nd - 1 ? fprec : nd - 1;
+        /* use e format with prec-1 fractional digits, alt_form=1 */
+        int fprec = prec - 1;
+        if (nd == 1) {
+          *s++ = (char)('0' + d);
           *s++ = '.';
-          for (i = 0; i < end; i++) *s++ = digs[1 + i];
-          for (; i < fprec; i++) *s++ = '0';
         }
-        if (!alt_form) {
-          /* strip trailing zeros */
-          while (s > buf && s[-1] == '0') s--;
-          if (s > buf && s[-1] == '.') s--;
+        else {
+          format_base10(s + 1, nd, d);
+          s[0] = s[1];
+          s[1] = '.';
+          s += nd + 1;
+          if (fprec > nd - 1) {
+            int pad = fprec - (nd - 1);
+            memset(s, '0', (size_t)pad);
+            s += pad;
+          }
         }
         s += emit_exp(s, e_char, exp);
       }
       else {
-        /* use f format with prec-(exp+1) fractional digits */
-        int i;
-        fprec = prec - (exp + 1);
-        format_base10(digs, nd, d);
-        /* integer part */
+        /* use f format with prec-(exp+1) fractional digits, alt_form=1 */
+        int fprec = prec - (exp + 1);
         if (exp < 0) {
+          int zeros = -(exp + 1);
           *s++ = '0';
+          *s++ = '.';
+          while (zeros-- > 0) *s++ = '0';
+          format_base10(s, nd, d);
+          s += nd;
+          if (prec > nd) {
+            int pad = prec - nd;
+            memset(s, '0', (size_t)pad);
+            s += pad;
+          }
+        }
+        else if (nd <= exp + 1) {
+          format_base10(s, nd, d);
+          s += nd;
+          if (exp + 1 > nd) {
+            int pad = exp + 1 - nd;
+            memset(s, '0', (size_t)pad);
+            s += pad;
+          }
+          *s++ = '.';
+          if (fprec > 0) {
+            memset(s, '0', (size_t)fprec);
+            s += fprec;
+          }
         }
         else {
-          for (i = 0; i <= exp && i < nd; i++) *s++ = digs[i];
-          for (; i <= exp; i++) *s++ = '0';
-        }
-        if (fprec > 0 || alt_form) {
-          int frac_avail;
-          *s++ = '.';
-          if (exp < 0) {
-            int zeros = -(exp + 1);
-            for (i = 0; i < zeros && i < fprec; i++) *s++ = '0';
-            frac_avail = fprec - zeros;
-            for (i = 0; i < frac_avail && i < nd; i++) *s++ = digs[i];
-            for (; i < frac_avail; i++) *s++ = '0';
+          format_base10(s + 1, nd, d);
+          memmove(s, s + 1, (size_t)(exp + 1));
+          s[exp + 1] = '.';
+          s += nd + 1;
+          if (prec > nd) {
+            int pad = prec - nd;
+            memset(s, '0', (size_t)pad);
+            s += pad;
           }
-          else {
-            frac_avail = nd - exp - 1;
-            if (frac_avail < 0) frac_avail = 0;
-            for (i = 0; i < frac_avail && i < fprec; i++) *s++ = digs[exp + 1 + i];
-            for (; i < fprec; i++) *s++ = '0';
-          }
-        }
-        if (!alt_form && fprec > 0) {
-          while (s[-1] == '0') s--;
-          if (s[-1] == '.') s--;
         }
       }
     }
     else if (fmt == 'e') {
-      /* e/E format */
-      int n = prec + 1;
-      int i;
-      if (n > 18) n = 18;
-      if (n < 1) n = 1;
-      fixed_width((double)f, n, &d, &p);
-      nd = count_digits(d);
-      exp = p + nd - 1;
-      format_base10(digs, nd, d);
-      *s++ = digs[0];
-      if (prec > 0 || alt_form) {
-        *s++ = '.';
-        for (i = 1; i < nd; i++) *s++ = digs[i];
-        for (i = nd - 1; i < prec; i++) *s++ = '0';
+    format_e:
+      {
+        /* e/E format */
+        int n = prec + 1;
+        if (n > 18) n = 18;
+        if (n < 1) n = 1;
+        fixed_width((double)f, n, &d, &exp);
+        if (prec > 0) {
+          format_base10(s + 1, n, d);
+          s[0] = s[1];
+          s[1] = '.';
+          s += n + 1;
+          if (prec > n - 1) {
+            int pad = prec - (n - 1);
+            memset(s, '0', (size_t)pad);
+            s += pad;
+          }
+        }
+        else {
+          *s++ = (char)('0' + d);
+          if (alt_form) *s++ = '.';
+        }
+        s += emit_exp(s, e_char, exp);
       }
-      s += emit_exp(s, e_char, exp);
     }
     else {
       /* f/F format */
-      int exp_est, i;
+      int exp_est;
       union { double d; uint64_t u; } uf;
       uf.d = (double)f;
       exp_est = log10_pow2((int)((uf.u >> 52) & 0x7FF) - 1023);
 
       if (exp_est >= buf_remaining) {
         /* too big for f, use e */
-        int n = prec + 1;
-        if (n > 18) n = 18;
-        if (n < 1) n = 1;
-        fixed_width((double)f, n, &d, &p);
-        nd = count_digits(d);
-        exp = p + nd - 1;
-        format_base10(digs, nd, d);
-        *s++ = digs[0];
+        goto format_e;
+      }
+      if (exp_est < 0 && exp_est + prec <= -2) {
+        /* f * 10^prec < 2 * 10^(exp_est+prec+1) <= 0.2 < 0.5, rounds to 0 */
+        if (prec > buf_remaining - 2) prec = buf_remaining - 2;
+        *s++ = '0';
         if (prec > 0 || alt_form) {
           *s++ = '.';
-          for (i = 1; i < nd; i++) *s++ = digs[i];
-          for (i = nd - 1; i < prec; i++) *s++ = '0';
+          if (prec > 0) {
+            memset(s, '0', (size_t)prec);
+            s += prec;
+          }
         }
-        s += emit_exp(s, e_char, exp);
+        goto done;
+      }
+      if ((exp_est + prec + 2) > buf_remaining) {
+        prec = buf_remaining - exp_est - 2;
+        if (prec < 0) prec = 0;
+      }
+
+      if (exp_est + prec <= 17) {
+        /* Direct uscale: compute round(f * 10^prec) */
+        uint64_t m;
+        int e, lp;
+        unrounded u;
+        unpack64((double)f, &m, &e);
+        lp = log2_pow10(prec);
+        u = uscale(m, prescale(e, prec, lp));
+        d = ur_round(u);
+        nd = count_digits(d);
+        exp = nd - prec - 1;
       }
       else {
-        if ((exp_est + prec + 2) > buf_remaining) {
-          prec = buf_remaining - exp_est - 2;
-          if (prec < 0) prec = 0;
-        }
+        /* Large number: use fixed_width, pad with zeros */
+        nd = 18;
+        fixed_width((double)f, nd, &d, &exp);
+      }
 
-        if (exp_est + prec <= 17) {
-          /* Direct uscale: compute round(f * 10^prec) */
-          uint64_t m;
-          int e, lp;
-          unrounded u;
-          unpack64((double)f, &m, &e);
-          lp = log2_pow10(prec);
-          u = uscale(m, prescale(e, prec, lp));
-          d = ur_round(u);
-          nd = count_digits(d);
-          exp = nd - prec - 1;
-        }
-        else {
-          /* Large number: use fixed_width, pad with zeros */
-          int n = 18;
-          fixed_width((double)f, n, &d, &p);
-          nd = count_digits(d);
-          exp = p + nd - 1;
-        }
-        format_base10(digs, nd, d);
-
-        if (exp >= 0) {
-          for (i = 0; i < nd && i <= exp; i++) *s++ = digs[i];
-          for (; i <= exp; i++) *s++ = '0';
+      if (exp >= 0) {
+        if (nd <= exp + 1) {
+          format_base10(s, nd, d);
+          s += nd;
+          if (exp + 1 > nd) {
+            int pad = exp + 1 - nd;
+            memset(s, '0', (size_t)pad);
+            s += pad;
+          }
           if (prec > 0 || alt_form) {
-            int frac_avail = nd - exp - 1;
-            if (frac_avail < 0) frac_avail = 0;
             *s++ = '.';
-            for (i = 0; i < frac_avail && i < prec; i++) *s++ = digs[exp + 1 + i];
-            for (; i < prec; i++) *s++ = '0';
+            if (prec > 0) {
+              memset(s, '0', (size_t)prec);
+              s += prec;
+            }
           }
         }
         else {
-          int zeros, frac_avail;
-          *s++ = '0';
-          if (prec > 0 || alt_form) {
-            *s++ = '.';
-            zeros = -(exp + 1);
-            for (i = 0; i < zeros && i < prec; i++) *s++ = '0';
-            frac_avail = prec - zeros;
-            for (i = 0; i < frac_avail && i < nd; i++) *s++ = digs[i];
-            for (; i < frac_avail; i++) *s++ = '0';
+          int frac_digits = nd - exp - 1;
+          format_base10(s + 1, nd, d);
+          memmove(s, s + 1, (size_t)(exp + 1));
+          s[exp + 1] = '.';
+          s += nd + 1;
+          if (prec > frac_digits) {
+            int pad = prec - frac_digits;
+            memset(s, '0', (size_t)pad);
+            s += pad;
           }
         }
       }
+      else {
+        *s++ = '0';
+        if (prec > 0 || alt_form) {
+          int zeros = -(exp + 1);
+          int frac_avail;
+          *s++ = '.';
+          if (zeros > prec) zeros = prec;
+          if (zeros > 0) {
+            memset(s, '0', (size_t)zeros);
+            s += zeros;
+          }
+          frac_avail = prec - zeros;
+          if (frac_avail >= nd) {
+            format_base10(s, nd, d);
+            s += nd;
+            if (frac_avail > nd) {
+              int pad = frac_avail - nd;
+              memset(s, '0', (size_t)pad);
+              s += pad;
+            }
+          }
+          else if (frac_avail > 0) {
+            char tmp[18];
+            format_base10(tmp, nd, d);
+            memcpy(s, tmp, (size_t)frac_avail);
+            s += frac_avail;
+          }
+        }
+      }
+    }
+    goto done;
+
+  format_compact_e:
+    if (nd == 1) {
+      *s++ = (char)('0' + d);
+    }
+    else {
+      format_base10(s + 1, nd, d);
+      s[0] = s[1];
+      s[1] = '.';
+      s += nd + 1;
+    }
+    s += emit_exp(s, e_char, exp);
+    goto done;
+
+  format_compact_f:
+    if (exp < 0) {
+      int zeros = -(exp + 1);
+      *s++ = '0';
+      *s++ = '.';
+      while (zeros-- > 0) *s++ = '0';
+      format_base10(s, nd, d);
+      s += nd;
+    }
+    else if (nd <= exp + 1) {
+      format_base10(s, nd, d);
+      s += nd;
+      if (exp + 1 > nd) {
+        int pad = exp + 1 - nd;
+        memset(s, '0', (size_t)pad);
+        s += pad;
+      }
+    }
+    else {
+      format_base10(s + 1, nd, d);
+      memmove(s, s + 1, (size_t)(exp + 1));
+      s[exp + 1] = '.';
+      s += nd + 1;
     }
   }
 

@@ -422,3 +422,27 @@ assert('sprintf keeps the result it builds out of a callback\'s reach') do
   assert_equal "B" * 32, other
   assert_equal String, sprintf("%s", 1).class
 end
+
+assert('sprintf float formatting edge cases') do
+  skip unless Object.const_defined?(:Float)
+  assert_equal "1", sprintf("%.18g", 1.0)
+  assert_equal "1.00000000000000000", sprintf("%#.18g", 1.0)
+  assert_equal "1.", sprintf("%#.1g", 1.0)
+  assert_equal "1.e-05", sprintf("%#.1g", 1e-5)
+  assert_equal "1e+00", sprintf("%.0e", 1.0)
+  assert_equal "1.e+00", sprintf("%#.0e", 1.0)
+  assert_equal "0.000000", sprintf("%.6f", 1e-20)
+  assert_equal "-0.000000", sprintf("%.6f", -1e-20)
+  assert_equal "0", sprintf("%.0f", 1e-20)
+  assert_equal "0.", sprintf("%#.0f", 1e-20)
+  assert_equal "0.00", sprintf("%.2f", 0.004)
+  assert_equal "0.01", sprintf("%.2f", 0.006)
+  assert_equal "1.25" + "0" * 15, sprintf("%.17f", 1.25)
+  assert_equal "1.25" + "0" * 16, sprintf("%.18f", 1.25)
+  unless 4e38.infinite?
+    assert_equal "100000000000000000", sprintf("%.18g", 1e17)
+    assert_equal "1e+18", sprintf("%.18g", 1e18)
+    assert_equal "100000000000000000.", sprintf("%#.18g", 1e17)
+    assert_equal "0.000000", sprintf("%.6f", 5e-324)
+  end
+end
