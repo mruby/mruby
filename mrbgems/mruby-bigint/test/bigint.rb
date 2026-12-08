@@ -983,3 +983,44 @@ assert('Bigint left shift of zero base with large width') do
   assert_equal 0, BigintTest.unnormalized(0) << (1 << 30)
   assert_raise(RangeError) { (1 << 100) << (1 << 30) }
 end
+
+assert('Bigint schoolbook and unbalanced multiplication edge cases') do
+  # Maximum limb carry stress (all bits set) with non-all-ones perturbation so
+  # multiplication takes mpz_mul_basic / mpz_mul_basic_limbs rather than all-ones fast path
+  max4 = ((1 << 128) - 1) ^ (1 << 64)
+  max10 = ((1 << 320) - 1) ^ (1 << 160)
+  max35 = ((1 << 1120) - 1) ^ (1 << 500)
+
+  # Zero low limbs and zero interior limbs in shorter and longer operands
+  zlow2 = (3 << 32) | (7 << 64)
+  zmid4 = 5 | (9 << 96) | (11 << 160)
+  zlow_long = (13 << 32) | (17 << 256) | (19 << 512)
+  single = 0xdeadbeef
+
+  operands = [
+    single, max4, max10, max35, zlow2, zmid4, zlow_long,
+    (1 << 96) + 123456789,
+    (1 << 640) + (1 << 320) * 987654321 + 3
+  ]
+
+  operands.each do |a|
+    operands.each do |b|
+      p1 = a * b
+      p2 = b * a
+      assert_equal p1, p2
+      assert_equal a, p1 / b
+      assert_equal 0, p1 % b
+      assert_equal(-p1, (-a) * b)
+      assert_equal(-p1, a * (-b))
+      assert_equal p1, (-a) * (-b)
+    end
+  end
+
+  # Karatsuba & Toom-3 base-case (mpz_mul_basic_limbs) with zero low/mid limbs
+  k1 = ((1 << 1300) - 1) ^ (1 << 650)
+  k2 = (5 << 64) | (7 << 640) | (11 << 1280)
+  kp = k1 * k2
+  assert_equal kp, k2 * k1
+  assert_equal k1, kp / k2
+  assert_equal 0, kp % k2
+end
