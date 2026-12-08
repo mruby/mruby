@@ -2572,7 +2572,8 @@ prepare_tagged_break(mrb_state *mrb, uint32_t tag, const mrb_callinfo *return_ci
   } while (0)
 
 #ifdef MRB_USE_DEBUG_HOOK
-#define CODE_FETCH_HOOK(mrb, irep, pc, regs) if ((mrb)->code_fetch_hook) (mrb)->code_fetch_hook((mrb), (irep), (pc), (regs));
+/* the hook may run Ruby that grows (reallocates) the callinfo array and the stack */
+#define CODE_FETCH_HOOK(mrb, irep, pc, regs) if ((mrb)->code_fetch_hook) { (mrb)->code_fetch_hook((mrb), (irep), (pc), (regs)); ci = (mrb)->c->ci; regs = ci->stack; }
 #else
 #define CODE_FETCH_HOOK(mrb, irep, pc, regs)
 #endif
