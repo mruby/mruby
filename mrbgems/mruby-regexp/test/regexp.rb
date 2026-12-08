@@ -760,3 +760,36 @@ assert('Regexp reads @flags only as an Integer') do
   assert_raise(TypeError) { Regexp.new(r) }
   assert_raise(TypeError) { r.options }
 end
+
+assert("Backtracking engine with code_len > 50 and loop_depth == 0 vs > 0") do
+  need_backtracking_stack
+
+  # code_len > 50, loop_depth == 0: exercises inline caps_inline[] path and
+  # bt_undo_to(&m, 0) restoring capture slots across failed start positions.
+  long_no_empty_loop = Regexp.new(
+    "([a-z])" + ("[a-z0-9_]" * 30) + "(?=Z)(?:([0-9])|([A-Z]))\\1"
+  )
+  # First attempt at index 0 captures group 1 ("a") and fails; second succeeds
+  # at index 32 with group 1 ("b"), group 2 nil, group 3 ("Z").
+  s = "a" + ("x" * 30) + "Y" + "b" + ("0" * 30) + "Zb"
+  md = long_no_empty_loop.match(s)
+  assert_not_nil md
+  assert_equal "b", md[1]
+  assert_nil md[2]
+  assert_equal "Z", md[3]
+  assert_nil long_no_empty_loop.match("a" + ("x" * 30) + "Y")
+
+  # Lookaround + atomic group + subroutine call with code_len > 50 and loop_depth == 0
+  sub_re = Regexp.new("(?<a>[a-z])" + ("[0-9-]" * 30) + "(?>(?:\\g<a>))(?=!)")
+  assert_equal "k" + ("1" * 30) + "m", ("z" + ("1" * 30) + "x?k" + ("1" * 30) + "m!")[sub_re]
+
+  # code_len > 50, loop_depth > 0: exercises entered_at/in/sig heap path
+  long_with_empty_loop = Regexp.new(
+    "([a-z])(?:a?)*" + ("[0-9_]" * 30) + "(?:(b?)*)\\1"
+  )
+  s2 = "x" + ("1" * 30) + "y " + "q" + ("2" * 30) + "bbq"
+  md2 = long_with_empty_loop.match(s2)
+  assert_not_nil md2
+  assert_equal "q", md2[1]
+  assert_equal "", md2[2]
+end

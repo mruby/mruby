@@ -2080,24 +2080,18 @@ backtrack_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
   int nvis = ncap;  /* the slots the caller is answered; a \K's pair is past them */
   if (pat->keep_slot) ncap += 2;
 
-  /* One block: the capture slots, then an entry record per pc and the pass
-     that wrote it. The arrays are filled once here and put back to what they
-     hold by the undo log unwinding between start positions (see there): an
-     iteration's record is written on the log now, which a match does not
-     unwind, so a record left by the attempt before would otherwise be read
-     as this attempt's and stop a repetition that had not gone round yet.
-     A short pattern's block is this frame's own (RE_BT_CAPS_INLINE).
-
-     A longer one is taken with mrb_malloc_simple() rather than mrb_malloc(),
-     so that a refusal is answered where the growth reallocs below already
-     answer one.
-     Nothing is held here yet, so raising from this one line would strand
-     nothing; what it would cost is the engine's own answer. Every other
-     refusal inside a search reaches the caller as RE_NOMEM, which
-     re_check_exec_error() turns into the raise, and a search that raised
-     from here instead would be one the caller never saw stop. */
+  /* One block: the capture slots, followed (only when the pattern has a
+     repetition whose body can match empty, i.e. loop_depth > 0) by an entry
+     record per pc and the pass that wrote it. When loop_depth == 0, no loop
+     edge is marked and those arrays are never touched, so only the capture
+     slots are needed and they always fit in caps_inline[]. The arrays are
+     filled once here and restored by bt_undo_to(&m, 0) between start
+     positions: every write to captures[] or entered_*[] goes through bt_log(),
+     so unwinding the log returns every slot to its initial state. */
   int caps_inline[RE_BT_CAPS_INLINE];
-  size_t caps_n = (size_t)ncap + 3 * (size_t)pat->code_len;
+  size_t caps_n = pat->loop_depth
+                ? (size_t)ncap + 3 * (size_t)pat->code_len
+                : (size_t)ncap;
   int *caps = caps_n <= RE_BT_CAPS_INLINE ? caps_inline
             : (int*)mrb_malloc_simple(mrb, sizeof(int) * caps_n);
   if (!caps) return RE_NOMEM;
@@ -2109,9 +2103,19 @@ backtrack_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
   m.str_end = str_end;
   m.captures = caps;
   m.ncap = ncap;
-  m.entered_at = caps + ncap;
-  m.entered_in = m.entered_at + pat->code_len;
-  m.entered_sig = m.entered_in + pat->code_len;
+  if (pat->loop_depth) {
+    m.entered_at = caps + ncap;
+    m.entered_in = m.entered_at + pat->code_len;
+    m.entered_sig = m.entered_in + pat->code_len;
+    memset(m.entered_at, -1, sizeof(int) * pat->code_len);
+    memset(m.entered_in, 0, sizeof(int) * pat->code_len);
+    memset(m.entered_sig, 0, sizeof(int) * pat->code_len);
+  }
+  else {
+    m.entered_at = NULL;
+    m.entered_in = NULL;
+    m.entered_sig = NULL;
+  }
   m.pass = 0;
   m.pass_seq = 0;
   m.binary = binary;
@@ -2122,9 +2126,7 @@ backtrack_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
   m.undo = m.undo_inline;
   m.undo_top = 0;
   m.undo_capa = m.cp_capa;
-  memset(m.entered_at, -1, sizeof(int) * pat->code_len);
-  memset(m.entered_in, 0, sizeof(int) * pat->code_len);
-  memset(m.entered_sig, 0, sizeof(int) * pat->code_len);
+  memset(caps, -1, sizeof(int) * ncap);
 
   const char *eol = NULL;  /* see skip_to_end_window() */
   for (const char *sp = str + start; sp <= str_end && sp <= start_cap; sp++) {
@@ -2152,16 +2154,15 @@ backtrack_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
     if (!binary && sp < str_end && mrb_re_char_interior_p(str, sp, str_end)) {
       continue;
     }
-    memset(caps, -1, sizeof(int) * ncap);
     m.steps = 0;
     /* The state of the attempt before, which failed and left nothing to
        resume, is not this attempt's: the stacks start empty, and the writes
-       still logged are taken back so that the records the arrays hold are
-       what a fresh search finds. The pass numbering starts over with them.
-       Every record a pass wrote is on that log, so once it has unwound
-       there is nothing left for a number to be read against and the numbers
-       need only be unique within the attempt; a counter that ran on across
-       the start positions would climb with the length of the subject
+       still logged are taken back so that captures[] and any entered_*[]
+       arrays are back to their initial values. The pass numbering starts over
+       with them. Every record a pass wrote is on that log, so once it has
+       unwound there is nothing left for a number to be read against and the
+       numbers need only be unique within the attempt; a counter that ran on
+       across the start positions would climb with the length of the subject
        instead, until a long enough search overflowed it. */
     m.cp_top = 0;
     m.pass = 0;
