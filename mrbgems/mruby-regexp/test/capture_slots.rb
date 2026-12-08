@@ -50,3 +50,54 @@ assert('Regexp capture slots: the backtracker holding many entries') do
   assert_equal 80, y.match(/(x+)q\1/)[1].size
   assert_equal [79, 1], y.match(/(x*)(x+)q\2/).captures.map(&:size)
 end
+
+assert('Regexp capture slots: capture-free alternations, empty loops, and \K') do
+  # Capture-free patterns (ncap == 2): group 0 start/end carried by value
+  m = "xxxyyyzzz".match(/(?:a|b|yyy|yy)+z/)
+  assert_equal [3, 7], m.offset(0)
+  assert_equal "yyyz", m[0]
+
+  m = "aaab".match(/(?:a*)*b/)
+  assert_equal [0, 4], m.offset(0)
+
+  m = "xxab".match(/(?:a|ab)*?b/)
+  assert_equal [2, 4], m.offset(0)
+
+  # \K without explicit capture groups still allocates keep_slot (ncap == 4)
+  m = "foobar".match(/foo\Kbar/)
+  assert_equal "bar", m[0]
+  assert_equal [3, 6], m.offset(0)
+  assert_equal 0, ("foobar" =~ /foo\Kbar/)
+
+  m = "xxfoo123bar".match(/(?:foo|bar)+\K\d+/)
+  assert_equal "123", m[0]
+  assert_equal 2, ("xxfoo123bar" =~ /(?:foo|bar)+\K\d+/)
+
+  m = "abc".match(/(?:a\Kb|a)c/)
+  assert_equal "bc", m[0]
+  assert_equal [1, 3], m.offset(0)
+end
+
+assert('Regexp capture slots: COW sharing and compaction under wide forks') do
+  # Many forked threads sharing the same capture slot before mutating
+  s = ("a" * 80) + "b"
+  m = s.match(/(a?)(?:a|aa|aaa|aaaa|aaaaa)*?(a+)(b)/)
+  assert_equal ["a", "a" * 79, "b"], m.captures
+
+  # Branches sharing a parent capture must not clobber each other on RE_SAVE
+  m = "abcd".match(/(a)(?:(b)(c)x|(b)c(d))/)
+  assert_equal ["a", nil, nil, "b", "d"], m.captures
+
+  # Empty-matchable loop with capture and non-greedy fork
+  m = "aab".match(/(a*)*(b)/)
+  assert_equal ["", "b"], m.captures
+  m = "aab".match(/(a*)*?(b)/)
+  assert_equal ["aa", "b"], m.captures
+
+  # Wide alternation before a capture triggers compaction when curr.count > pool_next
+  pat = Regexp.new("(?:" + (1..40).map { |i| "a{#{i}}" }.join("|") + ")(b+)(c)")
+  t = ("a" * 50) + "bbbc"
+  m = t.match(pat)
+  assert_equal ["bbb", "c"], m.captures
+  assert_equal 10, m.begin(0)
+end
