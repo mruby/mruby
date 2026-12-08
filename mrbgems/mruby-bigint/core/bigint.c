@@ -5608,12 +5608,43 @@ mrb_bint_as_float(mrb_state *mrb, mrb_value self)
   mpz_t m;
   bint_as_mpz(RBIGINT(self), &m);
 
-  mp_limb *d = m.p + m.sz;
-  mrb_float val = 0;
+  /* Adding the digits into a Float rounds each partial sum, so a number
+     longer than a mantissa could round the wrong way. Keep instead the top
+     bits of the magnitude, a mantissa and two more, and fold every bit below
+     them into the lowest one: converting those bits rounds to nearest, ties
+     to even, as the whole number would. They fit in an int64_t and in a
+     double exactly, so no conversion on the way rounds them first. */
+  enum { KEEP_BITS = MRB_FLT_MANT_DIG + 2 };
+  size_t bits = mpz_bits(&m);
+  size_t shift = bits > KEEP_BITS ? bits - KEEP_BITS : 0;
+  uint64_t top = 0;
+  mrb_bool sticky = FALSE;
 
-  while (d-- > m.p) {
-    val = val * DIG_BASE + *d;
+  for (size_t i = 0; i < m.sz; i++) {
+    size_t pos = i * DIG_SIZE;  /* the bit the digit starts at */
+    mp_limb d = m.p[i];
+
+    if (pos + DIG_SIZE <= shift) {
+      sticky |= d != 0;
+    }
+    else if (pos < shift) {
+      size_t low = shift - pos;
+      sticky |= (d & (((mp_limb)1 << low) - 1)) != 0;
+      top |= (uint64_t)(d >> low);
+    }
+    else {
+      top |= (uint64_t)d << (pos - shift);
+    }
   }
+  if (sticky) top |= 1;
+
+  /* past 2048 the result is infinite whatever the shift */
+  int e = shift > 2048 ? 2048 : (int)shift;
+#ifdef MRB_USE_FLOAT32
+  mrb_float val = ldexpf((float)(int64_t)top, e);
+#else
+  mrb_float val = ldexp((double)(int64_t)top, e);
+#endif
 
   if (m.sn < 0) {
     val = -val;

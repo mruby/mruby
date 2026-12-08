@@ -306,6 +306,27 @@ assert 'Bigint divmod' do
   assert_equal [0, 18446744073709551616], (n / 2).divmod(n)
 end
 
+assert 'Integer#to_f of a Bigint rounds to nearest' do
+  skip unless Object.const_defined?(:Float)
+  # The digits were added into a Float one at a time, so a partial sum could
+  # round before the digits below it were added: with a 53-bit mantissa,
+  # 2**96 + 2**43 + 1 came out as 2**96 instead of 2**96 + 2**44.
+  mant = 1
+  mant += 1 until 2.0**mant + 1 == 2.0**mant
+  base = 2**96
+  ulp = 2**(97 - mant)
+  half = ulp / 2
+  assert_equal base + ulp, (base + half + 1).to_f.to_i
+  assert_equal(-(base + ulp), (-(base + half + 1)).to_f.to_i)
+  assert_equal base, (base + half - 1).to_f.to_i
+  # a tie goes to the even mantissa
+  assert_equal base, (base + half).to_f.to_i
+  assert_equal base + 2 * ulp, (base + ulp + half).to_f.to_i
+  assert_equal Float::INFINITY, (2**2000 + 1).to_f
+  assert_equal(-Float::INFINITY, (-(2**2000)).to_f)
+  assert_equal Float::INFINITY, (2**3000).to_f
+end
+
 assert 'Integer#fdiv with a Bigint too big for a Float' do
   skip unless Object.const_defined?(:Float)
   # Both operands were converted to Float first, so a Bigint past the largest
