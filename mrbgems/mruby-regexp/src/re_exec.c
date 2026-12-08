@@ -846,6 +846,12 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
   else if (use_cache) mpat->cache_in_use = TRUE;
 
   const char *eol = NULL;  /* see skip_to_end_window() */
+  /* When the previous step advanced by 1 byte, produced live threads in `curr`
+     without matching, and ran every add_thread() at sp + 1 under `s.gen`, the
+     next iteration at that same `sp` can seed into `s.gen` directly: existing
+     threads in `curr` outrank a new attempt started at `sp`, so any pc already
+     marked >= s.gen is strictly dominated. */
+  const char *prev_next_sp = NULL;
   for (; !s.nomem && sp <= str_end; sp++) {
     /* Past the last position a match may start at, only the threads already
        running can still answer; once they are gone nothing can. */
@@ -853,6 +859,7 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
     if (!s.matched && sp <= start_cap) {
       /* Skip ahead when no active threads */
       if (curr.count == 0) {
+        prev_next_sp = NULL;
         if (pat->end_anchor != RE_END_NONE) {
           sp = skip_to_end_window(pat, sp, str_end, &eol);
         }
@@ -886,16 +893,24 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
          test guards the seeding alone and never skips the iteration. */
       if (s.binary || sp >= str_end ||
           !mrb_re_char_interior_p(str, sp, str_end)) {
-        int slot = 0;
-        if (!match_only) {
-          if (!pool_alloc(&s, &slot)) break;
-          caps_clear(CAP(&s, slot), ncap);
+        mrb_bool reuse_gen = (prev_next_sp == sp);
+        /* When reusing the generation just populated at `sp`, if pc=0 is the
+           initial RE_SAVE(0) and pc=1 is already marked >= s.gen, an existing
+           higher-priority thread has already explored pc=1 at `sp`, so a fresh
+           attempt would die immediately at pc=1 without adding any thread. */
+        if (!reuse_gen || pat->code_len <= 1 ||
+            pat->code[0].op != RE_SAVE || s.visited[1] < s.gen) {
+          int slot = 0;
+          if (!match_only) {
+            if (!pool_alloc(&s, &slot)) break;
+            caps_clear(CAP(&s, slot), ncap);
+          }
+          if (!reuse_gen) advance_gen(&s);
+          s.cut = FALSE;
+          add_thread(&s, &curr, 0, slot, sp, s.gen);
+          if (s.nomem) break;
+          if (s.matched && curr.count == 0) break;
         }
-        advance_gen(&s);
-        s.cut = FALSE;
-        add_thread(&s, &curr, 0, slot, sp, s.gen);
-        if (s.nomem) break;
-        if (s.matched && curr.count == 0) break;
       }
     }
 
@@ -1041,6 +1056,8 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
       curr = next;
       next = tmp;
     }
+
+    prev_next_sp = (advance == 1 && !s.matched && curr.count > 0) ? (sp + 1) : NULL;
 
     if (s.matched && curr.count == 0) break;
   }
