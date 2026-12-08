@@ -5608,15 +5608,88 @@ match_reachable(const re_inst *code, uint32_t code_len, uint8_t *seen,
   }
 }
 
-/* Whether `needle` stands anywhere in `hay`. */
-static mrb_bool
-bytes_contain(const uint8_t *hay, uint32_t hay_len,
-              const uint8_t *needle, uint32_t needle_len)
+/* Offset of the first occurrence of `needle` in `hay`, or -1 if absent. */
+static int32_t
+bytes_find(const uint8_t *hay, uint32_t hay_len,
+           const uint8_t *needle, uint32_t needle_len)
 {
   for (uint32_t i = 0; i + needle_len <= hay_len; i++) {
-    if (memcmp(hay + i, needle, needle_len) == 0) return TRUE;
+    if (memcmp(hay + i, needle, needle_len) == 0) return (int32_t)i;
   }
-  return FALSE;
+  return -1;
+}
+
+/* Maximum byte distance from pc 0 to the first occurrence of the required
+   literal `lit` (length `len`) across all paths. Uses the same forward-DAG
+   byte-width accounting as compute_end_anchor(); returns UINT32_MAX if any
+   path before reaching a run holding `lit` loops or passes an unmeasurable
+   instruction (e.g. a backreference). */
+static uint32_t
+compute_required_max_off(const re_inst *code, uint32_t code_len,
+                         const re_charclass *classes,
+                         const uint32_t *run, const uint8_t *bytes,
+                         const uint8_t *lit, uint32_t len,
+                         int32_t *dist)
+{
+  for (uint32_t i = 0; i < code_len; i++) dist[i] = -1;
+  if (code_len > 0) dist[0] = 0;
+
+  uint32_t max_off = 0;
+  mrb_bool ok = TRUE;
+  for (uint32_t pc = 0; ok && pc < code_len; pc++) {
+    int32_t d = dist[pc];
+    if (d < 0) continue;
+    if (run[pc]) {
+      int32_t off = bytes_find(bytes + pc, run[pc], lit, len);
+      if (off >= 0) {
+        uint32_t total = (uint32_t)d + (uint32_t)off;
+        if (total > max_off) max_off = total;
+        continue;
+      }
+    }
+    re_inst in = code[pc];
+    uint32_t succ[2];
+    int nsucc = 0;
+    uint32_t width = 0;
+    switch (in.op) {
+    case RE_SAVE:
+    case RE_BOL: case RE_EOL: case RE_BOT: case RE_EOT: case RE_EOTNL:
+    case RE_GPOS: case RE_WBOUND: case RE_NWBOUND:
+    case RE_ATOMIC: case RE_ATOMIC_END:
+      succ[nsucc++] = pc + 1;
+      break;
+    case RE_CHAR: case RE_BYTE:
+      width = 1;
+      succ[nsucc++] = pc + 1;
+      break;
+    case RE_ANY: case RE_ANY_NL: case RE_NCLASS:
+      width = 4;
+      succ[nsucc++] = pc + 1;
+      break;
+    case RE_CLASS:
+      width = class_max_width(&classes[in.offset]);
+      succ[nsucc++] = pc + 1;
+      break;
+    case RE_JMP:
+    case RE_LOOKAHEAD: case RE_NEG_LOOKAHEAD:
+    case RE_LOOKBEHIND: case RE_NEG_LOOKBEHIND:
+      succ[nsucc++] = in.offset;
+      break;
+    case RE_SPLIT: case RE_SPLITNG: case RE_COND:
+      succ[nsucc++] = pc + 1;
+      succ[nsucc++] = in.offset;
+      break;
+    default:
+      ok = FALSE;
+      continue;
+    }
+    for (int i = 0; i < nsucc; i++) {
+      if (succ[i] <= pc || succ[i] >= code_len) { ok = FALSE; break; }
+      int32_t nd = d + (int32_t)width;
+      if (nd > dist[succ[i]]) dist[succ[i]] = nd;
+    }
+  }
+  return ok ? max_off : UINT32_MAX;
 }
 
 /* How many runs of literal bytes compute_required() tries as the answer. */
@@ -5715,14 +5788,14 @@ compute_required(mrb_state *mrb, mrb_regexp_pattern *pat, uint32_t code_len)
     const uint8_t *lit = bytes + try_at[t];
     uint32_t len = try_len[t];
     if (pat->prefix_len > 0 &&
-        bytes_contain(pat->prefix, pat->prefix_len, lit, len)) {
+        bytes_find(pat->prefix, pat->prefix_len, lit, len) >= 0) {
       continue;
     }
     /* Mark the first pc of every run holding the bytes, then ask whether a
        path to the match goes around all of them. */
     memset(seen, 0, n);
     for (uint32_t pc = 0; pc < code_len; pc++) {
-      if (run[pc] && bytes_contain(bytes + pc, run[pc], lit, len)) seen[pc] = 1;
+      if (run[pc] && bytes_find(bytes + pc, run[pc], lit, len) >= 0) seen[pc] = 1;
     }
     if (match_reachable(code, code_len, seen, stack)) continue;
     uint8_t *req = (uint8_t*)mrb_malloc_simple(mrb, len);
@@ -5730,6 +5803,8 @@ compute_required(mrb_state *mrb, mrb_regexp_pattern *pat, uint32_t code_len)
       memcpy(req, lit, len);
       pat->required = req;
       pat->required_len = (uint8_t)len;
+      pat->required_max_off = compute_required_max_off(
+          code, code_len, pat->classes, run, bytes, lit, len, (int32_t*)stack);
     }
     break;
   }
@@ -6293,6 +6368,7 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
      literal pattern's search is the prefix search alone. */
   pat->end_anchor = compute_end_anchor(mrb, pat->code, code_len, pat->classes,
                                        &pat->end_reach);
+  pat->required_max_off = UINT32_MAX;
   if (!pat->is_literal && pat->anchor != RE_ANCHOR_BOT) {
     compute_required(mrb, pat, code_len);
   }

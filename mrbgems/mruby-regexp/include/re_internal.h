@@ -299,6 +299,9 @@ typedef struct mrb_regexp_pattern {
                               holds no match, which is answered without a
                               single attempt; see compute_required() */
   uint8_t required_len;
+  uint32_t required_max_off; /* maximum byte distance from attempt start to
+                                the first required literal occurrence, or
+                                UINT32_MAX when unbounded */
   /* Cached VM state for pike_vm (avoids malloc per mrb_re_exec call) */
   uint32_t *cached_visited;     /* generation-based visited array */
   uint32_t cached_gen;          /* the highest key a search has marked
