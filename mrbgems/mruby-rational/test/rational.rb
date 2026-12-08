@@ -798,3 +798,37 @@ assert 'Rational rounding to ndigits' do
   assert_kind_of Integer, r.round(0)
   assert_raise(TypeError) { r.floor(nil) }
 end
+
+assert 'Rational arithmetic when a product overflows mrb_int but neither side is bigint-backed' do
+  # 1 << 30 fits an mrb_int of either width and 1 << 62 one of 64 bits, and
+  # a few times either is past it. The shift count is a variable because a
+  # constant shift wider than mrb_int is folded at compile time.
+  k = 70
+  begin
+    probe = 1 << k
+    probe + probe
+  rescue RangeError
+    skip 'requires mruby-bigint'
+  end
+  [30, 62].each do |shift|
+    h = 1 << shift
+    assert_equal Rational(h * 8, 15), Rational(h, 3) + Rational(h, 5)
+    assert_equal Rational(h * 2, 15), Rational(h, 3) - Rational(h, 5)
+    assert_equal Rational(h * h, 15), Rational(h, 3) * Rational(h, 5)
+    assert_equal Rational(h * 5, 21), Rational(h, 3) / Rational(7, 5)
+
+    # an Integer on the right
+    assert_equal Rational(h * 4, 3), Rational(h, 3) + h
+    assert_equal Rational(h * -2, 3), Rational(h, 3) - h
+    assert_equal Rational(h * 7, 3), Rational(h, 3) * 7
+    assert_equal Rational(7, h * 9), Rational(7, h) / 9
+
+    # a result back inside mrb_int
+    assert_equal Rational(h, 3), Rational(h, 3) + Rational(h, 5) - Rational(h, 5)
+    assert_equal Rational(2, h), Rational(1, h) + Rational(1, h)
+    assert_equal Rational(2, h).hash, (Rational(1, h) + Rational(1, h)).hash
+
+    assert_raise(ZeroDivisionError) { Rational(1, h) / Rational(0, 5) }
+    assert_raise(ZeroDivisionError) { Rational(h, 3) / Rational(0, 5) }
+  end
+end
