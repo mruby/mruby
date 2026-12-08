@@ -173,6 +173,23 @@ assert 'Rational#-' do
   end
 end
 
+assert 'Rational#-@ of the least mrb_int numerator' do
+  # the shift count is a variable because a constant shift wider than mrb_int
+  # is folded at compile time
+  k = 70
+  begin
+    probe = 1 << k
+    probe + probe
+  rescue RangeError
+    skip 'requires mruby-bigint'
+  end
+  [31, 63].each do |shift|
+    h = 1 << shift
+    assert_equal Rational(h, 3), -Rational(-h, 3)
+    assert_equal Rational(-h, 3), -Rational(h, 3)
+  end
+end
+
 assert 'Rational#/' do
   assert_rational(Rational(1, 1),      Rational(2, 3)  / Rational(2, 3))
   assert_rational(Rational(900, 1),    Rational(900)   / Rational(1))

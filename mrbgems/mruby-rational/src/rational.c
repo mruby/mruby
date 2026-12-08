@@ -811,18 +811,16 @@ rational_minus(mrb_state *mrb, mrb_value x)
 {
   struct mrb_rational *p = rat_ptr(mrb, x);
 #ifdef RAT_BIGINT
-  mrb_value num;
   if (RAT_BIGINT_P(x)) {
-    num = mrb_obj_value(p->b.num);
-  bint:
-    return rational_new_b(mrb, mrb_bint_neg(mrb, num), mrb_obj_value(p->b.den));
+    return rational_new_b(mrb, mrb_bint_neg(mrb, mrb_obj_value(p->b.num)), mrb_obj_value(p->b.den));
   }
 #endif
   mrb_int n = p->numerator;
   if (n == MRB_INT_MIN) {
 #ifdef RAT_BIGINT
-    num = mrb_as_bint(mrb, mrb_int_value(mrb, p->numerator));
-    goto bint;
+    /* x is not bigint-backed: its denominator is the mrb_int one */
+    mrb_value num = mrb_as_bint(mrb, mrb_int_value(mrb, n));
+    return rational_new_b(mrb, mrb_bint_neg(mrb, num), mrb_int_value(mrb, p->denominator));
 #else
     rat_overflow(mrb);
 #endif
