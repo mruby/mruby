@@ -63,3 +63,42 @@ assert('Regexp deduplicates classes across inline-to-heap growth (>256 distinct)
   assert_equal c299, c299[re]
   assert_nil "zzz" =~ re
 end
+
+assert('Regexp spills literal_cp (>32) and hash buckets (>64) cleanly') do
+  # >32 and >64 distinct ASCII classes (pure ASCII so it runs on non-UTF-8 builds too)
+  classes = (0...75).map { |i| "[#{('a'.ord + (i % 26)).chr}#{('0'.ord + (i / 26)).chr}#{(33 + i % 15).chr}]" }
+  re = Regexp.new("\\A(?:" + classes.join("|") + "|" + classes[0] + classes[35] + classes[74] + ")\\z")
+  assert_true re.match?("!")
+  assert_true re.match?("a")
+  assert_true re.match?("j")
+  assert_true re.match?("a1w")
+  assert_false re.match?("ZZZZ")
+
+  # All 52 ASCII letters under /i (52 distinct literal_class entries > 32 inline cap,
+  # plus collisions mod 64 since 'A'=65 == 1 mod 64 and 'a'=97 == 33 mod 64)
+  pat52 = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+  re52 = Regexp.new("\\A" + pat52 + pat52 + "\\z", Regexp::IGNORECASE)
+  assert_true re52.match?(pat52.downcase + pat52.upcase)
+  assert_false re52.match?(pat52 + pat52.chop + "!")
+
+  # Nested groups (>8 inline levels) and nested char classes (>2 inline class levels)
+  deep_grp = "(" * 12 + "abc" + ")" * 12
+  assert_equal 0, Regexp.new(deep_grp) =~ "abc"
+  deep_cls = "[a[b[c[d&&[c-e]]]]]"
+  re_cls = Regexp.new("\\A" + deep_cls + "\\z")
+  assert_true re_cls.match?("a")
+  assert_true re_cls.match?("d")
+  assert_false re_cls.match?("e")
+
+  # >64 distinct /i Unicode letters (forces literal_head bucket collisions mod 64)
+  if __ENCODING__ == "UTF-8" && "Ā".downcase == "ā"
+    # 26 ASCII + 24 Latin Extended-A (U+0100..U+012E step 2) + 32 Cyrillic (U+0410..U+042F) = 82 distinct
+    lat = (0...24).map { |i| (0x0100 + i * 2).chr("UTF-8") }.join
+    cyr = (0...32).map { |i| (0x0410 + i).chr("UTF-8") }.join
+    src = "abcdefghijklmnopqrstuvwxyz" + lat + cyr
+    re_uni = Regexp.new("\\A" + src + "\\z", Regexp::IGNORECASE)
+    assert_true re_uni.match?(src.downcase)
+    assert_true re_uni.match?(src.upcase)
+    assert_false re_uni.match?(src.downcase.chop + "!")
+  end
+end
