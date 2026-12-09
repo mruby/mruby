@@ -763,6 +763,34 @@ keep_apply(const mrb_regexp_pattern *pat, int *caps)
   caps[k] = attempt;
 }
 
+/* The cached VM state is allocated at the pattern's first pike_vm search
+   rather than at compile time. Most compiled Regexp literals are never
+   searched, or run on the literal or backtracking paths and never read this
+   state; a long alternation's thread lists can otherwise hold megabytes
+   unused. A refusal leaves the cache NULL, and the search falls back to its
+   own per-call buffers as one that finds the cache in use does. */
+static mrb_bool
+cache_alloc(mrb_state *mrb, mrb_regexp_pattern *mpat, int list_capa)
+{
+  size_t vsize = sizeof(uint32_t) * ((size_t)mpat->code_len + 1);
+  uint32_t *visited = (uint32_t*)mrb_malloc_simple(mrb, vsize);
+  void *t0 = mrb_malloc_simple(mrb, sizeof(re_thread) * list_capa);
+  void *t1 = mrb_malloc_simple(mrb, sizeof(re_thread) * list_capa);
+  if (!visited || !t0 || !t1) {
+    mrb_free(mrb, visited);
+    mrb_free(mrb, t0);
+    mrb_free(mrb, t1);
+    return FALSE;
+  }
+  memset(visited, 0, vsize);
+  mpat->cached_gen = 0;
+  mpat->cached_threads[0] = t0;
+  mpat->cached_threads[1] = t1;
+  mpat->cached_list_capa = list_capa;
+  mpat->cached_visited = visited;
+  return TRUE;
+}
+
 static int
 pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
         const char *str, mrb_int len, mrb_int start, mrb_int start_limit,
@@ -789,7 +817,7 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
      to allocate; the claim itself is made below, once nothing is left to
      ask for. */
   mrb_regexp_pattern *mpat = (mrb_regexp_pattern*)pat;  /* for cache_in_use flag */
-  mrb_bool use_cache = !mpat->cache_in_use && mpat->cached_visited != NULL;
+  mrb_bool use_cache = !mpat->cache_in_use;
 
   pike_state s;
   s.mrb = mrb;
@@ -854,38 +882,44 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
   if (s.nomem) {
     /* The search is over before it starts; there is nothing left to take. */
   }
-  else if (use_cache) {
-    /* The marks the searches before this one left are all below the key the
-       last of them reached, so going on from there reads every one of them
-       as unmarked without clearing them: a short search would otherwise
-       spend more on the clearing than on the program. advance_gen() clears
-       them once the keys come near the top. */
-    s.visited = mpat->cached_visited;
-    s.gen = mpat->cached_gen;
-    /* A search that ends before its first step, every position skipped,
-       never runs advance_gen() and still hands its whole key range on, so a
-       run of them climbs to the top without the clearing done there; the
-       range would then wrap below the marks an earlier search left, and
-       those would read as visited. Clear them here as advance_gen() does. */
-    if (s.gen > UINT32_MAX - 2 * s.pass_span) {
-      memset(s.visited, 0, vsize);
-      s.gen = 0;
-    }
-    s.key_max = s.gen + s.pass_span - 1;
-    curr.threads = (re_thread*)mpat->cached_threads[0];
-    next.threads = (re_thread*)mpat->cached_threads[1];
-    curr.capa = next.capa = mpat->cached_list_capa;
-  }
   else {
-    s.visited = (uint32_t*)mrb_malloc_simple(mrb, vsize);
-    curr.threads = (re_thread*)mrb_malloc_simple(mrb, sizeof(re_thread) * list_capa);
-    next.threads = (re_thread*)mrb_malloc_simple(mrb, sizeof(re_thread) * list_capa);
-    if (!s.visited || !curr.threads || !next.threads) {
-      s.nomem = TRUE;
+    /* The first search to hold the cache takes it; see cache_alloc(). */
+    if (use_cache && !mpat->cached_visited && !cache_alloc(mrb, mpat, list_capa)) {
+      use_cache = FALSE;
+    }
+    if (use_cache) {
+      /* The marks the searches before this one left are all below the key the
+         last of them reached, so going on from there reads every one of them
+         as unmarked without clearing them: a short search would otherwise
+         spend more on the clearing than on the program. advance_gen() clears
+         them once the keys come near the top. */
+      s.visited = mpat->cached_visited;
+      s.gen = mpat->cached_gen;
+      /* A search that ends before its first step, every position skipped,
+         never runs advance_gen() and still hands its whole key range on, so a
+         run of them climbs to the top without the clearing done there; the
+         range would then wrap below the marks an earlier search left, and
+         those would read as visited. Clear them here as advance_gen() does. */
+      if (s.gen > UINT32_MAX - 2 * s.pass_span) {
+        memset(s.visited, 0, vsize);
+        s.gen = 0;
+      }
+      s.key_max = s.gen + s.pass_span - 1;
+      curr.threads = (re_thread*)mpat->cached_threads[0];
+      next.threads = (re_thread*)mpat->cached_threads[1];
+      curr.capa = next.capa = mpat->cached_list_capa;
     }
     else {
-      memset(s.visited, 0, vsize);
-      curr.capa = next.capa = list_capa;
+      s.visited = (uint32_t*)mrb_malloc_simple(mrb, vsize);
+      curr.threads = (re_thread*)mrb_malloc_simple(mrb, sizeof(re_thread) * list_capa);
+      next.threads = (re_thread*)mrb_malloc_simple(mrb, sizeof(re_thread) * list_capa);
+      if (!s.visited || !curr.threads || !next.threads) {
+        s.nomem = TRUE;
+      }
+      else {
+        memset(s.visited, 0, vsize);
+        curr.capa = next.capa = list_capa;
+      }
     }
   }
 

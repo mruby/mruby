@@ -760,3 +760,45 @@ assert('Regexp reads @flags only as an Integer') do
   assert_raise(TypeError) { Regexp.new(r) }
   assert_raise(TypeError) { r.options }
 end
+
+assert("Regexp lazy VM cache allocation on first pike_vm search") do
+  # Compiled-only patterns (never searched) and literal/backtracking patterns
+  # work cleanly alongside pike_vm patterns whose cache initializes on first search.
+  unused = Regexp.new((1..100).map { |i| "u#{i}" }.join("|"))
+  assert_equal Regexp, unused.class
+
+  lit = /hello_world/
+  assert_true lit.match?("xx hello_world yy")
+  assert_false lit.match?("xx goodbye yy")
+
+  bt = /(\w+)-\1/
+  assert_equal "aa-aa", "xx aa-aa yy"[bt]
+  assert_nil "xx aa-bb yy"[bt]
+
+  word = /(\w+)-(\d+)/
+  later = /b+c/
+  assert_equal [["aa", "1"], ["bb", "22"]], "aa-1 bb-22".scan(word)
+
+  # Re-matching the same Regexp inside a gsub block
+  res = "aa-1 bb-22 cc-333".gsub(word) do
+    inner = $~[0] =~ word ? [$1, $2] : nil
+    inner.inspect
+  end
+  assert_equal '["aa", "1"] ["bb", "22"] ["cc", "333"]', res
+
+  # Large alternation + many character classes after shrinking code/classes
+  words = (1..300).map { |i| "w#{i}x" }
+  long_re = Regexp.new("\\A(?:" + words.join("|") + ")\\z")
+  assert_true long_re.match?("w1x")
+  assert_true long_re.match?("w300x")
+  assert_false long_re.match?("w301x")
+  assert_equal 0, ("w150x" =~ long_re)
+  assert_equal "w150x", $~[0]
+
+  cls_re = Regexp.new((0...20).map { |i| "[a-f#{i % 10}]" }.join)
+  assert_true cls_re.match?("0123456789abcdef6789")
+  assert_false cls_re.match?("zzzzzzzzzzzzzzzzzzzz")
+
+  assert_equal "bbbc", "xxabbbcd"[later]
+  assert_equal "a", later.match("abc").pre_match
+end
