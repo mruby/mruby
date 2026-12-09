@@ -1,0 +1,78 @@
+# Process.waitpid and the others as a thread takes them, where mruby-process
+# is in the build: the other threads run while one waits for a child. The
+# children are mruby-process-spawn's, which the Windows port does not start.
+
+if Object.const_defined?(:Process) && Process.respond_to?(:waitpid) &&
+   Process.respond_to?(:spawn)
+  windows = Object.const_defined?(:File) && !File::ALT_SEPARATOR.nil?
+
+  assert("Process.waitpid lets the other threads run while it waits") do
+    skip "no child process on Windows" if windows
+    run_in_task do
+      ticks = []
+      t = Thread.new { 5.times { ticks << 1; sleep_ms 5 } }
+      pid = Process.spawn("sleep 0.1")
+      assert_equal pid, Process.waitpid(pid)
+      ran_meanwhile = ticks.size
+      t.join
+      assert_true ran_meanwhile >= 3
+      assert_true $?.success?
+    end
+  end
+
+  assert("Process.waitpid lets the other threads run on the root context") do
+    skip "no child process on Windows" if windows
+    ticks = []
+    t = Thread.new { 5.times { ticks << 1; sleep_ms 5 } }
+    pid = Process.spawn("sleep 0.1")
+    assert_equal pid, Process.wait(pid)
+    ran_meanwhile = ticks.size
+    t.join
+    assert_true ran_meanwhile >= 3
+  end
+
+  assert("Process.waitpid2 and wait2 answer the status") do
+    skip "no child process on Windows" if windows
+    run_in_task do
+      pid = Process.spawn("exit 3")
+      done, status = Process.waitpid2(pid)
+      assert_equal pid, done
+      assert_equal 3, status.exitstatus
+      assert_equal 3, $?.exitstatus
+      pid = Process.spawn("exit 4")
+      done, status = Process.wait2(pid)
+      assert_equal pid, done
+      assert_equal 4, status.exitstatus
+    end
+  end
+
+  assert("Kernel#system lets the other threads run while it waits") do
+    skip "no child process on Windows" if windows
+    skip "no Kernel#system" unless Kernel.respond_to?(:system, true)
+    run_in_task do
+      ticks = []
+      t = Thread.new { 5.times { ticks << 1; sleep_ms 5 } }
+      assert_true system("sleep 0.1")
+      ran_meanwhile = ticks.size
+      t.join
+      assert_true ran_meanwhile >= 3
+    end
+  end
+
+  assert("Process.waitpid with WNOHANG answers at once") do
+    skip "no child process on Windows" if windows
+    run_in_task do
+      pid = Process.spawn("sleep 0.1")
+      assert_nil Process.waitpid(pid, Process::WNOHANG)
+      assert_equal pid, Process.waitpid(pid)
+    end
+  end
+
+  assert("Process.waitpid keeps mruby-process's errors") do
+    skip "no child process on Windows" if windows
+    run_in_task do
+      assert_raise(SystemCallError) { Process.waitpid(-1) }
+      assert_raise(TypeError) { Process.waitpid(-1, "0") }
+    end
+  end
+end

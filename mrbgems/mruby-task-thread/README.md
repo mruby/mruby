@@ -69,6 +69,14 @@ so the other threads run while a server waits for a connection, and the
 deadline is kept here. Inside a block called from C it is mruby-io's own
 select, which blocks.
 
+`Process.waitpid`, `wait`, `waitpid2` and `wait2` wait the same way where
+mruby-process is in the build (initialized before this gem). They ask with
+`Process::WNOHANG` and sleep a tick between the asks, so the other threads
+run while one waits for a child. `Kernel#system` of mruby-process-spawn
+waits through them too. Each ask sets `$?`, so `$?` is nil until the child
+has ended. A wait with `Process::WNOHANG`, or inside a block called from C,
+is mruby-process's own.
+
 A `Mutex` is one token in a `Task::Queue`: `lock` takes it and `unlock`
 gives it back, so a contended lock waits in the scheduler. A
 `ConditionVariable` parks each waiter on a queue of its own. `Queue` wraps a
