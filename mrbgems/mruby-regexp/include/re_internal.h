@@ -203,7 +203,6 @@ typedef struct {
   uint32_t *ranges;
   uint32_t num_ranges;
   uint32_t range_capa;
-  mrb_bool negated;
   mrb_bool utf8_any;  /* match any non-ASCII byte if true */
 #ifdef RE_UNICODE_CTYPE
   /* What the POSIX brackets in the class hold above ASCII, as re_ctype bits:
@@ -250,32 +249,56 @@ typedef struct {
   uint16_t group;
 } re_named_capture;
 
-/* Compiled regexp pattern */
+/* Inline byte buffer for short prefix / required literals (<= pointer size):
+   avoids a heap allocation for the common case of short strings. */
+#define RE_INLINE_BYTES sizeof(uint8_t*)
+
+typedef union {
+  uint8_t *ptr;
+  uint8_t inl[RE_INLINE_BYTES];
+} re_bytebuf;
+
+#define RE_PAT_PREFIX(pat) \
+  ((pat)->prefix_len <= RE_INLINE_BYTES ? (pat)->prefix.inl : (pat)->prefix.ptr)
+#define RE_PAT_REQUIRED(pat) \
+  ((pat)->required_len <= RE_INLINE_BYTES ? (pat)->required.inl : (pat)->required.ptr)
+
+/* Compiled regexp pattern, ordered by field alignment to minimize padding. */
 typedef struct mrb_regexp_pattern {
-  re_inst *code;          /* bytecode array */
-  uint32_t code_len;      /* number of instructions */
+  re_inst *code;          /* bytecode array (NULL when is_literal) */
   re_charclass *classes;   /* character class table */
+  re_named_capture *named_captures; /* entries followed inline by name bytes */
+  re_bytebuf prefix;       /* literal prefix bytes (inline if prefix_len <= RE_INLINE_BYTES) */
+  re_bytebuf required;     /* required literal bytes (inline if required_len <= RE_INLINE_BYTES) */
+  uint8_t *first_bytes;    /* 32-byte first-byte bitmap; allocated only when
+                              has_first_bytes && first_byte_count == 0 */
+  /* Cached VM state for pike_vm as one block [t0 | t1 | visited] (avoids
+     malloc per mrb_re_exec call); NULL until the first pike_vm search. */
+  void *cached_vm;
+  uint32_t code_len;      /* number of instructions (non-zero once compiled) */
+  uint32_t flags;
+  uint32_t end_reach;      /* the most bytes any path consumes before it
+                              reaches end_anchor */
+  uint32_t required_max_off; /* maximum byte distance from attempt start to
+                                the first required literal occurrence, or
+                                UINT32_MAX when unbounded */
+  uint32_t cached_gen;     /* the highest key a search has marked
+                              cached visited[] with: the next search's
+                              keys start above it */
+  int cached_list_capa;    /* capacity of cached thread lists */
   uint16_t num_classes;
   uint16_t num_captures;   /* number of capture groups (including group 0) */
-  uint32_t flags;
-  re_named_capture *named_captures;
-  char *named_arena;       /* owned storage for named_captures[i].name; NULL if num_named == 0 */
   uint16_t num_named;
   uint16_t keep_slot;      /* the even capture slot past the groups
                               where a \K records its position, or 0 for a
                               pattern with no \K; see keep_apply() */
-  mrb_bool has_backref;    /* true if pattern uses \1-\9 */
-  mrb_bool needs_backtrack; /* true if pattern needs backtracking engine */
-  uint8_t *prefix;         /* literal prefix bytes for fast skip (or NULL) */
   uint8_t prefix_len;      /* length of prefix (0 = no prefix) */
-  uint8_t first_bytes[32]; /* bitmap of possible first bytes, all 256 */
-  mrb_bool has_first_bytes; /* true if first_bytes is usable for skipping */
+  uint8_t required_len;    /* length of required literal (0 = none) */
   uint8_t first_byte_count; /* how many bytes first_byte[] holds (1..3), or 0
-                               when the set is wider and only the bitmap
-                               serves; meaningful only under has_first_bytes */
+                              when the set is wider and first_bytes serves;
+                              meaningful only under has_first_bytes */
   uint8_t first_byte[3];   /* the whole first-byte set when it is this small,
                               so the skip can memchr instead of walking */
-  mrb_bool is_literal;     /* true if pattern is pure literal (no metacharacters) */
   uint8_t anchor;          /* the anchor every branch asserts before consuming
                               input (the weakest across branches), so the
                               engines scan only positions it can pass: line
@@ -287,30 +310,12 @@ typedef struct mrb_regexp_pattern {
                               end_reach bytes of where its attempt began, the
                               weakest across paths: RE_END_EOT for \z,
                               RE_END_EOTNL for \Z, RE_END_EOL for $, or
-                              RE_END_NONE. An attempt that begins further than
-                              that from every place the assertion can pass
-                              cannot match, so the engines start no attempt
-                              there; see skip_to_end_window(). */
-  uint32_t end_reach;      /* the most bytes any path consumes before it
-                              reaches that assertion */
-  uint8_t *required;       /* bytes every match holds somewhere at or after
-                              where its attempt began (or NULL): a subject
-                              that holds them nowhere past the search's start
-                              holds no match, which is answered without a
-                              single attempt; see compute_required() */
-  uint8_t required_len;
-  uint32_t required_max_off; /* maximum byte distance from attempt start to
-                                the first required literal occurrence, or
-                                UINT32_MAX when unbounded */
-  /* Cached VM state for pike_vm (avoids malloc per mrb_re_exec call); NULL
-     until the first pike_vm search allocates it. */
-  uint32_t *cached_visited;     /* generation-based visited array */
-  uint32_t cached_gen;          /* the highest key a search has marked
-                                   cached_visited with: the next search's
-                                   keys start above it */
-  void *cached_threads[2];      /* curr/next thread lists */
-  int cached_list_capa;         /* capacity of cached thread lists */
-  mrb_bool cache_in_use;        /* re-entrancy guard */
+                              RE_END_NONE; see skip_to_end_window(). */
+  mrb_bool has_backref;    /* true if pattern uses \1-\9 */
+  mrb_bool needs_backtrack; /* true if pattern needs backtracking engine */
+  mrb_bool has_first_bytes; /* true if first_byte[] or first_bytes is usable */
+  mrb_bool is_literal;     /* true if pattern is pure literal (no metacharacters) */
+  mrb_bool cache_in_use;   /* re-entrancy guard */
 } mrb_regexp_pattern;
 
 /* mrb_regexp_pattern::anchor. Ordered by how much each restricts where a

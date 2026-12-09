@@ -1017,3 +1017,85 @@ assert('Regexp POSIX classes and shorthands exact ASCII and UTF-8 membership') d
     end
   end
 end
+
+assert('Regexp compact pattern RAM: literals, inline prefix/required, first_bytes, named arena, pike_list_capa') do
+  # Pure literals with freed bytecode: short (inline <= 8B) and long (heap > 8B)
+  [1, 4, 5, 8, 9, 16].each do |n|
+    s = "a" * n
+    re = Regexp.new(s)
+    assert_equal 2, ("xx" + s + "yy") =~ re
+    assert_equal 2 + n + 2, ("xx" + s + "yy" + s).rindex(re)
+    assert_true (s + "z").start_with?(re)
+    assert_false ("z" + s).start_with?(re)
+  end
+
+  # Prefix and required literals across inline/heap boundary (4, 5, 8, 9 bytes)
+  [4, 5, 8, 9].each do |n|
+    p = "p" * n
+    r = "r" * n
+    re_pre = Regexp.new(p + "\\d+")
+    assert_equal 1, ("x" + p + "42") =~ re_pre
+    assert_true (p + "9").start_with?(re_pre)
+    assert_false ("x" + p + "9").start_with?(re_pre)
+
+    re_req = Regexp.new("\\w+" + r)
+    assert_equal 0, ("abc" + r) =~ re_req
+    assert_nil "abcdef" =~ re_req
+  end
+
+  # first_byte_count 1..3 (inline, first_bytes == NULL) vs >= 4 (heap bitmap)
+  re1 = /a\d|a[x-z]/
+  re2 = /a\d|b\d/
+  re3 = /a\d|b\d|c\d/
+  re4 = /[a-f]\d/
+  assert_true "a1".start_with?(re1)
+  assert_false "b1".start_with?(re1)
+  assert_true "b2".start_with?(re2)
+  assert_false "c2".start_with?(re2)
+  assert_true "c3".start_with?(re3)
+  assert_false "d3".start_with?(re3)
+  assert_true "f4".start_with?(re4)
+  assert_false "g4".start_with?(re4)
+  assert_equal 2, "xxc3" =~ re3
+  assert_equal 2, "xxf4" =~ re4
+
+  # Empty-match / zero-consuming patterns (ncons == 0)
+  assert_equal 0, "abc" =~ //
+  assert_equal 0, "" =~ /^$/
+  assert_equal 0, "" =~ /\A\z/
+  assert_equal 0, "a" =~ /(?=a)/
+
+  # Dense alternation loop + extra branch testing tight pike_list_capa (seeded + carried)
+  re_dense = /(?:a|b|c)+x|d/
+  assert_equal 1, "ad" =~ re_dense
+  assert_equal 3, "aaad" =~ re_dense
+  assert_equal 0, "abcx" =~ re_dense
+  assert_nil "aaabbbccc" =~ re_dense
+
+  # Re-entrant pike_vm on the same Regexp object (exercises non-cached single-block fallback)
+  re_reent = /[a-z]+/
+  out = "foo bar".gsub(re_reent) { |w| w.gsub(re_reent, w.upcase) }
+  assert_equal "FOO BAR", out
+
+  # Consolidated named_captures arena (single, multiple, duplicate, long names)
+  re_named = /(?<alpha_long_name_one>\w+)-(?<beta_long_name_two>\d+)-(?<alpha_long_name_one>\w+)/
+  m = re_named.match("foo-42-bar")
+  assert_equal "bar", m[:alpha_long_name_one]
+  assert_equal "42", m[:beta_long_name_two]
+  assert_equal({ "alpha_long_name_one" => [1, 3], "beta_long_name_two" => [2] }, re_named.named_captures)
+
+  # UTF-8 multi-byte deferred threads & shrunk class ranges
+  if __ENCODING__ == "UTF-8"
+    re_mb = /(?:[あ-ん]|.)+x|漢/
+    assert_equal 3, "あいう漢" =~ re_mb
+    assert_equal 0, "あいうx" =~ re_mb
+    # Deeply nested empty-capable loop (loop_depth >= 3) with multi-byte char
+    re_mb_deep = /(?:(?:(?:(?:(?:é|.)|a|b|c|d|e|f|g|h)?)*)*)*)*Z/
+    assert_equal 0, "éZ" =~ re_mb_deep
+    assert_equal "éZ", re_mb_deep.match("éZ")[0]
+    # Empty range intersection shrinks cc->ranges to NULL
+    re_empty_range = /[[À-ÿ]&&[0-9]]/
+    assert_nil "À" =~ re_empty_range
+    assert_nil "5" =~ re_empty_range
+  end
+end

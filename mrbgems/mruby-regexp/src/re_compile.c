@@ -2486,7 +2486,6 @@ finish_charclass(re_compiler *c, uint16_t id, uint8_t *cross, mrb_bool negated)
     }
   }
 
-  cc->negated = negated;
   id = dedup_class(c, id);
   emit(c, negated ? RE_NCLASS : RE_CLASS, 0, id);
 }
@@ -5942,7 +5941,7 @@ compute_required(mrb_state *mrb, mrb_regexp_pattern *pat, uint32_t code_len)
     const uint8_t *lit = bytes + try_at[t];
     uint32_t len = try_len[t];
     if (pat->prefix_len > 0 &&
-        bytes_find(pat->prefix, pat->prefix_len, lit, len) >= 0) {
+        bytes_find(RE_PAT_PREFIX(pat), pat->prefix_len, lit, len) >= 0) {
       continue;
     }
     /* Mark the first pc of every run holding the bytes, then ask whether a
@@ -5952,15 +5951,20 @@ compute_required(mrb_state *mrb, mrb_regexp_pattern *pat, uint32_t code_len)
       if (run[pc] && bytes_find(bytes + pc, run[pc], lit, len) >= 0) seen[pc] = 1;
     }
     if (match_reachable(code, code_len, seen, stack)) continue;
-    uint8_t *req = (uint8_t*)mrb_malloc_simple(mrb, len);
-    if (req) {
-      memcpy(req, lit, len);
-      pat->required = req;
+    if (len <= RE_INLINE_BYTES) {
+      memcpy(pat->required.inl, lit, len);
       pat->required_len = (uint8_t)len;
-      pat->required_max_off = dag_max_reach(code, code_len, pat->classes,
-                                            run, bytes, lit, len,
-                                            (int32_t*)stack, NULL);
     }
+    else {
+      uint8_t *req = (uint8_t*)mrb_malloc_simple(mrb, len);
+      if (!req) break;
+      memcpy(req, lit, len);
+      pat->required.ptr = req;
+      pat->required_len = (uint8_t)len;
+    }
+    pat->required_max_off = dag_max_reach(code, code_len, pat->classes,
+                                          run, bytes, lit, len,
+                                          (int32_t*)stack, NULL);
     break;
   }
   if (heap) mrb_free(mrb, heap);
@@ -6410,25 +6414,30 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
   pat->num_captures = c.num_captures;
   pat->num_named = c.num_named;
 
-  /* Copy capture names into an owned arena. Until this point the names point
-     into the pattern source, or into the preprocessed copy of it, which the
-     GC arena owns and drops once this frame is gone. After this loop the
-     regexp owns its names. */
+  /* Copy capture names inline at the tail of named_captures (one allocation).
+     Until this point the names point into the pattern source, or into the
+     preprocessed copy of it, which the GC arena owns and drops once this
+     frame is gone. After this loop the regexp owns its names. */
   if (c.num_named > 0) {
+    size_t entries_sz = sizeof(re_named_capture) * (size_t)c.num_named;
     size_t total = 0;
     for (uint16_t i = 0; i < c.num_named; i++) total += pat->named_captures[i].name_len;
     /* total is zero only when every registered name is empty, which the
-       parser rejects, so today the arena is always taken. Allocate a byte
-       for that case anyway rather than skipping the copy: skipping it leaves
+       parser rejects, so today the tail is always taken. Reserve a byte for
+       that case anyway rather than skipping the copy: skipping it leaves
        name borrowing memory the pattern does not own, and nulling name
        instead would hand a NULL to the memcmp() in matchdata_name_to_group(),
        which is declared nonnull even for a zero length. */
-    pat->named_arena = (char*)mrb_malloc(mrb, total ? total : 1);
+    size_t arena_sz = total ? total : 1;
+    re_named_capture *nc = (re_named_capture*)mrb_realloc(mrb, pat->named_captures,
+                                                          entries_sz + arena_sz);
+    pat->named_captures = nc;
+    char *arena = (char*)nc + entries_sz;
     size_t off = 0;
     for (uint16_t i = 0; i < c.num_named; i++) {
-      uint32_t n = pat->named_captures[i].name_len;
-      memcpy(pat->named_arena + off, pat->named_captures[i].name, n);
-      pat->named_captures[i].name = pat->named_arena + off;
+      uint32_t n = nc[i].name_len;
+      memcpy(arena + off, nc[i].name, n);
+      nc[i].name = arena + off;
       off += n;
     }
   }
@@ -6449,7 +6458,7 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
      bytes after it still begin at the position a match would start at; the
      skip only proposes candidate positions, and the engine still runs the
      test there. */
-  pat->prefix = NULL;
+  pat->prefix.ptr = NULL;
   pat->prefix_len = 0;
   if (pat->anchor != RE_ANCHOR_BOT) {
     uint8_t pbuf[256];
@@ -6474,8 +6483,13 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
       break;
     }
     if (plen > 0) {
-      pat->prefix = (uint8_t*)mrb_malloc(mrb, plen);
-      memcpy(pat->prefix, pbuf, plen);
+      if ((size_t)plen <= RE_INLINE_BYTES) {
+        memcpy(pat->prefix.inl, pbuf, (size_t)plen);
+      }
+      else {
+        pat->prefix.ptr = (uint8_t*)mrb_malloc(mrb, (size_t)plen);
+        memcpy(pat->prefix.ptr, pbuf, (size_t)plen);
+      }
       pat->prefix_len = (uint8_t)plen;
     }
   }
@@ -6496,8 +6510,10 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
     }
   }
 
-  /* Compute first-byte bitmap: set of bytes that could start a match.
-     Used only when prefix is empty (e.g. alternation, character class patterns). */
+  /* Compute first-byte set: bytes that could start a match.
+     Used only when prefix is empty (e.g. alternation, character class patterns).
+     A set of up to three bytes is kept inline in first_byte[]; only wider
+     sets heap-allocate the 32-byte bitmap. */
   pat->has_first_bytes = FALSE;
   if (pat->anchor != RE_ANCHOR_BOT && pat->prefix_len == 0) {
     uint8_t bm[32];
@@ -6505,13 +6521,6 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
     pat->has_first_bytes = compute_first_set(mrb, pat->code, code_len,
                                              pat->classes, bm);
     if (pat->has_first_bytes) {
-      memcpy(pat->first_bytes, bm, sizeof(bm));
-      /* A set of up to three bytes is also kept enumerated, so the skip can
-         ask memchr for each member instead of walking the subject a byte at
-         a time; see skip_to_first_byte(). Three covers the common shapes: an
-         alternation on one letter is one byte, a case-folded letter under /i
-         is two, and three with the lead of a counterpart outside ASCII ('k'
-         and U+212A KELVIN SIGN). */
       int n = 0;
       for (int b = 0; b < 256; b++) {
         if (bm[b >> 3] & (1 << (b & 7))) {
@@ -6520,6 +6529,15 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
         }
       }
       pat->first_byte_count = (uint8_t)n;
+      if (n == 0) {
+        pat->first_bytes = (uint8_t*)mrb_malloc_simple(mrb, sizeof(bm));
+        if (pat->first_bytes) {
+          memcpy(pat->first_bytes, bm, sizeof(bm));
+        }
+        else {
+          pat->has_first_bytes = FALSE;
+        }
+      }
     }
   }
 
@@ -6544,10 +6562,15 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
      (cache_alloc() in re_exec.c) so compiled-only, literal, and backtracking
      patterns never allocate it. */
 
-  /* The bytecode and class table grew by doubling, so up to half of each may
-     be unused slack; shrink them once compilation is complete. If the
-     allocator declines to shrink, keep the existing block. */
-  if (code_len) {
+  /* Pure literals match exclusively via prefix and never execute bytecode, so
+     release the bytecode buffer while keeping pat->code_len non-zero (which
+     marks the pattern as initialized). For all other patterns, shrink the
+     bytecode, class table, and per-class range arrays that grew by doubling. */
+  if (pat->is_literal) {
+    mrb_free(mrb, pat->code);
+    pat->code = NULL;
+  }
+  else if (code_len) {
     re_inst *code = (re_inst*)mrb_realloc_simple(mrb, pat->code,
                                                  sizeof(re_inst) * code_len);
     if (code) pat->code = code;
@@ -6556,6 +6579,24 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
     re_charclass *classes = (re_charclass*)mrb_realloc_simple(mrb, pat->classes,
                                                               sizeof(re_charclass) * pat->num_classes);
     if (classes) pat->classes = classes;
+    for (uint16_t i = 0; i < pat->num_classes; i++) {
+      re_charclass *cc = &pat->classes[i];
+      if (cc->ranges && cc->range_capa > cc->num_ranges) {
+        if (cc->num_ranges == 0) {
+          mrb_free(mrb, cc->ranges);
+          cc->ranges = NULL;
+          cc->range_capa = 0;
+        }
+        else {
+          uint32_t *r = (uint32_t*)mrb_realloc_simple(mrb, cc->ranges,
+                                                      sizeof(uint32_t) * 2 * cc->num_ranges);
+          if (r) {
+            cc->ranges = r;
+            cc->range_capa = cc->num_ranges;
+          }
+        }
+      }
+    }
   }
 
   /* Nothing above allocates any more, so the pattern is complete: publish
@@ -6575,12 +6616,10 @@ mrb_re_free(mrb_state *mrb, mrb_regexp_pattern *pat)
       mrb_free(mrb, pat->classes);
     }
     mrb_free(mrb, pat->named_captures);
-    mrb_free(mrb, pat->named_arena);
-    mrb_free(mrb, pat->prefix);
-    mrb_free(mrb, pat->required);
-    mrb_free(mrb, pat->cached_visited);
-    mrb_free(mrb, pat->cached_threads[0]);
-    mrb_free(mrb, pat->cached_threads[1]);
+    if (pat->prefix_len > RE_INLINE_BYTES) mrb_free(mrb, pat->prefix.ptr);
+    if (pat->required_len > RE_INLINE_BYTES) mrb_free(mrb, pat->required.ptr);
+    mrb_free(mrb, pat->first_bytes);
+    mrb_free(mrb, pat->cached_vm);
     mrb_free(mrb, pat);
   }
 }
