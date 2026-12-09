@@ -25,10 +25,10 @@
 #define RE_MAX_CLASSES 65535
 /* the literal record (literal_cp) a compile keeps in its own frame before
    it moves to the GC arena */
-#define RE_LITERAL_CP_INLINE 256
+#define RE_LITERAL_CP_INLINE 32
 /* the chains literal_class() finds a codepoint's class through, by its low
    bits */
-#define RE_LITERAL_BUCKETS 256
+#define RE_LITERAL_BUCKETS 64
 /* the chains dedup_class() finds an equal character class through */
 #define RE_CLASS_DEDUP_BUCKETS 64
 
@@ -195,7 +195,6 @@ typedef struct {
                                keeps for the compile once it outgrows that */
   uint32_t literal_capa;
   mrb_value literal_store;  /* nil while the record is inline */
-  re_literal literal_cp_inline[RE_LITERAL_CP_INLINE];
   uint16_t literal_head[RE_LITERAL_BUCKETS];  /* by cp % RE_LITERAL_BUCKETS: the
                                newest literal class of the bucket, id + 1 */
   uint16_t class_head[RE_CLASS_DEDUP_BUCKETS]; /* by class_hash(): newest
@@ -214,7 +213,6 @@ typedef struct {
   uint32_t level_count;
   uint32_t level_capa;
   mrb_value level_store;    /* nil while the levels are inline */
-  re_level levels_inline[RE_LEVELS_INLINE];
   /* The character classes the parse has open, innermost last; see
      re_class_level. They are held as the levels above are, and are the same
      answer to the same question: a class written inside a class is a level
@@ -225,7 +223,6 @@ typedef struct {
   uint32_t class_level_count;
   uint32_t class_level_capa;
   mrb_value class_level_store;  /* nil while the class levels are inline */
-  re_class_level class_levels_inline[RE_CLASS_LEVELS_INLINE];
   /* The alternation that finished last, as the span it covers and how many
      branches it has. The lookbehind arm reads it to tell a body that *is*
      an alternation from one that merely holds one: only the first may give
@@ -251,6 +248,12 @@ typedef struct {
                                arena keeps for the compile; nil until the
                                first one */
   uint16_t num_pending;
+  /* Inline scratch buffers kept at the tail so mrb_re_compile() can zero-init
+     only the prefix up to `levels_inline`. Every element is initialized before
+     use in open_level(), open_class_level(), and add_class(). */
+  re_level levels_inline[RE_LEVELS_INLINE];
+  re_class_level class_levels_inline[RE_CLASS_LEVELS_INLINE];
+  re_literal literal_cp_inline[RE_LITERAL_CP_INLINE];
 } re_compiler;
 
 /* Take the message as a String rather than as a C string, for the messages
@@ -6327,7 +6330,7 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
                mrb_bool binary)
 {
   re_compiler c;
-  memset(&c, 0, sizeof(c));
+  memset(&c, 0, offsetof(re_compiler, levels_inline));
 
   c.binary = binary;
   c.mrb = mrb;
