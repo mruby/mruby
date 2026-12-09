@@ -767,123 +767,85 @@ mpz_sub_int(mpz_ctx_t *ctx, mpz_t *x, mrb_int n)
   trim(x);
 }
 
+/* Multiply: rp[0..n-1] = s1p[0..n-1] * limb; return carry (high limb) */
+static inline mp_limb
+mpn_mul_1(mp_limb *rp, const mp_limb *s1p, size_t n, mp_limb limb)
+{
+  mp_dbl_limb acc = 0;
+  size_t i;
+
+  for (i = 0; i + 4 <= n; i += 4) {
+    acc += (mp_dbl_limb)s1p[i] * limb;
+    rp[i] = (mp_limb)acc;
+    acc >>= DIG_SIZE;
+
+    acc += (mp_dbl_limb)s1p[i+1] * limb;
+    rp[i+1] = (mp_limb)acc;
+    acc >>= DIG_SIZE;
+
+    acc += (mp_dbl_limb)s1p[i+2] * limb;
+    rp[i+2] = (mp_limb)acc;
+    acc >>= DIG_SIZE;
+
+    acc += (mp_dbl_limb)s1p[i+3] * limb;
+    rp[i+3] = (mp_limb)acc;
+    acc >>= DIG_SIZE;
+  }
+
+  for (; i < n; i++) {
+    acc += (mp_dbl_limb)s1p[i] * limb;
+    rp[i] = (mp_limb)acc;
+    acc >>= DIG_SIZE;
+  }
+
+  return (mp_limb)acc;
+}
+
 /* Multiply-and-add: rp[0..n-1] += s1p[0..n-1] * limb; return carry (high limb) */
 static inline mp_limb
 mpn_addmul_1(mp_limb *rp, const mp_limb *s1p, size_t n, mp_limb limb)
 {
-#if defined(__SIZEOF_INT128__) && (__SIZEOF_INT128__ == 16)
-  /* Use 128-bit arithmetic with 8x unrolling for maximum efficiency */
-  unsigned __int128 acc = 0;
-  size_t i;
-
-  /* 8x unrolled loop for large operands */
-  for (i = 0; i + 8 <= n; i += 8) {
-    acc += (unsigned __int128)rp[i] + (unsigned __int128)s1p[i] * (unsigned __int128)limb;
-    rp[i] = (mp_limb)acc;
-    acc >>= DIG_SIZE;
-
-    acc += (unsigned __int128)rp[i+1] + (unsigned __int128)s1p[i+1] * (unsigned __int128)limb;
-    rp[i+1] = (mp_limb)acc;
-    acc >>= DIG_SIZE;
-
-    acc += (unsigned __int128)rp[i+2] + (unsigned __int128)s1p[i+2] * (unsigned __int128)limb;
-    rp[i+2] = (mp_limb)acc;
-    acc >>= DIG_SIZE;
-
-    acc += (unsigned __int128)rp[i+3] + (unsigned __int128)s1p[i+3] * (unsigned __int128)limb;
-    rp[i+3] = (mp_limb)acc;
-    acc >>= DIG_SIZE;
-
-    acc += (unsigned __int128)rp[i+4] + (unsigned __int128)s1p[i+4] * (unsigned __int128)limb;
-    rp[i+4] = (mp_limb)acc;
-    acc >>= DIG_SIZE;
-
-    acc += (unsigned __int128)rp[i+5] + (unsigned __int128)s1p[i+5] * (unsigned __int128)limb;
-    rp[i+5] = (mp_limb)acc;
-    acc >>= DIG_SIZE;
-
-    acc += (unsigned __int128)rp[i+6] + (unsigned __int128)s1p[i+6] * (unsigned __int128)limb;
-    rp[i+6] = (mp_limb)acc;
-    acc >>= DIG_SIZE;
-
-    acc += (unsigned __int128)rp[i+7] + (unsigned __int128)s1p[i+7] * (unsigned __int128)limb;
-    rp[i+7] = (mp_limb)acc;
-    acc >>= DIG_SIZE;
-  }
-
-  /* 4x unrolled loop for medium operands */
-  for (; i + 4 <= n; i += 4) {
-    acc += (unsigned __int128)rp[i] + (unsigned __int128)s1p[i] * (unsigned __int128)limb;
-    rp[i] = (mp_limb)acc;
-    acc >>= DIG_SIZE;
-
-    acc += (unsigned __int128)rp[i+1] + (unsigned __int128)s1p[i+1] * (unsigned __int128)limb;
-    rp[i+1] = (mp_limb)acc;
-    acc >>= DIG_SIZE;
-
-    acc += (unsigned __int128)rp[i+2] + (unsigned __int128)s1p[i+2] * (unsigned __int128)limb;
-    rp[i+2] = (mp_limb)acc;
-    acc >>= DIG_SIZE;
-
-    acc += (unsigned __int128)rp[i+3] + (unsigned __int128)s1p[i+3] * (unsigned __int128)limb;
-    rp[i+3] = (mp_limb)acc;
-    acc >>= DIG_SIZE;
-  }
-
-  /* Handle remaining elements */
-  for (; i < n; i++) {
-    acc += (unsigned __int128)rp[i] + (unsigned __int128)s1p[i] * (unsigned __int128)limb;
-    rp[i] = (mp_limb)acc;
-    acc >>= DIG_SIZE;
-  }
-
-  return (mp_limb)acc;
-
-#else
-  /* Portable double-limb path with 4x unrolling */
+  /* Max sum per step: (B-1) + (B-1) + (B-1)^2 = B^2-1, which fits in mp_dbl_limb */
   mp_dbl_limb acc = 0;
   size_t i;
 
-  /* 4x unrolled loop for better performance */
   for (i = 0; i + 4 <= n; i += 4) {
-    acc += (mp_dbl_limb)rp[i] + (mp_dbl_limb)s1p[i] * (mp_dbl_limb)limb;
-    rp[i] = LOW(acc);
-    acc = HIGH(acc);
+    acc += (mp_dbl_limb)rp[i] + (mp_dbl_limb)s1p[i] * limb;
+    rp[i] = (mp_limb)acc;
+    acc >>= DIG_SIZE;
 
-    acc += (mp_dbl_limb)rp[i+1] + (mp_dbl_limb)s1p[i+1] * (mp_dbl_limb)limb;
-    rp[i+1] = LOW(acc);
-    acc = HIGH(acc);
+    acc += (mp_dbl_limb)rp[i+1] + (mp_dbl_limb)s1p[i+1] * limb;
+    rp[i+1] = (mp_limb)acc;
+    acc >>= DIG_SIZE;
 
-    acc += (mp_dbl_limb)rp[i+2] + (mp_dbl_limb)s1p[i+2] * (mp_dbl_limb)limb;
-    rp[i+2] = LOW(acc);
-    acc = HIGH(acc);
+    acc += (mp_dbl_limb)rp[i+2] + (mp_dbl_limb)s1p[i+2] * limb;
+    rp[i+2] = (mp_limb)acc;
+    acc >>= DIG_SIZE;
 
-    acc += (mp_dbl_limb)rp[i+3] + (mp_dbl_limb)s1p[i+3] * (mp_dbl_limb)limb;
-    rp[i+3] = LOW(acc);
-    acc = HIGH(acc);
+    acc += (mp_dbl_limb)rp[i+3] + (mp_dbl_limb)s1p[i+3] * limb;
+    rp[i+3] = (mp_limb)acc;
+    acc >>= DIG_SIZE;
   }
 
-  /* Handle remaining elements */
   for (; i < n; i++) {
-    acc += (mp_dbl_limb)rp[i] + (mp_dbl_limb)s1p[i] * (mp_dbl_limb)limb;
-    rp[i] = LOW(acc);
-    acc = HIGH(acc);
+    acc += (mp_dbl_limb)rp[i] + (mp_dbl_limb)s1p[i] * limb;
+    rp[i] = (mp_limb)acc;
+    acc >>= DIG_SIZE;
   }
 
   return (mp_limb)acc;
-#endif
 }
 
-/* w = u * v (optimized schoolbook using mpn_addmul_1) */
+/* w = u * v (optimized schoolbook using mpn_mul_1 / mpn_addmul_1) */
 static void
 mpz_mul_basic(mpz_ctx_t *ctx, mpz_t *ww, mpz_t *u, mpz_t *v)
 {
-  if (zero_p(u) || zero_p(v)) {
+  if (zero_p(u) || zero_p(v) || u->sz == 0 || v->sz == 0) {
     zero(ww);
     return;
   }
 
-  /* Ensure outer loop iterates over the shorter operand for better cache use */
+  /* Ensure outer loop iterates over the shorter operand b */
   mpz_t *a, *b;
   if (v->sz > u->sz) {
     a = v; b = u;
@@ -897,10 +859,8 @@ mpz_mul_basic(mpz_ctx_t *ctx, mpz_t *ww, mpz_t *u, mpz_t *v)
     mp_limb scalar = b->p[0];
     mpz_t w;
     mpz_init_heap(ctx, &w, a->sz + 1);
-    mpn_zero(w.p, a->sz + 1);
 
-    mp_limb carry = mpn_addmul_1(w.p, a->p, a->sz, scalar);
-    w.p[a->sz] = carry;
+    w.p[a->sz] = mpn_mul_1(w.p, a->p, a->sz, scalar);
 
     w.sn = a->sn * b->sn;
     trim(&w);
@@ -910,22 +870,21 @@ mpz_mul_basic(mpz_ctx_t *ctx, mpz_t *ww, mpz_t *u, mpz_t *v)
 
   mpz_t w;
   mpz_init_heap(ctx, &w, a->sz + b->sz);
-  mpn_zero(w.p, a->sz + b->sz);
 
-  for (size_t j = 0; j < a->sz; j++) {
-    mp_limb a_limb = a->p[j];
-    if (a_limb == 0) continue;
+  if (b->p[0] != 0) {
+    w.p[a->sz] = mpn_mul_1(w.p, a->p, a->sz, b->p[0]);
+  }
+  else {
+    mpn_zero(w.p, a->sz + 1);
+  }
 
-    mp_limb carry = mpn_addmul_1(w.p + j, b->p, b->sz, a_limb);
-
-    /* Properly handle carry propagation to avoid overflow */
-    size_t k = j + b->sz;
-    while (carry && k < a->sz + b->sz) {
-      mp_dbl_limb sum = (mp_dbl_limb)w.p[k] + (mp_dbl_limb)carry;
-      w.p[k] = LOW(sum);
-      carry = HIGH(sum);
-      k++;
+  for (size_t j = 1; j < b->sz; j++) {
+    mp_limb b_limb = b->p[j];
+    if (b_limb == 0) {
+      w.p[j + a->sz] = 0;
+      continue;
     }
+    w.p[j + a->sz] = mpn_addmul_1(w.p + j, a->p, a->sz, b_limb);
   }
 
   w.sn = a->sn * b->sn;
@@ -970,14 +929,31 @@ static void
 mpz_mul_basic_limbs(mp_limb *result, const mp_limb *x, size_t x_len,
                     const mp_limb *y, size_t y_len)
 {
-  mpn_zero(result, x_len + y_len);
+  if (x_len == 0 || y_len == 0) {
+    mpn_zero(result, x_len + y_len);
+    return;
+  }
 
-  for (size_t i = 0; i < x_len; i++) {
-    if (x[i] == 0) continue;
-    mp_limb carry = mpn_addmul_1(result + i, y, y_len, x[i]);
-    if (i + y_len < x_len + y_len) {
-      result[i + y_len] += carry;
+  /* Ensure outer loop iterates over the shorter operand y */
+  if (y_len > x_len) {
+    const mp_limb *tp = x; x = y; y = tp;
+    size_t tl = x_len; x_len = y_len; y_len = tl;
+  }
+
+  if (y[0] != 0) {
+    result[x_len] = mpn_mul_1(result, x, x_len, y[0]);
+  }
+  else {
+    mpn_zero(result, x_len + 1);
+  }
+
+  for (size_t j = 1; j < y_len; j++) {
+    mp_limb y_limb = y[j];
+    if (y_limb == 0) {
+      result[j + x_len] = 0;
+      continue;
     }
+    result[j + x_len] = mpn_addmul_1(result + j, x, x_len, y_limb);
   }
 }
 
