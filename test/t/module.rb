@@ -1092,3 +1092,14 @@ assert('constant lookup #6506') do
     end
   end
 end
+
+assert('Module#const_get keeps the path across const_missing') do
+  path = "ConstGetPathUnknown" + "y" * 40 + "::Bar"
+  m = Module.new
+  m.define_singleton_method(:const_missing) do |n|
+    path.replace("q" * 4000)
+    GC.start
+    m
+  end
+  assert_equal m, m.const_get(path)
+end

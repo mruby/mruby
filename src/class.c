@@ -4031,6 +4031,9 @@ mrb_mod_const_get(mrb_state *mrb, mrb_value mod)
 
   /* const get with class path string */
   mrb_ensure_string_type(mrb, path);
+  /* const_missing runs Ruby, which can change the string under ptr and
+     reach a copy through ObjectSpace: walk a frozen copy */
+  path = mrb_str_dup_frozen(mrb, path);
 
   char *ptr = RSTRING_PTR(path);
   mrb_int len = RSTRING_LEN(path);
