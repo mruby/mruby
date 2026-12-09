@@ -616,7 +616,9 @@ mrb_re_charlen(const char *s, const char *end, mrb_bool binary)
 static inline uint32_t
 mrb_re_decode_char(const char *s, const char *end, int *len, mrb_bool binary)
 {
-  if (binary) {
+  /* ASCII is answered here without calling into the UTF-8 decoder, matching
+     mrb_re_charlen() above. */
+  if (binary || (s < end && (uint8_t)*s < 0x80)) {
     if (len) *len = 1;
     return (uint8_t)*s;
   }

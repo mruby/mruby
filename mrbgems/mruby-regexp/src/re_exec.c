@@ -221,20 +221,52 @@ skip_to_end_window(const mrb_regexp_pattern *pat, const char *sp,
    the same number. A byte has no type, so it is in the class through a
    negated bracket and not through a positive one. utf8_any is the answer for
    either, being about the byte being non-ASCII at all. */
+/* Non-ASCII path of class_match(): ranges[] is sorted and disjoint (codepoint
+   ranges first, then RE_CLASS_BYTE-tagged byte ranges), so classes with many
+   ranges (such as Unicode properties like \p{L} or \p{Lu}) binary-search in
+   O(log N) instead of scanning linearly. */
 static mrb_bool
-class_match(const re_charclass *cc, uint32_t cp, mrb_bool raw)
+class_match_nonascii(const re_charclass *cc, uint32_t cp, mrb_bool raw)
 {
-  if (cp < 128) {
-    return (cc->bitmap[cp >> 3] >> (cp & 7)) & 1;
-  }
   if (raw) cp |= RE_CLASS_BYTE;
-  for (uint32_t i = 0; i < cc->num_ranges; i++) {
-    if (cp >= cc->ranges[2*i] && cp <= cc->ranges[2*i + 1]) return TRUE;
+  uint32_t n = cc->num_ranges;
+  const uint32_t *ranges = cc->ranges;
+  if (n > 8) {
+    uint32_t lo = 0, hi = n;
+    while (lo < hi) {
+      uint32_t mid = lo + (hi - lo) / 2;
+      if (cp > ranges[2 * mid + 1]) {
+        lo = mid + 1;
+      }
+      else if (cp < ranges[2 * mid]) {
+        hi = mid;
+      }
+      else {
+        return TRUE;
+      }
+    }
+  }
+  else {
+    for (uint32_t i = 0; i < n; i++) {
+      if (cp >= ranges[2 * i] && cp <= ranges[2 * i + 1]) return TRUE;
+    }
   }
 #ifdef RE_UNICODE_CTYPE
   if (RE_CLASS_HAS_CTYPE(cc)) return mrb_re_class_ctype_match(cc, cp);
 #endif
   return cc->utf8_any;
+}
+
+/* Check if the current input character matches a character class. ASCII
+   (cp < 128) hits the bitmap inline; non-ASCII falls back to
+   class_match_nonascii(). */
+static inline mrb_bool
+class_match(const re_charclass *cc, uint32_t cp, mrb_bool raw)
+{
+  if (cp < 128) {
+    return (cc->bitmap[cp >> 3] >> (cp & 7)) & 1;
+  }
+  return class_match_nonascii(cc, cp, raw);
 }
 
 /* The fold of one unit of the subject. A byte-indexed subject hands out
@@ -1041,14 +1073,8 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
     next.count = 0;
 
     int ch = (uint8_t)*sp;
-    int advance = mrb_re_charlen(sp, str_end, s.binary);
-    /* Decoded codepoint of the current input char. Identical to `ch`
-       for ASCII; lazily decoded only when the char is multi-byte. */
-    uint32_t curr_cp = (uint32_t)ch;
-    if (!s.binary && advance > 1) {
-      int dlen = 0;
-      curr_cp = mrb_re_decode_char(sp, str_end, &dlen, s.binary);
-    }
+    int advance = 1;
+    uint32_t curr_cp = mrb_re_decode_char(sp, str_end, &advance, s.binary);
     /* A non-ASCII byte that stands alone is a byte, not the character its
        number spells: every byte of a byte-indexed subject, and a byte that
        starts no whole character in a decoded one. */
@@ -1623,7 +1649,7 @@ bt_match(bt_state *m, const char *sp, uint32_t pc)
         uint32_t cp_ = mrb_re_decode_char(sp, str_end, &dlen, binary);
         mrb_bool raw = (dlen == 1 && (uint8_t)*sp >= 0x80);
         if (!class_match(&pat->classes[inst.offset], cp_, raw)) goto fail;
-        sp += mrb_re_charlen(sp, str_end, binary);
+        sp += dlen;
       }
       pc++;
       break;
@@ -1635,7 +1661,7 @@ bt_match(bt_state *m, const char *sp, uint32_t pc)
         uint32_t cp_ = mrb_re_decode_char(sp, str_end, &dlen, binary);
         mrb_bool raw = (dlen == 1 && (uint8_t)*sp >= 0x80);
         if (class_match(&pat->classes[inst.offset], cp_, raw)) goto fail;
-        sp += mrb_re_charlen(sp, str_end, binary);
+        sp += dlen;
       }
       pc++;
       break;
