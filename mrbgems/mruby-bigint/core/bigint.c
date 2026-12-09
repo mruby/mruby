@@ -5174,11 +5174,15 @@ mpz_bits(const mpz_t *x)
 
   size_t limb_bits = sizeof(mp_limb) * 8;
 
-  // Get the most significant limb
+  /* Get the most significant non-zero limb */
   size_t i = x->sz - 1;
+  while (i > 0 && x->p[i] == 0) {
+    i--;
+  }
   mp_limb high = x->p[i];
+  if (high == 0) return 0;
 
-  // Number of bits = total full limbs + significant bits in top limb
+  /* Number of bits = total full limbs + significant bits in top limb */
   return i * limb_bits + (limb_bits - lzb(high));
 }
 
@@ -5820,36 +5824,41 @@ mrb_bint_as_float(mrb_state *mrb, mrb_value self)
      them into the lowest one: converting those bits rounds to nearest, ties
      to even, as the whole number would. They fit in an int64_t and in a
      double exactly, so no conversion on the way rounds them first. */
-  enum { KEEP_BITS = MRB_FLT_MANT_DIG + 2 };
   size_t bits = mpz_bits(&m);
+  if (bits == 0) return 0.0;
+  if (bits > (size_t)MRB_FLT_MAX_EXP) {
+    return m.sn < 0 ? -(mrb_float)INFINITY : (mrb_float)INFINITY;
+  }
+
+  enum { KEEP_BITS = MRB_FLT_MANT_DIG + 2 };
   size_t shift = bits > KEEP_BITS ? bits - KEEP_BITS : 0;
-  uint64_t top = 0;
-  mrb_bool sticky = FALSE;
+  size_t start = shift / DIG_SIZE;
+  size_t rem = shift % DIG_SIZE;
+  size_t top_idx = (bits - 1) / DIG_SIZE;
+  uint64_t top = (uint64_t)(m.p[start] >> rem);
 
-  for (size_t i = 0; i < m.sz; i++) {
-    size_t pos = i * DIG_SIZE;  /* the bit the digit starts at */
-    mp_limb d = m.p[i];
+  for (size_t i = start + 1; i <= top_idx; i++) {
+    top |= (uint64_t)m.p[i] << ((i - start) * DIG_SIZE - rem);
+  }
 
-    if (pos + DIG_SIZE <= shift) {
-      sticky |= d != 0;
-    }
-    else if (pos < shift) {
-      size_t low = shift - pos;
-      sticky |= (d & (((mp_limb)1 << low) - 1)) != 0;
-      top |= (uint64_t)(d >> low);
+  if ((top & 1) == 0 && shift > 0) {
+    if (rem > 0 && (m.p[start] & (((mp_limb)1 << rem) - 1)) != 0) {
+      top |= 1;
     }
     else {
-      top |= (uint64_t)d << (pos - shift);
+      for (size_t i = start; i > 0; i--) {
+        if (m.p[i - 1] != 0) {
+          top |= 1;
+          break;
+        }
+      }
     }
   }
-  if (sticky) top |= 1;
 
-  /* past 2048 the result is infinite whatever the shift */
-  int e = shift > 2048 ? 2048 : (int)shift;
 #ifdef MRB_USE_FLOAT32
-  mrb_float val = ldexpf((float)(int64_t)top, e);
+  mrb_float val = ldexpf((float)(int64_t)top, (int)shift);
 #else
-  mrb_float val = ldexp((double)(int64_t)top, e);
+  mrb_float val = ldexp((double)(int64_t)top, (int)shift);
 #endif
 
   if (m.sn < 0) {

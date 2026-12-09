@@ -325,6 +325,35 @@ assert 'Integer#to_f of a Bigint rounds to nearest' do
   assert_equal Float::INFINITY, (2**2000 + 1).to_f
   assert_equal(-Float::INFINITY, (-(2**2000)).to_f)
   assert_equal Float::INFINITY, (2**3000).to_f
+
+  # Boundary at Float::MAX_EXP: 2**MAX_EXP - 2**(MAX_EXP - MANT_DIG - 1)
+  # is an exact halfway tie above Float::MAX (odd mantissa) and rounds to Inf,
+  # while 1 less rounds to Float::MAX.
+  max_exp = Float::MAX_EXP
+  half_top = 2**(max_exp - Float::MANT_DIG - 1)
+  boundary = 2**max_exp - half_top
+  assert_equal Float::INFINITY, boundary.to_f
+  assert_equal(-Float::INFINITY, (-boundary).to_f)
+  assert_equal Float::MAX, (boundary - 1).to_f
+  assert_equal(-Float::MAX, (-(boundary - 1)).to_f)
+  assert_equal Float::INFINITY, (2**max_exp).to_f
+  assert_equal(-Float::INFINITY, (-(2**max_exp)).to_f)
+
+  # Sticky bit below mantissa window: both in low bits of start limb (rem > 0)
+  # and in lower limbs, plus the shift % 32 == 0 boundary (rem == 0).
+  wide = 2**(Float::MANT_DIG + 63) # bits = MANT_DIG + 64, shift = 62, rem = 30
+  wide_ulp = 2**64
+  wide_half = 2**63
+  assert_equal wide, (wide + wide_half).to_f.to_i
+  assert_equal wide + wide_ulp, (wide + wide_half + 1).to_f.to_i
+  assert_equal wide + wide_ulp, (wide + wide_half + 2**31).to_f.to_i
+  assert_equal wide + wide_ulp, (wide + wide_half + 2**61).to_f.to_i
+  # shift % 32 == 0 boundary (bits = MANT_DIG + 2 + 64 -> shift = 64, rem = 0)
+  w32 = 2**(Float::MANT_DIG + 1 + 64)
+  w32_ulp = 2**66
+  w32_half = 2**65
+  assert_equal w32, (w32 + w32_half).to_f.to_i
+  assert_equal w32 + w32_ulp, (w32 + w32_half + 1).to_f.to_i
 end
 
 assert 'Integer#fdiv with a Bigint too big for a Float' do

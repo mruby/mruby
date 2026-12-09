@@ -469,18 +469,7 @@ static mrb_bool int_zero_p(mrb_state *mrb, mrb_value x);
 static mrb_float
 int_round_to_float(mrb_state *mrb, mrb_value z)
 {
-  mrb_int shift = int_bit_length(z) - MRB_FLT_MANT_DIG;
-  if (shift <= 0) return mrb_as_float(mrb, z);
-
-  z = mrb_as_bint(mrb, z);
-  mrb_value m = mrb_bint_rshift(mrb, z, shift);
-  mrb_value low = mrb_bint_sub(mrb, z, mrb_bint_lshift(mrb, mrb_as_bint(mrb, m), shift));
-  mrb_value half = mrb_bint_lshift(mrb, mrb_bint_new_int(mrb, 1), shift - 1);
-  mrb_int cmp = mrb_bint_cmp(mrb, mrb_as_bint(mrb, low), half);
-  mrb_float f = mrb_as_float(mrb, m);  /* exact: m has MRB_FLT_MANT_DIG bits */
-
-  if (cmp > 0 || (cmp == 0 && fmod(f, 2) != 0)) f += 1;
-  return ldexp(f, (int)shift);
+  return mrb_bigint_p(z) ? mrb_bint_as_float(mrb, z) : (mrb_float)mrb_integer(z);
 }
 
 /* The bits CRuby's big_fdiv cuts the divisor to: those of a Float's
