@@ -400,3 +400,25 @@ assert('a -r library that loads still runs the program') do
   File.write(lib.path, "def libfn; 42; end\n")
   assert_mruby("42\n", "", true, ["-r", lib.path, "-e", "puts libfn"])
 end
+
+assert('a C call keeps its receiver while it falls to method_missing') do
+  # The sort block's answer is held by nothing but the call that asks it
+  # `> 0`; the call allocated for method_missing before it put the receiver
+  # on the stack, and the GC freed it there. A fresh process keeps the heap
+  # in the state that shows it.
+  script = Tempfile.new(['sortmm', '.rb'])
+  File.write(script.path, <<~'RUBY')
+    cmp = Class.new do
+      def initialize(v) = @v = v
+      def method_missing(m, *a)
+        Array.new(50) { "pad" * 4 }
+        m == :> ? @v > 0 : @v < 0
+      end
+      def respond_to_missing?(*) = true
+    end
+    a = (1..300).map { |i| (i * 7919) % 1000 }
+    5.times { raise "misordered" unless a.sort == a.sort { |x, y| cmp.new(x <=> y) } }
+    puts "ok"
+  RUBY
+  assert_mruby("ok\n", "", true, [script.path])
+end

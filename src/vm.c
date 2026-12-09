@@ -1446,7 +1446,7 @@ mrb_args_pack_positional(mrb_state *mrb)
 }
 
 static void
-funcall_args_capture(mrb_state *mrb, int stoff, mrb_int argc, const mrb_value *argv, mrb_value block, mrb_callinfo *ci)
+funcall_args_capture(mrb_state *mrb, int stoff, mrb_value self, mrb_int argc, const mrb_value *argv, mrb_value block, mrb_callinfo *ci)
 {
   if (argc < 0 || argc > INT32_MAX) {
     mrb_raisef(mrb, E_ARGUMENT_ERROR, "negative or too big argc for funcall (%i)", argc);
@@ -1456,6 +1456,10 @@ funcall_args_capture(mrb_state *mrb, int stoff, mrb_int argc, const mrb_value *a
   if (argc < CALL_MAXARGS) {
     mrb_int extends = stoff + argc + 2 /* self + block */;
     stack_extend_adjust(mrb, extends, &argv);
+    /* The receiver goes on the stack first, where the GC sees it: the caller
+       may hold it nowhere else, and what comes next allocates (the splat
+       below, the method_missing arguments after it). */
+    mrb->c->ci->stack[stoff] = self;
 
     mrb_value *args = mrb->c->ci->stack + stoff + 1 /* self */;
     stack_copy(args, argv, argc);
@@ -1465,6 +1469,7 @@ funcall_args_capture(mrb_state *mrb, int stoff, mrb_int argc, const mrb_value *a
   else {
     int extends = stoff + 3 /* self + splat + block */;
     stack_extend_adjust(mrb, extends, &argv);
+    mrb->c->ci->stack[stoff] = self;
 
     mrb_value *args = mrb->c->ci->stack + stoff + 1 /* self */;
     args[0] = mrb_ary_new_from_values(mrb, argc, argv);
@@ -1540,7 +1545,7 @@ mrb_funcall_with_block(mrb_state *mrb, mrb_value self, mrb_sym mid, mrb_int argc
     }
     blk = ensure_block(mrb, blk);
     ci = cipush(mrb, n, CINFO_DIRECT, NULL, NULL, BLK_PTR(blk), 0, 0);
-    funcall_args_capture(mrb, 0, argc, argv, blk, ci);
+    funcall_args_capture(mrb, 0, self, argc, argv, blk, ci);
     ci->u.target_class = mrb_class(mrb, self);
     m = mrb_vm_find_method(mrb, ci->u.target_class, &ci->u.target_class, mid);
     if (MRB_METHOD_UNDEF_P(m)) {
@@ -1953,7 +1958,7 @@ yield_with_attr(mrb_state *mrb, mrb_value b, mrb_int argc, const mrb_value *argv
     mid = ci->mid;
   }
   ci = cipush(mrb, n, CINFO_DIRECT, NULL, NULL, NULL, mid, 0);
-  funcall_args_capture(mrb, 0, argc, argv, mrb_nil_value(), ci);
+  funcall_args_capture(mrb, 0, self, argc, argv, mrb_nil_value(), ci);
   ci->u.target_class = c;
   ci->proc = p;
   if (vis_break) {

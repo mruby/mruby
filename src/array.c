@@ -2327,6 +2327,10 @@ cmpint(mrb_state *mrb, mrb_value c, mrb_value a, mrb_value b)
     return mrb_bint_cmp(mrb, c, mrb_fixnum_value(0));
   }
 #endif
+  /* The block's answer is held nowhere once the block returns, and the
+     two sends below may each run the GC: the arena keeps it over both (the
+     caller restores it). */
+  mrb_gc_protect(mrb, c);
   mrb_value zero = mrb_fixnum_value(0);
   if (mrb_test(mrb_funcall_argv1(mrb, c, MRB_OPSYM(gt), zero))) return 1;
   if (mrb_test(mrb_funcall_argv1(mrb, c, MRB_OPSYM(lt), zero))) return -1;
