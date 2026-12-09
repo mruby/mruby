@@ -983,3 +983,44 @@ assert('Bigint left shift of zero base with large width') do
   assert_equal 0, BigintTest.unnormalized(0) << (1 << 30)
   assert_raise(RangeError) { (1 << 100) << (1 << 30) }
 end
+
+assert('Bigint pool temp zero-initialization, comparison, and heap GC free') do
+  # Exercise stack pool reuse across division, modulo, pow, and gcd
+  a = (1 << 300) - 1
+  b = (1 << 150) + 123456789
+  c = (1 << 400) + (1 << 200) + 7
+  10.times do |i|
+    x = a * (i + 3) + c
+    y = b + i * 97
+    q, r = x.divmod(y)
+    assert_equal x, q * y + r
+    assert_equal r, x % y
+    assert_equal q, x / y
+    assert_equal 0, (x * y) % y
+    assert_equal 1, x.pow(0, y)
+    assert_equal((x * x) % y, x.pow(2, y))
+    g = x.gcd(y)
+    assert_equal 0, x % g
+    assert_equal 0, y % g
+  end
+
+  # Compare bigints across embedded and heap sizes and signs
+  s1 = (1 << 100) + 1
+  s2 = (1 << 100) + 2
+  h1 = (1 << 500) + 1
+  h2 = (1 << 500) + 2
+  assert_equal(-1, s1 <=> s2)
+  assert_equal 0, s1 <=> (s2 - 1)
+  assert_equal 1, s2 <=> s1
+  assert_equal(-1, -s2 <=> -s1)
+  assert_equal 1, s1 <=> -s1
+  assert_equal(-1, -h2 <=> h1)
+  assert_equal(-1, h1 <=> h2)
+  assert_equal 0, h1 <=> (h2 - 1)
+  assert_equal 1, h2 <=> h1
+
+  # Allocate and collect heap-backed bigints via GC
+  200.times { |i| (1 << 600) + i }
+  GC.start
+  assert_equal((1 << 600) + 42, (1 << 600) + 42)
+end
