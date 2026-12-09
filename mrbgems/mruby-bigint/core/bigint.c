@@ -4622,11 +4622,27 @@ mpz_gcd(mpz_ctx_t *ctx, mpz_t *gg, mpz_t *aa, mpz_t *bb)
     goto cleanup;
   }
 
-  /* Fast path for single-limb numbers */
-  if (aa->sz <= 1 && bb->sz <= 1) {
-    mp_limb a_limb = (aa->sz == 0) ? 0 : aa->p[0];
-    mp_limb b_limb = (bb->sz == 0) ? 0 : bb->p[0];
-    mp_limb result = limb_gcd(a_limb, b_limb);
+  /* Fast path when at least one operand is a single limb */
+  if (aa->sz <= 1 || bb->sz <= 1) {
+    mpz_t *small_z = (aa->sz <= 1) ? aa : bb;
+    mpz_t *big = (aa->sz <= 1) ? bb : aa;
+    mp_limb s = (small_z->sz == 0) ? 0 : small_z->p[0];
+    if (s == 0) {
+      mpz_abs(ctx, gg, big);
+      goto cleanup;
+    }
+    mp_limb rem;
+    if (big->sz <= 1) {
+      rem = (big->sz == 0) ? 0 : big->p[0];
+    }
+    else {
+      mp_dbl_limb r = 0;
+      for (size_t i = big->sz; i > 0; i--) {
+        r = ((r << DIG_SIZE) | big->p[i - 1]) % s;
+      }
+      rem = (mp_limb)r;
+    }
+    mp_limb result = limb_gcd(s, rem);
 
     mpz_init(ctx, gg);
     if (result == 0) {
@@ -5729,11 +5745,11 @@ static mrb_value
 bint_sub(mrb_state *mrb, mrb_value x, mrb_value y, mrb_bool norm)
 {
   mpz_t a, b, z;
-  mp_limb bbuf[MPZ_INT_LIMBS];
+  mp_limb abuf[MPZ_INT_LIMBS], bbuf[MPZ_INT_LIMBS];
   MPZ_CTX_INIT(mrb, ctx, pool);
 
-  bint_as_mpz(RBIGINT(x), &a);
-  if (mrb_integer_p(y)) {
+  bint_operand(mrb, &x, &a, abuf);
+  if (mrb_integer_p(y) && a.sz > 1 && a.p[a.sz - 1] != 0) {
     mrb_int n = mrb_integer(y);
     if (int_fit_limb_p(n)) {
       mpz_init_set(ctx, &z, &a);
@@ -5764,7 +5780,7 @@ mrb_bint_sub(mrb_state *mrb, mrb_value x, mrb_value y)
 {
 #ifndef MRB_NO_FLOAT
   if (mrb_float_p(y)) {
-    mrb_float v1 = mrb_bint_as_float(mrb, x);
+    mrb_float v1 = mrb_bigint_p(x) ? mrb_bint_as_float(mrb, x) : (mrb_float)mrb_as_int(mrb, x);
     mrb_float v2 = mrb_float(y);
     return mrb_float_value(mrb,v1-v2);
   }
@@ -5815,23 +5831,26 @@ mrb_bint_div(mrb_state *mrb, mrb_value x, mrb_value y)
 {
   if (mrb_integer_p(y)) {
     if (mrb_integer(y) == 0) mrb_int_zerodiv(mrb);
-    if (mrb_integer(y) == 1) return bint_norm_value(mrb, RBIGINT(x));
+    if (mrb_integer(y) == 1) {
+      return mrb_bigint_p(x) ? bint_norm_value(mrb, RBIGINT(x))
+                             : mrb_int_value(mrb, mrb_as_int(mrb, x));
+    }
   }
 #ifndef MRB_NO_FLOAT
   if (mrb_float_p(y)) {
-    mrb_float v1 = mrb_bint_as_float(mrb, x);
+    mrb_float v1 = mrb_bigint_p(x) ? mrb_bint_as_float(mrb, x) : (mrb_float)mrb_as_int(mrb, x);
     mrb_float v2 = mrb_float(y);
     return mrb_float_value(mrb,v1*v2);
   }
 #endif
   mpz_t a, b, z;
-  mp_limb bbuf[MPZ_INT_LIMBS];
+  mp_limb abuf[MPZ_INT_LIMBS], bbuf[MPZ_INT_LIMBS];
 
   bint_operand(mrb, &y, &b, bbuf);
   if (zero_p(&b) || uzero_p(&b)) {
     mrb_int_zerodiv(mrb);
   }
-  bint_as_mpz(RBIGINT(x), &a);
+  bint_operand(mrb, &x, &a, abuf);
 
   MPZ_CTX_INIT(mrb, ctx, pool);
   mpz_init(ctx, &z);
@@ -5939,12 +5958,12 @@ mrb_bint_divmod(mrb_state *mrb, mrb_value x, mrb_value y)
     mrb_int_zerodiv(mrb);
   }
   mpz_t a, b, c, d;
-  mp_limb bbuf[MPZ_INT_LIMBS];
+  mp_limb abuf[MPZ_INT_LIMBS], bbuf[MPZ_INT_LIMBS];
   bint_operand(mrb, &y, &b, bbuf);
   if (zero_p(&b) || uzero_p(&b)) {
     mrb_int_zerodiv(mrb);
   }
-  bint_as_mpz(RBIGINT(x), &a);
+  bint_operand(mrb, &x, &a, abuf);
 
   MPZ_CTX_INIT(mrb, ctx, pool);
   mpz_init(ctx, &c);
@@ -6029,8 +6048,9 @@ mrb_value
 mrb_bint_pow(mrb_state *mrb, mrb_value x, mrb_value y)
 {
   mpz_t a;
+  mp_limb abuf[MPZ_INT_LIMBS];
 
-  bint_as_mpz(RBIGINT(x), &a);
+  bint_operand(mrb, &x, &a, abuf);
   switch (mrb_type(y)) {
   case MRB_TT_INTEGER:
     break;
@@ -6064,11 +6084,11 @@ mrb_value
 mrb_bint_powm(mrb_state *mrb, mrb_value x, mrb_value exp, mrb_value mod)
 {
   mpz_t a, b, c, z;
-  mp_limb ebuf[MPZ_INT_LIMBS], cbuf[MPZ_INT_LIMBS];
+  mp_limb abuf[MPZ_INT_LIMBS], ebuf[MPZ_INT_LIMBS], cbuf[MPZ_INT_LIMBS];
   mrb_bool neg_mod = FALSE;
   MPZ_CTX_INIT(mrb, ctx, pool);
 
-  bint_as_mpz(RBIGINT(x), &a);
+  bint_operand(mrb, &x, &a, abuf);
   bint_operand(mrb, &mod, &c, cbuf);
   if (zero_p(&c) || uzero_p(&c)) {
     mrb_int_zerodiv(mrb);
@@ -6467,8 +6487,9 @@ mrb_value
 mrb_bint_lshift(mrb_state *mrb, mrb_value x, mrb_int width)
 {
   mpz_t a, z;
+  mp_limb abuf[MPZ_INT_LIMBS];
 
-  bint_as_mpz(RBIGINT(x), &a);
+  bint_operand(mrb, &x, &a, abuf);
   if (zero_p(&a)) {
     return mrb_fixnum_value(0);
   }
@@ -6493,8 +6514,9 @@ mrb_value
 mrb_bint_rshift(mrb_state *mrb, mrb_value x, mrb_int width)
 {
   mpz_t a, z;
+  mp_limb abuf[MPZ_INT_LIMBS];
 
-  bint_as_mpz(RBIGINT(x), &a);
+  bint_operand(mrb, &x, &a, abuf);
   if (zero_p(&a)) {
     return mrb_fixnum_value(0);
   }
@@ -6706,13 +6728,16 @@ mrb_bint_reduce(mrb_state *mrb, mrb_value *xp, mrb_value *yp)
   MPZ_CTX_INIT(mrb, ctx, pool);
 
   mpz_init(ctx, &r);
-  mpz_init(ctx, &a); mpz_init(ctx, &b);
-
   bint_as_mpz(RBIGINT(*xp), &x);
   bint_as_mpz(RBIGINT(*yp), &y);
 
   mpz_gcd(ctx, &r, &x, &y);
+  if (r.sz == 1 && r.p[0] == 1) {
+    mpz_clear(ctx, &r);
+    return;
+  }
 
+  mpz_init(ctx, &a); mpz_init(ctx, &b);
   mpz_mdiv(ctx, &a, &x, &r);
   mpz_mdiv(ctx, &b, &y, &r);
 
@@ -6729,11 +6754,12 @@ mrb_value
 mrb_bint_gcd(mrb_state *mrb, mrb_value x, mrb_value y)
 {
   mpz_t r, a, b;
+  mp_limb abuf[MPZ_INT_LIMBS], bbuf[MPZ_INT_LIMBS];
   MPZ_CTX_INIT(mrb, ctx, pool);
 
   mpz_init(ctx, &r);
-  bint_as_mpz(RBIGINT(x), &a);
-  bint_as_mpz(RBIGINT(y), &b);
+  bint_operand(mrb, &x, &a, abuf);
+  bint_operand(mrb, &y, &b, bbuf);
 
   mpz_gcd(ctx, &r, &a, &b);
 
@@ -6744,9 +6770,10 @@ mrb_value
 mrb_bint_lcm(mrb_state *mrb, mrb_value x, mrb_value y)
 {
   mpz_t gcd_val, x_mpz, y_mpz, abs_x, abs_y, quotient, result_mpz;
+  mp_limb xbuf[MPZ_INT_LIMBS], ybuf[MPZ_INT_LIMBS];
 
-  bint_as_mpz(RBIGINT(x), &x_mpz);
-  bint_as_mpz(RBIGINT(y), &y_mpz);
+  bint_operand(mrb, &x, &x_mpz, xbuf);
+  bint_operand(mrb, &y, &y_mpz, ybuf);
 
   if (zero_p(&x_mpz) || zero_p(&y_mpz)) {
     return mrb_fixnum_value(0);
@@ -6759,10 +6786,14 @@ mrb_bint_lcm(mrb_state *mrb, mrb_value x, mrb_value y)
   abs_y = y_mpz;
   abs_y.sn = 1;
 
+  if (ucmp(&abs_x, &abs_y) > 0) {
+    mpz_swap(&abs_x, &abs_y);
+  }
+
   mpz_init(ctx, &gcd_val);
   mpz_gcd(ctx, &gcd_val, &abs_x, &abs_y);
 
-  /* LCM = (abs_x / gcd) * abs_y — divide first to reduce intermediate size */
+  /* LCM = (abs_x / gcd) * abs_y — divide smaller operand first */
   mpz_init(ctx, &result_mpz);
   if (gcd_val.sz == 1 && gcd_val.p[0] == 1) {
     mpz_mul(ctx, &result_mpz, &abs_x, &abs_y);

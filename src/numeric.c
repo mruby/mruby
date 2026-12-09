@@ -267,7 +267,7 @@ mrb_int_pow(mrb_state *mrb, mrb_value x, mrb_value y)
     if (exp & 1) {
       if (mrb_int_mul_overflow(result, base, &result)) {
 #ifdef MRB_USE_BIGINT
-        return mrb_bint_pow(mrb, mrb_bint_new_int(mrb, mrb_integer(x)), y);
+        return mrb_bint_pow(mrb, x, y);
 #else
         mrb_int_overflow(mrb, "power");
 #endif
@@ -277,7 +277,7 @@ mrb_int_pow(mrb_state *mrb, mrb_value x, mrb_value y)
     if (exp == 0) break;
     if (mrb_int_mul_overflow(base, base, &base)) {
 #ifdef MRB_USE_BIGINT
-      return mrb_bint_pow(mrb, mrb_bint_new_int(mrb, mrb_integer(x)), y);
+      return mrb_bint_pow(mrb, x, y);
 #else
       mrb_int_overflow(mrb, "power");
 #endif
@@ -377,7 +377,7 @@ int_div(mrb_state *mrb, mrb_value x)
 #ifdef MRB_USE_BIGINT
   case MRB_TT_INTEGER:
   case MRB_TT_BIGINT:
-    return mrb_bint_div(mrb, mrb_as_bint(mrb, x), y);
+    return mrb_bint_div(mrb, x, y);
 #endif
 #ifdef MRB_USE_RATIONAL
   case MRB_TT_RATIONAL:
@@ -444,11 +444,8 @@ int_idiv(mrb_state *mrb, mrb_value x)
 #endif
   NUM_COERCE(mrb, x, mrb_get_arg1(mrb), MRB_SYM(div));
 #ifdef MRB_USE_BIGINT
-  if (mrb_bigint_p(x)) {
+  if (mrb_bigint_p(x) || mrb_bigint_p(mrb_get_arg1(mrb))) {
     return mrb_bint_div(mrb, x, mrb_get_arg1(mrb));
-  }
-  if (mrb_bigint_p(mrb_get_arg1(mrb))) {
-    return mrb_bint_div(mrb, mrb_as_bint(mrb, x), mrb_get_arg1(mrb));
   }
 #endif
   mrb_int y = mrb_as_int(mrb,  mrb_get_arg1(mrb));
@@ -504,7 +501,7 @@ int_fdiv_scaled(mrb_state *mrb, mrb_value x, mrb_value y, mrb_int ey, mrb_bool n
   mrb_int ex = int_bit_length(x) - 2 * FDIV_DIVISOR_BITS;
   if (ex > FDIV_DIGIT_BITS) ex -= FDIV_DIGIT_BITS;
   else if (ex > 0) ex = 0;
-  mrb_value xs = mrb_as_bint(mrb, mrb_bint_rshift(mrb, x, ex));
+  mrb_value xs = mrb_bint_rshift(mrb, x, ex);
 
   /* The quotient is truncated, so a remainder, or bits cut from x, would be
      lost when it is rounded: keep them as one more bit below the quotient,
@@ -515,8 +512,8 @@ int_fdiv_scaled(mrb_state *mrb, mrb_value x, mrb_value y, mrb_int ey, mrb_bool n
     (ex > 0 && mrb_bint_cmp(mrb, mrb_as_bint(mrb, mrb_bint_lshift(mrb, xs, ex)), x) != 0);
   mrb_int e = ex - ey;
   if (cut) {
-    z = mrb_bint_add(mrb, mrb_as_bint(mrb, mrb_bint_lshift(mrb, mrb_as_bint(mrb, z), 1)),
-                     mrb_bint_new_int(mrb, 1));
+    z = mrb_bint_add(mrb, mrb_as_bint(mrb, mrb_bint_lshift(mrb, z, 1)),
+                     mrb_fixnum_value(1));
     e--;
   }
 
@@ -1470,8 +1467,7 @@ mrb_int_mul(mrb_state *mrb, mrb_value x, mrb_value y)
     if (b == 1) return x;
     if (mrb_int_mul_overflow(a, b, &c)) {
 #ifdef MRB_USE_BIGINT
-      x = mrb_bint_new_int(mrb, a);
-      return mrb_bint_mul(mrb, x, y);
+      return mrb_bint_mul_ii(mrb, a, b);
 #else
       mrb_int_overflow(mrb, "multiplication");
 #endif
@@ -1582,7 +1578,7 @@ int_mod(mrb_state *mrb, mrb_value x)
     return mrb_bint_mod(mrb, x, y);
   }
   if (mrb_bigint_p(y)) {
-    return mrb_bint_mod(mrb, mrb_as_bint(mrb, x), y);
+    return mrb_bint_mod(mrb, x, y);
   }
 #endif
   a = mrb_integer(x);
@@ -1634,7 +1630,7 @@ int_divmod(mrb_state *mrb, mrb_value x)
     return mrb_bint_divmod(mrb, x, y);
   }
   if (mrb_bigint_p(y)) {
-    return mrb_bint_divmod(mrb, mrb_as_bint(mrb, x), y);
+    return mrb_bint_divmod(mrb, x, y);
   }
 #endif
   if (mrb_integer_p(y)) {
@@ -1772,7 +1768,7 @@ int_and(mrb_state *mrb, mrb_value x)
     return mrb_bint_and(mrb, x, y);
   }
   if (mrb_bigint_p(y)) {
-    return mrb_bint_and(mrb, mrb_as_bint(mrb, x), y);
+    return mrb_bint_and(mrb, y, x);
   }
 #endif
   bit_op(x, y, and, &);
@@ -1796,7 +1792,7 @@ int_or(mrb_state *mrb, mrb_value x)
     return mrb_bint_or(mrb, x, y);
   }
   if (mrb_bigint_p(y)) {
-    return mrb_bint_or(mrb, mrb_as_bint(mrb, x), y);
+    return mrb_bint_or(mrb, y, x);
   }
 #endif
   bit_op(x, y, or, |);
@@ -1820,7 +1816,7 @@ int_xor(mrb_state *mrb, mrb_value x)
     return mrb_bint_xor(mrb, x, y);
   }
   if (mrb_bigint_p(y)) {
-    return mrb_bint_xor(mrb, mrb_as_bint(mrb, x), y);
+    return mrb_bint_xor(mrb, y, x);
   }
 #endif
   bit_op(x, y, xor, ^);
@@ -1967,7 +1963,7 @@ int_lshift(mrb_state *mrb, mrb_value x)
   if (val == 0) return x;
   if (!mrb_num_shift(mrb, val, width, &val)) {
 #ifdef MRB_USE_BIGINT
-    return mrb_bint_lshift(mrb, mrb_bint_new_int(mrb, val), width);
+    return mrb_bint_lshift(mrb, x, width);
 #else
     mrb_int_overflow(mrb, "bit shift");
 #endif
@@ -2008,7 +2004,7 @@ int_rshift(mrb_state *mrb, mrb_value x)
   if (val == 0) return x;
   if (!mrb_num_shift(mrb, val, -width, &val)) {
 #ifdef MRB_USE_BIGINT
-    return mrb_bint_rshift(mrb, mrb_bint_new_int(mrb, val), width);
+    return mrb_bint_rshift(mrb, x, width);
 #else
     mrb_int_overflow(mrb, "bit shift");
 #endif
@@ -2077,8 +2073,7 @@ int_ceil_by(mrb_state *mrb, mrb_value x, mrb_value f)
   if (!neg) {
     if (mrb_int_add_overflow(a, b, &c)) {
 #ifdef MRB_USE_BIGINT
-      x = mrb_bint_new_int(mrb, a);
-      return mrb_bint_add(mrb, x, f);
+      return mrb_bint_add_ii(mrb, a, b);
 #else
       mrb_int_overflow(mrb, "ceil");
 #endif
@@ -2124,8 +2119,7 @@ int_floor_by(mrb_state *mrb, mrb_value x, mrb_value f)
   if (neg) {
     if (mrb_int_sub_overflow(a, b, &c)) {
 #ifdef MRB_USE_BIGINT
-      x = mrb_bint_new_int(mrb, a);
-      return mrb_bint_sub(mrb, x, f);
+      return mrb_bint_sub_ii(mrb, a, b);
 #else
       mrb_int_overflow(mrb, "floor");
 #endif
@@ -2179,8 +2173,7 @@ int_round_by(mrb_state *mrb, mrb_value x, mrb_value f)
     if (-c < half) return mrb_int_value(mrb, a);
     if (mrb_int_sub_overflow(a, b, &c)) {
 #ifdef MRB_USE_BIGINT
-      x = mrb_bint_new_int(mrb, a);
-      return mrb_bint_sub(mrb, x, f);
+      return mrb_bint_sub_ii(mrb, a, b);
 #else
       mrb_int_overflow(mrb, "round");
 #endif
@@ -2190,8 +2183,7 @@ int_round_by(mrb_state *mrb, mrb_value x, mrb_value f)
     if (c < half) return mrb_int_value(mrb, a);
     if (mrb_int_add_overflow(a, b, &c)) {
 #ifdef MRB_USE_BIGINT
-      x = mrb_bint_new_int(mrb, a);
-      return mrb_bint_add(mrb, x, f);
+      return mrb_bint_add_ii(mrb, a, b);
 #else
       mrb_int_overflow(mrb, "round");
 #endif
@@ -2313,8 +2305,7 @@ mrb_int_add(mrb_state *mrb, mrb_value x, mrb_value y)
     if (b == 0) return x;
     if (mrb_int_add_overflow(a, b, &c)) {
 #ifdef MRB_USE_BIGINT
-      x = mrb_bint_new_int(mrb, a);
-      return mrb_bint_add(mrb, x, y);
+      return mrb_bint_add_ii(mrb, a, b);
 #else
       mrb_int_overflow(mrb, "addition");
 #endif
@@ -2394,8 +2385,7 @@ mrb_int_sub(mrb_state *mrb, mrb_value x, mrb_value y)
     b = mrb_integer(y);
     if (mrb_int_sub_overflow(a, b, &c)) {
 #ifdef MRB_USE_BIGINT
-      x = mrb_bint_new_int(mrb, a);
-      return mrb_bint_sub(mrb, x, y);
+      return mrb_bint_sub_ii(mrb, a, b);
 #else
       mrb_int_overflow(mrb, "subtraction");
 #endif
@@ -2405,7 +2395,7 @@ mrb_int_sub(mrb_state *mrb, mrb_value x, mrb_value y)
   switch (mrb_type(y)) {
 #ifdef MRB_USE_BIGINT
   case MRB_TT_BIGINT:
-    return mrb_bint_sub(mrb, mrb_bint_new_int(mrb, a), y);
+    return mrb_bint_sub(mrb, x, y);
 #endif
 #ifdef MRB_USE_RATIONAL
   case MRB_TT_RATIONAL:
