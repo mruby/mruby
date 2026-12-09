@@ -1555,3 +1555,109 @@ assert("String#sub! / #gsub! single-pass miss, match, captures, and argument con
     assert_equal "b", $&
   end
 end
+
+assert("Regexp.escape batched fast path preserves plain, special, and embedded NUL") do
+  assert_equal "", Regexp.escape("")
+  assert_equal "abcdef0123_", Regexp.escape("abcdef0123_")
+  assert_equal "a\0b", Regexp.escape("a\0b")
+  assert_equal "a\\.\0b\\nc", Regexp.escape("a.\0b\nc")
+  assert_equal "\\n\\t\\r\\f\\v", Regexp.escape("\n\t\r\f\v")
+  assert_equal "\\\\\\.\\*\\+\\?\\|\\(\\)\\[\\]\\{\\}\\^\\$\\#\\-\\ ",
+               Regexp.escape("\\.*+?|()[]{}^$#- ")
+  assert_equal "\\.start", Regexp.escape(".start")
+  assert_equal "end\\.", Regexp.escape("end.")
+  assert_equal "a\\ b\\-c\\#d", Regexp.escape("a b-c#d")
+end
+
+assert("String#gsub literal uses two-end search on repetitive subjects") do
+  s = "a" * 10000
+  assert_equal s, s.gsub("aaaaaab", "x")
+  assert_nil $~
+  assert_equal ("a" * 9994) + "x", (s + "b").gsub("aaaaaab", "x")
+  assert_equal "aaaaaab", $~[0]
+end
+
+assert("String#scan with literal String fast path") do
+  # Normal, non-overlapping, metacharacters, $~, MatchData#regexp
+  assert_equal ["ab", "ab"], "abxab".scan("ab")
+  assert_equal 3, $~.begin(0)
+  assert_equal 5, $~.end(0)
+  assert_equal(/ab/, $~.regexp)
+
+  assert_equal ["aa"], "aaa".scan("aa")
+  assert_equal [".*", ".*"], ".*foo.*".scan(".*")
+  assert_equal(/\.\*/, $~.regexp)
+
+  # Miss clears $~
+  "abc" =~ /b/
+  assert_equal [], "abc".scan("z")
+  assert_nil $~
+
+  # Empty literal pattern
+  assert_equal ["", "", "", ""], "abc".scan("")
+  assert_equal 3, $~.begin(0)
+  assert_equal(//, $~.regexp)
+  assert_equal [""], "".scan("")
+  assert_equal 0, $~.begin(0)
+
+  # Many matches (exercises GC arena restore inside loop)
+  many = ("ab" * 300).scan("ab")
+  assert_equal 300, many.size
+  assert_equal "ab", many[299]
+
+  if __ENCODING__ == "UTF-8"
+    assert_equal ["あ", "あ"], "あいうあ".scan("あ")
+    assert_equal 3, $~.begin(0)
+    assert_equal(/あ/, $~.regexp)
+    assert_equal ["", "", "", ""], "あいう".scan("")
+    assert_equal 3, $~.begin(0)
+
+    # Binary subject and raw-byte / invalid UTF-8 literals
+    assert_equal ["", "", "", ""], "あ".b.scan("")
+    assert_equal ["\x81".b], "あ".b.scan("\x81")
+    assert_equal ["\x81".b], "あ".b.scan("\x81".b)
+    assert_equal [], "あ".scan("\x81")
+    assert_equal [], "あ".scan("\x81".b)
+    assert_equal [], "あ".scan("\xE3".b)
+    assert_equal ["あ"], "あ".scan("\xE3\x81\x82".b)
+
+    # Invalid UTF-8 subject still raises ArgumentError
+    assert_raise(ArgumentError) { "\xFF".scan("a") }
+    assert_raise(ArgumentError) { ("a" + "\xFF").scan("a") }
+  end
+end
+
+assert("String#sub and String#sub! block/Hash forms without temp subseqs") do
+  # Block: shorter, equal, longer replacements
+  assert_equal "hXo", "hello".sub(/ell/) { "X" }
+  assert_equal "hELLo", "hello".sub(/ell/) { |m| m.upcase }
+  assert_equal "h123456o", "hello".sub(/ell/) { "123456" }
+  assert_equal "Xhello", "hello".sub(/\A/) { "X" }
+  assert_equal "helloX", "hello".sub(/\z/) { "X" }
+
+  # Hash: hit and miss
+  assert_equal "h1o", "hello".sub(/ell/, { "ell" => "1" })
+  assert_equal "ho", "hello".sub(/ell/, {})
+
+  # sub! with block and Hash
+  s = "hello".dup
+  assert_equal "h123456o", s.sub!(/ell/) { "123456" }
+  assert_equal "h123456o", s
+  s = "hello".dup
+  assert_equal "h1o", s.sub!(/ell/, { "ell" => "1" })
+  assert_equal "h1o", s
+
+  # sub! block changing receiver content and encoding in place (same byte length)
+  if __ENCODING__ == "UTF-8" && "".respond_to?(:encoding)
+    s = "あxい".dup
+    s.sub!(/x/) { s.replace(s.b); "Y" }
+    assert_equal "あYい".b, s
+    assert_equal Encoding::BINARY, s.encoding
+
+    # Binary source with high bytes in sub (block) preserves BINARY
+    b = "\xFFx\xFE".b
+    r = b.sub(/x/) { "Y" }
+    assert_equal "\xFFY\xFE".b, r
+    assert_equal Encoding::BINARY, r.encoding
+  end
+end

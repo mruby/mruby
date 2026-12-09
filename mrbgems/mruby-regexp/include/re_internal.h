@@ -511,6 +511,11 @@ void mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat, const char *pattern
 /* Free a compiled pattern */
 void mrb_re_free(mrb_state *mrb, mrb_regexp_pattern *pat);
 
+/* Find the first occurrence of literal `needle` (`nlen` bytes) in `[sp, str_end)`
+   using the engine's two-end memchr search, or NULL if absent. */
+const char *mrb_re_find_literal(const uint8_t *needle, mrb_int nlen,
+                                const char *sp, const char *str_end);
+
 /* Append the set flags among RE_FLAG_MULTILINE/IGNORECASE/EXTENDED to `str`
    as letters, in the order Regexp#to_s and Regexp#inspect write them
    (m, i, x). Shared so a compile error can quote a pattern the way

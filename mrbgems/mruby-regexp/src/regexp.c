@@ -1157,18 +1157,20 @@ re_escape_str(mrb_state *mrb, mrb_value str)
 {
   const char *s = RSTRING_PTR(str);
   mrb_int len = RSTRING_LEN(str);
-  mrb_value result = mrb_str_new_capa(mrb, len + len / 4);
+  mrb_value result = mrb_nil_value();
+  mrb_int run_start = 0;
 
   for (mrb_int i = 0; i < len; i++) {
     char c = s[i];
+    char esc_ch;
     switch (c) {
     /* Control characters become two-character escapes so that the result
        stays printable; the rest are emitted as a backslash and the byte. */
-    case '\n': mrb_str_cat_lit(mrb, result, "\\n"); break;
-    case '\t': mrb_str_cat_lit(mrb, result, "\\t"); break;
-    case '\r': mrb_str_cat_lit(mrb, result, "\\r"); break;
-    case '\f': mrb_str_cat_lit(mrb, result, "\\f"); break;
-    case '\v': mrb_str_cat_lit(mrb, result, "\\v"); break;
+    case '\n': esc_ch = 'n'; break;
+    case '\t': esc_ch = 't'; break;
+    case '\r': esc_ch = 'r'; break;
+    case '\f': esc_ch = 'f'; break;
+    case '\v': esc_ch = 'v'; break;
     case '\\': case '.': case '*': case '+': case '?': case '|':
     case '(': case ')': case '[': case ']': case '{': case '}':
     case '^': case '$':
@@ -1176,12 +1178,27 @@ re_escape_str(mrb_state *mrb, mrb_value str)
        but escaping them unconditionally keeps the result literal in
        every mode. */
     case '#': case '-': case ' ':
-      mrb_str_cat_lit(mrb, result, "\\");
-      /* fall through */
-    default:
-      mrb_str_cat(mrb, result, &c, 1);
+      esc_ch = c;
       break;
+    default:
+      continue;
     }
+    if (mrb_nil_p(result)) {
+      result = mrb_str_new_capa(mrb, len + len / 4);
+      s = RSTRING_PTR(str);
+    }
+    if (i > run_start) {
+      mrb_str_cat(mrb, result, s + run_start, i - run_start);
+    }
+    char esc[2] = { '\\', esc_ch };
+    mrb_str_cat(mrb, result, esc, 2);
+    run_start = i + 1;
+  }
+  if (mrb_nil_p(result)) {
+    return mrb_str_new(mrb, s, len);
+  }
+  if (len > run_start) {
+    mrb_str_cat(mrb, result, s + run_start, len - run_start);
   }
   return result;
 }
@@ -2300,18 +2317,8 @@ re_lit_search(const char *s, mrb_int slen, const char *p, mrb_int plen, mrb_int 
   if (pos > slen) return -1;
   if (plen == 0) return pos;
   if (plen > slen - pos) return -1;
-  /* The last offset a match can start at, so that the tail comparison never
-     reads past the subject; a pattern longer than what is left was answered
-     above, so this never points before it. */
-  const char *last = s + slen - plen;
-  const char *q = s + pos;
-  while (q <= last) {
-    q = (const char*)memchr(q, *p, (size_t)(last - q) + 1);
-    if (q == NULL) break;
-    if (memcmp(q + 1, p + 1, (size_t)(plen - 1)) == 0) return (mrb_int)(q - s);
-    q++;
-  }
-  return -1;
+  const char *found = mrb_re_find_literal((const uint8_t*)p, plen, s + pos, s + slen);
+  return found ? (mrb_int)(found - s) : -1;
 }
 
 /* Append `len` bytes of the subject to `result`, carrying the byte reading the
@@ -2736,6 +2743,66 @@ quote_to_regexp(mrb_state *mrb, mrb_value lit)
 }
 
 /*
+ * scan core without a block for a literal String pattern: searches directly
+ * with mrb_re_find_literal() instead of quoting and compiling a Regexp.
+ * Falls back to quote_to_regexp() + re_scan_ary() when the subject is UTF-8
+ * and the literal contains raw/invalid non-ASCII bytes whose RE_BYTE matching
+ * rules differ from a plain byte match.
+ */
+static mrb_value
+re_scan_lit_ary(mrb_state *mrb, mrb_value lit, mrb_value str)
+{
+  mrb_bool binary = re_subject_binary(mrb, str, FALSE);
+  if (!binary && (re_pattern_binary(lit) ? re_has_high_byte(lit)
+                                         : !mrb_str_valid_encoding_p(mrb, lit))) {
+    return re_scan_ary(mrb, quote_to_regexp(mrb, lit), str, TRUE);
+  }
+
+  const char *s = RSTRING_PTR(str);
+  mrb_int slen = RSTRING_LEN(str);
+  const char *p = RSTRING_PTR(lit);
+  mrb_int plen = RSTRING_LEN(lit);
+
+  mrb_value ary = mrb_ary_new(mrb);
+  int ai = mrb_gc_arena_save(mrb);
+  mrb_int pos = 0;
+  mrb_int last_beg = -1, last_end = -1;
+
+  while (pos <= slen) {
+    mrb_int beg;
+    if (plen == 0) {
+      beg = pos;
+    }
+    else {
+      if (plen > slen - pos) break;
+      const char *found = mrb_re_find_literal((const uint8_t*)p, plen, s + pos, s + slen);
+      if (!found) break;
+      beg = (mrb_int)(found - s);
+    }
+
+    last_beg = beg;
+    last_end = beg + plen;
+    mrb_ary_push(mrb, ary, re_byte_substr(mrb, str, beg, plen));
+    mrb_gc_arena_restore(mrb, ai);
+
+    if (plen == 0) {
+      pos = (beg < slen) ? beg + mrb_re_charlen(s + beg, s + slen, binary) : slen + 1;
+    }
+    else {
+      pos = beg + plen;
+    }
+  }
+
+  if (last_beg >= 0) {
+    re_lit_matchdata(mrb, str, last_beg, last_end);
+  }
+  else {
+    clear_match_globals(mrb);
+  }
+  return ary;
+}
+
+/*
  * String#[](index) / String#[](index, length) / String#[](regexp, capture = 0)
  * String#slice, the same method under its other name.
  *
@@ -3007,6 +3074,43 @@ sub_argnum_check(mrb_state *mrb, mrb_int argc, mrb_value block)
   }
 }
 
+static mrb_bool
+re_bytes_have_high(const char *p, mrb_int len)
+{
+  for (mrb_int i = 0; i < len; i++) {
+    if (p[i] & 0x80) return TRUE;
+  }
+  return FALSE;
+}
+
+/* Assemble `source[0, beg] + piece + source[end, slen - end]` into a single
+   exact-sized String without temporary slices or mrb_str_cat() doubling. */
+static mrb_value
+re_sub_build(mrb_state *mrb, mrb_value source, mrb_int beg, mrb_int end,
+             mrb_value piece, mrb_bool binary)
+{
+  mrb_int slen = RSTRING_LEN(source);
+  mrb_int plen = RSTRING_LEN(piece);
+  mrb_int tail = slen - end;
+  mrb_int out_len = beg + tail;
+  if (plen > MRB_INT_MAX - out_len) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "string too long");
+  }
+  out_len += plen;
+  mrb_value result = mrb_str_new(mrb, NULL, out_len);
+  const char *s = RSTRING_PTR(source);
+  const char *pp = RSTRING_PTR(piece);
+  char *dst = RSTRING_PTR(result);
+  if (beg > 0) memcpy(dst, s, (size_t)beg);
+  if (plen > 0) memcpy(dst + beg, pp, (size_t)plen);
+  if (tail > 0) memcpy(dst + beg + plen, s + end, (size_t)tail);
+  if ((binary && (re_bytes_have_high(s, beg) || re_bytes_have_high(s + end, tail))) ||
+      (RSTR_BINARY_P(RSTRING(piece)) && re_bytes_have_high(pp, plen))) {
+    RSTR_ENCODING_SET(mrb_str_ptr(result), MRB_STR_ENCODING_BINARY);
+  }
+  return result;
+}
+
 /*
  * String#sub(pattern, replacement) / String#sub(pattern) { |match| }
  */
@@ -3061,12 +3165,8 @@ str_sub_m(mrb_state *mrb, mrb_value self)
   mrb_value matched = re_byte_substr(mrb, m->source, beg, end - beg);
   mrb_value piece = sub_piece(mrb, block, hash, matched);
   mrb_value source = m->source;
-  mrb_int slen = RSTRING_LEN(source);
-  mrb_value result = mrb_str_new_capa(mrb, slen);
-  mrb_str_cat_str(mrb, result, mrb_str_byte_subseq(mrb, source, 0, beg));
-  mrb_str_cat_str(mrb, result, piece);
-  mrb_str_cat_str(mrb, result, mrb_str_byte_subseq(mrb, source, end, slen - end));
-  return result;
+  mrb_bool binary = RSTR_BINARY_P(RSTRING(source));
+  return re_sub_build(mrb, source, beg, end, piece, binary);
 }
 
 /*
@@ -3137,10 +3237,8 @@ str_sub_bang(mrb_state *mrb, mrb_value self)
   if (RSTRING_LEN(self) != len) {
     mrb_raise(mrb, E_RUNTIME_ERROR, "string modified");
   }
-  mrb_value result = mrb_str_new_capa(mrb, len);
-  mrb_str_cat_str(mrb, result, mrb_str_byte_subseq(mrb, self, 0, beg));
-  mrb_str_cat_str(mrb, result, piece);
-  mrb_str_cat_str(mrb, result, mrb_str_byte_subseq(mrb, self, end, len - end));
+  mrb_bool binary = re_subject_binary(mrb, self, TRUE);
+  mrb_value result = re_sub_build(mrb, self, beg, end, piece, binary);
   str_assign(mrb, self, result);
   return self;
 }
@@ -3246,6 +3344,9 @@ str_scan_m(mrb_state *mrb, mrb_value self)
   mrb_get_args(mrb, "o&", &pattern, &block);
   pattern = check_pattern(mrb, pattern);
   mrb_bool literal = mrb_string_p(pattern);
+  if (literal && mrb_nil_p(block)) {
+    return re_scan_lit_ary(mrb, pattern, self);
+  }
   if (literal) pattern = quote_to_regexp(mrb, pattern);
   if (mrb_nil_p(block)) return re_scan_ary(mrb, pattern, self, literal);
 
