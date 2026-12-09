@@ -1035,6 +1035,15 @@ static void shortest(mrb_float f, uint64_t *d, int *p)
   uint64_t dmin, dmax;
 
   unpack_flo(f, &m, &e);
+  if ((unsigned)(e + 63) <= (unsigned)(63 - FLO_SHIFT)) {
+    int s = -e;
+    if ((m << (64 - s)) == 0) {
+      *d = m >> s;
+      *p = 0;
+      trim_zeros(d, p);
+      return;
+    }
+  }
   z = FLO_SHIFT;
 
   if (m == (1ULL << 63) && e > min_exp) {
@@ -1398,24 +1407,39 @@ mrb_format_float(mrb_float f, char *buf, size_t buf_size, char fmt, int prec, ch
           if (prec < 0) prec = 0;
         }
 
-        if (exp_est + prec <= 17) {
-          /* Direct uscale: compute round(f * 10^prec) */
+        {
           uint64_t m;
-          int e, lp;
-          unrounded u;
+          int e;
           unpack64((double)f, &m, &e);
-          lp = log2_pow10(prec);
-          u = uscale(m, prescale(e, prec, lp));
-          d = ur_round(u);
-          nd = count_digits(d);
-          exp = nd - prec - 1;
-        }
-        else {
-          /* Large number: use fixed_width, pad with zeros */
-          int n = 18;
-          fixed_width((double)f, n, &d, &p);
-          nd = count_digits(d);
-          exp = p + nd - 1;
+          if ((unsigned)(e + 63) <= 52u) {
+            int sh = -e;
+            if ((m << (64 - sh)) == 0) {
+              uint64_t n = m >> sh;
+              nd = count_digits(n);
+              format_base10(s, nd, n);
+              s += nd;
+              if (prec > 0 || alt_form) {
+                *s++ = '.';
+                for (i = 0; i < prec; i++) *s++ = '0';
+              }
+              goto done;
+            }
+          }
+          if (exp_est + prec <= 17) {
+            /* Direct uscale: compute round(f * 10^prec) */
+            int lp = log2_pow10(prec);
+            unrounded u = uscale(m, prescale(e, prec, lp));
+            d = ur_round(u);
+            nd = count_digits(d);
+            exp = nd - prec - 1;
+          }
+          else {
+            /* Large number: use fixed_width, pad with zeros */
+            int n = 18;
+            fixed_width((double)f, n, &d, &p);
+            nd = count_digits(d);
+            exp = p + nd - 1;
+          }
         }
         format_base10(digs, nd, d);
 
