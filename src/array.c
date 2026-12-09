@@ -317,6 +317,13 @@ ary_expand_capa(mrb_state *mrb, struct RArray *a, mrb_int len)
   if (capa > ARY_MAX_SIZE) {
     ary_too_big(mrb);
   }
+#if MRB_ARY_LENGTH_MAX != 0
+  /* a push into spare capacity checks nothing, so the capacity itself
+     must not pass the limit */
+  if (capa > MRB_ARY_LENGTH_MAX) {
+    capa = MRB_ARY_LENGTH_MAX;
+  }
+#endif
 
   if (ARY_EMBED_P(a)) {
     mrb_value *ptr = ARY_EMBED_PTR(a);

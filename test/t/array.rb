@@ -946,3 +946,11 @@ assert('Array#[]= with a length or range end at the Integer limit') do
   assert_equal([1], a)
   assert_raise(IndexError) { [1][max..-max-1] = 2 }
 end
+
+assert('Array grown from an odd capacity stops at the length limit') do
+  # [x] * n allocates exactly n elements; growing it doubled the
+  # capacity past the limit, and pushes into that room checked nothing
+  a = [nil] * 70000
+  assert_raise(ArgumentError) { 61073.times { a << 1 } }
+  assert_equal 131072, a.size
+end
