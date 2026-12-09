@@ -4044,12 +4044,16 @@ RETRY_TRY_BLOCK:
         while (!ci->proc || MRB_PROC_CFUNC_P(ci->proc) || !(irep = ci->proc->body.irep) || irep->clen < 1 ||
                (ch = catch_handler_find(irep, ci->pc, MRB_CATCH_FILTER_ALL)) == NULL) {
           if (ci != mrb->c->cibase) {
-            ci = cipop(mrb);
-            if (ci[1].cci == CINFO_SKIP) {
+            if (ci->cci == CINFO_SKIP) {
+              /* The C caller's handler takes over before the pop: cipop()
+                 can raise (an env it cannot detach), and a raise caught
+                 here would go on unwinding the caller's frames past it. */
               mrb_assert(prev_jmp != NULL);
               mrb->jmp = prev_jmp;
+              cipop(mrb);
               MRB_THROW(prev_jmp);
             }
+            ci = cipop(mrb);
           }
           else if (mrb->c == mrb->root_c) {
             ci->stack = mrb->c->stbase;
@@ -4336,9 +4340,9 @@ RETRY_TRY_BLOCK:
         /* as OP_RETURN leaves a CINFO_SKIP frame; cipop may allocate
            (env unshare), so a heap value is kept in the arena across it */
         if (!mrb_immediate_p(pret)) mrb_gc_protect(mrb, pret);
+        mrb->jmp = prev_jmp;    /* before cipop(), as in L_RAISE */
         cipop(mrb);
         mrb_gc_arena_restore(mrb, ai);
-        mrb->jmp = prev_jmp;
         return pret;
       }
       RETURN_IF_TASK_STOPPED(mrb);
@@ -4610,12 +4614,15 @@ RETRY_TRY_BLOCK:
          at the cfunc epilogue of OP_SEND). A context driven from C
          (c->vmexec) leaves this VM at its base frame, above. */
       acc = ci->cci;
-      ci = cipop(mrb);
       if (acc == CINFO_SKIP || acc == CINFO_DIRECT) {
-        mrb_gc_arena_restore(mrb, ai);
+        /* back to the C caller, whose handler takes a raise from cipop()
+           (see L_RAISE) */
         mrb->jmp = prev_jmp;
+        cipop(mrb);
+        mrb_gc_arena_restore(mrb, ai);
         return retval;
       }
+      ci = cipop(mrb);
       DEBUG(fprintf(stderr, "from :%s\n", mrb_sym_name(mrb, ci->mid)));
       irep = ci->proc->body.irep;
 
