@@ -769,7 +769,7 @@ regexp_named_captures(mrb_state *mrb, mrb_value self)
   for (uint16_t i = 0; i < pat->num_named; i++) {
     mrb_value name = mrb_str_new(mrb, pat->named_captures[i].name,
                                  pat->named_captures[i].name_len);
-    mrb_value groups = mrb_hash_get(mrb, nc, name);
+    mrb_value groups = mrb_hash_fetch(mrb, nc, name, mrb_nil_value());
     if (mrb_nil_p(groups)) {
       groups = mrb_ary_new_capa(mrb, 1);
       mrb_hash_set(mrb, nc, name, groups);
