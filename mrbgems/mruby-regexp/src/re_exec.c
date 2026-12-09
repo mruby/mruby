@@ -2454,6 +2454,60 @@ mrb_re_rexec(mrb_state *mrb, const mrb_regexp_pattern *pat,
   if (limit > len) limit = len;
   if (limit < 0) return 0;
 
+  /* Pure literal: search backward from the last possible start position.
+     Scan chunks from the back using find_prefix() so misses and distant
+     matches run at memchr speed, then reverse-scan within a hit chunk when
+     multiple matches exist so dense matches settle from the right. */
+  if (pat->is_literal) {
+    mrb_int plen = pat->prefix_len;
+    if (len < plen) return 0;
+    const uint8_t *prefix = pat->prefix;
+    uint8_t first = prefix[0];
+    uint8_t last_b = prefix[plen - 1];
+    const char *str_end = str + len;
+    mrb_int hi = limit < len - plen ? limit : len - plen;
+    mrb_int chunk = 64;
+    while (hi >= 0) {
+      mrb_int lo = hi - chunk + 1;
+      if (lo < 0) lo = 0;
+      const char *found = find_prefix(prefix, plen, str + lo, str + hi + plen);
+      if (found) {
+        mrb_int first_pos = (mrb_int)(found - str);
+        const char *second = (first_pos < hi)
+          ? find_prefix(prefix, plen, found + 1, str + hi + plen)
+          : NULL;
+        if (!second) {
+          if (binary || !mrb_re_char_interior_p(str, found, str_end)) {
+            if (captures && captures_size >= 2) {
+              captures[0] = (int)first_pos;
+              captures[1] = (int)(first_pos + plen);
+            }
+            return 2;
+          }
+        }
+        else {
+          for (mrb_int pos = hi; pos >= first_pos; pos--) {
+            const char *p = str + pos;
+            if ((uint8_t)p[0] == first && (uint8_t)p[plen - 1] == last_b &&
+                (plen <= 2 || memcmp(p + 1, prefix + 1, (size_t)(plen - 2)) == 0)) {
+              if (!binary && mrb_re_char_interior_p(str, p, str_end)) {
+                continue;
+              }
+              if (captures && captures_size >= 2) {
+                captures[0] = (int)pos;
+                captures[1] = (int)(pos + plen);
+              }
+              return 2;
+            }
+          }
+        }
+      }
+      hi = lo - 1;
+      if (chunk < 4096) chunk *= 2;
+    }
+    return 0;
+  }
+
   /* With a \K the search runs into a buffer that also holds its pair, where
      keep_apply() leaves the start of the attempt: that is the position the
      walk below steps from, group 0 having moved to where the \K stood. */
@@ -2465,6 +2519,18 @@ mrb_re_rexec(mrb_state *mrb, const mrb_regexp_pattern *pat,
     captures = full;
     captures_size = pat->keep_slot + 2;
   }
+
+  /* \A: only offset 0 can ever begin a match, so skip the backward probe
+     and forward walk completely. */
+  if (pat->anchor == RE_ANCHOR_BOT) {
+    memset(captures, -1, sizeof(int) * captures_size);
+    int n = exec_range(mrb, pat, str, len, 0, 0, captures, captures_size, binary);
+    if (n > 0 && captures != user) {
+      memcpy(user, captures, sizeof(int) * user_size);
+    }
+    return n;
+  }
+
   int at = pat->keep_slot;  /* the slot holding the attempt's start */
   int last_n = 0;
 
