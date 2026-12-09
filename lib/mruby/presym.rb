@@ -31,6 +31,8 @@ module MRuby
       "<=>" => "cmp",
       "===" => "eqq",
       "[]=" => "aset",
+      "$!" => "errinfo",
+      "$~" => "last_match",
     }.freeze
 
     SYMBOL_TO_MACRO = {
@@ -119,6 +121,18 @@ module MRuby
       File.binwrite(layers_path, layers_record(layers))
     end
 
+    # Whether `id.h` was written from the names it would be written from now.
+    # The names of the macros come from OPERATORS and SYMBOL_TO_MACRO, not
+    # from the symbols, so a change to either leaves the list as it was and
+    # an existing `id.h` without the macros the generated code now uses.
+    def names_changed?
+      !File.exist?(names_path) || File.binread(names_path) != names_record
+    end
+
+    def write_names
+      File.binwrite(names_path, names_record)
+    end
+
     # The numbers, as macros, or as the enumerators of `enum mruby_presym`
     # under `MRB_PRESYM_ENUM`.
     #
@@ -203,6 +217,10 @@ module MRuby
       @layers_path ||= "#{list_path}.layers".freeze
     end
 
+    def names_path
+      @names_path ||= "#{list_path}.names".freeze
+    end
+
     def header_dir
       @header_dir ||= "#{@build.build_dir}/include/mruby/presym".freeze
     end
@@ -223,6 +241,10 @@ module MRuby
 
     def layers_record(layers)
       layers.map {|paths| paths.join("\n") << "\n"}.join("\n")
+    end
+
+    def names_record
+      [OPERATORS, SYMBOL_TO_MACRO].map(&:inspect).join("\n") << "\n"
     end
 
     def read_preprocessed(presym_hash, path)
