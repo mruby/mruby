@@ -4589,6 +4589,7 @@ mpz_powm(mpz_ctx_t *ctx, mpz_t *zz, mpz_t *x, mpz_t *ex, mpz_t *n)
         }
       }
       e >>= 1;
+      if (i == len - 1 && e == 0) break;
       mpz_mul(ctx, &temp, &b, &b);
       if (use_barrett) {
         mpz_barrett_reduce(ctx, &b, &temp, n, &mu);
@@ -5126,80 +5127,47 @@ montgomery_setup(mp_limb n0)
 }
 
 /*
- * Montgomery reduction: result = x * R^(-1) mod n
+ * Limb-level in-place Montgomery reduction (REDC): rp = T * R^(-1) mod n
  *
- * Algorithm (REDC):
- *   m = (x mod R) * rho mod R
- *   t = (x + m * n) / R
- *   if t >= n: t = t - n
- *   return t
- *
- * The key insight is that (x + m*n) is always divisible by R,
- * so the division is just a right shift (drop low limbs).
+ * Input:  work[0..2k] holds T < R * n (with work[2k] == 0).
+ *         np[0..k-1] is the odd modulus n, rho = -n[0]^(-1) mod 2^DIG_SIZE.
+ * Output: rp[0..k-1] receives T * R^(-1) mod n in [0, n-1].
+ *         Returns trimmed limb length (0..k).
  */
-static void
-mpz_montgomery_reduce(mpz_ctx_t *ctx, mpz_t *result,
-                      const mpz_t *x, const mpz_t *n, mp_limb rho)
+static size_t
+mpn_montgomery_reduce_inplace(mp_limb *rp, mp_limb *work,
+                              const mp_limb *np, size_t k, mp_limb rho)
 {
-  size_t k = n->sz;  /* Number of limbs in modulus */
-  size_t x_len = x->sz;
-
-  /* Allocate workspace: Montgomery reduction writes k limbs at work[i] for i=0..k-1,
-   * so the maximum index accessed is work[2k-1] (from carry propagation).
-   * We need at least 2k limbs, plus extra if x_len > k. */
-  size_t work_size = (x_len > k) ? (x_len + k + 2) : (2 * k + 2);
-  size_t pool_state = pool_save(ctx);
-
-  mp_limb *work = NULL;
-  if (MPZ_HAS_POOL(ctx)) {
-    work = pool_alloc(MPZ_POOL(ctx), work_size);
-  }
-  mrb_bool heap_alloc = (work == NULL);
-  if (heap_alloc) {
-    work = temp_alloc(ctx, NULL, work_size);
-  }
-
-  /* Copy x to work buffer, zero-extend if necessary */
-  mpn_copyi(work, x->p, x_len);
-  mpn_zero(work + x_len, work_size - x_len);
-
-  /*
-   * Main Montgomery reduction loop:
+  /* Main Montgomery reduction loop:
    * For i = 0 to k-1:
-   *   m_i = work[i] * rho mod 2^64
-   *   work += m_i * n * 2^(i*64)
-   */
+   *   m = work[i] * rho mod 2^DIG_SIZE
+   *   work[i..i+k] += m * n
+   * Since T < R*n and sum(m_i * B^i * n) < R*n, the total stays < 2*R*n < 2*B^(2k),
+   * so carries never exceed work[2k] (at most 1). */
   for (size_t i = 0; i < k; i++) {
     mp_limb m = work[i] * rho;
+    mp_limb carry = mpn_addmul_1(work + i, np, k, m);
 
-    /* Add m * n at position i */
-    mp_limb carry = mpn_addmul_1(work + i, n->p, k, m);
-
-    /* Propagate carry */
-    for (size_t j = i + k; carry && j < work_size; j++) {
+    for (size_t j = i + k; carry && j <= 2 * k; j++) {
       mp_dbl_limb sum = (mp_dbl_limb)work[j] + carry;
-      work[j] = LOW(sum);
-      carry = HIGH(sum);
+      work[j] = (mp_limb)sum;
+      carry = (mp_limb)(sum >> DIG_SIZE);
     }
   }
 
-  /* Result is work[k..2k-1] (the upper k limbs after dividing by R) */
-  mpz_realloc(ctx, result, k + 1);
-  mpn_copyi(result->p, work + k, k + 1);
-  result->sz = k + 1;
-  result->sn = 1;
-  trim(result);
-
-  /* Final subtraction if result >= n */
-  if (ucmp(result, (mpz_t*)n) >= 0) {
-    mpz_sub(ctx, result, result, (mpz_t*)n);
+  /* Upper limbs work[k..2k] hold u = (T + m*n) / R < 2*n.
+   * Subtract n once if u >= n (i.e. work[2k] != 0 or work[k..2k-1] >= n). */
+  const mp_limb *u = work + k;
+  if (work[2 * k] != 0 || mpn_cmp(u, np, k) >= 0) {
+    mpn_sub_n(rp, u, np, k);
+  }
+  else if (rp != u) {
+    mpn_copyi(rp, u, k);
   }
 
-  /* Cleanup */
-  if (heap_alloc) {
-    temp_free(ctx, work);
-  }
-  pool_restore(ctx, pool_state);
+  size_t len = k;
+  while (len > 0 && rp[len - 1] == 0) len--;
+  return len;
 }
 
 /*
@@ -5209,9 +5177,9 @@ mpz_montgomery_reduce(mpz_ctx_t *ctx, mpz_t *result,
 static void
 mpz_montgomery_calc_R2(mpz_ctx_t *ctx, mpz_t *R2, const mpz_t *n)
 {
-  size_t k = n->sz;
+  size_t k = digits((mpz_t*)n);
 
-  /* R = 2^(k*64), so R^2 = 2^(2*k*64) */
+  /* R = 2^(k*DIG_SIZE), so R^2 = 2^(2*k*DIG_SIZE) */
   mpz_init_set_int(ctx, R2, 1);
   mpz_mul_2exp(ctx, R2, R2, 2 * k * DIG_SIZE);
 
@@ -5228,6 +5196,8 @@ mpz_powm_montgomery(mpz_ctx_t *ctx, mpz_t *result,
                     const mpz_t *base, const mpz_t *exp, const mpz_t *n)
 {
   size_t pool_state = pool_save(ctx);
+  size_t k = digits((mpz_t*)n);
+  mrb_assert(k > 0 && (n->p[0] & 1) == 1);
 
   /* Setup Montgomery parameters */
   mp_limb rho = montgomery_setup(n->p[0]);
@@ -5236,58 +5206,139 @@ mpz_powm_montgomery(mpz_ctx_t *ctx, mpz_t *result,
   mpz_t R2;
   mpz_montgomery_calc_R2(ctx, &R2, n);
 
-  /* Compute R mod n = REDC(R^2) for initializing accumulator to 1 in Montgomery form */
-  mpz_t one_mont;
-  mpz_init(ctx, &one_mont);
-  mpz_montgomery_reduce(ctx, &one_mont, &R2, n, rho);
+  /* Hoist workspace and accumulator buffers once outside the loop.
+   * For moduli at or above KARATSUBA_THRESHOLD, allocate these long-lived
+   * buffers on the heap so the pool stays free for repeated Karatsuba /
+   * Toom-3 scratch inside the exponentiation loop. */
+  mrb_bool need_temp = (k >= KARATSUBA_THRESHOLD);
+  size_t work_size = 2 * k + 2;
+  mp_limb *work = NULL;
+  if (!need_temp && MPZ_HAS_POOL(ctx)) {
+    work = pool_alloc(MPZ_POOL(ctx), work_size);
+  }
+  mrb_bool work_heap = (work == NULL);
+  if (work_heap) {
+    work = temp_alloc(ctx, NULL, work_size);
+  }
 
-  /* Convert base to Montgomery form: base_mont = base * R mod n = REDC(base * R^2).
-   * REDC requires its input T to satisfy T < R*N. If `base` is not already
-   * reduced (e.g. base >= n), `base * R^2` can exceed R*N and REDC produces
-   * a wrong result. Pre-reduce base modulo n via mpz_mmod (the general
-   * division path) -- both operands are non-negative here so this is
-   * semantically equivalent to mpz_mod. */
-  mpz_t base_mont, base_reduced, temp;
-  mpz_init(ctx, &base_mont);
-  mpz_init(ctx, &base_reduced);
-  mpz_init_temp(ctx, &temp, n->sz * 4);
+  /* Allocate fixed-capacity k-limb buffers for acc and base_mont */
+  mpz_t acc, base_mont, temp;
+  if (need_temp) {
+    mpz_init_heap(ctx, &acc, k);
+    mpz_init_heap(ctx, &base_mont, k);
+    mpz_init_heap(ctx, &temp, 2 * k + 2);
+  }
+  else {
+    mpz_init_temp(ctx, &acc, k);
+    mpz_init_temp(ctx, &base_mont, k);
+  }
 
-  mpz_mmod(ctx, &base_reduced, (mpz_t*)base, (mpz_t*)n);
-  mpz_mul(ctx, &temp, &base_reduced, &R2);
-  mpz_montgomery_reduce(ctx, &base_mont, &temp, n, rho);
+  /* Initialize accumulator to 1 in Montgomery form: acc = REDC(R^2) = R mod n */
+  mpn_copyi(work, R2.p, R2.sz);
+  mpn_zero(work + R2.sz, 2 * k + 1 - R2.sz);
+  acc.sz = mpn_montgomery_reduce_inplace(acc.p, work, n->p, k, rho);
+  acc.sn = (acc.sz == 0) ? 0 : 1;
 
-  /* Initialize accumulator to 1 in Montgomery form */
-  mpz_t acc;
-  mpz_init_set(ctx, &acc, &one_mont);
+  /* Convert base to Montgomery form: base_mont = REDC(base_reduced * R^2).
+   * Skip mpz_mmod when 0 <= base < n already holds. */
+  mpz_t base_reduced;
+  const mpz_t *base_src = base;
+  mrb_bool reduced_alloc = FALSE;
+  if (base->sn < 0 || ucmp((mpz_t*)base, (mpz_t*)n) >= 0) {
+    mpz_init(ctx, &base_reduced);
+    mpz_mmod(ctx, &base_reduced, (mpz_t*)base, (mpz_t*)n);
+    base_src = &base_reduced;
+    reduced_alloc = TRUE;
+  }
+
+  size_t base_len = digits((mpz_t*)base_src);
+  if (zero_p(base_src) || base_len == 0 || zero_p(&R2) || R2.sz == 0) {
+    base_mont.sz = 0;
+    base_mont.sn = 0;
+  }
+  else {
+    if (!need_temp) {
+      size_t prod_len = base_len + R2.sz;
+      mpz_mul_basic_limbs(work, base_src->p, base_len, R2.p, R2.sz);
+      mpn_zero(work + prod_len, 2 * k + 1 - prod_len);
+    }
+    else {
+      mpz_mul(ctx, &temp, (mpz_t*)base_src, &R2);
+      mpn_copyi(work, temp.p, temp.sz);
+      mpn_zero(work + temp.sz, 2 * k + 1 - temp.sz);
+    }
+    base_mont.sz = mpn_montgomery_reduce_inplace(base_mont.p, work, n->p, k, rho);
+    base_mont.sn = (base_mont.sz == 0) ? 0 : 1;
+  }
+
+  if (reduced_alloc) {
+    mpz_clear(ctx, &base_reduced);
+  }
+  mpz_clear(ctx, &R2);
 
   /* Binary exponentiation in Montgomery form */
-  size_t exp_len = exp->sz;
+  size_t exp_len = digits((mpz_t*)exp);
   for (size_t i = 0; i < exp_len; i++) {
     mp_limb e = exp->p[i];
     for (size_t j = 0; j < sizeof(mp_limb) * 8; j++) {
       if ((e & 1) == 1) {
-        /* acc = acc * base_mont in Montgomery form */
-        mpz_mul(ctx, &temp, &acc, &base_mont);
-        mpz_montgomery_reduce(ctx, &acc, &temp, n, rho);
+        /* acc = REDC(acc * base_mont) */
+        if (acc.sz == 0 || base_mont.sz == 0) {
+          acc.sz = 0;
+          acc.sn = 0;
+        }
+        else {
+          if (!need_temp) {
+            size_t prod_len = acc.sz + base_mont.sz;
+            mpz_mul_basic_limbs(work, acc.p, acc.sz, base_mont.p, base_mont.sz);
+            mpn_zero(work + prod_len, 2 * k + 1 - prod_len);
+          }
+          else {
+            mpz_mul(ctx, &temp, &acc, &base_mont);
+            mpn_copyi(work, temp.p, temp.sz);
+            mpn_zero(work + temp.sz, 2 * k + 1 - temp.sz);
+          }
+          acc.sz = mpn_montgomery_reduce_inplace(acc.p, work, n->p, k, rho);
+          acc.sn = (acc.sz == 0) ? 0 : 1;
+        }
       }
       e >>= 1;
+      if (i == exp_len - 1 && e == 0) break;
 
-      /* base_mont = base_mont^2 in Montgomery form */
-      mpz_mul(ctx, &temp, &base_mont, &base_mont);
-      mpz_montgomery_reduce(ctx, &base_mont, &temp, n, rho);
+      /* base_mont = REDC(base_mont^2) */
+      if (base_mont.sz > 0) {
+        if (!should_use_toom3(base_mont.sz)) {
+          size_t prod_len = 2 * base_mont.sz;
+          mpz_sqr_basic_limbs(work, base_mont.p, base_mont.sz);
+          mpn_zero(work + prod_len, 2 * k + 1 - prod_len);
+        }
+        else {
+          mpz_sqr(ctx, &temp, &base_mont);
+          mpn_copyi(work, temp.p, temp.sz);
+          mpn_zero(work + temp.sz, 2 * k + 1 - temp.sz);
+        }
+        base_mont.sz = mpn_montgomery_reduce_inplace(base_mont.p, work, n->p, k, rho);
+        base_mont.sn = (base_mont.sz == 0) ? 0 : 1;
+      }
     }
   }
 
   /* Convert result back from Montgomery form: result = REDC(acc) */
-  mpz_montgomery_reduce(ctx, result, &acc, n, rho);
+  mpn_copyi(work, acc.p, acc.sz);
+  mpn_zero(work + acc.sz, 2 * k + 1 - acc.sz);
+  mpz_realloc(ctx, result, k);
+  result->sz = mpn_montgomery_reduce_inplace(result->p, work, n->p, k, rho);
+  result->sn = (result->sz == 0) ? 0 : 1;
 
   /* Cleanup */
-  mpz_clear(ctx, &R2);
-  mpz_clear(ctx, &one_mont);
+  if (need_temp) {
+    mpz_clear(ctx, &temp);
+  }
   mpz_clear(ctx, &base_mont);
-  mpz_clear(ctx, &base_reduced);
-  mpz_clear(ctx, &temp);
   mpz_clear(ctx, &acc);
+  if (work_heap) {
+    temp_free(ctx, work);
+  }
   pool_restore(ctx, pool_state);
 }
 

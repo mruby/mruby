@@ -1188,3 +1188,51 @@ assert('Bigint#bit_length and #fdiv on power-of-two boundaries') do
     assert_equal(-0.25, (-(1 << 1000)).fdiv(1 << 1002))
   end
 end
+
+assert('Bigint modular exponentiation early-break and Montgomery workspace edge cases') do
+  # Odd moduli across 2-limb, 8-limb (schoolbook), 40-limb (Karatsuba), 105-limb (Toom-3)
+  # plus even moduli (Barrett path in mpz_powm)
+  odd_small = (1 << 64) + 15
+  odd_med = (1 << 256) + 297
+  odd_kara = (1 << 1280) + 65537
+  odd_toom = (1 << 3360) + 123456789
+  even_med = (1 << 256) + 298
+
+  [odd_small, odd_med, odd_kara, odd_toom, even_med].each do |m|
+    b = (1 << 100) + 1234567
+    # Small exponents that exercise early break on top limb
+    assert_equal 1, b.pow(0, m)
+    assert_equal b % m, b.pow(1, m)
+    assert_equal((b * b) % m, b.pow(2, m))
+    assert_equal((b * b * b) % m, b.pow(3, m))
+    # RSA public exponent 65537 = 2^16 + 1: b^65537 == (b^(2^16) * b) % m
+    sq16 = b % m
+    16.times { sq16 = (sq16 * sq16) % m }
+    assert_equal((sq16 * b) % m, b.pow(65537, m))
+    # base >= mod and negative base
+    big_b = m * 3 + b
+    assert_equal b.pow(65537, m), big_b.pow(65537, m)
+    assert_equal(((-b) % m).pow(65537, m), (-b).pow(65537, m))
+    # base == 0 mod m
+    assert_equal 0, (m * 5).pow(65537, m)
+    assert_equal 1, (m * 5).pow(0, m)
+  end
+
+  # Multi-limb exponents with zero low limb (i < exp_len - 1 && e == 0 must NOT break!)
+  [odd_med, odd_kara, even_med].each do |m|
+    b = (1 << 120) + 99
+    e_pow32 = 1 << 32
+    sq32 = b % m
+    32.times { sq32 = (sq32 * sq32) % m }
+    assert_equal sq32, b.pow(e_pow32, m)
+
+    e1 = (1 << 64) + 17
+    e2 = (1 << 65) + 65537
+    assert_equal((b.pow(e1, m) * b.pow(e2, m)) % m, b.pow(e1 + e2, m))
+  end
+
+  # Negative modulus with Montgomery path
+  assert_equal odd_med % -odd_small, odd_med.pow(1, -odd_small)
+  r_pos = ((1 << 100) + 7).pow(65537, odd_med)
+  assert_equal r_pos - odd_med, ((1 << 100) + 7).pow(65537, -odd_med)
+end
