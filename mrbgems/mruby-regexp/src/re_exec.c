@@ -222,7 +222,7 @@ skip_to_end_window(const mrb_regexp_pattern *pat, const char *sp,
    prefilters: live required literal (with bounded back-offset when known),
    end-anchor window, line-start anchor, literal prefix, or first-byte set.
    Returns NULL when no candidate remains at or before `start_cap`. */
-static const char*
+static inline const char*
 skip_to_candidate(const mrb_regexp_pattern *pat, const char *str,
                   const char *sp, const char *str_end,
                   const char *start_cap, const char **eol,
