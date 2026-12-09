@@ -396,25 +396,29 @@ mpz_set_int(mpz_ctx_t *ctx, mpz_t *y, mrb_int v)
   y->sz = 1;
 }
 
-#ifdef MRB_INT32
-static void
-mpz_set_int64(mpz_ctx_t *ctx, mpz_t *y, int64_t v)
-{
-  uint64_t u;
+#define MPZ_INT_LIMBS (sizeof(uint64_t) / sizeof(mp_limb))
 
-  if (v < 0) {
-    if (v == INT64_MIN) u = v;
-    else u = -v;
+static void
+mpz_from_uint64(mpz_t *z, mp_limb buf[MPZ_INT_LIMBS], uint64_t u, short sn)
+{
+  size_t len = 0;
+
+  z->p = buf;
+  while (u != 0) {
+    buf[len++] = (mp_limb)LOW(u);
+    u >>= DIG_SIZE;
   }
-  else {
-    u = v;
-  }
-  mpz_set_uint64(ctx, y, u);
-  if (v < 0) {
-    y->sn = -1;
-  }
+  z->sn = len ? sn : 0;
+  z->sz = len;
 }
-#endif
+
+static void
+mpz_from_int(mpz_t *z, mp_limb buf[MPZ_INT_LIMBS], mrb_int v)
+{
+  uint64_t u = (v < 0) ? (uint64_t)((mrb_uint)0 - (mrb_uint)v)
+                       : (uint64_t)(mrb_uint)v;
+  mpz_from_uint64(z, buf, u, v < 0 ? -1 : 1);
+}
 
 static void
 mpz_init_set_int(mpz_ctx_t *ctx, mpz_t *y, mrb_int v)
@@ -5692,50 +5696,50 @@ bint_new(mpz_ctx_t *ctx, mpz_t *x)
   return b;
 }
 
-static struct RBigint*
-bint_new_int(mpz_ctx_t *ctx, mrb_int n)
+static mrb_value
+bint_new_uint64(mrb_state *mrb, uint64_t u, short sn)
 {
-  mpz_t x;
-  mpz_init_set_int(ctx, &x, n);
-  return bint_new(ctx, &x);
+  mp_limb buf[MPZ_INT_LIMBS];
+  mpz_t z;
+
+  mpz_from_uint64(&z, buf, u, sn);
+  if (MPZ_INT_LIMBS <= RBIGINT_EMBED_SIZE_MAX ||
+      z.sz <= RBIGINT_EMBED_SIZE_MAX) {
+    struct RBigint *b = MRB_OBJ_ALLOC(mrb, MRB_TT_BIGINT, mrb->integer_class);
+    RBIGINT_SET_EMBED_SIZE(b, z.sz);
+    RBIGINT_SET_EMBED_SIGN(b, z.sn);
+    if (z.sz > 0) {
+      memcpy(RBIGINT_EMBED_ARY(b), buf, z.sz * sizeof(mp_limb));
+    }
+    return mrb_obj_value(b);
+  }
+  MPZ_CTX_INIT(mrb, ctx, pool);
+  mpz_t heap_z;
+  mpz_init_set(ctx, &heap_z, &z);
+  return mrb_obj_value(bint_new(ctx, &heap_z));
 }
 
 mrb_value
 mrb_bint_new_int(mrb_state *mrb, mrb_int x)
 {
-  MPZ_CTX_INIT(mrb, ctx, pool);
-  struct RBigint *b = bint_new_int(ctx, x);
-  return mrb_obj_value(b);
+  uint64_t u = (x < 0) ? (uint64_t)((mrb_uint)0 - (mrb_uint)x)
+                       : (uint64_t)(mrb_uint)x;
+  return bint_new_uint64(mrb, u, x < 0 ? -1 : 1);
 }
 
 #ifdef MRB_INT32
 mrb_value
 mrb_bint_new_int64(mrb_state *mrb, int64_t n)
 {
-  mpz_t x;
-  MPZ_CTX_INIT(mrb, ctx, pool);
-
-  /* mpz_set_int64() reallocates `x` to hold the value, which reads the size
-     and the limbs it already has, so it is given an initialized one rather
-     than whatever the stack held.  mrb_bint_new_uint64() below does the
-     same. */
-  mpz_init(ctx, &x);
-  mpz_set_int64(ctx, &x, n);
-  struct RBigint *b = bint_new(ctx, &x);
-  return mrb_obj_value(b);
+  uint64_t u = (n < 0) ? (uint64_t)0 - (uint64_t)n : (uint64_t)n;
+  return bint_new_uint64(mrb, u, n < 0 ? -1 : 1);
 }
 #endif
 
 mrb_value
 mrb_bint_new_uint64(mrb_state *mrb, uint64_t x)
 {
-  mpz_t z;
-  MPZ_CTX_INIT(mrb, ctx, pool);
-
-  mpz_init(ctx, &z);
-  mpz_set_uint64(ctx, &z, x);
-  struct RBigint *b = bint_new(ctx, &z);
-  return mrb_obj_value(b);
+  return bint_new_uint64(mrb, x, 1);
 }
 
 /* the value of `b` as Ruby holds it: itself, or a fixnum when it fits one.
@@ -5912,6 +5916,25 @@ mrb_as_bint(mrb_state *mrb, mrb_value x)
   return mrb_bint_new_int(mrb, mrb_as_int(mrb, x));
 }
 
+/* a stack view for an Integer, the Bigint itself otherwise */
+static void
+bint_operand(mrb_state *mrb, mrb_value *v, mpz_t *m, mp_limb buf[MPZ_INT_LIMBS])
+{
+  if (mrb_bigint_p(*v)) {
+    bint_as_mpz(RBIGINT(*v), m);
+    return;
+  }
+  mrb_int n;
+  if (mrb_integer_p(*v)) {
+    n = mrb_integer(*v);
+  }
+  else {
+    n = mrb_as_int(mrb, *v);
+    *v = mrb_int_value(mrb, n);
+  }
+  mpz_from_int(m, buf, n);
+}
+
 mrb_int
 mrb_bint_as_int(mrb_state *mrb, mrb_value x)
 {
@@ -5997,6 +6020,7 @@ mrb_value
 mrb_bint_add_n(mrb_state *mrb, mrb_value x, mrb_value y)
 {
   mpz_t a, b, z;
+  mp_limb bbuf[MPZ_INT_LIMBS];
 
   bint_as_mpz(RBIGINT(x), &a);
 
@@ -6016,8 +6040,7 @@ mrb_bint_add_n(mrb_state *mrb, mrb_value x, mrb_value y)
       return mrb_obj_value(v);
     }
   }
-  y = mrb_as_bint(mrb, y);
-  bint_as_mpz(RBIGINT(y), &b);
+  bint_operand(mrb, &y, &b, bbuf);
   mpz_init(ctx, &z);
   mpz_add(ctx, &z, &a, &b);
   struct RBigint *v = bint_new(ctx, &z);
@@ -6043,6 +6066,7 @@ mrb_value
 mrb_bint_sub_n(mrb_state *mrb, mrb_value x, mrb_value y)
 {
   mpz_t a, b, z;
+  mp_limb bbuf[MPZ_INT_LIMBS];
   MPZ_CTX_INIT(mrb, ctx, pool);
 
   bint_as_mpz(RBIGINT(x), &a);
@@ -6060,8 +6084,7 @@ mrb_bint_sub_n(mrb_state *mrb, mrb_value x, mrb_value y)
       return mrb_obj_value(v);
     }
   }
-  y = mrb_as_bint(mrb, y);
-  bint_as_mpz(RBIGINT(y), &b);
+  bint_operand(mrb, &y, &b, bbuf);
   mpz_init(ctx, &z);
   mpz_sub(ctx, &z, &a, &b);
   struct RBigint *v = bint_new(ctx, &z);
@@ -6086,10 +6109,10 @@ static struct RBigint*
 bint_mul(mrb_state *mrb, mrb_value x, mrb_value y)
 {
   mpz_t a, b, z;
+  mp_limb bbuf[MPZ_INT_LIMBS];
 
-  y = mrb_as_bint(mrb, y);
+  bint_operand(mrb, &y, &b, bbuf);
   bint_as_mpz(RBIGINT(x), &a);
-  bint_as_mpz(RBIGINT(y), &b);
 
   MPZ_CTX_INIT(mrb, ctx, pool);
   mpz_init(ctx, &z);
@@ -6136,9 +6159,9 @@ mrb_bint_div(mrb_state *mrb, mrb_value x, mrb_value y)
   }
 #endif
   mpz_t a, b, z;
+  mp_limb bbuf[MPZ_INT_LIMBS];
 
-  y = mrb_as_bint(mrb, y);
-  bint_as_mpz(RBIGINT(y), &b);
+  bint_operand(mrb, &y, &b, bbuf);
   if (zero_p(&b) || uzero_p(&b)) {
     mrb_int_zerodiv(mrb);
   }
@@ -6154,14 +6177,13 @@ mrb_value
 mrb_bint_add_ii(mrb_state *mrb, mrb_int x, mrb_int y)
 {
   mpz_t a, b, z;
+  mp_limb abuf[MPZ_INT_LIMBS], bbuf[MPZ_INT_LIMBS];
   MPZ_CTX_INIT(mrb, ctx, pool);
 
   mpz_init(ctx, &z);
-  mpz_init_set_int(ctx, &a, x);
-  mpz_init_set_int(ctx, &b, y);
+  mpz_from_int(&a, abuf, x);
+  mpz_from_int(&b, bbuf, y);
   mpz_add(ctx, &z, &a, &b);
-  mpz_clear(ctx, &a);
-  mpz_clear(ctx, &b);
   return bint_norm(mrb, bint_new(ctx, &z));
 }
 
@@ -6169,14 +6191,13 @@ mrb_value
 mrb_bint_sub_ii(mrb_state *mrb, mrb_int x, mrb_int y)
 {
   mpz_t a, b, z;
+  mp_limb abuf[MPZ_INT_LIMBS], bbuf[MPZ_INT_LIMBS];
   MPZ_CTX_INIT(mrb, ctx, pool);
 
   mpz_init(ctx, &z);
-  mpz_init_set_int(ctx, &a, x);
-  mpz_init_set_int(ctx, &b, y);
+  mpz_from_int(&a, abuf, x);
+  mpz_from_int(&b, bbuf, y);
   mpz_sub(ctx, &z, &a, &b);
-  mpz_clear(ctx, &a);
-  mpz_clear(ctx, &b);
   return bint_norm(mrb, bint_new(ctx, &z));
 }
 
@@ -6184,14 +6205,13 @@ mrb_value
 mrb_bint_mul_ii(mrb_state *mrb, mrb_int x, mrb_int y)
 {
   mpz_t a, b, z;
+  mp_limb abuf[MPZ_INT_LIMBS], bbuf[MPZ_INT_LIMBS];
   MPZ_CTX_INIT(mrb, ctx, pool);
 
   mpz_init(ctx, &z);
-  mpz_init_set_int(ctx, &a, x);
-  mpz_init_set_int(ctx, &b, y);
+  mpz_from_int(&a, abuf, x);
+  mpz_from_int(&b, bbuf, y);
   mpz_mul(ctx, &z, &a, &b);
-  mpz_clear(ctx, &a);
-  mpz_clear(ctx, &b);
   return bint_norm(mrb, bint_new(ctx, &z));
 }
 
@@ -6209,13 +6229,12 @@ mrb_bint_mod(mrb_state *mrb, mrb_value x, mrb_value y)
     mrb_int_zerodiv(mrb);
   }
   mpz_t a, b, z;
-  x = mrb_as_bint(mrb, x);
-  y = mrb_as_bint(mrb, y);
-  bint_as_mpz(RBIGINT(y), &b);
+  mp_limb abuf[MPZ_INT_LIMBS], bbuf[MPZ_INT_LIMBS];
+  bint_operand(mrb, &x, &a, abuf);
+  bint_operand(mrb, &y, &b, bbuf);
   if (zero_p(&b) || uzero_p(&b)) {
     mrb_int_zerodiv(mrb);
   }
-  bint_as_mpz(RBIGINT(x), &a);
 
   MPZ_CTX_INIT(mrb, ctx, pool);
   mpz_init(ctx, &z);
@@ -6232,13 +6251,12 @@ mrb_bint_rem(mrb_state *mrb, mrb_value x, mrb_value y)
     mrb_int_zerodiv(mrb);
   }
   mpz_t a, b, z;
-  x = mrb_as_bint(mrb, x);
-  y = mrb_as_bint(mrb, y);
-  bint_as_mpz(RBIGINT(y), &b);
+  mp_limb abuf[MPZ_INT_LIMBS], bbuf[MPZ_INT_LIMBS];
+  bint_operand(mrb, &x, &a, abuf);
+  bint_operand(mrb, &y, &b, bbuf);
   if (zero_p(&b) || uzero_p(&b)) {
     mrb_int_zerodiv(mrb);
   }
-  bint_as_mpz(RBIGINT(x), &a);
 
   MPZ_CTX_INIT(mrb, ctx, pool);
   mpz_init(ctx, &z);
@@ -6254,9 +6272,9 @@ mrb_bint_divmod(mrb_state *mrb, mrb_value x, mrb_value y)
   if (mrb_integer_p(y) && mrb_integer(y) == 0) {
     mrb_int_zerodiv(mrb);
   }
-  y = mrb_as_bint(mrb, y);
   mpz_t a, b, c, d;
-  bint_as_mpz(RBIGINT(y), &b);
+  mp_limb bbuf[MPZ_INT_LIMBS];
+  bint_operand(mrb, &y, &b, bbuf);
   if (zero_p(&b) || uzero_p(&b)) {
     mrb_int_zerodiv(mrb);
   }
@@ -6358,36 +6376,24 @@ mrb_value
 mrb_bint_powm(mrb_state *mrb, mrb_value x, mrb_value exp, mrb_value mod)
 {
   mpz_t a, b, c, z;
+  mp_limb cbuf[MPZ_INT_LIMBS];
   mrb_bool neg_mod = FALSE;
   MPZ_CTX_INIT(mrb, ctx, pool);
 
   bint_as_mpz(RBIGINT(x), &a);
-  /* MRB_INT_MIN goes the bigint way: its magnitude does not fit in mrb_int */
-  if (mrb_integer_p(mod) && mrb_integer(mod) != MRB_INT_MIN) {
-    mrb_int m = mrb_integer(mod);
-    if (m == 0) mrb_int_zerodiv(mrb);
-    if (m < 0) {
-      neg_mod = TRUE;
-      m = -m;
-    }
-    mpz_init_set_int(ctx, &c, m);
+  bint_operand(mrb, &mod, &c, cbuf);
+  if (zero_p(&c) || uzero_p(&c)) {
+    mrb_int_zerodiv(mrb);
   }
-  else {
-    mod = mrb_as_bint(mrb, mod);
-    bint_as_mpz(RBIGINT(mod), &c);
-    if (zero_p(&c) || uzero_p(&c)) {
-      mrb_int_zerodiv(mrb);
-    }
-    /* The limit mpz_powm() enforces, checked before the base is reduced
-       into a temporary as wide as the modulus: raised from in there, that
-       temporary was never freed. */
-    if ((size_t)c.sz * DIG_SIZE > MRB_BIGINT_BIT_LIMIT / 2) {
-      mrb_raise(mrb, E_RANGE_ERROR, "modulus too large");
-    }
-    if (c.sn < 0) {
-      neg_mod = TRUE;
-      c.sn = 1;  /* use absolute value */
-    }
+  /* The limit mpz_powm() enforces, checked before the base is reduced
+     into a temporary as wide as the modulus: raised from in there, that
+     temporary was never freed. */
+  if ((size_t)c.sz * DIG_SIZE > MRB_BIGINT_BIT_LIMIT / 2) {
+    mrb_raise(mrb, E_RANGE_ERROR, "modulus too large");
+  }
+  if (c.sn < 0) {
+    neg_mod = TRUE;
+    c.sn = 1;  /* use absolute value */
   }
 
   /* Take the base modulo |m|, into [0, |m|): the reductions below expect
@@ -6412,7 +6418,6 @@ mrb_bint_powm(mrb_state *mrb, mrb_value x, mrb_value exp, mrb_value mod)
     if (exp_positive) {
       /* 0^n mod m = 0 for n > 0 */
       mpz_clear(ctx, &r);
-      if (mrb_integer_p(mod)) mpz_clear(ctx, &c);
       return mrb_fixnum_value(0);
     }
   }
@@ -6436,12 +6441,10 @@ mrb_bint_powm(mrb_state *mrb, mrb_value x, mrb_value exp, mrb_value mod)
     mpz_sub(ctx, &z, &z, &c);  /* z = z - |m| = z + m (since m is negative) */
   }
 
-  if (mrb_integer_p(mod)) mpz_clear(ctx, &c);
   return bint_norm(mrb, bint_new(ctx, &z));
 
  raise:
   mpz_clear(ctx, &r);
-  if (mrb_integer_p(mod)) mpz_clear(ctx, &c);
   mrb_raise(mrb, E_ARGUMENT_ERROR, "int.pow(n,m): n must be positive");
   /* not reached */
   return mrb_nil_value();
@@ -6471,12 +6474,14 @@ mrb_value
 mrb_bint_and(mrb_state *mrb, mrb_value x, mrb_value y)
 {
   mpz_t a, b, c;
+  mp_limb bbuf[MPZ_INT_LIMBS];
 
   bint_as_mpz(RBIGINT(x), &a);
   if (mrb_integer_p(y)) {
     mrb_int z = mrb_integer(y);
     if (z == 0) return mrb_fixnum_value(0);
     if (z > 0 && (mp_dbl_limb)z < DIG_BASE) {
+      if (zero_p(&a) || a.sz == 0) return mrb_fixnum_value(0);
       mp_limb v = a.p[0];
       /* a negative value meets the mask as its two's complement; only the
          lowest limb can reach z, and its complement is ~p[0]+1 with nothing
@@ -6488,8 +6493,7 @@ mrb_bint_and(mrb_state *mrb, mrb_value x, mrb_value y)
     if (z == -1) return x;
   }
 
-  y = mrb_as_bint(mrb, y);
-  bint_as_mpz(RBIGINT(y), &b);
+  bint_operand(mrb, &y, &b, bbuf);
   if (zero_p(&a) || zero_p(&b)) return mrb_fixnum_value(0);
 
   MPZ_CTX_INIT(mrb, ctx, pool);
@@ -6502,6 +6506,7 @@ mrb_value
 mrb_bint_or(mrb_state *mrb, mrb_value x, mrb_value y)
 {
   mpz_t a, b, c;
+  mp_limb bbuf[MPZ_INT_LIMBS];
 
   bint_as_mpz(RBIGINT(x), &a);
   if (mrb_integer_p(y)) {
@@ -6510,11 +6515,10 @@ mrb_bint_or(mrb_state *mrb, mrb_value x, mrb_value y)
     if (z == -1) return y;
   }
 
-  MPZ_CTX_INIT(mrb, ctx, pool);
-  y = mrb_as_bint(mrb, y);
-  bint_as_mpz(RBIGINT(y), &b);
+  bint_operand(mrb, &y, &b, bbuf);
   if (zero_p(&a)) return y;
   if (zero_p(&b)) return x;
+  MPZ_CTX_INIT(mrb, ctx, pool);
   mpz_init(ctx, &c);
   mpz_or(ctx, &c, &b, &a);
   return bint_norm(mrb, bint_new(ctx, &c));
@@ -6524,6 +6528,7 @@ mrb_value
 mrb_bint_xor(mrb_state *mrb, mrb_value x, mrb_value y)
 {
   mpz_t a, b, c;
+  mp_limb bbuf[MPZ_INT_LIMBS];
   MPZ_CTX_INIT(mrb, ctx, pool);
 
   bint_as_mpz(RBIGINT(x), &a);
@@ -6542,8 +6547,7 @@ mrb_bint_xor(mrb_state *mrb, mrb_value x, mrb_value y)
       return bint_norm(mrb, bint_new(ctx, &c));
     }
   }
-  y = mrb_as_bint(mrb, y);
-  bint_as_mpz(RBIGINT(y), &b);
+  bint_operand(mrb, &y, &b, bbuf);
   if (zero_p(&a)) return y;
   if (zero_p(&b)) return x;
   mpz_init(ctx, &c);
