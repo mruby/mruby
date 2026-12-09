@@ -4952,33 +4952,38 @@ mpz_sqrt(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x)
     return;
   }
 
-  /* Extract top 63 or 64 bits so that drop_bits = 2 * shift is even.
-     Let r = floor(sqrt(top)); then top + 1 <= (r + 1)^2, so
-     x < (top + 1) * 2^(2*shift) <= ((r + 1) << shift)^2,
-     giving a strict overestimate with 31-32 bits of initial precision. */
-  size_t shift = (xbits - 63) / 2;
-  uint64_t top = mpz_extract_top64(x, 2 * shift);
-  uint64_t r = isqrt64(top);
+  /* Precision-doubling Newton integer square root (Mark Dickinson / CPython):
+     Let c = (xbits - 1) / 2 so 2^(2c) <= x < 2^(2c+2). Starting from
+     d = c >> shifts with 16 <= d <= 31 (top <= 64 bits), each step doubles
+     precision from d to d_next = c >> shifts while maintaining
+     (s - 1)^2 < floor(x / 2^(2*(c - d))) < (s + 1)^2. */
+  size_t c = (xbits - 1) / 2;
+  unsigned int shifts = 0;
+  size_t d = c;
+  while (d >= 32) {
+    d >>= 1;
+    shifts++;
+  }
 
   mpz_t s, t;
   mpz_init(ctx, &s);
-  mpz_set_uint64(ctx, &s, r + 1);
-  mpz_mul_2exp(ctx, &s, &s, (mrb_int)shift);
-
+  mpz_set_uint64(ctx, &s, isqrt64(mpz_extract_top64(x, 2 * (c - d))));
   mpz_init(ctx, &t);
 
-  /* Iteratively refine s using Newton-Raphson: s = (s + x / s) / 2 */
-  for (;;) {
-    mpz_mdiv(ctx, &t, x, &s);     /* t = x / s */
-    mpz_add(ctx, &t, &t, &s);     /* t = s + x/s */
-    mpz_div_2exp(ctx, &t, &t, 1); /* t = (s + x/s) / 2 */
+  while (shifts-- > 0) {
+    size_t d_next = c >> shifts;
+    size_t e = d_next - d;
+    mpz_div_2exp(ctx, &t, x, 2 * c - d - d_next + 1);
+    udiv(ctx, &t, NULL, &t, &s);
+    mpz_mul_2exp(ctx, &s, &s, (mrb_int)(e - 1));
+    mpz_add(ctx, &s, &s, &t);
+    d = d_next;
+  }
 
-    if (mpz_cmp(&t, &s) >= 0) {
-      /* Converged: t >= s */
-      break;
-    }
-
-    mpz_swap(&s, &t);
+  /* At d == c, s is either floor(sqrt(x)) or floor(sqrt(x)) + 1. */
+  mpz_sqr(ctx, &t, &s);
+  if (ucmp(&t, x) > 0) {
+    mpz_sub_int(ctx, &s, 1);
   }
 
   mpz_move(ctx, z, &s);

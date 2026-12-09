@@ -1970,3 +1970,47 @@ assert('Bigint#to_s divide-and-conquer shift-before-div and zero subtrees') do
   assert_equal "1", s[0]
   assert_equal "0", s[-1]
 end
+
+assert('Integer.sqrt precision-doubling boundaries (64..32768 bits)') do
+  skip unless Integer.respond_to?(:sqrt)
+
+  check_isqrt = lambda do |n|
+    r = Integer.sqrt(n)
+    assert_true(r * r <= n && n < (r + 1) * (r + 1))
+    r
+  end
+
+  # Exact boundaries around 64-bit fast-path and c = 2^k - 1, 2^k, 2^k + 1
+  # for k = 5..14 (xbits from 63 up to 32770).
+  [31, 32, 33, 62, 63, 64, 65, 127, 128, 129, 255, 256, 257,
+   511, 512, 513, 1023, 1024, 1025, 2047, 2048, 2049,
+   4095, 4096, 4097, 8191, 8192, 8193, 16383, 16384].each do |c|
+    # n = 2^c (odd xbits = 2c + 1)
+    n_lo = 1 << c
+    sq_lo = n_lo * n_lo
+    assert_equal n_lo - 1, Integer.sqrt(sq_lo - 1)
+    assert_equal n_lo,     Integer.sqrt(sq_lo)
+    assert_equal n_lo,     Integer.sqrt(sq_lo + 1)
+
+    # n = 2^(c+1) - 1 (even xbits = 2c + 2, maximal value for this c)
+    n_hi = (1 << (c + 1)) - 1
+    sq_hi = n_hi * n_hi
+    assert_equal n_hi - 1, Integer.sqrt(sq_hi - 1)
+    assert_equal n_hi,     Integer.sqrt(sq_hi)
+    assert_equal n_hi,     Integer.sqrt(sq_hi + 1)
+
+    # Non-power-of-two root mid-range for this c
+    n_mid = (3 << (c - 1)) + (c * 123457)
+    sq_mid = n_mid * n_mid
+    assert_equal n_mid - 1, Integer.sqrt(sq_mid - 1)
+    assert_equal n_mid,     Integer.sqrt(sq_mid)
+    assert_equal n_mid,     Integer.sqrt(sq_mid + 1)
+  end
+
+  # Dense non-square inputs across limb widths (both 16-bit and 32-bit limbs)
+  [65, 66, 95, 96, 126, 127, 128, 129, 192, 255, 256, 513, 1024, 4096].each do |bits|
+    x = ((1 << bits) - 1) ^ (0x5a5a5a5a << (bits / 3))
+    check_isqrt.call(x)
+    check_isqrt.call((1 << (bits - 1)) + (bits * 97))
+  end
+end
