@@ -1149,8 +1149,10 @@ regexp_hash(mrb_state *mrb, mrb_value self)
   return mrb_int_value(mrb, (mrb_int)h);
 }
 
-/* Append `str` to `dst` with everything a pattern reads as syntax escaped. */
-static void
+/* Append `str` to `dst` with everything a pattern reads as syntax escaped.
+   When `dst` is nil, allocates lazily so unescaped strings return an
+   exact-sized mrb_str_new() copy without triggering mrb_str_cat() growth. */
+static mrb_value
 re_escape_cat(mrb_state *mrb, mrb_value dst, mrb_value str)
 {
   const char *s = RSTRING_PTR(str);
@@ -1180,6 +1182,10 @@ re_escape_cat(mrb_state *mrb, mrb_value dst, mrb_value str)
     default:
       continue;
     }
+    if (mrb_nil_p(dst)) {
+      dst = mrb_str_new_capa(mrb, len + len / 4);
+      s = RSTRING_PTR(str);
+    }
     if (i > run_start) {
       mrb_str_cat(mrb, dst, s + run_start, i - run_start);
     }
@@ -1187,9 +1193,13 @@ re_escape_cat(mrb_state *mrb, mrb_value dst, mrb_value str)
     mrb_str_cat(mrb, dst, esc, 2);
     run_start = i + 1;
   }
+  if (mrb_nil_p(dst)) {
+    return mrb_str_new(mrb, s, len);
+  }
   if (len > run_start) {
     mrb_str_cat(mrb, dst, s + run_start, len - run_start);
   }
+  return dst;
 }
 
 /* The bytes of `str` with everything a pattern reads as syntax escaped, which
@@ -1198,10 +1208,7 @@ re_escape_cat(mrb_state *mrb, mrb_value dst, mrb_value str)
 static mrb_value
 re_escape_str(mrb_state *mrb, mrb_value str)
 {
-  mrb_int len = RSTRING_LEN(str);
-  mrb_value result = mrb_str_new_capa(mrb, len);
-  re_escape_cat(mrb, result, str);
-  return result;
+  return re_escape_cat(mrb, mrb_nil_value(), str);
 }
 
 /*
