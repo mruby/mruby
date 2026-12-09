@@ -7,6 +7,15 @@ assert('__LINE__') do
   assert_equal 7, __LINE__
 end
 
+assert('__ENCODING__ in void context') do
+  # the value was pushed all the same, so the operands after it were read
+  # one register off: a splat took an Integer or a String for its Array
+  assert_equal "1", (__ENCODING__; 1).to_s(*[])
+  assert_equal "12345", (__ENCODING__; "12345").to_s(*[])
+  assert_equal [1, 2], [(__ENCODING__; 1), *[2]]
+  assert_kind_of String, __ENCODING__
+end
+
 assert('super', '11.3.4') do
   assert_raise NoMethodError do
     super

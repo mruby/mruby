@@ -7418,10 +7418,12 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
     }
     case PM_SOURCE_ENCODING_NODE:
     {
-      genop_3(s, OP_SSEND, cursp(), new_sym(s, MRC_SYM_1(__ENCODING__)), 0);
-      push();
-      { // Workaround: increase nregs in case __ENCODING__ called alone
-        // (maybe it is a useless use of a literal in void context)
+      /* a literal, as __FILE__ and __LINE__ are: nothing in void context,
+         where a push would leave the stack one register off */
+      if (val) {
+        genop_3(s, OP_SSEND, cursp(), new_sym(s, MRC_SYM_1(__ENCODING__)), 0);
+        push();
+        /* OP_SSEND uses the register past its result for the block */
         push();
         pop();
       }
