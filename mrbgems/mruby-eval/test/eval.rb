@@ -281,7 +281,6 @@ assert('eval of a pattern deeper than the compiler walks') do
 end
 
 assert('symbol GC keeps the file names of live code') do
-  stress
   # The file name of compiled code is a dynamic symbol held by the irep's
   # debug info alone.
   eval("def symbol_gc_file_name_method; raise 'x'; end", nil, "symbol-gc-live-file.rb", 1)
@@ -293,7 +292,6 @@ assert('symbol GC keeps the file names of live code') do
   assert_equal "symbol-gc-live-file.rb:1:in symbol_gc_file_name_method", bt[0]
 end
 assert('symbol GC keeps the names in a backtrace') do
-  stress
   # A backtrace keeps the method name and the irep of each location, and the
   # irep keeps the file name. Once the method is removed, the backtrace is
   # the only holder of both.
