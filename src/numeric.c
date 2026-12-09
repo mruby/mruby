@@ -1631,6 +1631,12 @@ int_divmod(mrb_state *mrb, mrb_value x)
   if (mrb_integer_p(y)) {
     mrb_int div, mod;
 
+#ifdef MRB_USE_BIGINT
+    /* the quotient MRB_INT_MIN / -1 is promoted, as in `/` and `div` */
+    if (mrb_integer(x) == MRB_INT_MIN && mrb_integer(y) == -1) {
+      return mrb_assoc_new(mrb, mrb_bint_mul_ii(mrb, MRB_INT_MIN, -1), mrb_fixnum_value(0));
+    }
+#endif
     intdivmod(mrb, mrb_integer(x), mrb_integer(y), &div, &mod);
     return mrb_assoc_new(mrb, mrb_int_value(mrb, div), mrb_int_value(mrb, mod));
   }

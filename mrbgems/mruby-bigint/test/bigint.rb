@@ -303,6 +303,9 @@ assert 'Bigint divmod' do
   assert_equal [-1, 36893488147419102235], (-997).divmod(n)
   assert_equal [-1, -36893488147419102235], 997.divmod(-n)
   assert_equal [0, -997], (-997).divmod(-n)
+  # the smallest fixnum of either width over -1, promoted as by `/`
+  assert_equal [1<<63, 0], (-(1<<63)).divmod(-1)
+  assert_equal [1<<31, 0], (-(1<<31)).divmod(-1)
   assert_equal [0, 18446744073709551616], (n / 2).divmod(n)
 end
 
