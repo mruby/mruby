@@ -142,3 +142,28 @@ assert('defined? in an object that is no Object') do
                BasicObjectDefined.new.answers
   assert_equal "yield", BasicObjectDefined.new.answers {}[7]
 end
+
+assert('super in a BasicObject method finds no method') do
+  # An undef leaves cleared method cache entries, whose class is NULL; a
+  # super from BasicObject searches from no class, and found one of them,
+  # with the method it had held. Nothing is called between the undef and
+  # the super, or a call could take the entry's slot first.
+  class BasicObject; def __mc_probe; :old; end; end
+  objs = Array.new(2000) { Class.new(BasicObject).new }
+  i = 0
+  while i < objs.size
+    objs[i].__mc_probe
+    i += 1
+  end
+  class BasicObject
+    undef_method :__mc_probe
+    def __mc_probe; super; end
+  end
+  r = begin
+    BasicObject.new.__mc_probe
+  rescue NoMethodError
+    :no_method
+  end
+  class BasicObject; undef_method :__mc_probe; end
+  assert_equal :no_method, r
+end
