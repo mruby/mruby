@@ -1501,6 +1501,18 @@ assert('String#to_f on a shared substring', '#7846') do
   assert_operator(('1' * 30).to_f, :eql?, t.to_f)
   u = ('9' * 40 + 'e5')[0, 40]
   assert_operator(('9' * 40).to_f, :eql?, u.to_f)
+  # Slices > RSTRING_EMBED_LEN_MAX (23) stay shared and non-NUL-terminated
+  v = ('0' * 25 + '1.5' + '9' * 30)[0, 28]
+  assert_operator(1.5, :eql?, v.to_f)
+  v2 = ('1.5' + '0' * 25 + '9' * 30)[0, 28]
+  assert_operator(1.5, :eql?, v2.to_f)
+  w = ('1.5abc' + 'x' * 25 + '9' * 30)[0, 28]
+  assert_operator(1.5, :eql?, w.to_f)
+  assert_operator(1000.5, :eql?, '1_000.5'.to_f)
+  assert_operator(1.0e10, :eql?, '1e1_0'.to_f)
+  assert_operator(12.5, :eql?, ('12.5, ' + 'x' * 500).to_f)
+  assert_operator(12.5, :eql?, ("12.5\t" + 'x' * 500).to_f)
+  assert_operator(12.5, :eql?, "12.5\0extra".to_f)
 end if Object.const_defined?(:Float)
 
 assert('String#to_i', '15.2.10.5.39') do

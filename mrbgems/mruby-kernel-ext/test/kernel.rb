@@ -357,6 +357,15 @@ assert('Kernel#Float on a shared substring', '#7846') do
   assert_operator(Float('1' * 30), :eql?, Float(t))
   u = ('9' * 40 + 'e5')[0, 40]
   assert_operator(Float('9' * 40), :eql?, Float(u))
+  # Slices > RSTRING_EMBED_LEN_MAX (23) stay shared and non-NUL-terminated
+  v = ('0' * 25 + '1.5' + '9' * 30)[0, 28]
+  assert_operator(1.5, :eql?, Float(v))
+  v2 = ('1.5' + '0' * 25 + '9' * 30)[0, 28]
+  assert_operator(1.5, :eql?, Float(v2))
+  assert_operator(1000.5, :eql?, Float('1_000.5'))
+  assert_operator(1.0e10, :eql?, Float('1e1_0'))
+  assert_raise(ArgumentError) { Float("1.5a\0") }
+  assert_raise(ArgumentError) { Float(('1.5a' + 'x' * 25 + '9' * 30)[0, 28]) }
 end
 
 assert('Kernel#Float with a hexadecimal number too big for mrb_int') do
