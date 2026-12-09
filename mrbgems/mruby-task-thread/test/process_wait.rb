@@ -5,30 +5,43 @@
 if Object.const_defined?(:Process) && Process.respond_to?(:waitpid) &&
    Process.respond_to?(:spawn)
   windows = Object.const_defined?(:File) && !File::ALT_SEPARATOR.nil?
+  has_pipe = Object.const_defined?(:IO) && IO.respond_to?(:pipe)
 
   assert("Process.waitpid lets the other threads run while it waits") do
     skip "no child process on Windows" if windows
+    skip "no IO.pipe" unless has_pipe
     run_in_task do
-      ticks = []
-      t = Thread.new { 5.times { ticks << 1; sleep_ms 5 } }
-      pid = Process.spawn("sleep 0.1")
-      assert_equal pid, Process.waitpid(pid)
-      ran_meanwhile = ticks.size
-      t.join
-      assert_true ran_meanwhile >= 3
-      assert_true $?.success?
+      IO.pipe do |r, w|
+        pid = Process.spawn("sh", "-c", "read x", in: r)
+        ticks = []
+        t = Thread.new do
+          3.times { ticks << 1; Thread.pass }
+          w.write("x\n")
+        end
+        assert_equal pid, Process.waitpid(pid)
+        ran_meanwhile = ticks.size
+        t.join
+        assert_equal 3, ran_meanwhile
+        assert_true $?.success?
+      end
     end
   end
 
   assert("Process.waitpid lets the other threads run on the root context") do
     skip "no child process on Windows" if windows
-    ticks = []
-    t = Thread.new { 5.times { ticks << 1; sleep_ms 5 } }
-    pid = Process.spawn("sleep 0.1")
-    assert_equal pid, Process.wait(pid)
-    ran_meanwhile = ticks.size
-    t.join
-    assert_true ran_meanwhile >= 3
+    skip "no IO.pipe" unless has_pipe
+    IO.pipe do |r, w|
+      pid = Process.spawn("sh", "-c", "read x", in: r)
+      ticks = []
+      t = Thread.new do
+        3.times { ticks << 1; Thread.pass }
+        w.write("x\n")
+      end
+      assert_equal pid, Process.wait(pid)
+      ran_meanwhile = ticks.size
+      t.join
+      assert_equal 3, ran_meanwhile
+    end
   end
 
   assert("Process.waitpid2 and wait2 answer the status") do
@@ -49,22 +62,32 @@ if Object.const_defined?(:Process) && Process.respond_to?(:waitpid) &&
   assert("Kernel#system lets the other threads run while it waits") do
     skip "no child process on Windows" if windows
     skip "no Kernel#system" unless Kernel.respond_to?(:system, true)
+    skip "no IO.pipe" unless has_pipe
     run_in_task do
-      ticks = []
-      t = Thread.new { 5.times { ticks << 1; sleep_ms 5 } }
-      assert_true system("sleep 0.1")
-      ran_meanwhile = ticks.size
-      t.join
-      assert_true ran_meanwhile >= 3
+      IO.pipe do |r, w|
+        ticks = []
+        t = Thread.new do
+          3.times { ticks << 1; Thread.pass }
+          w.write("x\n")
+        end
+        assert_true system("sh", "-c", "read x", in: r)
+        ran_meanwhile = ticks.size
+        t.join
+        assert_equal 3, ran_meanwhile
+      end
     end
   end
 
   assert("Process.waitpid with WNOHANG answers at once") do
     skip "no child process on Windows" if windows
+    skip "no IO.pipe" unless has_pipe
     run_in_task do
-      pid = Process.spawn("sleep 0.1")
-      assert_nil Process.waitpid(pid, Process::WNOHANG)
-      assert_equal pid, Process.waitpid(pid)
+      IO.pipe do |r, w|
+        pid = Process.spawn("sh", "-c", "read x", in: r)
+        assert_nil Process.waitpid(pid, Process::WNOHANG)
+        w.write("x\n")
+        assert_equal pid, Process.waitpid(pid)
+      end
     end
   end
 
