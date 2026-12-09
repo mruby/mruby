@@ -12,6 +12,12 @@ on:
       - "mrbgems/mruby-compiler/vendor/prism/**"
       - "tasks/prism.rake"
 
+# A newer push to the same branch or pull request supersedes the runs
+# still waiting or running for an older one; stable branches keep all.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ startsWith(github.ref, 'refs/heads/stable') && github.sha || '' }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
