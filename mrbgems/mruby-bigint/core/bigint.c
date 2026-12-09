@@ -3110,28 +3110,29 @@ mpz_mod_limb(mpz_ctx_t *ctx, mpz_t *r, mpz_t *x, mp_limb m)
     return;
   }
 
+  mp_limb result;
   if (x->sz == 1) {
     /* Single limb case - simple modulo */
-    mp_limb result = x->p[0] % m;
-    mpz_set_int(ctx, r, result);
-    if (result == 0)
-      r->sn = 0;
-    else
-      r->sn = x->sn;
+    result = x->p[0] % m;
+  }
+  else {
+    /* Multi-limb case - use repeated division */
+    mp_dbl_limb remainder = 0;
+    for (size_t i = x->sz; i > 0; i--) {
+      remainder = (remainder << DIG_SIZE) | x->p[i-1];
+      remainder %= m;
+    }
+    result = (mp_limb)remainder;
+  }
+
+  if (result == 0) {
+    zero(r);
     return;
   }
-
-  /* Multi-limb case - use repeated division */
-  mp_dbl_limb remainder = 0;
-  for (size_t i = x->sz; i > 0; i--) {
-    remainder = (remainder << DIG_SIZE) | x->p[i-1];
-    remainder %= m;
-  }
-
-  mpz_set_int(ctx, r, (mp_limb)remainder);
+  mpz_realloc(ctx, r, 1);
+  r->p[0] = result;
+  r->sz = 1;
   r->sn = x->sn;
-  if (remainder == 0)
-    r->sn = 0;
 }
 
 /* Forward declarations for Barrett reduction functions */
@@ -4834,6 +4835,54 @@ mpz_abs(mpz_ctx_t *ctx, mpz_t *x, mpz_t *y)
   mpz_abs_copy(ctx, x, y);
 }
 
+#ifdef __has_builtin
+#define MPZ_HAS_BUILTIN(x) __has_builtin(x)
+#else
+#define MPZ_HAS_BUILTIN(x) 0
+#endif
+
+/* Count trailing zero bits in a non-zero mp_limb */
+static inline int
+ctz_limb(mp_limb x)
+{
+  mrb_assert(x != 0);
+#if defined(__GNUC__) || MPZ_HAS_BUILTIN(__builtin_ctz)
+  if (sizeof(mp_limb) == sizeof(unsigned long long)) {
+    return __builtin_ctzll(x);
+  }
+  else if (sizeof(mp_limb) == sizeof(unsigned long)) {
+    return __builtin_ctzl(x);
+  }
+  else {
+    return __builtin_ctz(x);
+  }
+#else
+  int c = 0;
+  while ((x & 1) == 0) {
+    x >>= 1;
+    c++;
+  }
+  return c;
+#endif
+}
+
+/* Count trailing zero bits in a non-zero uint64_t */
+static inline int
+ctz64(uint64_t x)
+{
+  mrb_assert(x != 0);
+#if defined(__GNUC__) || MPZ_HAS_BUILTIN(__builtin_ctzll)
+  return __builtin_ctzll((unsigned long long)x);
+#else
+  int c = 0;
+  while ((x & 1) == 0) {
+    x >>= 1;
+    c++;
+  }
+  return c;
+#endif
+}
+
 /* Fast GCD for single limbs using binary algorithm */
 static mp_limb
 limb_gcd(mp_limb a, mp_limb b)
@@ -4841,42 +4890,85 @@ limb_gcd(mp_limb a, mp_limb b)
   if (a == 0) return b;
   if (b == 0) return a;
 
-  /* Find power of 2 dividing both a and b */
-  int shift = 0;
-  while (((a | b) & 1) == 0) {
-    a >>= 1;
-    b >>= 1;
-    shift++;
-  }
-
-  /* Make a odd */
-  while ((a & 1) == 0) {
-    a >>= 1;
-  }
-
-  /* From here on, a is always odd */
+  int shift = ctz_limb(a | b);
+  a >>= ctz_limb(a);
   do {
-    /* Make b odd */
-    while ((b & 1) == 0) {
-      b >>= 1;
-    }
-
-    /* Now both a and b are odd. Ensure a <= b, since a limb is unsigned and
-       the subtraction below has to stay one: with a the larger, b - a borrows
-       past zero and the loop never reaches it. */
+    b >>= ctz_limb(b);
     if (a > b) {
       mp_limb temp = a;
       a = b;
       b = temp;
     }
-
-    /* Replace b with (b - a), which is even and smaller than b was */
-    b = b - a;
-
+    b -= a;
   } while (b != 0);
 
-  /* Restore common factors of 2 */
+  return (mp_limb)(a << shift);
+}
+
+/* Fast GCD for 64-bit unsigned integers using binary algorithm */
+static uint64_t
+gcd64(uint64_t a, uint64_t b)
+{
+  if (a == 0) return b;
+  if (b == 0) return a;
+
+  int shift = ctz64(a | b);
+  a >>= ctz64(a);
+  do {
+    b >>= ctz64(b);
+    if (a > b) {
+      uint64_t temp = a;
+      a = b;
+      b = temp;
+    }
+    b -= a;
+  } while (b != 0);
+
   return a << shift;
+}
+
+#define LIMBS_PER_U64 (64 / DIG_SIZE)
+
+static uint64_t
+mpz_to_u64(const mpz_t *x)
+{
+  uint64_t v = 0;
+  for (size_t i = x->sz; i > 0; i--) {
+    v = (v << DIG_SIZE) | (uint64_t)x->p[i - 1];
+  }
+  return v;
+}
+
+/* Compute dst[0..n-1] = (cx * x - cy * y) mod 2^(n * DIG_SIZE),
+   returning the trimmed limb count.  Used by Lehmer's GCD step where
+   0 < cx * X - cy * Y <= B < 2^(n * DIG_SIZE), so the low n limbs hold
+   the exact result without needing limbs above n - 1. */
+static size_t
+mpn_submul_pair(mp_limb *dst,
+                const mp_limb *x, mp_limb cx,
+                const mp_limb *y, mp_limb cy,
+                size_t n)
+{
+  mp_limb c1 = 0, c2 = 0, borrow = 0;
+  for (size_t i = 0; i < n; i++) {
+    mp_dbl_limb p1 = (mp_dbl_limb)cx * x[i] + c1;
+    mp_dbl_limb p2 = (mp_dbl_limb)cy * y[i] + c2;
+    mp_limb d1 = (mp_limb)LOW(p1);
+    mp_limb d2 = (mp_limb)LOW(p2);
+    c1 = (mp_limb)HIGH(p1);
+    c2 = (mp_limb)HIGH(p2);
+    mp_dbl_limb_signed diff = (mp_dbl_limb_signed)d1 - (mp_dbl_limb_signed)d2 - (mp_dbl_limb_signed)borrow;
+    if (diff < 0) {
+      dst[i] = (mp_limb)(diff + (mp_dbl_limb_signed)DIG_BASE);
+      borrow = 1;
+    }
+    else {
+      dst[i] = (mp_limb)diff;
+      borrow = 0;
+    }
+  }
+  while (n > 0 && dst[n - 1] == 0) n--;
+  return n;
 }
 
 /* Count trailing zero bits in a multi-precision integer */
@@ -4925,36 +5017,32 @@ mpz_power_of_2_p(mpz_t *x)
 {
   if (zero_p(x) || x->sz == 0) return 0;
 
-  /* Count non-zero limbs */
-  size_t non_zero_limbs = 0;
-  size_t non_zero_index = 0;
+  /* Check top non-zero limb first for O(1) rejection on general inputs */
+  size_t i = x->sz - 1;
+  while (i > 0 && x->p[i] == 0) i--;
+  mp_limb top = x->p[i];
+  if (top == 0 || (top & (top - 1)) != 0) return 0;
 
-  for (size_t i = 0; i < x->sz; i++) {
-    if (x->p[i] != 0) {
-      non_zero_limbs++;
-      non_zero_index = i;
-      if (non_zero_limbs > 1) return 0; /* More than one non-zero limb */
-    }
+  while (i > 0) {
+    if (x->p[--i] != 0) return 0;
   }
-
-  if (non_zero_limbs == 0) return 0; /* All zero */
-  if (non_zero_limbs > 1) return 0;  /* Multiple non-zero limbs */
-
-  /* Check if the single non-zero limb is a power of 2 */
-  mp_limb limb = x->p[non_zero_index];
-  return (limb != 0) && ((limb & (limb - 1)) == 0);
+  return 1;
 }
 
-/* Binary GCD (Stein's algorithm): factor out common powers of 2,
-   then iterate on odd operands with subtract + trailing-zero shift.
-   For heavily unbalanced pairs (one operand has at least two more
-   limbs than the other) a single Euclidean step via mpz_mod replaces
-   many Stein subtracts. */
+/* Lehmer's GCD algorithm with 64-bit fast path and pool-backed temps:
+   - Single-limb and <= 64-bit inputs finish immediately via limb_gcd/gcd64.
+   - Powers of 2 finish in O(n) via trailing zero count.
+   - Multi-limb loop runs register-only Euclidean steps on aligned 2*DIG_SIZE-bit
+     prefixes accumulating unsigned mp_limb cofactors until Lehmer's exact
+     termination condition, then applies one multi-limb linear combination.
+   - Unbalanced pairs (a.sz > b.sz + 1) or oversized quotients (u1 == 0) fall
+     back to one Euclidean mpz_mod step with pool_save/pool_restore.
+   - Finishes via gcd64 once both operands fit in uint64_t. */
 static void
 mpz_gcd(mpz_ctx_t *ctx, mpz_t *gg, mpz_t *aa, mpz_t *bb)
 {
   size_t pool_state = pool_save(ctx);
-  mpz_t a, b;
+  mpz_t a, b, t1, t2;
   size_t shift;
   size_t a_zeros;
   size_t b_zeros;
@@ -4988,64 +5076,191 @@ mpz_gcd(mpz_ctx_t *ctx, mpz_t *gg, mpz_t *aa, mpz_t *bb)
     goto cleanup;
   }
 
+  /* Fast path for <= 64-bit numbers */
+  if (aa->sz <= LIMBS_PER_U64 && bb->sz <= LIMBS_PER_U64) {
+    uint64_t result = gcd64(mpz_to_u64(aa), mpz_to_u64(bb));
+    mpz_init(ctx, gg);
+    mpz_set_uint64(ctx, gg, result);
+    goto cleanup;
+  }
+
   /* Fast path for powers of 2 */
-  if (mpz_power_of_2_p(aa)) {
+  if (mpz_power_of_2_p(aa) || mpz_power_of_2_p(bb)) {
     a_zeros = mpz_trailing_zeros(aa);
     b_zeros = mpz_trailing_zeros(bb);
     size_t min_zeros = (a_zeros < b_zeros) ? a_zeros : b_zeros;
 
     mpz_init_set_int(ctx, gg, 1);
-    mpz_mul_2exp(ctx, gg, gg, min_zeros);
-    goto cleanup;
-  }
-  if (mpz_power_of_2_p(bb)) {
-    a_zeros = mpz_trailing_zeros(aa);
-    b_zeros = mpz_trailing_zeros(bb);
-    size_t min_zeros = (a_zeros < b_zeros) ? a_zeros : b_zeros;
-
-    mpz_init_set_int(ctx, gg, 1);
-    mpz_mul_2exp(ctx, gg, gg, min_zeros);
+    mpz_mul_2exp(ctx, gg, gg, (mrb_int)min_zeros);
     goto cleanup;
   }
 
-  mpz_init(ctx, &a);
-  mpz_abs(ctx, &a, aa);
-  mpz_init(ctx, &b);
-  mpz_abs(ctx, &b, bb);
+  mpz_init_temp(ctx, &a, aa->sz);
+  mpz_abs_copy(ctx, &a, aa);
+  mpz_init_temp(ctx, &b, bb->sz);
+  mpz_abs_copy(ctx, &b, bb);
 
-  shift = 0;
   a_zeros = mpz_trailing_zeros(&a);
   b_zeros = mpz_trailing_zeros(&b);
   shift = (a_zeros < b_zeros) ? a_zeros : b_zeros;
 
-  mpz_div_2exp(ctx, &a, &a, a_zeros);
-  mpz_div_2exp(ctx, &b, &b, b_zeros);
+  if (a_zeros > 0) {
+    mpz_div_2exp(ctx, &a, &a, a_zeros);
+  }
+  else {
+    trim(&a);
+  }
+  if (b_zeros > 0) {
+    mpz_div_2exp(ctx, &b, &b, b_zeros);
+  }
+  else {
+    trim(&b);
+  }
 
-  /* Stein main loop. Invariant: a and b are positive and odd.
-     Euclidean fallback when b has >=2 more limbs than a. */
-  while (!zero_p(&b)) {
-    if (mpz_cmp(&a, &b) > 0) {
+  if (mpz_cmp(&a, &b) < 0) {
+    mpz_swap(&a, &b);
+  }
+
+  mpz_init(ctx, &t1);
+  mpz_init(ctx, &t2);
+
+  /* Lehmer main loop. Invariant: a >= b > 0, both trimmed. */
+  while (a.sz > LIMBS_PER_U64 && !zero_p(&b)) {
+    mp_limb u0 = 1, v0 = 0, u1 = 0, v1 = 1;
+    int even = 1;
+
+    if (a.sz <= b.sz + 1) {
+      /* Extract top 2*DIG_SIZE-bit prefixes aligned to a's MSB.
+         Since a.sz > LIMBS_PER_U64 >= 2, a.sz >= 3 always holds. */
+      size_t n = a.sz;
+      int s = lzb(a.p[n - 1]);
+      mp_dbl_limb ah, bh;
+      if (s == 0) {
+        ah = ((mp_dbl_limb)a.p[n - 1] << DIG_SIZE) | a.p[n - 2];
+        bh = ((mp_dbl_limb)dg(&b, n - 1) << DIG_SIZE) | dg(&b, n - 2);
+      }
+      else {
+        ah = ((mp_dbl_limb)a.p[n - 1] << (DIG_SIZE + s)) |
+             ((mp_dbl_limb)a.p[n - 2] << s) |
+             ((mp_dbl_limb)a.p[n - 3] >> (DIG_SIZE - s));
+        bh = ((mp_dbl_limb)dg(&b, n - 1) << (DIG_SIZE + s)) |
+             ((mp_dbl_limb)dg(&b, n - 2) << s) |
+             ((mp_dbl_limb)dg(&b, n - 3) >> (DIG_SIZE - s));
+      }
+
+      /* Unsigned Lehmer cofactor loop:
+         Even step k: r_k = u0*A - v0*B, r_{k+1} = v1*B - u1*A
+         Odd  step k: r_k = v0*B - u0*A, r_{k+1} = u1*A - v1*B
+         Accept quotient q only when exactness guarantees both
+         r_{k+2} > 0 and r_{k+1} > r_{k+2} with cofactors fitting mp_limb. */
+      while (bh > 0) {
+        mp_dbl_limb q = ah / bh;
+        if (q > DIG_MASK) break;
+        mp_dbl_limb r = ah - q * bh;
+        mp_dbl_limb nu = (mp_dbl_limb)u0 + q * (mp_dbl_limb)u1;
+        mp_dbl_limb nv = (mp_dbl_limb)v0 + q * (mp_dbl_limb)v1;
+        if (nu > DIG_MASK || nv > DIG_MASK) break;
+
+        if (even) {
+          if (r < nv || bh - r < (mp_dbl_limb)u1 + nu) break;
+        }
+        else {
+          if (r < nu || bh - r < (mp_dbl_limb)v1 + nv) break;
+        }
+
+        u0 = u1; v0 = v1;
+        u1 = (mp_limb)nu; v1 = (mp_limb)nv;
+        ah = bh; bh = r;
+        even = !even;
+      }
+    }
+
+    if (u1 == 0) {
+      /* Unbalanced pair (a.sz > b.sz + 1), large quotient, or close prefixes:
+         perform one Euclidean step and reclaim temporary pool space. */
+      size_t step_pool = pool_save(ctx);
+      mpz_t rem;
+      mpz_init_temp(ctx, &rem, b.sz);
+      mpz_mod(ctx, &rem, &a, &b);
+      if (zero_p(&rem)) {
+        mpz_clear(ctx, &rem);
+        pool_restore(ctx, step_pool);
+        mpz_swap(&a, &b);
+        zero(&b);
+        break;
+      }
+      memcpy(a.p, rem.p, rem.sz * sizeof(mp_limb));
+      a.sz = rem.sz;
+      a.sn = 1;
+      mpz_clear(ctx, &rem);
+      pool_restore(ctx, step_pool);
       mpz_swap(&a, &b);
     }
-    if (b.sz >= a.sz + 2) {
-      mpz_t temp;
-      mpz_init_temp(ctx, &temp, a.sz);
-      mpz_mod(ctx, &temp, &b, &a);
-      mpz_move(ctx, &b, &temp);
-      mpz_clear(ctx, &temp);
-      if (zero_p(&b)) break;
-      size_t bz = mpz_trailing_zeros(&b);
-      if (bz > 0)
-        mpz_div_2exp(ctx, &b, &b, bz);
-    }
     else {
-      mpz_sub(ctx, &b, &b, &a);
-      if (zero_p(&b)) break;
-      size_t bz = mpz_trailing_zeros(&b);
-      mpz_div_2exp(ctx, &b, &b, bz);
+      /* Apply one multi-limb linear combination. Both new values are <= b,
+         so m = b.sz limbs suffice for exact results. */
+      size_t m = b.sz;
+      if (!t1.p) {
+        mpz_init_temp(ctx, &t1, m);
+        mpz_init_temp(ctx, &t2, m);
+      }
+      if (even) {
+        t1.sz = mpn_submul_pair(t1.p, a.p, u0, b.p, v0, m);
+        t1.sn = (t1.sz > 0) ? 1 : 0;
+        t2.sz = mpn_submul_pair(t2.p, b.p, v1, a.p, u1, m);
+        t2.sn = (t2.sz > 0) ? 1 : 0;
+        mpz_swap(&a, &t1);
+        mpz_swap(&b, &t2);
+      }
+      else if (u0 == 0) {
+        /* Single step (k == 1): v0 == 1, so a' = b and b' = u1*a - v1*b. */
+        t2.sz = mpn_submul_pair(t2.p, a.p, u1, b.p, v1, m);
+        t2.sn = (t2.sz > 0) ? 1 : 0;
+        mpz_swap(&a, &b);
+        mpz_swap(&b, &t2);
+      }
+      else {
+        t1.sz = mpn_submul_pair(t1.p, b.p, v0, a.p, u0, m);
+        t1.sn = (t1.sz > 0) ? 1 : 0;
+        t2.sz = mpn_submul_pair(t2.p, a.p, u1, b.p, v1, m);
+        t2.sn = (t2.sz > 0) ? 1 : 0;
+        mpz_swap(&a, &t1);
+        mpz_swap(&b, &t2);
+      }
     }
   }
-  mpz_mul_2exp(ctx, gg, &a, shift);
+
+  if (zero_p(&b)) {
+    if (shift > 0) {
+      mpz_mul_2exp(ctx, gg, &a, (mrb_int)shift);
+    }
+    else {
+      mpz_set(ctx, gg, &a);
+    }
+  }
+  else {
+    /* Both a and b now fit in uint64_t */
+    uint64_t g = gcd64(mpz_to_u64(&a), mpz_to_u64(&b));
+    if (shift > 0) {
+      mpz_t g_tmp;
+      mp_limb g_limbs[LIMBS_PER_U64];
+      size_t g_sz = 0;
+      while (g > 0) {
+        g_limbs[g_sz++] = (mp_limb)LOW(g);
+        g >>= DIG_SIZE;
+      }
+      g_tmp.p = g_limbs;
+      g_tmp.sz = g_sz;
+      g_tmp.sn = (g_sz > 0) ? 1 : 0;
+      mpz_mul_2exp(ctx, gg, &g_tmp, (mrb_int)shift);
+    }
+    else {
+      mpz_set_uint64(ctx, gg, g);
+    }
+  }
+
+  mpz_clear(ctx, &t1);
+  mpz_clear(ctx, &t2);
   mpz_clear(ctx, &a);
   mpz_clear(ctx, &b);
 cleanup:
@@ -6678,22 +6893,27 @@ mrb_bint_lcm(mrb_state *mrb, mrb_value x, mrb_value y)
 
   MPZ_CTX_INIT(mrb, ctx, pool);
 
-  mpz_abs(ctx, &abs_x, &x_mpz);
-  mpz_abs(ctx, &abs_y, &y_mpz);
+  abs_x = x_mpz;
+  abs_x.sn = 1;
+  abs_y = y_mpz;
+  abs_y.sn = 1;
 
   mpz_init(ctx, &gcd_val);
   mpz_gcd(ctx, &gcd_val, &abs_x, &abs_y);
 
   /* LCM = (abs_x / gcd) * abs_y — divide first to reduce intermediate size */
-  mpz_init(ctx, &quotient);
-  mpz_mdiv(ctx, &quotient, &abs_x, &gcd_val);
   mpz_init(ctx, &result_mpz);
-  mpz_mul(ctx, &result_mpz, &quotient, &abs_y);
+  if (gcd_val.sz == 1 && gcd_val.p[0] == 1) {
+    mpz_mul(ctx, &result_mpz, &abs_x, &abs_y);
+  }
+  else {
+    mpz_init(ctx, &quotient);
+    mpz_mdiv(ctx, &quotient, &abs_x, &gcd_val);
+    mpz_mul(ctx, &result_mpz, &quotient, &abs_y);
+    mpz_clear(ctx, &quotient);
+  }
 
   mpz_clear(ctx, &gcd_val);
-  mpz_clear(ctx, &abs_x);
-  mpz_clear(ctx, &abs_y);
-  mpz_clear(ctx, &quotient);
 
   struct RBigint *result = bint_new(ctx, &result_mpz);
   return bint_norm(mrb, result);
