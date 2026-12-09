@@ -1115,3 +1115,46 @@ assert('Bigint udiv, mod, remainder, and Barrett edge cases') do
     assert_equal r7, base.pow(7, m)
   end
 end
+
+assert('Bigint shift edge cases: large shifts, carry-out, negative right shifts, and in-place paths') do
+  bases = [
+    1,
+    -1,
+    (1 << 64) - 1,
+    -((1 << 64) - 1),
+    (1 << 96) + 0x80000001deadbeef,
+    -((1 << 96) + 0x80000001deadbeef),
+  ]
+  shifts = [0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1000, 1024, 1025, 10001]
+  bases.each do |x|
+    shifts.each do |s|
+      sh = x << s
+      assert_equal x, sh >> s, "roundtrip x=#{x} s=#{s}"
+      assert_equal sh, x >> (-s), "rshift(-s) x=#{x} s=#{s}"
+      assert_equal x >> s, x << (-s), "lshift(-s) x=#{x} s=#{s}"
+    end
+  end
+
+  # Negative right shift floor-rounding: losing any 1-bit rounds toward -inf
+  neg = -((1 << 100) + 5)
+  assert_equal(-((1 << 99) + 3), neg >> 1)
+  assert_equal(-((1 << 68) + 1), neg >> 32)
+  assert_equal(-((1 << 67) + 1), neg >> 33)
+  assert_equal(-1, neg >> 200)
+  neg_exact = -(1 << 100)
+  assert_equal(-(1 << 68), neg_exact >> 32)
+  assert_equal(-(1 << 67), neg_exact >> 33)
+  assert_equal(-1, neg_exact >> 100)
+  assert_equal(-1, neg_exact >> 101)
+
+  # Exercise internal z == x and Barrett/D&C mpz_div_2exp / mpz_mod_2exp / mpz_mul_2exp paths
+  a = (1 << 400) * 17 * 19
+  b = (1 << 350) * 19 * 23
+  assert_equal((1 << 350) * 19, a.gcd(b))
+  even_mod = (1 << 200) + 2
+  assert_equal(((1 << 300) + 7) % even_mod, ((1 << 300) + 7).pow(1, even_mod))
+  assert_equal((((1 << 180) + 3) ** 5) % even_mod, ((1 << 180) + 3).pow(5, even_mod))
+  # D&C decimal conversion (> 700 digits) exercises mpz_div_2exp and mpz_mod_2exp
+  big10 = 10 ** 800 + 123456789
+  assert_equal("1" + "0" * 791 + "123456789", big10.to_s)
+end
