@@ -40,7 +40,7 @@ To confirm mrdb was installed properly, run mrdb with the `--version` option:
 
 ```bash
 $ mrdb --version
-mruby 4.1.0 (2026-12-02)
+mruby 4.1.1 (2026-12-10)
 ```
 
 ## 2.2 Basic Operation

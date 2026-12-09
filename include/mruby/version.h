@@ -48,7 +48,7 @@ MRB_BEGIN_DECL
 /*
  * Tiny release version number.
  */
-#define MRUBY_RELEASE_TEENY 0
+#define MRUBY_RELEASE_TEENY 1
 
 /*
  * Patch level.
@@ -91,7 +91,7 @@ MRB_BEGIN_DECL
 /*
  * Release day.
  */
-#define MRUBY_RELEASE_DAY 2
+#define MRUBY_RELEASE_DAY 10
 
 /*
  * Release date as a string.
