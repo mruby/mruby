@@ -55,6 +55,13 @@ MRuby.each_target do |build|
         presym.send("write_#{type}_header", presyms)
       end
       presym.write_list(presyms)
+    elsif presym.names_changed?
+      # Same symbols, other macro names (OPERATORS or SYMBOL_TO_MACRO in
+      # lib/mruby/presym.rb changed): `id.h` is written again from the list.
+      # `table.h` does not name the macros and is left alone.
+      mkdir_p presym.header_dir
+      presym.write_id_header(presyms)
+      presym.write_table_header(presyms) unless File.exist?(presym.table_header_path)
     elsif !presym.headers_exist?
       # The headers are made from the list, so a header that is gone is
       # written again from the list as it stands. The list itself is left
@@ -68,15 +75,17 @@ MRuby.each_target do |build|
       end
     end
     presym.write_layers(layers)
+    presym.write_names
   end
 
   # The list is the file of the task above, so Rake runs it only when a
   # preprocessed file is newer than the list. The headers are made from the
   # list, so a header that is gone needs the task too, with the list as it
   # is; and so do layers other than the ones the list was made from, since
-  # a file that left the build or a layer that moved is newer than nothing.
+  # a file that left the build or a layer that moved is newer than nothing;
+  # and so do macro names other than the ones `id.h` was written with.
   presym_task.define_singleton_method :needed? do
-    super() || !presym.headers_exist? || presym.layers_changed?(layers)
+    super() || !presym.headers_exist? || presym.layers_changed?(layers) || presym.names_changed?
   end
 
   # Don't directly write dependency tasks in the "task" arguments.
