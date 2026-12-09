@@ -54,8 +54,9 @@ MRuby::Gem::Specification.new('mruby-compiler') do |spec|
   # invocation is purely cleaning. Checking just the first task would also skip
   # it for "rake clean test" (clean followed by a build in one process), which
   # would leave the Prism objects out of objs and break the link.
-  # prism:vendor is skipped too, since it is what puts the Prism sources there.
-  next if (Rake.application.top_level_tasks - %w(clean deep_clean prism:vendor)).empty?
+  # prism:vendor is skipped too, since it is what puts the Prism sources there,
+  # and prism:verify, which reads them only to compare.
+  next if (Rake.application.top_level_tasks - %w(clean deep_clean prism:vendor prism:verify)).empty?
 
   prism_template_names = %w[
     ext/prism/api_node.c

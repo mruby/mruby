@@ -58,6 +58,8 @@ rake prism:vendor TAG=vX.Y.Z [PRISM=<checkout or URL of ruby/prism>]
 
 Then build and run the tests, and commit `vendor/prism` as a whole.
 
+`rake prism:verify` checks that `vendor/prism` is still the release `REVISION` names, file for file, and lists what differs; CI runs it whenever `vendor/prism` changes. A fix to Prism itself goes to `ruby/prism`, and comes in with the next release vendored here.
+
 Prism 2 keeps the parser, the options and the constant pool opaque. The compiler reads the internal headers (`prism/internal/*.h`) for the constant pool and the parser state, so the compiler and the vendored Prism must always be built together. Do not vendor a Prism the compiler was not tested with.
 
 The gem bootstrap runs before `mrbgem.rake` collects Prism C sources with `Dir.glob`. This matters for fresh checkouts, where generated Prism files are absent.
