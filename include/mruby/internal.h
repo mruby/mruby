@@ -518,6 +518,7 @@ mrb_value mrb_str_inspect(mrb_state *mrb, mrb_value str);
 mrb_bool mrb_str_beg_len(mrb_int str_len, mrb_int *begp, mrb_int *lenp);
 mrb_value mrb_str_aref(mrb_state *mrb, mrb_value str, mrb_value idx, mrb_value len);
 void mrb_str_aset(mrb_state *mrb, mrb_value str, mrb_value idx, mrb_value len, mrb_value replace);
+mrb_value mrb_str_replace_str(mrb_state *mrb, struct RString *s1, struct RString *s2);
 
 /* mrb_str_modify() for a caller whose write leaves what the bytes read as
    standing: it puts ASCII where ASCII stood, or it cuts where a character

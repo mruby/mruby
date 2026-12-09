@@ -1313,8 +1313,8 @@ str_index_str(mrb_state *mrb, mrb_value str, mrb_value str2, mrb_int offset)
   return mrb_str_index(mrb, str, ptr, len, offset);
 }
 
-static mrb_value
-str_replace(mrb_state *mrb, struct RString *s1, struct RString *s2)
+mrb_value
+mrb_str_replace_str(mrb_state *mrb, struct RString *s1, struct RString *s2)
 {
   mrb_check_frozen(mrb, s1);
   if (s1 == s2) return mrb_obj_value(s1);
@@ -2003,7 +2003,7 @@ mrb_str_dup(mrb_state *mrb, mrb_value str)
   struct RString *s = mrb_str_ptr(str);
   struct RString *dup = str_new(mrb, 0, 0);
 
-  return str_replace(mrb, dup, s);
+  return mrb_str_replace_str(mrb, dup, s);
 }
 
 MRB_API mrb_value
@@ -2540,7 +2540,7 @@ str_case_convert_utf8(mrb_state *mrb, mrb_value str, enum mrb_case_mode mode)
      is sound. Nothing but ASCII is the stronger answer where it holds. */
   RSTR_CODERANGE_SET(o, ascii_only ? MRB_STR_CODERANGE_7BIT
                                    : MRB_STR_CODERANGE_VALID);
-  str_replace(mrb, s, o);
+  mrb_str_replace_str(mrb, s, o);
   return TRUE;
 }
 
@@ -3129,7 +3129,7 @@ mrb_str_replace(mrb_state *mrb, mrb_value str)
   mrb_value str2;
 
   mrb_get_args(mrb, "S", &str2);
-  return str_replace(mrb, mrb_str_ptr(str), mrb_str_ptr(str2));
+  return mrb_str_replace_str(mrb, mrb_str_ptr(str), mrb_str_ptr(str2));
 }
 
 /* 15.2.10.5.23 */
@@ -3147,7 +3147,7 @@ mrb_str_init(mrb_state *mrb, mrb_value self)
   if (mrb_get_args(mrb, "|S", &str2) == 0) {
     str2 = mrb_str_new(mrb, 0, 0);
   }
-  str_replace(mrb, mrb_str_ptr(self), mrb_str_ptr(str2));
+  mrb_str_replace_str(mrb, mrb_str_ptr(self), mrb_str_ptr(str2));
   return self;
 }
 

@@ -1661,3 +1661,84 @@ assert("String#sub and String#sub! block/Hash forms without temp subseqs") do
     assert_equal Encoding::BINARY, r.encoding
   end
 end
+
+assert("String#sub/gsub/sub!/gsub!, start_with?, Regexp.union, and MatchData tail captures") do
+  # sub/sub! with longer, shorter, and empty non-backslash replacements (re_sub_build path)
+  s = ("a" * 50 + "X" + "b" * 50)
+  assert_equal ("a" * 50 + "YYYYYYYYYY" + "b" * 50), s.sub(/X/, "YYYYYYYYYY")
+  assert_equal ("a" * 50 + "YYYYYYYYYY" + "b" * 50), s.sub("X", "YYYYYYYYYY")
+  assert_equal ("a" * 50 + "b" * 50), s.sub(/X/, "")
+  assert_equal ("a" * 50 + "b" * 50), s.sub("X", "")
+
+  # sub! and gsub! on large shared strings + frozen check (mrb_str_replace_str path)
+  base = "hello world " * 40
+  a = base.dup
+  assert_equal base.sub("world", "mruby"), a.sub!("world", "mruby")
+  assert_equal base.sub("world", "mruby"), a
+  b = base.dup
+  assert_equal base.gsub("world", "mruby"), b.gsub!("world", "mruby")
+  assert_equal base.gsub("world", "mruby"), b
+  assert_equal "hello world " * 40, base
+  # Frozen receiver raises before/during sub!/gsub!
+  f = "hello world".dup.freeze
+  assert_raise(FrozenError) { f.sub!(/world/, "x") }
+  assert_raise(FrozenError) { f.gsub!(/world/, "x") }
+  # Frozen mid-block raises in str_assign
+  m = "hello world".dup
+  assert_raise(FrozenError) { m.sub!(/world/) { m.freeze; "x" } }
+
+  # Encoding preservation on binary subjects (re_mark_spliced after re_sub_build)
+  if "".respond_to?(:b) && "".respond_to?(:encoding)
+    r1 = "\xFF".b.sub("\xFF", "a")
+    assert_equal "a".b, r1
+    assert_equal Encoding::BINARY, r1.encoding
+
+    r2 = "\xFF".b.sub(/\xFF/n, "a")
+    assert_equal "a".b, r2
+    assert_equal Encoding::BINARY, r2.encoding
+
+    r3 = "\xFF".b.dup
+    r3.sub!("\xFF", "longer_ascii")
+    assert_equal "longer_ascii".b, r3
+    assert_equal Encoding::BINARY, r3.encoding
+
+    r4 = "\xFFx\xFF".b.gsub("\xFF", "a")
+    assert_equal "axa".b, r4
+    assert_equal Encoding::BINARY, r4.encoding
+
+    r5 = "abc".sub("b", "\xFF".b)
+    assert_equal "a\xFFc".b, r5
+    assert_equal Encoding::BINARY, r5.encoding
+
+    if __ENCODING__ == "UTF-8"
+      r6 = "abc".sub("b", "x".b)
+      assert_equal "axc", r6
+      assert_equal Encoding::UTF_8, r6.encoding
+    end
+  end
+
+  # start_with? single Regexp fast path (no RArray allocation) + multi-arg fallback
+  assert_true "foobar".start_with?(/foo/)
+  assert_equal "foo", $~[0]
+  assert_false "foobar".start_with?(/bar/)
+  assert_nil $~
+  assert_true "foobar".start_with?("baz", /foo/)
+  assert_false "foobar".start_with?("baz", /bar/)
+
+  # Regexp.union direct escaping via re_escape_cat
+  u = Regexp.union("a.b", "c+d\n\t", /e\d+/, "plain")
+  assert_true u.match?("a.b")
+  assert_false u.match?("axb")
+  assert_true u.match?("c+d\n\t")
+  assert_true u.match?("e42")
+  assert_true u.match?("plain")
+
+  # MatchData tail captures[] array across dup/clone/equality/many groups
+  md = "a1b2c3d4".match(/(a)(1)(b)(2)(c)(3)(d)(4)/)
+  dup_md = md.dup
+  assert_equal md, dup_md
+  assert_equal ["a", "1", "b", "2", "c", "3", "d", "4"], dup_md.captures
+  assert_equal "a1b2c3d4", dup_md[0]
+  assert_equal [0, 8], dup_md.offset(0)
+  assert_equal [7, 8], dup_md.offset(8)
+end
