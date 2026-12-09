@@ -218,6 +218,19 @@ mrb_bint_limbs_new(mpz_ctx_t *ctx, size_t n)
   return p;
 }
 
+/* Allocate uninitialized heap buffer of n limbs (caller overwrites all n limbs) */
+static void
+mpz_alloc_heap_uninit(mpz_ctx_t *ctx, mpz_t *s, size_t n)
+{
+  if (n > SIZE_MAX / sizeof(mp_limb)) {
+    mrb_state *mrb = MPZ_MRB(ctx);
+    mrb_raise(mrb, E_RUNTIME_ERROR, "bigint size too large");
+  }
+  s->p = temp_alloc(ctx, NULL, n);
+  s->sz = n;
+  s->sn = 0;
+}
+
 /* Heap-preferred allocation */
 static void
 mpz_init_heap(mpz_ctx_t *ctx, mpz_t *s, size_t hint)
@@ -480,9 +493,10 @@ trim(mpz_t *x)
 
 /* z = x + y, without regard for sign */
 /* Core addition algorithm for unsigned operands */
-/* Note: mpn_add/mpn_sub are defined later in the file, forward declare here */
+/* Note: mpn_add/mpn_sub/mpn_copyi are defined later in the file, forward declare here */
 static mp_limb mpn_add(mp_limb*, const mp_limb*, size_t, const mp_limb*, size_t);
 static mp_limb mpn_sub(mp_limb*, const mp_limb*, size_t, const mp_limb*, size_t);
+static void mpn_copyi(mp_limb*, const mp_limb*, size_t);
 
 static void
 uadd(mpz_t *z, mpz_t *x, mpz_t *y)
@@ -570,113 +584,129 @@ static void
 mpz_add(mpz_ctx_t *ctx, mpz_t *zz, mpz_t *x, mpz_t *y)
 {
   if (zero_p(x)) {
-    mpz_set(ctx, zz, y);
+    if (zz != y) mpz_set(ctx, zz, y);
     trim(zz);
     return;
   }
   if (zero_p(y)) {
-    mpz_set(ctx, zz, x);
+    if (zz != x) mpz_set(ctx, zz, x);
     trim(zz);
     return;
   }
 
-  /* Fast path: single-limb + multi-limb */
+  /* Canonicalize aliasing: if zz aliases y, swap x and y so zz == x */
+  if (zz == y) {
+    mpz_t *tmp = x;
+    x = y;
+    y = tmp;
+  }
+
+  mrb_bool same_sign = (x->sn > 0 && y->sn > 0) || (x->sn < 0 && y->sn < 0);
+
+  /* In-place fast path when zz == x */
+  if (zz == x) {
+    if (same_sign) {
+      if (x->sz >= y->sz) {
+        mp_limb carry = mpn_add(x->p, x->p, x->sz, y->p, y->sz);
+        if (carry != 0) {
+          mpz_realloc(ctx, x, x->sz + 1);
+          x->p[x->sz - 1] = carry;
+        }
+        trim(x);
+        return;
+      }
+    }
+    else {
+      int mg = ucmp(x, y);
+      if (mg == 0) {
+        mpz_clear(ctx, x);
+        return;
+      }
+      if (mg > 0) {
+        mpn_sub(x->p, x->p, x->sz, y->p, y->sz);
+        trim(x);
+        return;
+      }
+    }
+  }
+
+  /* Fast path: single-limb + multi-limb (out-of-place) */
+  if (x->sz == 1 && y->sz > 1) {
+    mpz_t *tmp = x;
+    x = y;
+    y = tmp;
+  }
   if (y->sz == 1 && x->sz > 1) {
     mp_limb y_limb = y->p[0];
     mpz_t z;
-    mpz_init_heap(ctx, &z, x->sz + 1);
 
-    if ((x->sn > 0 && y->sn > 0) || (x->sn < 0 && y->sn < 0)) {
+    if (same_sign) {
       /* Same signs: addition */
-      mp_dbl_limb carry = y_limb;
-      carry += x->p[0];
-      z.p[0] = (mp_limb)carry;
-      carry >>= DIG_SIZE;
+      mpz_alloc_heap_uninit(ctx, &z, x->sz + 1);
+      mp_dbl_limb carry = (mp_dbl_limb)x->p[0] + y_limb;
+      z.p[0] = LOW(carry);
+      carry = HIGH(carry);
 
-      /* Propagate carry through remaining limbs */
-      for (size_t i = 1; i < x->sz; i++) {
-        carry += x->p[i];
-        z.p[i] = (mp_limb)carry;
-        carry >>= DIG_SIZE;
+      /* Propagate carry while non-zero, then copy tail */
+      size_t i = 1;
+      for (; i < x->sz && carry; i++) {
+        carry += (mp_dbl_limb)x->p[i];
+        z.p[i] = LOW(carry);
+        carry = HIGH(carry);
+      }
+      if (i < x->sz) {
+        mpn_copyi(z.p + i, x->p + i, x->sz - i);
       }
       z.p[x->sz] = (mp_limb)carry;
-      z.sn = x->sn;
+      z.sn = x->sn > 0 ? 1 : -1;
     }
     else {
-      /* Different signs: subtraction */
-      if (x->sz == 1 && y_limb == x->p[0]) {
-        /* Equal magnitude: result is zero */
-        zero(&z);
-      }
-      else if (x->sz == 1 && x->p[0] > y_limb) {
-        /* |x| > |y|: result has sign of x */
-        z.p[0] = x->p[0] - y_limb;
-        z.p[1] = 0;
-        z.sn = x->sn;
-      }
-      else {
-        /* |x| > |y|: subtract y from x */
-        mp_dbl_limb borrow = y_limb;
-        if (x->p[0] >= borrow) {
-          z.p[0] = x->p[0] - (mp_limb)borrow;
-          borrow = 0;
-        }
-        else {
-          z.p[0] = (mp_limb)(((mp_dbl_limb)1 << DIG_SIZE) + x->p[0] - (mp_limb)borrow);
-          borrow = 1;
-        }
+      /* Different signs: |x| > |y| since x->sz > 1 == y->sz */
+      mpz_alloc_heap_uninit(ctx, &z, x->sz);
+      mp_dbl_limb diff = (mp_dbl_limb)x->p[0] - y_limb;
+      z.p[0] = (mp_limb)diff;
+      mp_limb borrow = (mp_limb)(diff >> (sizeof(mp_dbl_limb) * 8 - 1));
 
-        /* Propagate borrow through remaining limbs */
-        for (size_t i = 1; i < x->sz; i++) {
-          if (x->p[i] >= borrow) {
-            z.p[i] = x->p[i] - (mp_limb)borrow;
-            borrow = 0;
-          }
-          else {
-            z.p[i] = (mp_limb)(((mp_dbl_limb)1 << DIG_SIZE) + x->p[i] - (mp_limb)borrow);
-            borrow = 1;
-          }
-        }
-        z.sn = x->sn;
+      /* Propagate borrow while non-zero, then copy tail */
+      size_t i = 1;
+      for (; i < x->sz && borrow; i++) {
+        diff = (mp_dbl_limb)x->p[i] - borrow;
+        z.p[i] = (mp_limb)diff;
+        borrow = (mp_limb)(diff >> (sizeof(mp_dbl_limb) * 8 - 1));
       }
+      if (i < x->sz) {
+        mpn_copyi(z.p + i, x->p + i, x->sz - i);
+      }
+      z.sn = x->sn > 0 ? 1 : -1;
     }
     trim(&z);
     mpz_move(ctx, zz, &z);
     return;
   }
 
-  if (x->sz == 1 && y->sz > 1) {
-    /* Swap and use the same fast path */
-    mpz_add(ctx, zz, y, x);
-    return;
-  }
-
+  /* General out-of-place path */
   mpz_t z;
-  size_t estimated_size = ((x->sz > y->sz) ? x->sz : y->sz) + 1;
-  mpz_init_heap(ctx, &z, estimated_size);
-
-  if (x->sn > 0 && y->sn > 0) {
+  if (same_sign) {
+    size_t max_sz = (x->sz > y->sz) ? x->sz : y->sz;
+    mpz_alloc_heap_uninit(ctx, &z, max_sz + 1);
     uadd(&z, x, y);
-    z.sn = 1;
-  }
-  else if (x->sn < 0 && y->sn < 0) {
-    uadd(&z, x, y);
-    z.sn = -1;
+    z.sn = x->sn > 0 ? 1 : -1;
   }
   else {
-    int mg;
-
-    /* signs differ */
-    if ((mg = ucmp(x,y)) == 0) {
-      zero(&z);
+    int mg = ucmp(x, y);
+    if (mg == 0) {
+      mpz_clear(ctx, zz);
+      return;
     }
     else if (mg > 0) {  /* abs(y) < abs(x) */
+      mpz_alloc_heap_uninit(ctx, &z, x->sz);
       usub(&z, x, y);
-      z.sn = (x->sn > 0 && y->sn < 0) ? 1 : (-1);
+      z.sn = x->sn > 0 ? 1 : -1;
     }
     else { /* abs(y) > abs(x) */
+      mpz_alloc_heap_uninit(ctx, &z, y->sz);
       usub(&z, y, x);
-      z.sn = (x->sn < 0 && y->sn > 0) ? 1 : (-1);
+      z.sn = y->sn > 0 ? 1 : -1;
     }
   }
   trim(&z);
@@ -719,8 +749,7 @@ mpz_sub(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mpz_t *y)
   /* In-place optimization: z == x, both positive, x >= y */
   if (z == x && x->sn > 0 && y->sn > 0 && ucmp(x, y) >= 0) {
     mpn_sub(x->p, x->p, x->sz, y->p, y->sz);
-    x->sz = digits(x);
-    if (x->sz == 0) x->sn = 0;
+    trim(x);
     return;
   }
 
@@ -2570,20 +2599,24 @@ mpn_add_n(mp_limb *rp, const mp_limb *ap, const mp_limb *bp, size_t n)
 static mp_limb
 mpn_add(mp_limb *rp, const mp_limb *ap, size_t an, const mp_limb *bp, size_t bn)
 {
-  mp_dbl_limb carry;
+  mp_limb carry;
+  size_t i;
 
   mrb_assert(an >= bn);
 
   /* Add overlapping part */
   carry = mpn_add_n(rp, ap, bp, bn);
 
-  /* Propagate carry through remaining limbs of ap */
-  for (size_t i = bn; i < an; i++) {
-    carry += (mp_dbl_limb)ap[i];
-    rp[i] = LOW(carry);
-    carry = HIGH(carry);
+  /* Propagate carry only while non-zero */
+  for (i = bn; i < an && carry; i++) {
+    mp_dbl_limb sum = (mp_dbl_limb)ap[i] + carry;
+    rp[i] = LOW(sum);
+    carry = (mp_limb)HIGH(sum);
   }
-  return (mp_limb)carry;
+  if (i < an && rp != ap) {
+    mpn_copyi(rp + i, ap + i, an - i);
+  }
+  return carry;
 }
 
 /*
@@ -2595,14 +2628,14 @@ mpn_add(mp_limb *rp, const mp_limb *ap, size_t an, const mp_limb *bp, size_t bn)
 static inline mp_limb
 mpn_sub_n(mp_limb *rp, const mp_limb *ap, const mp_limb *bp, size_t n)
 {
-  mp_dbl_limb_signed borrow = 0;
+  mp_limb borrow = 0;
 
   for (size_t i = 0; i < n; i++) {
-    borrow += (mp_dbl_limb_signed)ap[i] - (mp_dbl_limb_signed)bp[i];
-    rp[i] = LOW(borrow);
-    borrow = HIGH(borrow);
+    mp_dbl_limb diff = (mp_dbl_limb)ap[i] - (mp_dbl_limb)bp[i] - borrow;
+    rp[i] = (mp_limb)diff;
+    borrow = (mp_limb)(diff >> (sizeof(mp_dbl_limb) * 8 - 1));
   }
-  return (mp_limb)(-borrow);
+  return borrow;
 }
 
 /*
@@ -2615,20 +2648,24 @@ mpn_sub_n(mp_limb *rp, const mp_limb *ap, const mp_limb *bp, size_t n)
 static mp_limb
 mpn_sub(mp_limb *rp, const mp_limb *ap, size_t an, const mp_limb *bp, size_t bn)
 {
-  mp_dbl_limb_signed borrow;
+  mp_limb borrow;
+  size_t i;
 
   mrb_assert(an >= bn);
 
   /* Subtract overlapping part */
-  borrow = -(mp_dbl_limb_signed)mpn_sub_n(rp, ap, bp, bn);
+  borrow = mpn_sub_n(rp, ap, bp, bn);
 
-  /* Propagate borrow through remaining limbs of ap */
-  for (size_t i = bn; i < an; i++) {
-    borrow += (mp_dbl_limb_signed)ap[i];
-    rp[i] = LOW(borrow);
-    borrow = HIGH(borrow);
+  /* Propagate borrow only while non-zero */
+  for (i = bn; i < an && borrow; i++) {
+    mp_dbl_limb diff = (mp_dbl_limb)ap[i] - borrow;
+    rp[i] = (mp_limb)diff;
+    borrow = (mp_limb)(diff >> (sizeof(mp_dbl_limb) * 8 - 1));
   }
-  return (mp_limb)(-borrow);
+  if (i < an && rp != ap) {
+    mpn_copyi(rp + i, ap + i, an - i);
+  }
+  return borrow;
 }
 
 /* c1 = a>>n */
