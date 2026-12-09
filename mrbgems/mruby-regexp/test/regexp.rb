@@ -1090,7 +1090,7 @@ assert('Regexp compact pattern RAM: literals, inline prefix/required, first_byte
     assert_equal 3, "あいう漢" =~ re_mb
     assert_equal 0, "あいうx" =~ re_mb
     # Deeply nested empty-capable loop (loop_depth >= 3) with multi-byte char
-    re_mb_deep = /(?:(?:(?:(?:(?:é|.)|a|b|c|d|e|f|g|h)?)*)*)*)*Z/
+    re_mb_deep = /(?:(?:(?:(?:(?:é|.)|a|b|c|d|e|f|g|h)?)*)*)*Z/
     assert_equal 0, "éZ" =~ re_mb_deep
     assert_equal "éZ", re_mb_deep.match("éZ")[0]
     # Empty range intersection shrinks cc->ranges to NULL

@@ -1020,19 +1020,23 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
     s.cap_pool = s.pool_inline;
   }
   else {
+    int inline_capa = RE_POOL_INLINE / ncap;
     s.pool_capa = list_capa * 2;
     /* What the state holds inline is where the pool starts whenever a handful
        of slots fit there, even if the program could ask for more: a search
        holds a slot per live thread, which is a few for most patterns on most
        subjects, and pool_grow() moves the pool to the heap the step it needs
        more. Starting it on the heap at its largest size cost every search an
-       allocation, which a short subject spent more time on than on matching. */
-    if (RE_POOL_INLINE / ncap >= 4 &&
-        (size_t)s.pool_capa * ncap > RE_POOL_INLINE) {
-      s.pool_capa = RE_POOL_INLINE / ncap;
+       allocation, which a short subject spent more time on than on matching.
+       Always give an inline pool its full available RE_POOL_INLINE / ncap
+       capacity so a tighter list_capa does not trigger premature heap growth. */
+    if (inline_capa >= 4 || (size_t)s.pool_capa * ncap <= RE_POOL_INLINE) {
+      s.pool_capa = inline_capa;
+      s.cap_pool = s.pool_inline;
     }
-    if ((size_t)s.pool_capa * ncap <= RE_POOL_INLINE) s.cap_pool = s.pool_inline;
-    else s.cap_pool = (int*)mrb_malloc_simple(mrb, sizeof(int) * s.pool_capa * ncap);
+    else {
+      s.cap_pool = (int*)mrb_malloc_simple(mrb, sizeof(int) * s.pool_capa * ncap);
+    }
   }
   if (!match_only) {
     if (ncap <= RE_RESULT_INLINE) s.result_caps = s.result_inline;
