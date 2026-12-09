@@ -3474,12 +3474,12 @@ str_rindex_m(mrb_state *mrb, mrb_value self)
   }
   if (argc > 2) mrb_argnum_error(mrb, argc, 1, 2);
   mrb_value pattern = argv[0];
-  mrb_int clen = mrb_str_char_len(mrb, self);
-  mrb_int pos = clen;
+  mrb_int byte_pos;
   if (argc > 1) {
+    mrb_int clen = mrb_str_char_len(mrb, self);
     /* The position is arithmetic here rather than an argument handed
        straight to the engine, so it has to be an Integer first. */
-    pos = mrb_as_int(mrb, argv[1]);
+    mrb_int pos = mrb_as_int(mrb, argv[1]);
     if (pos < 0) {
       pos += clen;
       /* Out of the subject at the negative end is a miss, and a miss clears
@@ -3495,13 +3495,15 @@ str_rindex_m(mrb_state *mrb, mrb_value self)
          `"abc".rindex(/b/, 10)` is 1. */
       pos = clen;
     }
+    /* The search reads the subject by byte, so the character position it is to
+       stop at has to be read as one here. A position at the end of the subject
+       is the end of its bytes and needs no reading. */
+    byte_pos = (pos == clen) ? RSTRING_LEN(self)
+                             : mrb_str_char_to_byte(mrb, self, 0, pos);
   }
-  /* The search reads the subject by byte, so the character position it is to
-     stop at has to be read as one here. A position at the end of the subject
-     is the end of its bytes and needs no reading, which is the form `rindex`
-     is called in when it is called with one argument at all. */
-  mrb_int byte_pos = (pos == clen) ? RSTRING_LEN(self)
-                                   : mrb_str_char_to_byte(mrb, self, 0, pos);
+  else {
+    byte_pos = RSTRING_LEN(self);
+  }
   mrb_value md = re_byte_rsearch(mrb, pattern, self, byte_pos);
   if (mrb_nil_p(md)) return mrb_nil_value();
   mrb_match_data *m = DATA_GET_PTR(mrb, md, &matchdata_type, mrb_match_data);
