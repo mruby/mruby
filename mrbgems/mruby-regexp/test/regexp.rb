@@ -579,3 +579,20 @@ assert('Regexp reads @flags only as an Integer') do
   assert_raise(TypeError) { Regexp.new(r) }
   assert_raise(TypeError) { r.options }
 end
+
+assert("Regexp is told by its data, not by the constant") do
+  # The constant can name another class; a check through it handed an
+  # Integer to DATA_PTR() and read it as a Regexp.
+  re = Object.send(:remove_const, :Regexp)
+  begin
+    Object.const_set(:Regexp, Integer)
+    assert_raise(TypeError) { re.new(40) }
+    assert_false re.new("a") == 40
+    assert_raise(TypeError) { "abc".match?(40) }
+    assert_raise(TypeError) { "abc".sub(40, "x") }
+    assert_equal "a.c", re.new(re.new("a.c")).source
+  ensure
+    Object.send(:remove_const, :Regexp)
+    Object.const_set(:Regexp, re)
+  end
+end
