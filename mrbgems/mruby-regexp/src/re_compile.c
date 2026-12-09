@@ -1651,6 +1651,7 @@ class_add_posix_idx(re_compiler *c, re_charclass *cc, re_charclass *ascii_set,
 
 enum { RE_PROP_NONE, RE_PROP_POSIX, RE_PROP_GC, RE_PROP_EMOJI, RE_PROP_RANGE, RE_PROP_SCRIPT };
 
+#ifdef RE_UNICODE_CTYPE
 /* Look up `norm` in a flat NUL-separated string table (terminated by an empty
    entry), returning its 0-based index or -1 if absent. */
 static int
@@ -1664,7 +1665,6 @@ prop_find_name(const char *table, const char *norm)
   return -1;
 }
 
-#ifdef RE_UNICODE_CTYPE
 /* The long names of the general categories, normalized, paired with the
    precomputed category bitmask each stands for: \p{Letter} is \p{L} and
    \p{Uppercase_Letter} \p{Lu}. LC, a cased letter, has no category of its own
