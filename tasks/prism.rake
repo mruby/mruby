@@ -12,7 +12,7 @@ require 'tmpdir'
 # records the tag and its commit in REVISION, then a build and the tests.
 # Only what is copied here is in the repository: Prism's own tests, bindings
 # and the templates for them are not.
-PRISM_VENDOR_DIR = "#{MRUBY_ROOT}/mrbgems/mruby-compiler/lib/prism"
+PRISM_VENDOR_DIR = "#{MRUBY_ROOT}/mrbgems/mruby-compiler/vendor/prism"
 PRISM_VENDOR_PATHS = %w[
   LICENSE.md
   config.yml

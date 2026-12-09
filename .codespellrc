@@ -5,5 +5,5 @@ ignore-words = .github/linters/codespell.txt
 # as "via". Nothing in it is prose. re_prop.h is generated from it too, and
 # names a codepoint in hex beside every entry, U+AADD read as a misspelling.
 # re_script.h carries the script names and their short ones (Beng, Maka).
-# lib/prism is Prism's sources as released.
-skip = ./build,./doc/api,./doc/capi,*/difftest/corpus.rb,*/src/re_prop.h,*/src/re_script.h,./mrbgems/mruby-compiler/lib/prism
+# vendor/prism is Prism's sources as released.
+skip = ./build,./doc/api,./doc/capi,*/difftest/corpus.rb,*/src/re_prop.h,*/src/re_script.h,./mrbgems/mruby-compiler/vendor/prism

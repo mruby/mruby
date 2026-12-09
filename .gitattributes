@@ -4,7 +4,7 @@
 *.png   binary
 
 # Prism's sources, copied in by tasks/prism.rake
-/mrbgems/mruby-compiler/lib/prism/** linguist-vendored
+/mrbgems/mruby-compiler/vendor/prism/** linguist-vendored
 
 # `git archive` writes the commit it archived here, which is how a source
 # release carries the revision a checkout reads out of the repository itself.

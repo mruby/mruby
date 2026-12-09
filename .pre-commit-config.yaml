@@ -7,7 +7,7 @@ default_language_version:
 minimum_pre_commit_version: "3.2.0"
 # Prism's sources are copied in as they are released (tasks/prism.rake), so
 # they are not held to this repository's style.
-exclude: ^mrbgems/mruby-compiler/lib/prism/
+exclude: ^mrbgems/mruby-compiler/vendor/prism/
 repos:
   - repo: meta
     hooks:

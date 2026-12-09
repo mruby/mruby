@@ -39,7 +39,7 @@
 # gives clangd the context those headers already assume.
 #
 # The PathMatch list is deliberately narrow, so the vendored prism headers
-# under mrbgems/mruby-compiler/lib/prism/ are left alone.
+# under mrbgems/mruby-compiler/vendor/prism/ are left alone.
 #
 # common.h and value.h are excluded because they sit on mruby.h's own include
 # chain: force-including it re-enters them through their include guards, which

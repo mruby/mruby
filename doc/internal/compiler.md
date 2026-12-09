@@ -34,7 +34,7 @@ Ruby source
 ## Stage 1: Parser
 
 mruby parses with [Prism](https://github.com/ruby/prism), the parser CRuby
-uses, vendored in `lib/prism`. The build generates Prism's
+uses, vendored in `vendor/prism`. The build generates Prism's
 templated sources into `<build>/prism` and compiles them into the
 `mruby-compiler` gem (`mrbgems/mruby-compiler/mrbgem.rake`).
 
@@ -347,7 +347,7 @@ mrbc -Boutput source.rb           # C array format
 
 | File                                            | Contents                  |
 | ----------------------------------------------- | ------------------------- |
-| `lib/prism/`                                    | Prism parser (vendored)   |
+| `mrbgems/mruby-compiler/vendor/prism/`          | Prism parser (vendored)   |
 | `mrbgems/mruby-compiler/src/compile.c`          | Parse and compile entry   |
 | `mrbgems/mruby-compiler/src/codegen.c`          | Code generator            |
 | `mrbgems/mruby-compiler/src/dump.c`             | `.mrb` writer for `mrc`   |

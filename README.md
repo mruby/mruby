@@ -64,13 +64,13 @@ command:
 $ git clone https://github.com/mruby/mruby.git
 ```
 
-A clone made while Prism was a submodule refuses to pull the commit that
-put it in the tree, since the submodule's files are in the way. Remove the
-submodule's checkout once, then pull:
+Prism, the parser, is in the tree under `mrbgems/mruby-compiler/vendor/prism`.
+It used to be a submodule at `mrbgems/mruby-compiler/lib/prism`; a clone made
+then keeps that directory after a pull, unused and ignored. To remove it:
 
 ```console
 $ git submodule deinit -f mrbgems/mruby-compiler/lib/prism
-$ git pull
+$ rm -rf .git/modules/mrbgems/mruby-compiler/lib/prism
 ```
 
 ## mruby homepage

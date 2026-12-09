@@ -31,6 +31,8 @@ compile_commands.json
 cscope.files
 cscope.out
 gmon.out
+# where a clone made before Prism was vendored keeps its submodule
+/mrbgems/mruby-compiler/lib/prism
 mruby-source-*.gem
 node_modules
 perf.data*

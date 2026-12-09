@@ -7,7 +7,7 @@
 -Imrbgems/hw-spi/include
 -Imrbgems/hw-uart/include
 -Imrbgems/mruby-compiler/include
--Imrbgems/mruby-compiler/lib/prism/include
+-Imrbgems/mruby-compiler/vendor/prism/include
 -Imrbgems/mruby-dir/include
 -Imrbgems/mruby-io/include
 -Imrbgems/mruby-process/include

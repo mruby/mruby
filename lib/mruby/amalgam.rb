@@ -97,7 +97,7 @@ module MRuby
 
     # Include dirs holding a gem's own headers: its include/ dir, the
     # gem-local ones its mrbgem.rake adds (mruby-compiler's vendored
-    # lib/prism/include) and the ones it writes under the build tree for the
+    # vendor/prism/include) and the ones it writes under the build tree for the
     # headers it generates (mruby-compiler's prism/ast.h and
     # prism/internal/diagnostic.h, built from the templates). Only the paths the gem
     # itself adds count: the build's own include dirs carry the core headers,
@@ -697,7 +697,7 @@ module MRuby
     # C sources of a gem: the conventional src/ and core/ trees, the first
     # matching ports/<name>/ dir (same fallback chain as the normal build,
     # see Gem::Specification#setup), plus any sources registered only
-    # through custom obj file tasks (mruby-compiler's vendored lib/prism and
+    # through custom obj file tasks (mruby-compiler's vendored vendor/prism and
     # the prism sources it generates under the build tree), recovered from
     # each obj's file-task prerequisite.
     def gem_source_files(gem)
@@ -791,7 +791,7 @@ module MRuby
     end
 
     # The headers of a gem's own include dirs beyond its include/ (the
-    # vendored lib/prism/include and the prism headers generated under the
+    # vendored vendor/prism/include and the prism headers generated under the
     # build tree), for its sources, whose includes of them are commented
     # out. mruby.h carries only what include/ reaches, and loses even some
     # of that: prism/internal/*.h is reached by nothing there, and

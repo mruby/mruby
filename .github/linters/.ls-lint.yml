@@ -10,4 +10,4 @@ ls:
 ignore:
   - build_config
   - mrbgems/mruby-compiler/core/y.tab.c
-  - mrbgems/mruby-compiler/lib/prism
+  - mrbgems/mruby-compiler/vendor/prism

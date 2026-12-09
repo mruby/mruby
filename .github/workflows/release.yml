@@ -54,7 +54,7 @@ jobs:
       - name: Verify the archives
         run: |
           packagename="mruby-$GITHUB_REF_NAME"
-          probe="$packagename/mrbgems/mruby-compiler/lib/prism/templates/template.rb"
+          probe="$packagename/mrbgems/mruby-compiler/vendor/prism/templates/template.rb"
           cd packages
           sha256sum -c "$packagename.sha256"
           tar tzf "$packagename.tar.gz" | grep -x "$probe" >/dev/null
