@@ -1860,3 +1860,70 @@ assert('Bigint#digits edge cases') do
   # when actual digit count fits (2**132000 has 83,283 base-3 digits <= 131,072).
   assert_equal 83283, (1 << 132000).digits(3).size
 end
+
+assert('Bigint Toom-3 mul/sqr, Barrett powm, remainder, and bitwise dedup') do
+  # Toom-3 multiplication and squaring (> 3200 bits) including negative vm1 cases
+  # where middle third x1 > x0 + x2
+  t1 = ((1 << 3500) - 1) ^ (1 << 100)
+  t2 = ((1 << 3600) - 1) - ((1 << 1200) - 1) # large middle third
+  t3 = (1 << 3400) + ((1 << 2300) - (1 << 1150)) + 7
+  [t1, t2, t3].each do |x|
+    sq = x * x
+    assert_equal x, sq / x
+    assert_equal 0, sq % x
+    assert_equal sq, (-x) * (-x)
+  end
+  p12 = t1 * t2
+  assert_equal p12, t2 * t1
+  assert_equal t1, p12 / t2
+  assert_equal 0, p12 % t2
+  p23 = t2 * t3
+  assert_equal p23, t3 * t2
+  assert_equal t3, p23 / t2
+  assert_equal 0, p23 % t2
+
+  # powm with Fixnum and Bigint exponents, even (Barrett) & odd (Montgomery) moduli,
+  # including 2048-bit even modulus and negative exponent error
+  m_even_2048 = (1 << 2047) + 12345678901234567890 * 2
+  base_big = (1 << 1000) + 987654321
+  assert_equal((base_big * base_big) % m_even_2048, base_big.pow(2, m_even_2048))
+  assert_equal((base_big ** 3) % m_even_2048, base_big.pow(3, m_even_2048))
+  assert_equal((base_big ** 5) % m_even_2048, base_big.pow(BigintTest.unnormalized(5), m_even_2048))
+  assert_equal 1, base_big.pow(0, m_even_2048)
+  assert_equal 0, (m_even_2048 * 3).pow(7, m_even_2048)
+  assert_equal 1, (m_even_2048 * 3).pow(0, m_even_2048)
+  assert_raise(ArgumentError) { base_big.pow(-1, m_even_2048) }
+  assert_raise(ArgumentError) { base_big.pow(-(1 << 80), m_even_2048) }
+  assert_raise(ArgumentError) { (m_even_2048 * 3).pow(-1, m_even_2048) }
+  assert_raise(ZeroDivisionError) { base_big.pow(-1, 0) }
+
+  # Single-limb power-of-2 and non-power-of-2 remainder & mod (positive and negative)
+  big = (1 << 400) + 0x123456789abcdef
+  [1, 2, 16, 256, 65536, 1 << 30, 3, 10, 0x7fffffff].each do |d|
+    assert_equal big - (big / d) * d, big % d
+    assert_equal big.remainder(d), -((-big).remainder(d))
+    assert_equal big.remainder(d), big.remainder(-d)
+    assert_equal((-big).remainder(d), (-big).remainder(-d))
+    assert_equal big % d, (big & (d - 1)) if (d & (d - 1)) == 0
+  end
+
+  # Bitwise ops: positive, mixed sign, both negative, and all-carry -(2**k)
+  a = (1 << 200) + 0xdeadbeef12345678
+  b = (1 << 120) + 0xcafebabe87654321
+  [a, -a, -(1 << 128), (1 << 128) - 1].each do |x|
+    [b, -b, -(1 << 128), (1 << 128) - 1].each do |y|
+      assert_equal x + y, (x & y) + (x | y)
+      assert_equal(x | y, (x & y) | (x ^ y))
+      assert_equal x, (x ^ y) ^ y
+      assert_equal(~(x & y), (~x) | (~y))
+      assert_equal(~(x | y), (~x) & (~y))
+    end
+  end
+
+  # Integer#size (mrb_bint_abs_bytes) boundary checks
+  assert_equal 8, ((1 << 64) - 1).size
+  assert_equal 9, (1 << 64).size
+  assert_equal 9, (-(1 << 64)).size
+  assert_equal 16, ((1 << 128) - 1).size
+  assert_equal 17, (1 << 128).size
+end
