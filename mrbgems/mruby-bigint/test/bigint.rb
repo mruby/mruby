@@ -2014,3 +2014,126 @@ assert('Integer.sqrt precision-doubling boundaries (64..32768 bits)') do
     check_isqrt.call((1 << (bits - 1)) + (bits * 97))
   end
 end
+
+assert('Bigint <=> Float and Float#to_i exact boundaries') do
+  skip unless Object.const_defined?(:Float)
+
+  nan = 0.0 / 0.0
+  inf = 1.0 / 0.0
+  ninf = -inf
+
+  big = 1 << 100
+  # NaN and +/-Infinity
+  assert_nil(big <=> nan)
+  assert_nil((-big) <=> nan)
+  assert_false(big == nan)
+  assert_false(big < nan)
+  assert_false(big > nan)
+  assert_equal(-1, big <=> inf)
+  assert_equal(1, big <=> ninf)
+  assert_equal(-1, (-big) <=> inf)
+  assert_equal(1, (-big) <=> ninf)
+
+  # 0.0, -0.0, and fractional values < 1.0
+  assert_equal(1, big <=> 0.0)
+  assert_equal(1, big <=> -0.0)
+  assert_equal(-1, (-big) <=> 0.0)
+  assert_equal(-1, (-big) <=> -0.0)
+  assert_equal(1, big <=> 0.5)
+  assert_equal(1, big <=> -0.5)
+  assert_equal(-1, (-big) <=> 0.5)
+  assert_equal(-1, (-big) <=> -0.5)
+
+  # Unnormalized zero and small bigints vs fractional and special floats
+  uz = BigintTest.unnormalized(0)
+  assert_equal(0, uz <=> 0.0)
+  assert_equal(0, uz <=> -0.0)
+  assert_true(uz == 0.0)
+  assert_true(uz == -0.0)
+  assert_equal(-1, uz <=> 0.5)
+  assert_equal(1, uz <=> -0.5)
+  assert_equal(-1, uz <=> inf)
+  assert_equal(1, uz <=> ninf)
+  assert_nil(uz <=> nan)
+
+  u1 = BigintTest.unnormalized(1)
+  assert_equal(1, u1 <=> 0.5)
+  assert_equal(0, u1 <=> 1.0)
+  assert_equal(-1, u1 <=> 1.5)
+  assert_equal(1, u1 <=> -1.5)
+  assert_equal(1, u1 <=> -0.0)
+
+  un1 = BigintTest.unnormalized(-1)
+  assert_equal(-1, un1 <=> -0.5)
+  assert_equal(0, un1 <=> -1.0)
+  assert_equal(1, un1 <=> -1.5)
+  assert_equal(-1, un1 <=> 0.5)
+
+  if Float::MANT_DIG >= 53
+    # Fractional comparison when abits <= MRB_FLT_MANT_DIG
+    u40 = BigintTest.unnormalized(1 << 40)
+    assert_equal(0, u40 <=> (1 << 40).to_f)
+    assert_equal(-1, u40 <=> ((1 << 40).to_f + 0.5))
+    assert_equal(1, u40 <=> ((1 << 40).to_f - 0.5))
+    un40 = BigintTest.unnormalized(-(1 << 40))
+    assert_equal(0, un40 <=> (-(1 << 40)).to_f)
+    assert_equal(1, un40 <=> (-(1 << 40).to_f - 0.5))
+    assert_equal(-1, un40 <=> (-(1 << 40).to_f + 0.5))
+  end
+
+  # Powers of 2 +/- 1 across float32/double/int32/int64/limb boundaries
+  exps = [24, 31, 32, 53, 63, 64, 65, 100, 127]
+  exps += [200, 500, 1023] if Float::MAX_EXP >= 1024
+  exps.each do |k|
+    p2 = 1 << k
+    f = p2.to_f
+    next unless f.finite?
+
+    assert_equal(0, p2 <=> f)
+    assert_true(p2 == f)
+    assert_equal(1, (p2 + 1) <=> f)
+    assert_true((p2 + 1) > f)
+    assert_equal(-1, (p2 - 1) <=> f)
+    assert_true((p2 - 1) < f)
+
+    assert_equal(0, (-p2) <=> (-f))
+    assert_true((-p2) == (-f))
+    assert_equal(-1, (-p2 - 1) <=> (-f))
+    assert_true((-p2 - 1) < (-f))
+    assert_equal(1, (-p2 + 1) <=> (-f))
+    assert_true((-p2 + 1) > (-f))
+
+    # Float#to_i roundtrip on exact powers of 2
+    assert_equal(p2, f.to_i)
+    assert_equal(-p2, (-f).to_i)
+  end
+
+  # Float#to_i and Bigint <=> Float for 1e20, 1e25, 1e300, -1e300, Float::MAX, -2^31 - 0.5
+  assert_equal(10**20, 1e20.to_i) if Float::MANT_DIG >= 53
+  assert_equal(0, 1e20.to_i <=> 1e20)
+  assert_equal(1, (1e20.to_i + 1) <=> 1e20)
+  assert_equal(-1, (1e20.to_i - 1) <=> 1e20)
+  assert_equal(0, (-1e20).to_i <=> (-1e20))
+  assert_equal(0, 1e25.to_i <=> 1e25)
+  assert_equal(1, (1e25.to_i + 1) <=> 1e25)
+  assert_equal(-1, (1e25.to_i - 1) <=> 1e25)
+  assert_equal(-2147483648, (-2147483648.5).to_i) if Float::MANT_DIG >= 53
+  assert_equal(2147483648, (2147483648.5).to_i) if Float::MANT_DIG >= 53
+  assert_equal(0, 0.5.to_i)
+  assert_equal(0, (-0.5).to_i)
+
+  if Float::MAX_EXP >= 1024
+    i300 = 1e300.to_i
+    assert_equal(0, i300 <=> 1e300)
+    assert_equal(1, (i300 + 1) <=> 1e300)
+    assert_equal(-1, (i300 - 1) <=> 1e300)
+    assert_equal(-i300, (-1e300).to_i)
+    assert_equal(0, (-i300) <=> (-1e300))
+    assert_equal(-1, (-i300 - 1) <=> (-1e300))
+    assert_equal(1, (-i300 + 1) <=> (-1e300))
+    assert_equal(1, (1 << 1024) <=> Float::MAX)
+    assert_equal(-1, (-(1 << 1024)) <=> (-Float::MAX))
+    assert_equal(0, Float::MAX.to_i <=> Float::MAX)
+    assert_equal(0, (-Float::MAX).to_i <=> (-Float::MAX))
+  end
+end
