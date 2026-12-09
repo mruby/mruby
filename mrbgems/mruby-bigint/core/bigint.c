@@ -6374,6 +6374,26 @@ mrb_bint_rev(mrb_state *mrb, mrb_value x)
   return bint_norm(mrb, bint_new(ctx, &b));
 }
 
+/* Return TRUE if any of the lowest e bits of |x| is non-zero */
+static mrb_bool
+mpz_has_low_bit(const mpz_t *x, size_t e)
+{
+  if (e == 0 || x->sz == 0 || x->sn == 0) return FALSE;
+
+  size_t full_limbs = e / DIG_SIZE;
+  size_t limit = full_limbs < x->sz ? full_limbs : x->sz;
+  for (size_t i = 0; i < limit; i++) {
+    if (x->p[i] != 0) return TRUE;
+  }
+
+  size_t rem_bits = e % DIG_SIZE;
+  if (rem_bits != 0 && full_limbs < x->sz) {
+    mp_limb mask = (mp_limb)(((mp_limb)1 << rem_bits) - 1);
+    if ((x->p[full_limbs] & mask) != 0) return TRUE;
+  }
+  return FALSE;
+}
+
 /* z = floor(x / 2^e), where mpz_div_2exp() truncates toward zero */
 static void
 mpz_fdiv_q_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_uint e)
@@ -6388,7 +6408,7 @@ mpz_fdiv_q_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_uint e)
   }
 #endif
   /* a negative x that loses a set bit rounds one further down */
-  down = x->sn < 0 && mpz_trailing_zeros(x) < (size_t)e;
+  down = x->sn < 0 && mpz_has_low_bit(x, (size_t)e);
 
   mpz_div_2exp(ctx, z, x, (size_t)e);
   if (down) {
@@ -6405,16 +6425,25 @@ mrb_value
 mrb_bint_lshift(mrb_state *mrb, mrb_value x, mrb_int width)
 {
   mpz_t a, z;
-  MPZ_CTX_INIT(mrb, ctx, pool);
 
   bint_as_mpz(RBIGINT(x), &a);
-  mpz_init(ctx, &z);
+  if (zero_p(&a)) {
+    return mrb_fixnum_value(0);
+  }
   if (width < 0) {
-    mpz_fdiv_q_2exp(ctx, &z, &a, (mrb_uint)0 - (mrb_uint)width);
+    mrb_uint e = (mrb_uint)0 - (mrb_uint)width;
+    if (e / DIG_SIZE >= a.sz) {
+      return mrb_fixnum_value(a.sn < 0 && !uzero_p(&a) ? -1 : 0);
+    }
+    MPZ_CTX_INIT(mrb, ctx, pool);
+    mpz_init(ctx, &z);
+    mpz_fdiv_q_2exp(ctx, &z, &a, e);
+    return bint_norm(mrb, bint_new(ctx, &z));
   }
-  else {
-    mpz_mul_2exp(ctx, &z, &a, width);
-  }
+
+  MPZ_CTX_INIT(mrb, ctx, pool);
+  mpz_init(ctx, &z);
+  mpz_mul_2exp(ctx, &z, &a, width);
   return bint_norm(mrb, bint_new(ctx, &z));
 }
 
@@ -6422,23 +6451,32 @@ mrb_value
 mrb_bint_rshift(mrb_state *mrb, mrb_value x, mrb_int width)
 {
   mpz_t a, z;
-  MPZ_CTX_INIT(mrb, ctx, pool);
 
   bint_as_mpz(RBIGINT(x), &a);
+  if (zero_p(&a)) {
+    return mrb_fixnum_value(0);
+  }
+  if (width >= 0) {
+    mrb_uint e = (mrb_uint)width;
+    if (e / DIG_SIZE >= a.sz) {
+      return mrb_fixnum_value(a.sn < 0 && !uzero_p(&a) ? -1 : 0);
+    }
+    MPZ_CTX_INIT(mrb, ctx, pool);
+    mpz_init(ctx, &z);
+    mpz_fdiv_q_2exp(ctx, &z, &a, e);
+    return bint_norm(mrb, bint_new(ctx, &z));
+  }
+
+  if (uzero_p(&a)) {
+    return mrb_fixnum_value(0);
+  }
+  mrb_uint u = (mrb_uint)0 - (mrb_uint)width;
+  if (u > MRB_BIGINT_BIT_LIMIT) {
+    mrb_raise(mrb, E_RANGE_ERROR, "shift width too large");
+  }
+  MPZ_CTX_INIT(mrb, ctx, pool);
   mpz_init(ctx, &z);
-  if (width < 0) {
-    mrb_uint u = (mrb_uint)0 - (mrb_uint)width;
-    if (zero_p(&a) || uzero_p(&a)) {
-      return mrb_fixnum_value(0);
-    }
-    if (u > MRB_BIGINT_BIT_LIMIT) {
-      mrb_raise(mrb, E_RANGE_ERROR, "shift width too large");
-    }
-    mpz_mul_2exp(ctx, &z, &a, (mrb_int)u);
-  }
-  else {
-    mpz_fdiv_q_2exp(ctx, &z, &a, (mrb_uint)width);
-  }
+  mpz_mul_2exp(ctx, &z, &a, (mrb_int)u);
   return bint_norm(mrb, bint_new(ctx, &z));
 }
 

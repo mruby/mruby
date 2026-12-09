@@ -1391,3 +1391,31 @@ assert('Bigint squaring (schoolbook, Karatsuba, Toom-3) and asymmetric multiplic
     assert_equal prod, (-a) * (-b)
   end
 end
+
+assert('Bigint right shift full-shift-out and negative low-bit rounding') do
+  # Full shift-out for positive, negative, and huge shift counts (both >> and << -)
+  [64, 96, 128, 256, 1024].each do |bits|
+    p = (1 << bits) + 12345
+    n = -p
+    [bits + 1, bits + 32, bits + 64, 1 << 20].each do |s|
+      assert_equal 0, p >> s
+      assert_equal 0, p << -s
+      assert_equal(-1, n >> s)
+      assert_equal(-1, n << -s)
+    end
+  end
+
+  # Negative power-of-2 vs negative power-of-2 minus 1 around limb boundaries
+  [16, 31, 32, 33, 63, 64, 65, 95, 96, 97, 128].each do |e|
+    neg_pow = -(1 << 200)
+    assert_equal(-(1 << (200 - e)), neg_pow >> e)
+    assert_equal(-(1 << (200 - e)) - 1, (neg_pow - 1) >> e)
+    assert_equal(-(1 << (200 - e)) - 1, (neg_pow - (1 << (e - 1))) >> e)
+    assert_equal(-(1 << (200 - e)) - 1, (neg_pow - (1 << e)) >> e)
+  end
+  assert_equal(-1, (-(1 << 200)) >> 200)
+  assert_equal(-2, (-(1 << 200) - 1) >> 200)
+  assert_equal(-1, (-(1 << 200)) >> 201)
+  assert_equal(0, (1 << 200) >> 201)
+  assert_equal(1, (1 << 200) >> 200)
+end
