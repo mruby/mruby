@@ -310,6 +310,13 @@ typedef struct {
 #define RE_POOL_INLINE 128
 #define RE_RESULT_INLINE 32
 
+/* Capture slot copy-on-write tag for pike_vm() (when !no_pool): bit 30
+   marks a pool slot shared across forked threads so RE_SPLIT/RE_SPLITNG need
+   not copy the slot on fork, and RE_SAVE copies only when mutating a shared
+   slot. pool_grow() keeps pool_capa below this bit so no slot index collides. */
+#define RE_CAP_SHARED (1 << 30)
+#define CAP_IDX(slot) ((slot) & ~RE_CAP_SHARED)
+
 /* All Pike VM state */
 typedef struct {
   mrb_state *mrb;
@@ -326,6 +333,8 @@ typedef struct {
   const char *str_end;
   mrb_bool matched;
   mrb_bool match_only;    /* true: skip capture tracking (match? path) */
+  mrb_bool no_pool;       /* true: match_only or capture-free (ncap == 2),
+                             where cap_slot carries match start offset by value */
   mrb_bool binary;        /* true: subject is byte-indexed ASCII-8BIT */
   mrb_bool cut;           /* a higher-priority thread matched this step:
                              stop adding/processing lower-priority threads */
@@ -355,8 +364,17 @@ typedef struct {
 static mrb_bool
 pool_grow(pike_state *s)
 {
+  if (s->pool_capa >= RE_CAP_SHARED / 2) {
+    s->nomem = TRUE;
+    return FALSE;
+  }
   int new_capa = s->pool_capa * 2;
-  size_t size = sizeof(int) * new_capa * s->ncap;
+  if (new_capa > INT_MAX / s->ncap ||
+      (size_t)new_capa > SIZE_MAX / (sizeof(int) * (size_t)s->ncap)) {
+    s->nomem = TRUE;
+    return FALSE;
+  }
+  size_t size = sizeof(int) * (size_t)new_capa * (size_t)s->ncap;
   int *p;
   if (s->cap_pool == s->pool_inline) {
     /* The pool leaves the state for the heap, taking what it holds. */
@@ -574,15 +592,16 @@ add_thread(pike_state *s, re_threadlist *list,
         /* Greedy fork: the fall-through (pc+1) outranks the jump target, the
            same priority order the backtracking engine uses. Follow the
            higher-priority branch first so it claims shared pcs (visited[]) and
-           reaches a match before the lower one. Snapshot the captures before
-           pc+1's closure can mutate the shared slot; the jump branch then runs
-           on that snapshot. */
+           reaches a match before the lower one. Tag the capture slot shared
+           for both branches instead of copying eagerly; RE_SAVE copies on
+           write if either branch mutates it. */
         {
           uint32_t back = re_loop_back(s, inst, pc, key);
           if (back == RE_LOOP_STOP) { pc++; continue; }
-          int cp = 0;
-          if (!s->match_only && !pool_copy(s, cap_slot, &cp)) goto leave;
-          if (!pend_push(s, inst.offset, cp, back)) goto leave;
+          if (inst.offset < s->pat->code_len && s->visited[inst.offset] < back) {
+            if (!s->no_pool) cap_slot |= RE_CAP_SHARED;
+            if (!pend_push(s, inst.offset, cap_slot, back)) goto leave;
+          }
           pc = pc + 1;
         }
         continue;
@@ -592,9 +611,10 @@ add_thread(pike_state *s, re_threadlist *list,
         {
           uint32_t back = re_loop_back(s, inst, pc, key);
           if (back == RE_LOOP_STOP) { pc++; continue; }
-          int cp = 0;
-          if (!s->match_only && !pool_copy(s, cap_slot, &cp)) goto leave;
-          if (!pend_push(s, pc + 1, cp, key)) goto leave;
+          if (pc + 1 < s->pat->code_len && s->visited[pc + 1] < key) {
+            if (!s->no_pool) cap_slot |= RE_CAP_SHARED;
+            if (!pend_push(s, pc + 1, cap_slot, key)) goto leave;
+          }
           pc = inst.offset;
           key = back;
         }
@@ -607,7 +627,25 @@ add_thread(pike_state *s, re_threadlist *list,
            and no position a group is recorded at is inside one. The rule used to
            be tested here, on the end of group 0 and then on every slot. */
         if (!s->match_only) {
-          CAP(s, cap_slot)[inst.offset] = (int)(sp - s->str);
+          int off = (int)(sp - s->str);
+          if (s->no_pool) {
+            /* Capture-free pattern (ncap == 2): the only RE_SAVE instructions
+               are group 0 start (slot 0) and group 0 end (slot 1, immediately
+               before RE_MATCH). Carry start offset directly in cap_slot. */
+            if (inst.offset == 0) cap_slot = off;
+          }
+          else {
+            int idx = CAP_IDX(cap_slot);
+            if (CAP(s, idx)[inst.offset] != off) {
+              if (cap_slot & RE_CAP_SHARED) {
+                int new_slot;
+                if (!pool_copy(s, idx, &new_slot)) goto leave;
+                cap_slot = new_slot;
+                idx = new_slot;
+              }
+              CAP(s, idx)[inst.offset] = off;
+            }
+          }
         }
         pc++;
         continue;
@@ -660,7 +698,13 @@ add_thread(pike_state *s, re_threadlist *list,
       case RE_MATCH:
         s->matched = TRUE;
         if (s->result_caps) {
-          caps_copy(s->result_caps, CAP(s, cap_slot), s->ncap);
+          if (s->no_pool) {
+            s->result_caps[0] = cap_slot;
+            s->result_caps[1] = (int)(sp - s->str);
+          }
+          else {
+            caps_copy(s->result_caps, CAP(s, CAP_IDX(cap_slot)), s->ncap);
+          }
         }
         /* Leftmost-first: this is the highest-priority thread to reach a match
            this step (closures run in priority order), so cut every lower one.
@@ -737,6 +781,7 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
   int list_capa = RE_LIST_CAPA(pat->code_len, pat->loop_depth);
 
   mrb_bool match_only = (captures == NULL || captures_size == 0);
+  mrb_bool no_pool = match_only || (ncap == 2);
 
   /* Use cached VM state if available (avoids malloc per call). Whether this
      search may have it is decided here, since it decides what there is left
@@ -753,6 +798,7 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
   s.str_end = str_end;
   s.matched = FALSE;
   s.match_only = match_only;
+  s.no_pool = no_pool;
   s.binary = binary;
   s.cut = FALSE;
   s.nomem = FALSE;
@@ -773,19 +819,25 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
   size_t vsize = sizeof(uint32_t) * ((size_t)pat->code_len + 1);
   s.pool_next = 0;
   s.result_caps = NULL;
-  s.pool_capa = match_only ? 1 : list_capa * 2;
-  /* What the state holds inline is where the pool starts whenever a handful
-     of slots fit there, even if the program could ask for more: a search
-     holds a slot per live thread, which is a few for most patterns on most
-     subjects, and pool_grow() moves the pool to the heap the step it needs
-     more. Starting it on the heap at its largest size cost every search an
-     allocation, which a short subject spent more time on than on matching. */
-  if (!match_only && RE_POOL_INLINE / ncap >= 4 &&
-      (size_t)s.pool_capa * ncap > RE_POOL_INLINE) {
-    s.pool_capa = RE_POOL_INLINE / ncap;
+  if (no_pool) {
+    s.pool_capa = 0;
+    s.cap_pool = s.pool_inline;
   }
-  if ((size_t)s.pool_capa * ncap <= RE_POOL_INLINE) s.cap_pool = s.pool_inline;
-  else s.cap_pool = (int*)mrb_malloc_simple(mrb, sizeof(int) * s.pool_capa * ncap);
+  else {
+    s.pool_capa = list_capa * 2;
+    /* What the state holds inline is where the pool starts whenever a handful
+       of slots fit there, even if the program could ask for more: a search
+       holds a slot per live thread, which is a few for most patterns on most
+       subjects, and pool_grow() moves the pool to the heap the step it needs
+       more. Starting it on the heap at its largest size cost every search an
+       allocation, which a short subject spent more time on than on matching. */
+    if (RE_POOL_INLINE / ncap >= 4 &&
+        (size_t)s.pool_capa * ncap > RE_POOL_INLINE) {
+      s.pool_capa = RE_POOL_INLINE / ncap;
+    }
+    if ((size_t)s.pool_capa * ncap <= RE_POOL_INLINE) s.cap_pool = s.pool_inline;
+    else s.cap_pool = (int*)mrb_malloc_simple(mrb, sizeof(int) * s.pool_capa * ncap);
+  }
   if (!match_only) {
     if (ncap <= RE_RESULT_INLINE) s.result_caps = s.result_inline;
     else s.result_caps = (int*)mrb_malloc_simple(mrb, sizeof(int) * ncap);
@@ -886,8 +938,8 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
          test guards the seeding alone and never skips the iteration. */
       if (s.binary || sp >= str_end ||
           !mrb_re_char_interior_p(str, sp, str_end)) {
-        int slot = 0;
-        if (!match_only) {
+        int slot = -1;
+        if (!no_pool) {
           if (!pool_alloc(&s, &slot)) break;
           caps_clear(CAP(&s, slot), ncap);
         }
@@ -916,31 +968,32 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
        of every live thread's slots, which at every step cost more than the
        step's own work on a short pattern. Half is what leaves the step that
        follows room for as many slots again without growing. */
-    if (!match_only && curr.count == 0) {
+    if (!no_pool && curr.count == 0) {
       s.pool_next = 0;
     }
-    else if (!match_only && s.pool_next > s.pool_capa / 2) {
-      /* Renumber each live thread's capture slot to its list index so the
-         pool can be reset to curr.count. Stage the copies through freshly
-         allocated tail slots first: writing straight to CAP(i) would clobber
-         a low slot that a later thread (index j > i) still needs to read
-         whenever the slot assignment is a non-identity permutation -- which
-         happens once alternation reorders threads relative to their slot
-         numbers. Tail slots are disjoint from every source slot, and the
-         final block copy to the front is disjoint because pool_next >= count. */
+    else if (!no_pool && s.pool_next > s.pool_capa / 2) {
+      /* Renumber each live thread's capture slot to its list index (unshared)
+         so the pool can be reset to curr.count. Stage the copies through
+         freshly allocated tail slots first: writing straight to CAP(i) would
+         clobber a low slot that a later thread (index j > i) still needs to
+         read whenever the slot assignment is a non-identity permutation --
+         which happens once alternation reorders threads relative to their slot
+         numbers. Tail slots are disjoint from every source slot; memmove
+         handles the final block copy safely even when COW sharing lets
+         curr.count exceed base. */
       int base = s.pool_next;
       for (int i = 0; i < curr.count; i++) {
         int dst;
         if (!pool_alloc(&s, &dst)) break;
-        caps_copy(CAP(&s, dst), CAP(&s, curr.threads[i].cap_slot), ncap);
+        caps_copy(CAP(&s, dst), CAP(&s, CAP_IDX(curr.threads[i].cap_slot)), ncap);
         curr.threads[i].cap_slot = i;
       }
       /* Leave before the block copy rather than after it: the staging slots
          it reads from are the ones the loop above was refused, and `base` is
          past the end of the pool without them. */
       if (s.nomem) break;
-      memcpy(&s.cap_pool[0], &s.cap_pool[base * ncap],
-             sizeof(int) * ncap * curr.count);
+      memmove(&s.cap_pool[0], &s.cap_pool[base * ncap],
+              sizeof(int) * ncap * curr.count);
       s.pool_next = curr.count;
     }
 
@@ -976,13 +1029,11 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
         continue;
       }
 
-      /* A thread that consumes hands its own capture slot on to what it
-         becomes at the next position. Nothing else holds the slot: a
-         closure gives every branch it keeps a copy of its own and carries
-         its slot on along one path alone, so no two threads share one, and
-         this thread is stepped once. So the closure may write the slot
-         where it stands, and copying it first only cost a copy per thread
-         per step. */
+      /* A thread that consumes hands its capture slot (or match start offset
+         when no_pool is set) on to what it becomes at the next position.
+         Under COW sharing, forked threads carry RE_CAP_SHARED on their slot
+         and RE_SAVE copies lazily only before mutating a shared slot; an
+         unshared slot is owned solely by this thread and written in place. */
       re_inst inst = pat->code[th->pc];
       switch (inst.op) {
       case RE_CHAR:
