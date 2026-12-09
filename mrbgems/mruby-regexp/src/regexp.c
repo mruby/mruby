@@ -3419,6 +3419,9 @@ str_split_m(mrb_state *mrb, mrb_value self)
     }
     mrb_gc_arena_restore(mrb, ai);
   }
+  /* Past an empty match at the end CRuby searches once more, from beyond the
+     end, and that search fails: $~ is nil unless the limit stopped the walk. */
+  last_matched = FALSE;
   if (len > 0 && field_start <= len && (field_start < len || limit != 0)) {
     mrb_ary_push(mrb, result, mrb_str_byte_subseq(mrb, self, field_start, len - field_start));
   }

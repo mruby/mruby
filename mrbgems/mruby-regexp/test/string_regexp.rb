@@ -1429,18 +1429,23 @@ assert("String#split updates $~ across limit, capture, zero-width, and \\K edge 
   assert_equal ",", $~[1]
   assert_nil $~[2]
 
-  # zero-width matches ending past end of string publish the final match
+  # a walk that ends on an empty match at the end clears $~ too: CRuby
+  # searches once more from past the end, and misses
+  "seed" =~ /seed/
   assert_equal ["a"], "a".split(/$/)
-  assert_equal "", $~[0]
-  assert_equal 1, $~.begin(0)
+  assert_nil $~
 
-  assert_equal ["a", "b"], "ab".split(//)
-  assert_equal "", $~[0]
-  assert_equal 2, $~.begin(0)
+  "seed" =~ /seed/
+  assert_equal ["a", "b"], "ab".split(/(?:)/)
+  assert_nil $~
 
-  assert_equal [], "".split(//)
-  assert_equal "", $~[0]
-  assert_equal 0, $~.begin(0)
+  "seed" =~ /seed/
+  assert_equal [], "abc".split(/.*/)
+  assert_nil $~
+
+  "seed" =~ /seed/
+  assert_equal [], "".split(/x*/)
+  assert_nil $~
 
   # \K preserves match start/end on early stop and clears on miss
   assert_equal ["a", ",cd"], "ab,cd".split(/a\Kb/, 2)
