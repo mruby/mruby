@@ -2403,6 +2403,33 @@ finish_charclass(re_compiler *c, uint16_t id, uint8_t *cross, mrb_bool negated)
   cc->ctype_fold = (c->flags & RE_FLAG_IGNORECASE) && RE_CLASS_HAS_CTYPE(cc) != 0;
 #endif
 
+  /* A positive class whose final closed membership is a single ASCII byte
+     matches identically to RE_CHAR, unlocking literal prefix extraction,
+     is_literal fast-path matching, and avoiding a class table slot. */
+  if (!negated && cc->num_ranges == 0 && !cc->utf8_any
+#ifdef RE_UNICODE_CTYPE
+      && !RE_CLASS_HAS_CTYPE(cc)
+#endif
+  ) {
+    int bit = -1;
+    for (int i = 0; i < RE_CLASS_BITMAP_SIZE; i++) {
+      uint8_t byte = cc->bitmap[i];
+      if (!byte) continue;
+      if (bit >= 0 || (byte & (uint8_t)(byte - 1)) != 0) {
+        bit = -2;
+        break;
+      }
+      int pos = i << 3;
+      while ((byte >>= 1) != 0) pos++;
+      bit = pos;
+    }
+    if (bit >= 0) {
+      drop_class(c, id);
+      emit(c, RE_CHAR, (uint8_t)bit, 0);
+      return;
+    }
+  }
+
   cc->negated = negated;
   emit(c, negated ? RE_NCLASS : RE_CLASS, 0, id);
 }
@@ -5178,6 +5205,10 @@ first_set_walk(const re_inst *code, uint32_t code_len,
         pc++;
         continue;  /* zero-width, keep walking */
       case RE_JMP:
+      case RE_LOOKAHEAD:
+      case RE_NEG_LOOKAHEAD:
+      case RE_LOOKBEHIND:
+      case RE_NEG_LOOKBEHIND:
         pc = code[pc].offset;
         continue;
       case RE_CALL:
@@ -5273,6 +5304,10 @@ anchor_walk(const re_inst *code, uint32_t code_len, uint32_t pc, uint8_t *seen,
         pc++;
         continue;
       case RE_JMP:
+      case RE_LOOKAHEAD:
+      case RE_NEG_LOOKAHEAD:
+      case RE_LOOKBEHIND:
+      case RE_NEG_LOOKBEHIND:
         pc = code[pc].offset;
         continue;
       case RE_CALL:
@@ -6250,7 +6285,13 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
       uint8_t op = pat->code[i].op;
       if (op == RE_SAVE ||
           op == RE_BOL || op == RE_EOL || op == RE_BOT || op == RE_EOT ||
-          op == RE_EOTNL || op == RE_GPOS || op == RE_WBOUND || op == RE_NWBOUND) {
+          op == RE_EOTNL || op == RE_GPOS || op == RE_WBOUND || op == RE_NWBOUND ||
+          op == RE_ATOMIC || op == RE_ATOMIC_END) {
+        continue;
+      }
+      if (op == RE_LOOKAHEAD || op == RE_NEG_LOOKAHEAD ||
+          op == RE_LOOKBEHIND || op == RE_NEG_LOOKBEHIND) {
+        i = pat->code[i].offset - 1;
         continue;
       }
       if (op == RE_CHAR) {
