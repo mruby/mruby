@@ -14,7 +14,7 @@ jobs:
     permissions:
       contents: write
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: 30
     strategy:
       fail-fast: false
     steps:
@@ -22,6 +22,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          submodules: recursive
       - name: Builds
         id: builds
         run: |
@@ -29,20 +30,52 @@ jobs:
           packagename="mruby-$tagname"
           destdir=packages
 
-          mkdir -p "$destdir"
-          git archive --format zip --prefix "$packagename/" -o "$destdir/$packagename.zip" "$GITHUB_REF"
-          git archive --format tar.gz --prefix "$packagename/" -o "$destdir/$packagename.tar.gz" "$GITHUB_REF"
-          gunzip -c "$destdir/$packagename.tar.gz" | xz > "$destdir/$packagename.tar.xz"
+          # `git archive` writes the tree of one repository, so the Prism
+          # submodule under mruby-compiler comes out as an empty directory
+          # and the archive does not build (#7608). Lay the tag's tree out
+          # in a staging directory, put each submodule's tree in its place,
+          # and pack that. The archives GitHub makes from a tag have the
+          # same hole, which is why the README points at these.
+          stage="$(mktemp -d)"
+          mkdir -p "$destdir" "$stage/$packagename"
+          git archive --format tar "$GITHUB_REF" | tar -C "$stage/$packagename" -x
+          git submodule foreach --quiet --recursive \
+            "git archive --format tar HEAD | tar -C \"$stage/$packagename/\$displaypath\" -x"
+
+          tar -C "$stage" -cf - "$packagename" | gzip -9 > "$destdir/$packagename.tar.gz"
+          tar -C "$stage" -cf - "$packagename" | xz > "$destdir/$packagename.tar.xz"
+          (cd "$stage" && zip -qr -9 "$OLDPWD/$destdir/$packagename.zip" "$packagename")
+          rm -rf "$stage"
 
           (
             cd "$destdir" || exit
             sha256sum -- * > .sha256
             mv .sha256 "$packagename.sha256"
           )
+      # The release below is published, not left a draft (a draft's files
+      # answer 404 to the mruby.org download buttons that link them), so
+      # what is published is checked here first: each archive carries
+      # Prism (#7915), and the tarball, unpacked away from any git tree,
+      # builds and passes its tests. A failure stops the job before the
+      # release is made.
+      - name: Verify the archives
+        run: |
+          packagename="mruby-$GITHUB_REF_NAME"
+          probe="$packagename/mrbgems/mruby-compiler/lib/prism/templates/template.rb"
+          cd packages
+          sha256sum -c "$packagename.sha256"
+          tar tzf "$packagename.tar.gz" | grep -x "$probe" >/dev/null
+          tar tJf "$packagename.tar.xz" | grep -x "$probe" >/dev/null
+          unzip -Z1 "$packagename.zip" | grep -x "$probe" >/dev/null
+          work="$(mktemp -d)"
+          tar -C "$work" -xzf "$packagename.tar.gz"
+          cd "$work/$packagename"
+          rake -m -j"$(nproc)" all test
       - name: Release
-        uses: softprops/action-gh-release@3d0d9888cb7fd7b750713d6e236d1fcb99157228 # v3.0.2
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
-          draft: true
+          draft: false
           prerelease: ${{ contains(github.ref_name, '-rc') }}
-          body_path: NEWS
+          make_latest: ${{ !contains(github.ref_name, '-rc') }}
+          body_path: NEWS.md
           files: packages/*
