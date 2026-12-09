@@ -113,17 +113,6 @@ mrb_re_ctype_span(const re_charclass *cc, uint32_t lo, uint32_t hi, mrb_bool *in
 
 #endif  /* RE_UNICODE_CTYPE */
 
-/* Check if character is a "word" character (\w): [a-zA-Z0-9_] */
-mrb_bool
-mrb_re_is_word_char(uint32_t c)
-{
-  if (c >= 'a' && c <= 'z') return TRUE;
-  if (c >= 'A' && c <= 'Z') return TRUE;
-  if (c >= '0' && c <= '9') return TRUE;
-  if (c == '_') return TRUE;
-  return FALSE;
-}
-
 #ifndef RE_UNICODE_CASE
 
 #include "re_cased.h"

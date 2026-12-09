@@ -829,3 +829,45 @@ assert("Regexp and MatchData are told by their data, not by the constants") do
     Object.const_set(:MatchData, mdc)
   end
 end
+
+assert('Regexp word boundaries, /i backrefs, and failed-anchor empty steps') do
+  # \b / \B around every ASCII word-class edge character
+  ["A", "Z", "a", "z", "0", "9", "_"].each do |w|
+    assert_equal 1, ("-" + w + "-") =~ /\b.\b/
+    assert_nil ("a" + w + "a") =~ /\b#{w}\b/
+    assert_equal 1, ("a" + w + "a") =~ /\B.\B/
+  end
+  ["@", "[", "`", "{", "/", ":"].each do |nw|
+    assert_nil ("-" + nw + "-") =~ /\b#{Regexp.escape(nw)}\b/
+    assert_equal 1, ("-" + nw + "-") =~ /\B#{Regexp.escape(nw)}\B/
+  end
+
+  # /i backreferences: ASCII letters, non-letters differing by 0x20, and cross-ASCII Unicode folds
+  assert_equal 0, "AbC-aBc" =~ /([a-z]+)-\1/i
+  assert_equal 0, "aBc_09:AbC_09" =~ /([a-z0-9_]+):\1/i
+  assert_nil "@-`" =~ /(.)-\1/i
+  assert_nil "[-{" =~ /(.)-\1/i
+  assert_nil "0-P" =~ /(.)-\1/i
+  if __ENCODING__ == "UTF-8"
+    long_s = "\u017F"
+    kelvin = "\u212A"
+    assert_equal 0, ("s-" + long_s) =~ /(.)-\1/i
+    assert_equal 0, ("S-" + long_s) =~ /(.)-\1/i
+    assert_equal 0, (long_s + "-s") =~ /(.)-\1/i
+    assert_equal 0, (long_s + "-S") =~ /(.)-\1/i
+    assert_equal 0, ("k-" + kelvin) =~ /(.)-\1/i
+    assert_equal 0, ("K-" + kelvin) =~ /(.)-\1/i
+    assert_equal 0, (kelvin + "-k") =~ /(.)-\1/i
+    assert_equal 0, (kelvin + "-K") =~ /(.)-\1/i
+  end
+
+  # Failed-anchor empty steps in pike_vm (curr.count == 0 after add_thread)
+  assert_equal 501, ("a" * 500 + " foo") =~ /\bfoo\b/
+  assert_nil ("a" * 500) =~ /\bfoo\b/
+  assert_equal 2, ("  foo") =~ /\Bfoo/ ? nil : ("aafoo" =~ /\Bfoo/)
+  assert_nil "foo" =~ /\Bfoo/
+  if __ENCODING__ == "UTF-8"
+    assert_equal 101, ("あ" * 100 + " foo") =~ /\bfoo\b/
+    assert_nil ("あ" * 100) =~ /\bfoo\b/
+  end
+end
