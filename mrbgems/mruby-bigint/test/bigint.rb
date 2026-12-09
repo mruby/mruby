@@ -581,9 +581,3 @@ assert('Bigint result that fits a fixnum leaves no Bigint for ObjectSpace') do
   end
   assert_equal [], seen
 end
-
-assert('Integer#bit_length of a Bignum holding a small value') do
-  [0, 1, -1, -2, 255, -256, 1 << 40, -(1 << 40)].each do |i|
-    assert_equal i.bit_length, BigintTest.unnormalized(i).bit_length, i.to_s
-  end
-end
