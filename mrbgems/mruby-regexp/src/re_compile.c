@@ -29,13 +29,17 @@
 /* the chains literal_class() finds a codepoint's class through, by its low
    bits */
 #define RE_LITERAL_BUCKETS 256
+/* the chains dedup_class() finds an equal character class through */
+#define RE_CLASS_DEDUP_BUCKETS 64
 
-/* A class's entry in the literal record: the codepoint whose /i literal it
-   stands for (0 for a class made by anything else), and the class before it
-   in that codepoint's bucket chain (its id + 1, 0 for none). */
+/* A class's compiler-side record: for a /i literal class, `cp` is the
+   codepoint it stands for (0 for any other class) and `next` chains that
+   codepoint's bucket in `literal_head`; `dedup_next` independently chains
+   committed classes in `class_head` (id + 1, 0 for none). */
 typedef struct re_literal {
   uint32_t cp;
   uint16_t next;
+  uint16_t dedup_next;
 } re_literal;
 
 /* What opened a nesting level of the parse; see re_level. */
@@ -194,6 +198,10 @@ typedef struct {
   re_literal literal_cp_inline[RE_LITERAL_CP_INLINE];
   uint16_t literal_head[RE_LITERAL_BUCKETS];  /* by cp % RE_LITERAL_BUCKETS: the
                                newest literal class of the bucket, id + 1 */
+  uint16_t class_head[RE_CLASS_DEDUP_BUCKETS]; /* by class_hash(): newest
+                               committed class of the bucket, id + 1 */
+  uint16_t shorthand_id[8];  /* cached class id + 1 for standalone
+                                \d \D \w \W \s \S \h \H (0 = unset) */
   uint32_t depth;           /* nesting levels open at the parse point: the
                                levels on the stack below and the character
                                classes open inside one another; bounded by
@@ -483,6 +491,8 @@ add_class(re_compiler *c)
     c->literal_capa = capa;
   }
   c->literal_cp[id].cp = 0;
+  c->literal_cp[id].next = 0;
+  c->literal_cp[id].dedup_next = 0;
   c->pat->num_classes = id + 1;
   return id;
 }
@@ -497,13 +507,97 @@ static void
 drop_class(re_compiler *c, uint16_t id)
 {
   mrb_assert(id + 1 == c->pat->num_classes);
-  mrb_free(c->mrb, c->pat->classes[id].ranges);
-  memset(&c->pat->classes[id], 0, sizeof(re_charclass));
+  if (c->pat->classes[id].ranges) {
+    mrb_free(c->mrb, c->pat->classes[id].ranges);
+    c->pat->classes[id].ranges = NULL;
+  }
   /* the newest class is its bucket's head */
   if (c->literal_cp[id].cp)
     c->literal_head[c->literal_cp[id].cp % RE_LITERAL_BUCKETS] = c->literal_cp[id].next;
   c->literal_cp[id].cp = 0;
+  c->literal_cp[id].next = 0;
+  c->literal_cp[id].dedup_next = 0;
   c->pat->num_classes = id;
+}
+
+static uint32_t
+class_hash(const re_charclass *cc)
+{
+  uint64_t w0, w1;
+  memcpy(&w0, cc->bitmap, 8);
+  memcpy(&w1, cc->bitmap + 8, 8);
+  uint64_t h = w0 ^ (w1 * 0x9e3779b97f4a7c15ULL);
+  uint64_t meta = ((uint64_t)cc->num_ranges << 1) | (uint64_t)(cc->utf8_any ? 1u : 0u);
+#ifdef RE_UNICODE_CTYPE
+  meta ^= ((uint64_t)cc->ctype_yes << 16) | ((uint64_t)cc->ctype_no << 32) |
+          ((uint64_t)cc->ctype_all << 48);
+  meta ^= ((uint64_t)cc->ctype_none << 8) ^ (cc->ctype_fold ? 0x100000000ULL : 0ULL);
+#endif
+  h ^= meta;
+  for (uint32_t i = 0; i < cc->num_ranges; i++) {
+    uint64_t r = ((uint64_t)cc->ranges[2 * i] << 32) | cc->ranges[2 * i + 1];
+    h ^= r;
+    h *= 0xbf58476d1ce4e5b9ULL;
+  }
+  h ^= h >> 30;
+  h *= 0xbf58476d1ce4e5b9ULL;
+  h ^= h >> 27;
+  h *= 0x94d049bb133111ebULL;
+  h ^= h >> 31;
+  return (uint32_t)h;
+}
+
+static mrb_bool
+class_equal(const re_charclass *a, const re_charclass *b)
+{
+  uint64_t a0, a1, b0, b1;
+  memcpy(&a0, a->bitmap, 8);
+  memcpy(&b0, b->bitmap, 8);
+  if (a0 != b0) return FALSE;
+  memcpy(&a1, a->bitmap + 8, 8);
+  memcpy(&b1, b->bitmap + 8, 8);
+  if (a1 != b1) return FALSE;
+  if (a->num_ranges != b->num_ranges) return FALSE;
+  if (!!a->utf8_any != !!b->utf8_any) return FALSE;
+#ifdef RE_UNICODE_CTYPE
+  if (a->ctype_yes != b->ctype_yes ||
+      a->ctype_no != b->ctype_no ||
+      a->ctype_all != b->ctype_all ||
+      a->ctype_none != b->ctype_none ||
+      !!a->ctype_fold != !!b->ctype_fold) {
+    return FALSE;
+  }
+#endif
+  if (a->num_ranges > 0 &&
+      memcmp(a->ranges, b->ranges, sizeof(uint32_t) * 2 * (size_t)a->num_ranges) != 0) {
+    return FALSE;
+  }
+  return TRUE;
+}
+
+/* Reuse an identical already-committed class if one exists in the pattern,
+   dropping the newly finished top-of-table class `id` on a hit; otherwise
+   record `id` in the dedup table so later classes can share it. */
+static uint16_t
+dedup_class(re_compiler *c, uint16_t id)
+{
+  const re_charclass *cc = &c->pat->classes[id];
+  uint32_t h = class_hash(cc);
+  uint16_t *head = &c->class_head[h & (RE_CLASS_DEDUP_BUCKETS - 1)];
+
+  int probes = 0;
+  for (uint16_t e = *head; e && probes < 32; e = c->literal_cp[e - 1].dedup_next, probes++) {
+    uint16_t existing = (uint16_t)(e - 1);
+    if (class_equal(&c->pat->classes[existing], cc)) {
+      mrb_assert(existing < id);
+      mrb_assert(c->literal_cp[id].cp == 0);
+      drop_class(c, id);
+      return existing;
+    }
+  }
+  c->literal_cp[id].dedup_next = *head;
+  *head = (uint16_t)(id + 1);
+  return id;
 }
 
 /* The class a /i literal for `cp` compiles to, whether it exists yet or not.
@@ -1811,10 +1905,12 @@ class_add_script(re_compiler *c, re_charclass *cc, uint32_t script)
    \P{Lu} under /i reject every cased letter, as it does in CRuby, where
    [\P{Lu}] under /i closes the complement and accepts them all.
 
-   A category, an emoji property or a script is spelled out in a class of its own, added
-   to the table for the time it takes, so that an error or a refused
-   allocation leaves nothing the pattern's release would not find. That can
-   move the table: a caller holding a pointer into it takes it again. */
+   A negated category, emoji property or script inside a bracket class is
+   spelled out in a temporary class of its own, added to the table for the time
+   it takes so that an error or a refused allocation leaves nothing the
+   pattern's release would not find, then complemented and unioned into `id`.
+   That can move the table: a caller holding a pointer into it takes it again.
+   A positive property populates `id` directly. */
 static void
 class_add_property(re_compiler *c, uint16_t id, re_charclass *ascii_set,
                    mrb_bool *negated)
@@ -1847,7 +1943,7 @@ class_add_property(re_compiler *c, uint16_t id, re_charclass *ascii_set,
   }
 #ifdef RE_UNICODE_CTYPE
   if (kind != RE_PROP_NONE) {
-    uint16_t tmp = add_class(c);
+    uint16_t tmp = neg ? add_class(c) : id;
     re_charclass *set = &c->pat->classes[tmp];
     if (kind == RE_PROP_GC) {
       class_add_runs(c, set, re_prop_gc_runs, RE_PROP_GC_RUN_COUNT,
@@ -1863,9 +1959,11 @@ class_add_property(re_compiler *c, uint16_t id, re_charclass *ascii_set,
       class_add_runs(c, set, re_prop_emoji_runs, RE_PROP_EMOJI_RUN_COUNT,
                      RE_PROP_EMOJI_BITS, want, TRUE);
     }
-    if (neg) class_complement(c, set);
-    class_union(c, &c->pat->classes[id], set);
-    drop_class(c, tmp);
+    if (neg) {
+      class_complement(c, set);
+      class_union(c, &c->pat->classes[id], set);
+      drop_class(c, tmp);
+    }
     return;
   }
 #endif
@@ -2404,6 +2502,7 @@ finish_charclass(re_compiler *c, uint16_t id, uint8_t *cross, mrb_bool negated)
 #endif
 
   cc->negated = negated;
+  id = dedup_class(c, id);
   emit(c, negated ? RE_NCLASS : RE_CLASS, 0, id);
 }
 
@@ -3901,23 +4000,33 @@ compile_atom(re_compiler *c)
         emit_char(c, (uint8_t)parse_escape(c));
       }
     }
-    else if (ch == 'd' || ch == 'D' || ch == 'w' || ch == 'W' || ch == 's' || ch == 'S') {
-      next_char(c);
-      uint16_t id = add_class(c);
-      class_add_shorthand(&c->pat->classes[id], ch);
+    else if (ch == 'd' || ch == 'D' || ch == 'w' || ch == 'W' ||
+             ch == 's' || ch == 'S' || ch == 'h' || ch == 'H') {
       /* class_add_shorthand already builds the complemented set for the
-         uppercase forms (\D, \W, \S include utf8_any), so always emit
-         RE_CLASS. Emitting RE_NCLASS here would negate a second time and
-         make \D/\W/\S behave like \d/\w/\s (issue: negated shorthands). */
-      emit(c, RE_CLASS, 0, id);
-    }
-    else if (ch == 'h' || ch == 'H') {
-      /* \h / \H both carry their full positive set (hex digits /
-         non-hex-digits), so emit RE_CLASS for both rather than routing
-         \H through an RE_NCLASS path that would double-negate. */
+         uppercase forms (\D, \W, \S, \H include utf8_any), so always emit
+         RE_CLASS. Emitting RE_NCLASS here would negate a second time. */
       next_char(c);
-      uint16_t id = add_class(c);
-      class_add_shorthand(&c->pat->classes[id], ch);
+      int slot;
+      switch (ch) {
+      case 'd': slot = 0; break;
+      case 'D': slot = 1; break;
+      case 'w': slot = 2; break;
+      case 'W': slot = 3; break;
+      case 's': slot = 4; break;
+      case 'S': slot = 5; break;
+      case 'h': slot = 6; break;
+      default:  slot = 7; break;
+      }
+      uint16_t id;
+      if (c->shorthand_id[slot]) {
+        id = (uint16_t)(c->shorthand_id[slot] - 1);
+      }
+      else {
+        id = add_class(c);
+        class_add_shorthand(&c->pat->classes[id], ch);
+        id = dedup_class(c, id);
+        c->shorthand_id[slot] = (uint16_t)(id + 1);
+      }
       emit(c, RE_CLASS, 0, id);
     }
     else if (ch == 'A') {
