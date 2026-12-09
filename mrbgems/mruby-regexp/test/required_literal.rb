@@ -65,3 +65,69 @@ assert('Regexp required literal: repeated searches over one subject') do
   assert_equal [], "no pairs here".scan(/(\w)=(\d)/)
   assert_equal "no pairs here", "no pairs here".gsub(/\w=\d/, "")
 end
+
+assert('Regexp prefilter: single-ASCII character class folding') do
+  # Single ASCII class folds to RE_CHAR
+  assert_equal 3, "abc.foo" =~ /[.]foo/
+  assert_nil "abcXfoo" =~ /[.]foo/
+  assert_equal 3, "abc.123" =~ /[.]123/i
+  assert_equal 1, "xab" =~ /[a&&a]b/
+  assert_nil "xbb" =~ /[a&&a]b/
+
+  # Case-folded letter has >1 bit and stays a class
+  assert_equal 0, "A" =~ /[a]/i
+  assert_equal 0, "a" =~ /[a]/i
+  assert_nil "b" =~ /[a]/i
+
+  # Negated single-ASCII class stays RE_NCLASS
+  assert_equal 0, "b" =~ /[^a]/
+  assert_nil "a" =~ /[^a]/
+
+  # Empty class stays RE_CLASS and matches nothing
+  assert_nil "a" =~ /[a&&b]/
+  assert_nil "b" =~ /[a&&b]/
+  assert_nil "" =~ /[a&&b]/
+end
+
+assert('Regexp prefilter: lookarounds and atomic groups') do
+  need_backtracking_stack
+  pad = "x" * 200
+
+  # Positive / negative lookbehind before literal prefix
+  assert_equal 203, (pad + "foobar") =~ /(?<=foo)bar/
+  assert_nil (pad + "bazbar") =~ /(?<=foo)bar/
+  assert_equal 203, (pad + "bazbar") =~ /(?<!foo)bar/
+  assert_nil (pad + "foobar") =~ /(?<!foo)bar/
+
+  # Positive / negative lookahead before literal prefix
+  assert_equal 200, (pad + "good") =~ /(?!bad)good/
+  assert_nil (pad + "good") =~ /(?!good)good/
+  assert_equal 200, (pad + "good") =~ /(?=g)good/
+  assert_nil (pad + "good") =~ /(?=b)good/
+
+  # Quantified lookaround stops prefix extraction at RE_SPLIT, uses first-byte set
+  # (capture inside lookahead prevents compile_quantifiers() from eliding `?`)
+  assert_equal 200, (pad + "foo") =~ /(?=a)?foo/
+  assert_nil (pad + "bar") =~ /(?=a)?foo/
+  assert_equal 200, (pad + "foo") =~ /(?=(a))?foo/
+  assert_nil (pad + "bar") =~ /(?=(a))?foo/
+
+  # Atomic group before literal and alternation
+  assert_equal 200, (pad + "https://a") =~ /(?>http)s?:/
+  assert_equal 200, (pad + "http://a") =~ /(?>http)s?:/
+  assert_nil (pad + "ftp://a") =~ /(?>http)s?:/
+  assert_equal 200, (pad + "ac") =~ /(?>a|b)c/
+  assert_equal 200, (pad + "bc") =~ /(?>a|b)c/
+  assert_nil (pad + "cc") =~ /(?>a|b)c/
+  assert_equal 200, (pad + "bar") =~ /(?>foo)?bar/
+
+  # Lookaround before line/text anchor
+  assert_equal 0, "bar" =~ /(?!x)^bar/
+  assert_equal 4, "zzz\nbar" =~ /(?!x)^bar/
+  assert_nil "zzzbar" =~ /(?!x)^bar/
+  assert_nil "xbar" =~ /(?!x)^bar/
+  assert_equal 4, "zzz\nbar" =~ /(?=a)?^bar/
+  assert_nil "zzzbar" =~ /(?=a)?^bar/
+  assert_equal 4, "zzz\nbar" =~ /(?=(a))?^bar/
+  assert_nil "zzzbar" =~ /(?=(a))?^bar/
+end
