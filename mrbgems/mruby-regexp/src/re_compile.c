@@ -823,66 +823,98 @@ class_fold_add(void *user, uint32_t lo, uint32_t hi)
 }
 #endif
 
+/* Unified ASCII bitmap (and Unicode ctype) table shared by POSIX bracket
+   classes, \p{...} POSIX properties, and shorthand escapes (\d/\w/\s/\h and
+   their negated forms \D/\W/\S/\H). The first four entries match the four
+   shorthands so class_add_shorthand() indexes this table directly. */
+enum {
+  RE_POSIX_DIGIT,
+  RE_POSIX_WORD,
+  RE_POSIX_SPACE,
+  RE_POSIX_XDIGIT,
+  RE_POSIX_ALPHA,
+  RE_POSIX_ALNUM,
+  RE_POSIX_UPPER,
+  RE_POSIX_LOWER,
+  RE_POSIX_BLANK,
+  RE_POSIX_CNTRL,
+  RE_POSIX_PRINT,
+  RE_POSIX_GRAPH,
+  RE_POSIX_ASCII,
+  RE_POSIX_PUNCT,
+  RE_POSIX_COUNT
+};
+
+typedef struct {
+  uint8_t bits[RE_CLASS_BITMAP_SIZE];
+#ifdef RE_UNICODE_CTYPE
+  uint16_t ctype;
+#endif
+} re_posix_entry;
+
+#ifdef RE_UNICODE_CTYPE
+# define RE_POSIX_ROW(ct, ...) { { __VA_ARGS__ }, ct }
+#else
+# define RE_POSIX_ROW(ct, ...) { { __VA_ARGS__ } }
+#endif
+
+static const re_posix_entry re_posix_table[RE_POSIX_COUNT] = {
+  /* digit  */ RE_POSIX_ROW(RE_CTYPE_DIGIT, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
+  /* word   */ RE_POSIX_ROW(RE_CTYPE_WORD,  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x03, 0xfe, 0xff, 0xff, 0x87, 0xfe, 0xff, 0xff, 0x07),
+  /* space  */ RE_POSIX_ROW(RE_CTYPE_SPACE, 0x00, 0x3e, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
+  /* xdigit */ RE_POSIX_ROW(0,              0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x03, 0x7e, 0x00, 0x00, 0x00, 0x7e, 0x00, 0x00, 0x00),
+  /* alpha  */ RE_POSIX_ROW(RE_CTYPE_ALPHA, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xfe, 0xff, 0xff, 0x07, 0xfe, 0xff, 0xff, 0x07),
+  /* alnum  */ RE_POSIX_ROW(RE_CTYPE_ALNUM, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0x03, 0xfe, 0xff, 0xff, 0x07, 0xfe, 0xff, 0xff, 0x07),
+  /* upper  */ RE_POSIX_ROW(RE_CTYPE_UPPER, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xfe, 0xff, 0xff, 0x07, 0x00, 0x00, 0x00, 0x00),
+  /* lower  */ RE_POSIX_ROW(RE_CTYPE_LOWER, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xfe, 0xff, 0xff, 0x07),
+  /* blank  */ RE_POSIX_ROW(RE_CTYPE_BLANK, 0x00, 0x02, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
+  /* cntrl  */ RE_POSIX_ROW(RE_CTYPE_CNTRL, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80),
+  /* print  */ RE_POSIX_ROW(RE_CTYPE_PRINT, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f),
+  /* graph  */ RE_POSIX_ROW(RE_CTYPE_GRAPH, 0x00, 0x00, 0x00, 0x00, 0xfe, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f),
+  /* ascii  */ RE_POSIX_ROW(0,              0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff),
+  /* punct  */ RE_POSIX_ROW(RE_CTYPE_PUNCT, 0x00, 0x00, 0x00, 0x00, 0xfe, 0xff, 0x00, 0xfc, 0x01, 0x00, 0x00, 0xf8, 0x01, 0x00, 0x00, 0x78)
+};
+
+#undef RE_POSIX_ROW
+
+/* Look up a POSIX class name in the packed name table matching re_posix_table[].
+   Returns the RE_POSIX_* index, or -1 if unknown. */
+static int
+posix_class_find(const char *name, size_t len)
+{
+  static const char names[] =
+    "digit\0word\0space\0xdigit\0alpha\0alnum\0upper\0"
+    "lower\0blank\0cntrl\0print\0graph\0ascii\0punct";
+  const char *p = names;
+  for (int i = 0; i < RE_POSIX_COUNT; i++) {
+    size_t n = strlen(p);
+    if (n == len && memcmp(name, p, len) == 0) return i;
+    p += n + 1;
+  }
+  return -1;
+}
+
 static void
 class_add_shorthand(re_charclass *cc, int ch)
 {
+  int idx;
+  mrb_bool neg = FALSE;
   switch (ch) {
-  case 'd':
-    class_set_range(cc, '0', '9');
-    break;
-  case 'D':
-    class_set_range(cc, 0, '0'-1);
-    class_set_range(cc, '9'+1, 127);
-    cc->utf8_any = TRUE;
-    break;
-  case 'w':
-    class_set_range(cc, 'a', 'z');
-    class_set_range(cc, 'A', 'Z');
-    class_set_range(cc, '0', '9');
-    class_set_bit(cc, '_');
-    break;
-  case 'W':
-    for (int i = 0; i < 128; i++) {
-      if (!mrb_re_is_word_char(i)) class_set_bit(cc, (uint8_t)i);
-    }
-    cc->utf8_any = TRUE;
-    break;
-  case 's':
-    class_set_bit(cc, ' ');
-    class_set_bit(cc, '\t');
-    class_set_bit(cc, '\n');
-    class_set_bit(cc, '\r');
-    class_set_bit(cc, '\f');
-    class_set_bit(cc, '\v');
-    break;
-  case 'S':
-    for (int i = 0; i < 128; i++) {
-      if (i != ' ' && i != '\t' && i != '\n' && i != '\r' && i != '\f' && i != '\v')
-        class_set_bit(cc, (uint8_t)i);
-    }
-    cc->utf8_any = TRUE;
-    break;
-  case 'h':
-    /* hex digit: [0-9a-fA-F] */
-    class_set_range(cc, '0', '9');
-    class_set_range(cc, 'a', 'f');
-    class_set_range(cc, 'A', 'F');
-    break;
-  case 'H':
-    /* non-hex-digit: complement of [0-9a-fA-F]. Built as an explicit
-       positive set so the top-level dispatcher can emit it as RE_CLASS
-       and the `[...]` path can add it directly -- both contexts need the
-       complement bits present (the uppercase->RE_NCLASS auto-route used
-       by \D/\W/\S is deliberately bypassed for \H). */
-    for (int i = 0; i < 128; i++) {
-      mrb_bool is_hex = (i >= '0' && i <= '9') ||
-                        (i >= 'a' && i <= 'f') ||
-                        (i >= 'A' && i <= 'F');
-      if (!is_hex) class_set_bit(cc, (uint8_t)i);
-    }
-    cc->utf8_any = TRUE;
-    break;
+  case 'd': idx = RE_POSIX_DIGIT; break;
+  case 'D': idx = RE_POSIX_DIGIT; neg = TRUE; break;
+  case 'w': idx = RE_POSIX_WORD; break;
+  case 'W': idx = RE_POSIX_WORD; neg = TRUE; break;
+  case 's': idx = RE_POSIX_SPACE; break;
+  case 'S': idx = RE_POSIX_SPACE; neg = TRUE; break;
+  case 'h': idx = RE_POSIX_XDIGIT; break;
+  case 'H': idx = RE_POSIX_XDIGIT; neg = TRUE; break;
+  default: return;
   }
+  const uint8_t *bm = re_posix_table[idx].bits;
+  for (int i = 0; i < RE_CLASS_BITMAP_SIZE; i++) {
+    cc->bitmap[i] |= neg ? (uint8_t)~bm[i] : bm[i];
+  }
+  if (neg) cc->utf8_any = TRUE;
 }
 
 /* Everything `src` holds joins `dst`. class_match() reads a class as one OR
@@ -1220,60 +1252,6 @@ utf8_lead_byte(uint32_t cp)
   if (cp < 0x800) return 0xC0 | (cp >> 6);
   if (cp < 0x10000) return 0xE0 | (cp >> 12);
   return 0xF0 | (cp >> 18);
-}
-
-/* Set ASCII bits for a POSIX class name (e.g. "alpha") into a 128-bit map.
-   Returns FALSE for an unknown name. What the name holds above ASCII is
-   answered separately, by the re_ctype bit written to *ctype: a build with
-   the table reads the rest of the type off it, and one without has ASCII and
-   nothing more, like this gem's \w/\d shorthands, so it writes nothing there
-   and the caller does not read. [:xdigit:] and [:ascii:] are sets ASCII
-   defines, so they hold nothing above it on any build and have no bit.
-
-   *ascii_set is TRUE for a name whose ASCII set is one ASCII defines, [:word:]
-   and [:ascii:], as opposed to one ASCII merely bounds here; the distinction
-   is what compile_charclass() folds by. */
-static mrb_bool
-posix_class_bits(uint8_t *bits, const char *name, size_t len, mrb_bool *ascii_set,
-                 uint16_t *ctype)
-{
-#define NAME_IS(s) (len == sizeof(s) - 1 && memcmp(name, s, len) == 0)
-#define BSET(ch)   (bits[(ch) >> 3] |= (uint8_t)(1u << ((ch) & 7)))
-#define BRANGE(lo, hi) do { for (int i = (lo); i <= (hi); i++) BSET(i); } while (0)
-#ifdef RE_UNICODE_CTYPE
-#define TYPE(t)    (*ctype = (t))
-#else
-#define TYPE(t)    ((void)0)
-#endif
-  *ascii_set = NAME_IS("word") || NAME_IS("ascii");
-  TYPE(0);
-  if (NAME_IS("alpha")) { BRANGE('a','z'); BRANGE('A','Z'); TYPE(RE_CTYPE_ALPHA); }
-  else if (NAME_IS("digit")) { BRANGE('0','9'); TYPE(RE_CTYPE_DIGIT); }
-  else if (NAME_IS("alnum")) { BRANGE('a','z'); BRANGE('A','Z'); BRANGE('0','9'); TYPE(RE_CTYPE_ALNUM); }
-  else if (NAME_IS("upper")) { BRANGE('A','Z'); TYPE(RE_CTYPE_UPPER); }
-  else if (NAME_IS("lower")) { BRANGE('a','z'); TYPE(RE_CTYPE_LOWER); }
-  else if (NAME_IS("space")) { BSET(' '); BRANGE('\t','\r'); TYPE(RE_CTYPE_SPACE); }
-  else if (NAME_IS("blank")) { BSET(' '); BSET('\t'); TYPE(RE_CTYPE_BLANK); }
-  else if (NAME_IS("xdigit")) { BRANGE('0','9'); BRANGE('a','f'); BRANGE('A','F'); }
-  else if (NAME_IS("word")) { BRANGE('a','z'); BRANGE('A','Z'); BRANGE('0','9'); BSET('_'); TYPE(RE_CTYPE_WORD); }
-  else if (NAME_IS("cntrl")) { BRANGE(0, 0x1f); BSET(0x7f); TYPE(RE_CTYPE_CNTRL); }
-  else if (NAME_IS("print")) { BRANGE(0x20, 0x7e); TYPE(RE_CTYPE_PRINT); }
-  else if (NAME_IS("graph")) { BRANGE(0x21, 0x7e); TYPE(RE_CTYPE_GRAPH); }
-  else if (NAME_IS("ascii")) { BRANGE(0, 0x7f); }
-  else if (NAME_IS("punct")) {
-    for (int i = 0x21; i <= 0x7e; i++) {
-      mrb_bool alnum = (i >= 'a' && i <= 'z') || (i >= 'A' && i <= 'Z') ||
-                       (i >= '0' && i <= '9');
-      if (!alnum) BSET(i);
-    }
-    TYPE(RE_CTYPE_PUNCT);
-  }
-  else return FALSE;
-  return TRUE;
-#undef NAME_IS
-#undef BSET
-#undef BRANGE
-#undef TYPE
 }
 
 /* Value of one hex digit, or -1 for anything else (including the -1 that
@@ -1617,27 +1595,23 @@ at_shorthand_class(const char *src, const char *end)
   }
 }
 
-/* Put the POSIX type `name` into the operand being read, or its complement
-   where `neg` says so: the members of [:name:] or [:^name:]. The ASCII of a
-   set ASCII defines goes to `ascii_set` rather than into the class; see
-   compile_charclass(). `drop`, where given, is ASCII the type is to hold
-   without, taken out before any complement is. FALSE where there is no type
-   of that name. */
-static mrb_bool
-class_add_posix(re_compiler *c, re_charclass *cc, re_charclass *ascii_set,
-                const char *name, size_t len, mrb_bool neg, const char *drop)
+/* Put the POSIX type `idx` (from re_posix_table[]) into the operand being read,
+   or its complement where `neg` says so: the members of [:name:] or [:^name:].
+   The ASCII of a set ASCII defines ([:word:] and [:ascii:]) goes to `ascii_set`
+   rather than into the class; see compile_charclass(). `drop`, where given, is
+   ASCII the type is to hold without, taken out before any complement is. */
+static void
+class_add_posix_idx(re_compiler *c, re_charclass *cc, re_charclass *ascii_set,
+                    int idx, mrb_bool neg, const char *drop)
 {
-  uint8_t bits[16] = {0};
-  mrb_bool by_ascii;
-  uint16_t ctype;
-  if (!posix_class_bits(bits, name, len, &by_ascii, &ctype)) return FALSE;
+  uint8_t bits[RE_CLASS_BITMAP_SIZE];
+  memcpy(bits, re_posix_table[idx].bits, RE_CLASS_BITMAP_SIZE);
   for (; drop && *drop; drop++) {
     bits[(uint8_t)*drop >> 3] &= (uint8_t)~(1u << (*drop & 7));
   }
-  re_charclass *dst = by_ascii ? ascii_set : cc;
-  for (int i = 0; i < 128; i++) {
-    mrb_bool in = (bits[i >> 3] >> (i & 7)) & 1;
-    if (in != neg) class_set_bit(dst, (uint8_t)i);
+  re_charclass *dst = (idx == RE_POSIX_WORD || idx == RE_POSIX_ASCII) ? ascii_set : cc;
+  for (int i = 0; i < RE_CLASS_BITMAP_SIZE; i++) {
+    dst->bitmap[i] |= neg ? (uint8_t)~bits[i] : bits[i];
   }
   /* Above ASCII a type is read off the table at match time, in either
      polarity. A set ASCII defines holds nothing there, so its negation
@@ -1645,6 +1619,7 @@ class_add_posix(re_compiler *c, re_charclass *cc, re_charclass *ascii_set,
      and every byte that is no character. Without the table, every
      bracket is such a set. */
 #ifdef RE_UNICODE_CTYPE
+  uint16_t ctype = re_posix_table[idx].ctype;
   if (ctype) {
     /* The bracket joins as a union, which is another type the class
        admits, and a class already holding an intersection of brackets
@@ -1660,7 +1635,6 @@ class_add_posix(re_compiler *c, re_charclass *cc, re_charclass *ascii_set,
   (void)c;
   if (neg) dst->utf8_any = TRUE;
 #endif
-  return TRUE;
 }
 
 /* ---- character properties ------------------------------------------------
@@ -1676,13 +1650,6 @@ class_add_posix(re_compiler *c, re_charclass *cc, re_charclass *ascii_set,
 #define RE_PROP_NAME_MAX 24
 
 enum { RE_PROP_NONE, RE_PROP_POSIX, RE_PROP_GC, RE_PROP_EMOJI, RE_PROP_RANGE, RE_PROP_SCRIPT };
-
-/* The POSIX names, as [:name:] spells them and as a property name normalizes
-   to: \p{Alpha} is [[:alpha:]] and \p{XDigit} [[:xdigit:]]. Stored as a flat
-   NUL-separated string so it sits in read-only data with no pointer relocations. */
-static const char prop_posix_names[] =
-  "alpha\0alnum\0word\0space\0upper\0lower\0digit\0"
-  "punct\0graph\0print\0blank\0cntrl\0xdigit\0ascii\0";
 
 /* Look up `norm` in a flat NUL-separated string table (terminated by an empty
    entry), returning its 0-based index or -1 if absent. */
@@ -1748,16 +1715,17 @@ prop_gc_mask(const char *code, size_t n)
 }
 #endif
 
-/* What the property `name` is, with its name normalized into `norm`: CRuby
-   reads one without regard to case or to '_', '-' and ' ', and so does this.
-   For a category the members are `*want` as a mask of the categories it
-   holds, a letter standing for every category it begins and a long name for
-   the ones prop_gc_long_names lists; for an emoji property they are its
-   bit, for Regional_Indicator RE_PROP_RANGE, and for a script its number in
-   re_script.h, by its long name or a 4-character short one. */
+/* What the property `name` is: CRuby reads one without regard to case or to
+   '_', '-' and ' ', and so does this. For a category the members are `*want`
+   as a mask of the categories it holds, a letter standing for every category
+   it begins and a long name for the ones prop_gc_long_names lists; for an
+   emoji property they are its bit, for Regional_Indicator RE_PROP_RANGE, and
+   for a script its number in re_script.h, by its long name or a 4-character
+   short one. */
 static int
-prop_lookup(const char *name, size_t len, char *norm, uint32_t *want)
+prop_lookup(const char *name, size_t len, uint32_t *want)
 {
+  char norm[RE_PROP_NAME_MAX + 1];
   size_t n = 0;
   for (size_t i = 0; i < len; i++) {
     char ch = name[i];
@@ -1766,7 +1734,11 @@ prop_lookup(const char *name, size_t len, char *norm, uint32_t *want)
     norm[n++] = (ch >= 'A' && ch <= 'Z') ? (char)(ch + 32) : ch;
   }
   norm[n] = '\0';
-  if (prop_find_name(prop_posix_names, norm) >= 0) return RE_PROP_POSIX;
+  int posix_idx = posix_class_find(norm, n);
+  if (posix_idx >= 0) {
+    *want = (uint32_t)posix_idx;
+    return RE_PROP_POSIX;
+  }
 #ifdef RE_UNICODE_CTYPE
   if (n == 1 || n == 2) {
     uint32_t m = prop_gc_mask(norm, n);
@@ -1801,8 +1773,6 @@ prop_lookup(const char *name, size_t len, char *norm, uint32_t *want)
       }
     }
   }
-#else
-  (void)want;
 #endif
   return RE_PROP_NONE;
 }
@@ -1917,14 +1887,13 @@ class_add_property(re_compiler *c, uint16_t id, re_charclass *ascii_set,
     neg = FALSE;
   }
 
-  char norm[RE_PROP_NAME_MAX + 1];
   uint32_t want = 0;
-  int kind = prop_lookup(name, len, norm, &want);
+  int kind = prop_lookup(name, len, &want);
   if (kind == RE_PROP_POSIX) {
     /* \p{Punct} is the punctuation categories, where [[:punct:]] holds the
        ASCII symbols as well, in CRuby as here. Above ASCII the two agree. */
-    const char *drop = strcmp(norm, "punct") == 0 ? "$+<=>^`|~" : NULL;
-    class_add_posix(c, &c->pat->classes[id], ascii_set, norm, strlen(norm), neg, drop);
+    const char *drop = (want == RE_POSIX_PUNCT) ? "$+<=>^`|~" : NULL;
+    class_add_posix_idx(c, &c->pat->classes[id], ascii_set, (int)want, neg, drop);
     return;
   }
 #ifdef RE_UNICODE_CTYPE
@@ -2131,9 +2100,11 @@ parse_class_operand(re_compiler *c, re_class_level *lv)
       const char *name = c->p;
       while (peek(c) >= 0 && peek(c) != ':' && peek(c) != ']') next_char(c);
       if (peek(c) == ':' && c->p + 1 < c->src_end && c->p[1] == ']') {
-        if (!class_add_posix(c, cc, ascii_set, name, (size_t)(c->p - name), neg, NULL)) {
+        int idx = posix_class_find(name, (size_t)(c->p - name));
+        if (idx < 0) {
           compile_error(c, "invalid POSIX bracket type");
         }
+        class_add_posix_idx(c, cc, ascii_set, idx, neg, NULL);
         next_char(c);  /* ':' */
         next_char(c);  /* ']' */
         reject_set_as_range_start(c);
