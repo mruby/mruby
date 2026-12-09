@@ -1493,6 +1493,9 @@ assert('String#to_f with long digit strings', '#7846') do
   assert_operator(1.0e+101, :eql?, ('1_' + '0' * 100 + '0').to_f)
   assert_operator(0.0, :eql?, ('a' * 100).to_f)
   assert_operator(1.2, :eql?, ("\t" + '0' * 100 + '1.2  junk').to_f)
+  # more digits than any exponent can take back
+  assert_operator(Float::INFINITY, :eql?, ('1' + '0' * 200000 + 'e-99999').to_f)
+  assert_operator(0.0, :eql?, ('0.' + '0' * 200000 + '5e+99999').to_f)
 end if Object.const_defined?(:Float)
 
 assert('String#to_f on a shared substring', '#7846') do

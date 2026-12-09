@@ -1479,10 +1479,12 @@ mrb_read_float(const char *str, char **endp, double *fp)
       d = d * 10 + (*p - '0');
       nd++;
     }
-    else if (trunc < 100000) {
+    else if (trunc < 200000) {
       /* Cap the extra-integer-digit counter. Past this many digits the
-         result is HUGE_VAL no matter the exponent (bounded by e < 10000
-         below), so counting further only risks signed overflow (#6958). */
+         result is HUGE_VAL no matter the exponent, which reads at most
+         99999 below, so counting further only risks signed overflow
+         (#6958). The cap has to exceed 99999 + 308: at 100000 a negative
+         exponent brought the value back into range. */
       trunc++;
     }
     any_digits = 1;
@@ -1493,7 +1495,8 @@ mrb_read_float(const char *str, char **endp, double *fp)
   if (*p == '.') {
     p++;
     if (nd == 0) {
-      while (*p == '0') { dp++; p++; any_digits = 1; }
+      /* capped for the same reason: past it the result is 0.0 */
+      while (*p == '0') { if (dp < 200000) dp++; p++; any_digits = 1; }
     }
     while (ISDIGIT(*p)) {
       if (nd < 19) {
