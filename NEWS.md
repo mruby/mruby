@@ -1,3 +1,43 @@
+# mruby 4.1.1
+
+mruby 4.1.1 is a security release. It changes nothing in 4.1.0 but fixes
+for memory-safety bugs that Ruby code could reach: use-after-free, heap
+buffer overflows and type confusion in the VM, the compiler, the core
+classes and the bundled gems. Everyone using 4.1.0 should upgrade.
+
+The fixes cover these advisories:
+
+- [GHSA-99cp-mp6h-4f38](https://github.com/mruby/mruby/security/advisories/GHSA-99cp-mp6h-4f38):
+  `__ENCODING__` in void context misaligned the registers after it
+- [GHSA-g9fp-jq6h-wh72](https://github.com/mruby/mruby/security/advisories/GHSA-g9fp-jq6h-wh72):
+  method cache use-after-free via `super` in a `BasicObject` method,
+  `Regexp` / `MatchData` type confusion through their constants, a
+  receiver freed during `method_missing` dispatch from C, and an unwind
+  past a C caller when a frame could not be popped for lack of memory
+- [GHSA-6vh7-2mq3-mhc5](https://github.com/mruby/mruby/security/advisories/GHSA-6vh7-2mq3-mhc5):
+  use-after-free in `Array#uniq!`
+- [GHSA-2jgp-9xwx-7g8v](https://github.com/mruby/mruby/security/advisories/GHSA-2jgp-9xwx-7g8v):
+  use-after-free in `Set` lookup
+- [GHSA-f8j3-973v-7gf2](https://github.com/mruby/mruby/security/advisories/GHSA-f8j3-973v-7gf2):
+  use-after-free in `Array#delete`
+- [GHSA-73vc-82gj-f964](https://github.com/mruby/mruby/security/advisories/GHSA-73vc-82gj-f964):
+  use-after-free in `Set#initialize_copy`
+- [GHSA-r6mm-rf52-9782](https://github.com/mruby/mruby/security/advisories/GHSA-r6mm-rf52-9782):
+  heap buffer overflow in `format` / `String#%`
+- [GHSA-xp9g-4qj8-x3c4](https://github.com/mruby/mruby/security/advisories/GHSA-xp9g-4qj8-x3c4):
+  use-after-free in `Array#difference`, `#&`, `#|` and `#intersect?`
+- [GHSA-2q37-c36g-7hqw](https://github.com/mruby/mruby/security/advisories/GHSA-2q37-c36g-7hqw):
+  heap buffer overflow in `Array#intersection`
+
+Other fixes of the same kind, found without a report, are in `Hash`,
+`Array`, `String`, `Symbol`, `Range`, `Struct`, `Data`, the variable and
+class tables, the VM, the compiler, and in mruby-regexp, mruby-set,
+mruby-array-ext, mruby-hash-ext, mruby-sprintf, mruby-pack, mruby-bigint,
+mruby-rational, mruby-io, mruby-socket and mruby-env.
+
+The release archives now carry the Prism sources, so they build as they
+are ([#7915](https://github.com/mruby/mruby/issues/7915)).
+
 # User visible changes in `mruby4.1` from `mruby4.0`
 
 "**_NOTE_**:" are changes to be aware of.
