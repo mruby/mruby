@@ -2069,17 +2069,15 @@ assert('Bigint <=> Float and Float#to_i exact boundaries') do
   assert_equal(1, un1 <=> -1.5)
   assert_equal(-1, un1 <=> 0.5)
 
-  if Float::MANT_DIG >= 53
-    # Fractional comparison when abits <= MRB_FLT_MANT_DIG
-    u40 = BigintTest.unnormalized(1 << 40)
-    assert_equal(0, u40 <=> (1 << 40).to_f)
-    assert_equal(-1, u40 <=> ((1 << 40).to_f + 0.5))
-    assert_equal(1, u40 <=> ((1 << 40).to_f - 0.5))
-    un40 = BigintTest.unnormalized(-(1 << 40))
-    assert_equal(0, un40 <=> (-(1 << 40)).to_f)
-    assert_equal(1, un40 <=> (-(1 << 40).to_f - 0.5))
-    assert_equal(-1, un40 <=> (-(1 << 40).to_f + 0.5))
-  end
+  # Fractional comparison when abits <= MRB_FLT_MANT_DIG (fits 32-bit mrb_int and float32)
+  u20 = BigintTest.unnormalized(1 << 20)
+  assert_equal(0, u20 <=> (1 << 20).to_f)
+  assert_equal(-1, u20 <=> ((1 << 20).to_f + 0.5))
+  assert_equal(1, u20 <=> ((1 << 20).to_f - 0.5))
+  un20 = BigintTest.unnormalized(-(1 << 20))
+  assert_equal(0, un20 <=> (-(1 << 20)).to_f)
+  assert_equal(1, un20 <=> (-(1 << 20).to_f - 0.5))
+  assert_equal(-1, un20 <=> (-(1 << 20).to_f + 0.5))
 
   # Powers of 2 +/- 1 across float32/double/int32/int64/limb boundaries
   exps = [24, 31, 32, 53, 63, 64, 65, 100, 127]
