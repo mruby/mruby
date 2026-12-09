@@ -11,6 +11,7 @@
 #include <mruby/internal.h>
 #include <string.h>
 #include <ctype.h>
+#include <stdint.h>
 
 #define BIT_DIGITS(N)   (((N)*146)/485 + 1)  /* log2(10) =~ 146/485 */
 #define BITSPERDIG MRB_INT_BIT
@@ -934,9 +935,11 @@ retry:
         }
 
         need = 0;
-        if (*p != 'e' && *p != 'E') {
+        if (*p == 'f') {
+          union { double d; uint64_t u; } uf;
           int i;
-          frexp(fval, &i);
+          uf.d = (double)fval;
+          i = (int)((uf.u >> 52) & 0x7FF) - 1022;
           if (i > 0)
             need = BIT_DIGITS(i);
         }
