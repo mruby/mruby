@@ -125,3 +125,14 @@ assert('Rational operators coerce an operand that answers coerce') do
   assert_equal Rational(1, 6), Rational(1, 2).quo(len).n
   assert_raise(TypeError) { Rational(1, 2) / Object.new }
 end
+
+# == that asks the number back
+class CoerceTestEqualBack
+  def ==(o); o == self; end
+end
+
+assert('Integer#== and Float#== stop an operand that asks them back') do
+  assert_false 1 == CoerceTestEqualBack.new
+  skip unless Object.const_defined?(:Float)
+  assert_false 1.5 == CoerceTestEqualBack.new
+end

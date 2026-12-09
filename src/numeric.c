@@ -31,6 +31,17 @@
     if (!mrb_undef_p(coerced_)) return coerced_;\
   }\
 } while (0)
+
+/* `x == y` for a `y` of a class of its own, answered by `y == x` as in
+   CRuby; when that `==` asks `x == y` back, the pair is not equal */
+static mrb_value
+num_eq_other(mrb_state *mrb, mrb_value x, mrb_value y)
+{
+  if (MRB_RECURSIVE_BINARY_P(mrb, MRB_OPSYM(eq), x, y)) {
+    return mrb_false_value();
+  }
+  return mrb_bool_value(mrb_equal(mrb, y, x));
+}
 #else
 #define NUM_COERCE(mrb, x, y, op) (void)0
 #endif
@@ -998,9 +1009,7 @@ flo_eq(mrb_state *mrb, mrb_value x)
 #endif
   default:
 #ifdef MRB_USE_COERCE
-    /* an operand of a class of its own answers for itself, as `y == x`, as
-       in CRuby */
-    return mrb_bool_value(mrb_equal(mrb, y, x));
+    return num_eq_other(mrb, x, y);
 #else
     return mrb_false_value();
 #endif
@@ -1695,9 +1704,7 @@ int_equal(mrb_state *mrb, mrb_value x)
 #endif
   default:
 #ifdef MRB_USE_COERCE
-    /* an operand of a class of its own answers for itself, as `y == x`, as
-       in CRuby */
-    return mrb_bool_value(mrb_equal(mrb, y, x));
+    return num_eq_other(mrb, x, y);
 #else
     return mrb_false_value();
 #endif
