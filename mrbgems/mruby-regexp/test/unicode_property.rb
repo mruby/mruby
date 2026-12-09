@@ -220,3 +220,11 @@ assert("Regexp - binary search over large class ranges, invalid UTF-8, and RE_CL
   assert_nil "\xA1\xA1".b.match(re_raw_bt)
   assert_equal 1, ("\u00B5".b + "\xB5".b).match(re_raw_bt).begin(0)
 end
+
+assert("Regexp - deduplicates repeated Unicode properties") do
+  skip unless __ENCODING__ == "UTF-8"
+  re_prop = /\A\p{L}\p{L}\P{L}\p{L}[\p{L}][a\p{L}][\P{L}]\z/
+  assert_equal 0, re_prop =~ "αβ1γδa!"
+  assert_nil re_prop =~ "αβγδa!"
+  assert_nil re_prop =~ "αβ1γδaΩ"
+end

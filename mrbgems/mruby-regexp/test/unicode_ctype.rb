@@ -252,3 +252,17 @@ assert("Regexp - `&&` between a bracket and a range through the C1 controls") do
   assert_equal ["\u{85}"], "\u{85}\u{a0}\u{e9}".scan(/[\u{80}-\u{100}&&[[:cntrl:]]]/)
   assert_equal ["\u{e9}"], "\u{85}\u{a0}\u{e9}".scan(/[\u{90}-\u{100}&&[[:alpha:]]]/)
 end
+
+assert("Regexp - class deduplication distinguishes ctype_fold") do
+  skip unless __ENCODING__ == "UTF-8"
+  # Both classes have identical bitmap (A-Za-z), ranges (U+017F, U+212A),
+  # utf8_any, and ctype masks; only ctype_fold differs.
+  re = /\A(?i:[[:upper:]a-z\u017f\u212a])(?-i:[[:upper:]a-z\u017f\u212a])\z/
+  assert_equal 0, re =~ "āĀ"
+  assert_nil re =~ "āā"
+  assert_equal 0, re =~ "ĀĀ"
+
+  re_rev = /\A(?-i:[[:upper:]a-z\u017f\u212a])(?i:[[:upper:]a-z\u017f\u212a])\z/
+  assert_equal 0, re_rev =~ "Āā"
+  assert_nil re_rev =~ "āā"
+end
