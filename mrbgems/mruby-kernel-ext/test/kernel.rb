@@ -440,3 +440,16 @@ assert('Kernel#Float with exception: false') do
   assert_nil Float(nil, exception: false)
   assert_raise(ArgumentError) { Float("x") }
 end
+
+assert('Kernel#Float preserves Float identity from Numeric#to_f') do
+  skip unless Object.const_defined?(:Float)
+  cls = Class.new(Numeric) do
+    def initialize(v); @v = v; end
+    def to_f; @v; end
+  end
+  nan = Float::NAN
+  obj = cls.new(nan)
+  f = Float(obj)
+  assert_true f.equal?(nan)
+  assert_equal :found, { nan => :found }[f]
+end

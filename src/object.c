@@ -760,6 +760,25 @@ numeric_to_f_p(mrb_state *mrb, mrb_value val)
  *
  * Returns an `mrb_float`.
  */
+static mrb_value
+numeric_to_f_val(mrb_state *mrb, mrb_value val)
+{
+  if (mrb_nil_p(val)) {
+    mrb_raise(mrb, E_TYPE_ERROR, "can't convert nil into Float");
+  }
+  if (mrb_obj_is_kind_of(mrb, val, mrb_class_get_id(mrb, MRB_SYM(Numeric))) &&
+      numeric_to_f_p(mrb, val)) {
+    mrb_value f = mrb_funcall_argv(mrb, val, MRB_SYM(to_f), 0, NULL);
+    if (!mrb_float_p(f)) {
+      mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %T into Float (%T#to_f gives %T)", val, val, f);
+    }
+    return f;
+  }
+  mrb_raisef(mrb, E_TYPE_ERROR, "%Y cannot be converted to Float", val);
+  /* not reached */
+  return val;
+}
+
 MRB_API mrb_float
 mrb_as_float(mrb_state *mrb, mrb_value val)
 {
@@ -786,32 +805,40 @@ mrb_as_float(mrb_state *mrb, mrb_value val)
 #endif
 
     default:
-      if (mrb_nil_p(val)) {
-        mrb_raise(mrb, E_TYPE_ERROR, "can't convert nil into Float");
-      }
-      if (mrb_obj_is_kind_of(mrb, val, mrb_class_get_id(mrb, MRB_SYM(Numeric))) &&
-          numeric_to_f_p(mrb, val)) {
-        mrb_value f = mrb_funcall_argv(mrb, val, MRB_SYM(to_f), 0, NULL);
-        if (!mrb_float_p(f)) {
-          mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %T into Float (%T#to_f gives %T)", val, val, f);
-        }
-        return mrb_float(f);
-      }
-      mrb_raisef(mrb, E_TYPE_ERROR, "%Y cannot be converted to Float", val);
-      /* not reached */
-      return 0.0;
+      return mrb_float(numeric_to_f_val(mrb, val));
   }
 }
 
 /*
- * Ensures that the given mruby value `val` is a Float, converting it via
- * `mrb_as_float()` when needed.
+ * Ensures that the given mruby value `val` is a Float, preserving already-boxed
+ * Float objects returned by `Numeric#to_f` (including retained NaN identity).
  */
 MRB_API mrb_value
 mrb_ensure_float_type(mrb_state *mrb, mrb_value val)
 {
-  if (mrb_float_p(val)) return val;
-  return mrb_float_value(mrb, mrb_as_float(mrb, val));
+  switch (mrb_type(val)) {
+    case MRB_TT_FLOAT:
+      return val;
+
+    case MRB_TT_INTEGER:
+#ifdef MRB_USE_BIGINT
+    case MRB_TT_BIGINT:
+#endif
+      return mrb_float_value(mrb, mrb_as_float(mrb, val));
+
+#ifdef MRB_USE_RATIONAL
+    case MRB_TT_RATIONAL:
+      return mrb_rational_to_f(mrb, val);
+#endif
+
+#ifdef MRB_USE_COMPLEX
+    case MRB_TT_COMPLEX:
+      return mrb_complex_to_f(mrb, val);
+#endif
+
+    default:
+      return numeric_to_f_val(mrb, val);
+  }
 }
 #endif
 
