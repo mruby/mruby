@@ -1857,3 +1857,46 @@ assert('Bigint#digits edge cases') do
   # when actual digit count fits (2**132000 has 83,283 base-3 digits <= 131,072).
   assert_equal 83283, (1 << 132000).digits(3).size
 end
+
+assert('Bigint#to_s divide-and-conquer shift-before-div and zero subtrees') do
+  # Exact powers of 10 exercise zero-subtree short-circuit across depths
+  [700, 701, 1000, 1500, 2048, 5000].each do |k|
+    p10 = 10**k
+    assert_equal("1" + "0" * k, p10.to_s)
+    assert_equal("-1" + "0" * k, (-p10).to_s)
+    assert_equal("1" + "0" * (k - 1) + "1", (p10 + 1).to_s)
+    assert_equal("9" * k, (p10 - 1).to_s)
+  end
+
+  # Sparse middle digits (zeros in inner subtrees, non-zero high and low)
+  sparse = 10**5000 + 123456789 * 10**2500 + 987654321
+  expected = "1" + "0" * (2500 - 9) + "123456789" + "0" * (2500 - 9) + "987654321"
+  assert_equal expected, sparse.to_s
+  assert_equal "-" + expected, (-sparse).to_s
+  assert_equal sparse, sparse.to_s.to_i
+
+  # Leading-zero high subtree (x < 2^split_digits) and roundtrip for dense numbers
+  [1 << 2400, (1 << 2400) - 1, (1 << 5000) + 12345, 3**2000, 7**1500, 13**2000].each do |n|
+    s = n.to_s
+    assert_equal n, s.to_i
+    assert_equal "-" + s, (-n).to_s
+    assert_equal(-n, (-n).to_s.to_i)
+  end
+
+  # Unnormalized zero and small values via BigintTest
+  assert_equal "0", BigintTest.unnormalized(0).to_s
+  assert_equal "42", BigintTest.unnormalized(42).to_s
+
+  # Non-decimal bases (exercises base_limit[34] boundary up to base 36)
+  big = (1 << 256) + 123456789
+  [3, 5, 7, 11, 15, 17, 23, 35, 36].each do |b|
+    assert_equal big, big.to_s(b).to_i(b)
+  end
+
+  # ASCII coderange preserved on Bigint#to_s
+  s = (10**1000).to_s
+  assert_equal 1001, s.size
+  assert_equal 1001, s.bytesize
+  assert_equal "1", s[0]
+  assert_equal "0", s[-1]
+end
