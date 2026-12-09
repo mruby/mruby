@@ -1637,3 +1637,21 @@ assert('Bigint right shift full-shift-out and negative low-bit rounding') do
   assert_equal(0, (1 << 200) >> 201)
   assert_equal(1, (1 << 200) >> 200)
 end
+
+assert('Bigint Karatsuba squaring') do
+  [31, 32, 33, 47, 48, 63, 64, 65, 99, 100, 101, 140].each do |limbs|
+    bits = limbs * 32
+    x = ((1 << bits) - 1) / 3 + (1 << (bits - 1)) + limbs * 0x123456789
+    expected = x * (x + 1) - x
+    assert_equal expected, x ** 2, "x**2 limbs=#{limbs}"
+    assert_equal expected, (-x) ** 2, "(-x)**2 limbs=#{limbs}"
+
+    half_bits = (limbs / 2) * 32
+    h = ((1 << half_bits) - 1) / 5 + 1
+    eq_x = (h << half_bits) + h
+    assert_equal eq_x * (eq_x + 1) - eq_x, eq_x ** 2, "eq_halves limbs=#{limbs}"
+
+    near_ones = (1 << bits) - 3
+    assert_equal near_ones * (near_ones + 1) - near_ones, near_ones ** 2
+  end
+end

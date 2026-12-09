@@ -1203,6 +1203,101 @@ mpz_mul_karatsuba_limbs(mp_limb *result,
   }
 }
 
+/* Calculate scratch space needed for Karatsuba squaring */
+static size_t
+karatsuba_sqr_scratch_size(size_t n)
+{
+  if (n < KARATSUBA_THRESHOLD) {
+    return 0;
+  }
+
+  size_t half = (n + 1) / 2;
+  /* diff (half) + zd (2*half) + z1 (2*half + 1) */
+  size_t current_level = half + 2 * half + (2 * half + 1);
+  size_t sub_scratch = karatsuba_sqr_scratch_size(half);
+
+  return current_level + sub_scratch + 8;  /* +8 safety margin */
+}
+
+/*
+ * Karatsuba squaring on raw limb arrays.
+ *
+ * Splits x = x1*B^half + x0 and computes:
+ *   z0 = x0^2 (written directly to result[0..2*half-1])
+ *   z2 = x1^2 (written directly to result[2*half..2*n-1])
+ *   zd = |x0 - x1|^2
+ *   z1 = z0 + z2 - zd = 2*x0*x1
+ *   result += z1 * B^half
+ *
+ * result must have space for 2*n limbs.
+ * scratch must have karatsuba_sqr_scratch_size(n) limbs.
+ */
+static void
+mpz_sqr_karatsuba_limbs(mp_limb *result, const mp_limb *x, size_t n, mp_limb *scratch)
+{
+  if (!should_use_karatsuba(n)) {
+    mpz_sqr_basic_limbs(result, x, n);
+    return;
+  }
+
+  size_t half = (n + 1) / 2;
+  size_t x1_len = n - half;
+  const mp_limb *x0 = x;
+  const mp_limb *x1 = x + half;
+
+  size_t z0_len = 2 * half;
+  size_t z2_len = 2 * x1_len;
+
+  size_t offset = 0;
+  mp_limb *diff = scratch + offset; offset += half;
+  mp_limb *zd = scratch + offset; offset += z0_len;
+  mp_limb *z1 = scratch + offset; offset += z0_len + 1;
+  mp_limb *recursive_scratch = scratch + offset;
+
+  /* z0 = x0^2 into result[0..2*half-1], z2 = x1^2 into result[2*half..2*n-1] */
+  mpz_sqr_karatsuba_limbs(result, x0, half, recursive_scratch);
+  mpz_sqr_karatsuba_limbs(result + z0_len, x1, x1_len, recursive_scratch);
+
+  /* diff = |x0 - x1| (fits in at most half limbs) */
+  int cmp;
+  if (x1_len == half) {
+    cmp = mpn_cmp(x0, x1, half);
+  }
+  else if (x0[half - 1] != 0) {
+    cmp = 1;
+  }
+  else {
+    cmp = mpn_cmp(x0, x1, x1_len);
+  }
+
+  size_t diff_len = 0;
+  if (cmp > 0) {
+    mpn_sub(diff, x0, half, x1, x1_len);
+    diff_len = half;
+  }
+  else if (cmp < 0) {
+    mpn_sub(diff, x1, x1_len, x0, x1_len);
+    diff_len = x1_len;
+  }
+  while (diff_len > 0 && diff[diff_len - 1] == 0) diff_len--;
+
+  /* z1 = z0 + z2 */
+  z1[z0_len] = mpn_add(z1, result, z0_len, result + z0_len, z2_len);
+
+  /* z1 -= |x0 - x1|^2 */
+  if (diff_len > 0) {
+    mpz_sqr_karatsuba_limbs(zd, diff, diff_len, recursive_scratch);
+    mpn_sub(z1, z1, z0_len + 1, zd, 2 * diff_len);
+  }
+
+  /* Add z1 at offset half */
+  size_t z1_len = z0_len + 1;
+  while (z1_len > 0 && z1[z1_len - 1] == 0) z1_len--;
+  if (z1_len > 0) {
+    limb_add_at(result, 2 * n, z1, z1_len, half);
+  }
+}
+
 /*
  * Toom-3 (Toom-Cook 3-way) Multiplication
  *
@@ -1730,6 +1825,9 @@ static size_t
 toom3_sqr_scratch_size(size_t n)
 {
   if (!should_use_toom3(n)) {
+    if (should_use_karatsuba(n)) {
+      return karatsuba_sqr_scratch_size(n);
+    }
     return 0;
   }
 
@@ -1770,10 +1868,15 @@ mpz_sqr_toom3(mpz_ctx_t *ctx, mp_limb *result,
               mp_limb *scratch)
 {
   /*
-   * Base case - use schoolbook squaring.
+   * Base case - use Karatsuba or schoolbook squaring.
    */
   if (!should_use_toom3(x_len)) {
-    mpz_sqr_basic_limbs(result, x, x_len);
+    if (should_use_karatsuba(x_len)) {
+      mpz_sqr_karatsuba_limbs(result, x, x_len, scratch);
+    }
+    else {
+      mpz_sqr_basic_limbs(result, x, x_len);
+    }
     return;
   }
 
@@ -2242,11 +2345,43 @@ mpz_sqr(mpz_ctx_t *ctx, mpz_t *ww, mpz_t *u)
   }
 
   /* Use schoolbook squaring for small numbers */
-  if (!should_use_toom3(u->sz)) {
+  if (!should_use_karatsuba(u->sz)) {
     mpz_t w;
     mpz_init_heap(ctx, &w, 2 * u->sz);
     mpz_sqr_basic_limbs(w.p, u->p, u->sz);
     w.sz = 2 * u->sz;
+    w.sn = 1;  /* Square is always positive */
+    trim(&w);
+    mpz_move(ctx, ww, &w);
+    return;
+  }
+
+  /* Use Karatsuba squaring for medium numbers */
+  if (!should_use_toom3(u->sz)) {
+    size_t result_size = 2 * u->sz;
+    mpz_t w;
+    mpz_init_heap(ctx, &w, result_size);
+
+    size_t scratch_size = karatsuba_sqr_scratch_size(u->sz);
+    scratch_size += (scratch_size >> 3) + 16;
+    size_t pool_state = pool_save(ctx);
+    mp_limb *scratch = NULL;
+
+    if (MPZ_HAS_POOL(ctx)) {
+      scratch = pool_alloc(MPZ_POOL(ctx), scratch_size);
+    }
+
+    if (scratch) {
+      mpz_sqr_karatsuba_limbs(w.p, u->p, u->sz, scratch);
+      pool_restore(ctx, pool_state);
+    }
+    else {
+      scratch = temp_alloc(ctx, NULL, scratch_size);
+      mpz_sqr_karatsuba_limbs(w.p, u->p, u->sz, scratch);
+      temp_free(ctx, scratch);
+    }
+
+    w.sz = result_size;
     w.sn = 1;  /* Square is always positive */
     trim(&w);
     mpz_move(ctx, ww, &w);
