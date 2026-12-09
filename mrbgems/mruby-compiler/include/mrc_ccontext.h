@@ -61,6 +61,9 @@ typedef struct mrc_ccontext {
   uint16_t filename_table_length;
   uint16_t current_filename_index;
 #endif
+  /* How deep the brackets stand where the lexer is, so that a nesting Prism
+     would recurse through is refused instead. See src/compile.c. */
+  uint32_t nesting;
 } mrc_ccontext;                 /* compiler context */
 
 #ifdef MRC_TARGET_MRUBY
@@ -68,6 +71,10 @@ static inline int mrc_gc_arena_save(mrc_ccontext *c)
 {
   if (!c->mrb) return 0;
   return mrb_gc_arena_save(c->mrb);
+
+  /* How deep the brackets stand where the lexer is, so that a nesting Prism
+     would recurse through is refused instead. See src/compile.c. */
+  uint32_t nesting;
 }
 static inline void mrc_gc_arena_restore(mrc_ccontext *c, int ai)
 {
