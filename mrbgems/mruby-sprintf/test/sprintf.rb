@@ -434,6 +434,58 @@ assert('sprintf keeps the result it builds out of a callback\'s reach') do
   end
   evil.other = other
   assert_equal "A" * 40 + "C" * 64, sprintf("A" * 40 + "%s", evil)
+  assert_equal "A" * 200 + "C" * 64, sprintf("A" * 200 + "%s", evil)
   assert_equal "B" * 32, other
   assert_equal String, sprintf("%s", 1).class
+end
+
+assert('sprintf stack buffer boundaries and heap spill') do
+  [0, 1, 11, 12, 23, 24, 27, 28, 64, 126, 127, 128, 129, 255, 256, 257, 1024, 12000].each do |n|
+    s = "x" * n
+    assert_equal s, sprintf("%s", s)
+    assert_equal s, sprintf(s)
+    assert_equal n, sprintf("%*s", n, "").size
+  end
+  # Spill right across the 128-byte boundary across multiple specifiers
+  assert_equal "a" * 126 + "bc", sprintf("%s%s%s", "a" * 126, "b", "c")
+  assert_equal "a" * 127 + "b", sprintf("%s%s", "a" * 127, "b")
+  assert_equal "a" * 127 + "42", sprintf("%s%d", "a" * 127, 42)
+  assert_equal "a" * 120 + "   1.500", sprintf("%s%8.3f", "a" * 120, 1.5) if Object.const_defined?(:Float)
+end
+
+assert('sprintf preserves heap result across GC during %s callbacks') do
+  gc_obj = Object.new
+  def gc_obj.to_s
+    GC.start
+    "Y" * 30
+  end
+  # First %s spills sbuf (> 128 bytes) and runs arena restore; subsequent %s
+  # callbacks trigger GC.start while the heap result must stay protected.
+  res = sprintf("%s-%s-%s-%s", "X" * 200, gc_obj, gc_obj, gc_obj)
+  assert_equal "X" * 200 + "-" + "Y" * 30 + "-" + "Y" * 30 + "-" + "Y" * 30, res
+  # Same with width-padded %s
+  res2 = sprintf("%s-%40s-%40s", "X" * 200, gc_obj, gc_obj)
+  assert_equal "X" * 200 + "-" + (" " * 10 + "Y" * 30) + "-" + (" " * 10 + "Y" * 30), res2
+end
+
+assert('sprintf encoding across stack and heap spill') do
+  skip unless "".respond_to?(:encoding)
+  skip unless __ENCODING__ == "UTF-8"
+  bin = 171.chr
+  # Binary argument before spill, then spill to heap
+  s1 = sprintf("%s%s", bin, "a" * 200)
+  assert_equal Encoding::BINARY, s1.encoding
+  assert_equal 201, s1.bytesize
+  # Spill to heap first, then binary argument
+  s2 = sprintf("%s%s", "a" * 200, bin)
+  assert_equal Encoding::BINARY, s2.encoding
+  assert_equal 201, s2.bytesize
+  # Binary format string spilling to heap
+  s3 = sprintf(("%s" + "a" * 200).force_encoding(Encoding::BINARY), "ok")
+  assert_equal Encoding::BINARY, s3.encoding
+  assert_equal 202, s3.bytesize
+  # UTF-8 format and arguments spilling to heap
+  s4 = sprintf("%s%s", "あ" * 60, "い" * 60)
+  assert_equal Encoding::UTF_8, s4.encoding
+  assert_equal 120, s4.length
 end
