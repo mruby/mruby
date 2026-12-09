@@ -100,6 +100,8 @@ Add the line below to your build configuration.
 | IO#write                   | o        |          |
 | IO#write_nonblock          | o        |          |
 
+`IO.copy_stream` is in the `mruby-io-copy-stream` gem.
+
 ### File
 
 - <https://doc.ruby-lang.org/ja/1.9.3/class/File.html>
