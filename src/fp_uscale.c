@@ -1160,6 +1160,38 @@ emit_exp(char *s, char e_char, int exp)
   return (int)(p - s);
 }
 
+static char *
+emit_fixed(char *s, const char *digs, int nd, int exp, int prec, int alt_form)
+{
+  int i;
+
+  if (exp < 0) {
+    *s++ = '0';
+  }
+  else {
+    for (i = 0; i <= exp && i < nd; i++) *s++ = digs[i];
+    for (; i <= exp; i++) *s++ = '0';
+  }
+  if (prec > 0 || alt_form) {
+    int frac_avail;
+    *s++ = '.';
+    if (exp < 0) {
+      int zeros = -(exp + 1);
+      for (i = 0; i < zeros && i < prec; i++) *s++ = '0';
+      frac_avail = prec - zeros;
+      for (i = 0; i < frac_avail && i < nd; i++) *s++ = digs[i];
+      for (; i < frac_avail; i++) *s++ = '0';
+    }
+    else {
+      frac_avail = nd - exp - 1;
+      if (frac_avail < 0) frac_avail = 0;
+      for (i = 0; i < frac_avail && i < prec; i++) *s++ = digs[exp + 1 + i];
+      for (; i < prec; i++) *s++ = '0';
+    }
+  }
+  return s;
+}
+
 /* ======== mrb_format_float ======== */
 
 #ifdef MRB_USE_FLOAT32
@@ -1339,68 +1371,31 @@ mrb_format_float(mrb_float f, char *buf, size_t buf_size, char fmt, int prec, ch
       }
       else {
         /* use f format with prec-(exp+1) fractional digits */
-        int i;
         fprec = prec - (exp + 1);
         format_base10(digs, nd, d);
-        /* integer part */
-        if (exp < 0) {
-          *s++ = '0';
-        }
-        else {
-          for (i = 0; i <= exp && i < nd; i++) *s++ = digs[i];
-          for (; i <= exp; i++) *s++ = '0';
-        }
-        if (fprec > 0 || alt_form) {
-          int frac_avail;
-          *s++ = '.';
-          if (exp < 0) {
-            int zeros = -(exp + 1);
-            for (i = 0; i < zeros && i < fprec; i++) *s++ = '0';
-            frac_avail = fprec - zeros;
-            for (i = 0; i < frac_avail && i < nd; i++) *s++ = digs[i];
-            for (; i < frac_avail; i++) *s++ = '0';
-          }
-          else {
-            frac_avail = nd - exp - 1;
-            if (frac_avail < 0) frac_avail = 0;
-            for (i = 0; i < frac_avail && i < fprec; i++) *s++ = digs[exp + 1 + i];
-            for (; i < fprec; i++) *s++ = '0';
-          }
-        }
+        s = emit_fixed(s, digs, nd, exp, fprec, alt_form);
         if (!alt_form && fprec > 0) {
           while (s[-1] == '0') s--;
           if (s[-1] == '.') s--;
         }
       }
     }
-    else if (fmt == 'e') {
-      /* e/E format */
-      int n = prec + 1;
-      int i;
-      if (n > 18) n = 18;
-      if (n < 1) n = 1;
-      fixed_width((double)f, n, &d, &p);
-      nd = count_digits(d);
-      exp = p + nd - 1;
-      format_base10(digs, nd, d);
-      *s++ = digs[0];
-      if (prec > 0 || alt_form) {
-        *s++ = '.';
-        for (i = 1; i < nd; i++) *s++ = digs[i];
-        for (i = nd - 1; i < prec; i++) *s++ = '0';
-      }
-      s += emit_exp(s, e_char, exp);
-    }
     else {
-      /* f/F format */
-      int exp_est, i;
-      union { double d; uint64_t u; } uf;
-      uf.d = (double)f;
-      exp_est = log10_pow2((int)((uf.u >> 52) & 0x7FF) - 1023);
+      int exp_est = 0;
+      if (fmt != 'e') {
+        union { double d; uint64_t u; } uf;
+        uf.d = (double)f;
+        exp_est = log10_pow2((int)((uf.u >> 52) & 0x7FF) - 1023);
+        if (exp_est >= buf_remaining) {
+          /* too big for f, fall back to e */
+          fmt = 'e';
+        }
+      }
 
-      if (exp_est >= buf_remaining) {
-        /* too big for f, use e */
+      if (fmt == 'e') {
+        /* e/E format */
         int n = prec + 1;
+        int i;
         if (n > 18) n = 18;
         if (n < 1) n = 1;
         fixed_width((double)f, n, &d, &p);
@@ -1416,6 +1411,8 @@ mrb_format_float(mrb_float f, char *buf, size_t buf_size, char fmt, int prec, ch
         s += emit_exp(s, e_char, exp);
       }
       else {
+        /* f/F format */
+        int i;
         if ((exp_est + prec + 2) > buf_remaining) {
           prec = buf_remaining - exp_est - 2;
           if (prec < 0) prec = 0;
@@ -1456,30 +1453,7 @@ mrb_format_float(mrb_float f, char *buf, size_t buf_size, char fmt, int prec, ch
           }
         }
         format_base10(digs, nd, d);
-
-        if (exp >= 0) {
-          for (i = 0; i < nd && i <= exp; i++) *s++ = digs[i];
-          for (; i <= exp; i++) *s++ = '0';
-          if (prec > 0 || alt_form) {
-            int frac_avail = nd - exp - 1;
-            if (frac_avail < 0) frac_avail = 0;
-            *s++ = '.';
-            for (i = 0; i < frac_avail && i < prec; i++) *s++ = digs[exp + 1 + i];
-            for (; i < prec; i++) *s++ = '0';
-          }
-        }
-        else {
-          int zeros, frac_avail;
-          *s++ = '0';
-          if (prec > 0 || alt_form) {
-            *s++ = '.';
-            zeros = -(exp + 1);
-            for (i = 0; i < zeros && i < prec; i++) *s++ = '0';
-            frac_avail = prec - zeros;
-            for (i = 0; i < frac_avail && i < nd; i++) *s++ = digs[i];
-            for (; i < frac_avail; i++) *s++ = '0';
-          }
-        }
+        s = emit_fixed(s, digs, nd, exp, prec, alt_form);
       }
     }
   }
