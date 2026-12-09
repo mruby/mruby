@@ -5067,7 +5067,12 @@ preprocess_pattern(mrb_state *mrb, const char *src, mrb_int len,
 static mrb_bool
 has_named_group(const char *src, mrb_int len)
 {
+  if (len < 3) return FALSE;
   const char *end = src + len;
+  const char *lp = (const char*)memchr(src, '(', (size_t)len);
+  if (!lp || end - lp < 3 || !memchr(lp + 1, '?', (size_t)(end - (lp + 1)))) {
+    return FALSE;
+  }
   uint32_t class_depth = 0;
 
   while (src < end) {
@@ -5318,7 +5323,7 @@ compute_anchor(mrb_state *mrb, const re_inst *code, uint32_t code_len)
   }
   memset(seen, 0, n);
   uint8_t anchor = anchor_walk(code, code_len, 0, seen, stack);
-  mrb_free(mrb, heap);
+  if (heap) mrb_free(mrb, heap);
   return anchor;
 }
 
@@ -5401,20 +5406,21 @@ epsilon_path(const re_inst *code, uint32_t code_len, uint32_t pc, uint32_t goal,
    Returns how deeply the marked loops nest, which bounds the VM's epsilon
    passes and the thread lists sized from them; see RE_MAX_PASS and
    RE_LIST_CAPA. */
-static uint8_t
+#if defined(__GNUC__) || defined(__clang__)
+# define RE_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+# define RE_NOINLINE __declspec(noinline)
+#else
+# define RE_NOINLINE
+#endif
+
+static RE_NOINLINE uint8_t
 mark_empty_loops(mrb_state *mrb, re_inst *code, uint32_t code_len)
 {
-  /* One block holds all three arrays. Asking three times puts a raising call
-     between the first allocation and anything that could free it: mrb_calloc()
-     raises when it cannot answer, and this frame is the only owner `delta` has.
-     code_len is capped at RE_MAX_CODE_LEN, so the tripled element count stays
-     well inside the overflow check mrb_calloc() makes. */
-  uint32_t n = code_len + 1;
-  int32_t *delta = (int32_t*)mrb_calloc(mrb, 3 * (size_t)n, sizeof(int32_t));
-  uint32_t *seen = (uint32_t*)(delta + n);
-  uint32_t *stack = seen + n;  /* the forks epsilon_path() has yet to take */
-  uint32_t mark = 0;
-
+  /* Pass 1: clear `a` on every edge opcode before RE_MATCH and check whether
+     any backward edge (loop) exists at all. Most patterns have no loops and
+     return immediately without allocating or zeroing workspace. */
+  uint32_t first_back = code_len;
   for (uint32_t pc = 0; pc < code_len; pc++) {
     re_inst in = code[pc];
     /* The parsed pattern ends at its RE_MATCH; what follows are the
@@ -5429,24 +5435,58 @@ mark_empty_loops(mrb_state *mrb, re_inst *code, uint32_t code_len)
     if (in.op == RE_MATCH) break;
     if (in.op != RE_JMP && in.op != RE_SPLIT && in.op != RE_SPLITNG) continue;
     code[pc].a = 0;                /* this pass owns `a` on the edge opcodes */
+    if (in.offset <= pc && first_back == code_len) {
+      first_back = pc;
+    }
+  }
+  if (first_back == code_len) return 0;
+
+  /* One block holds all three arrays (inline when n <= RE_WALK_INLINE).
+     Asking three times puts a raising call between the first allocation and
+     anything that could free it: mrb_calloc() raises when it cannot answer,
+     and this frame is the only owner `delta` has. code_len is capped at
+     RE_MAX_CODE_LEN, so the tripled element count stays well inside the
+     overflow check mrb_calloc() makes. */
+  uint32_t n = code_len + 1;
+  int32_t inline_buf[3 * RE_WALK_INLINE];
+  int32_t *delta = inline_buf;
+  if (n > RE_WALK_INLINE) {
+    delta = (int32_t*)mrb_calloc(mrb, 3 * (size_t)n, sizeof(int32_t));
+  }
+  else {
+    memset(inline_buf, 0, sizeof(int32_t) * 2 * (size_t)n);
+  }
+  uint32_t *seen = (uint32_t*)(delta + n);
+  uint32_t *stack = seen + n;  /* the forks epsilon_path() has yet to take */
+  uint32_t mark = 0;
+  mrb_bool has_empty = FALSE;
+
+  for (uint32_t pc = first_back; pc < code_len; pc++) {
+    re_inst in = code[pc];
+    if (in.op == RE_MATCH) break;
+    if (in.op != RE_JMP && in.op != RE_SPLIT && in.op != RE_SPLITNG) continue;
     if (in.offset > pc) continue;  /* forward edge: alternation, not a loop */
     if (!epsilon_path(code, code_len, in.offset, pc, seen, ++mark, stack)) continue;
     code[pc].a = 1;
     if (in.op == RE_JMP) {
-      /* The head was passed earlier in this scan, so its mark stays. */
+      /* The head was cleared in pass 1, so its mark stays. */
       mrb_assert(code[in.offset].op == RE_SPLIT || code[in.offset].op == RE_SPLITNG);
       code[in.offset].a = 1;
     }
     delta[in.offset]++;
     delta[pc + 1]--;  /* the closing edge itself still sits inside the loop */
+    has_empty = TRUE;
   }
 
-  int32_t depth = 0, max = 0;
-  for (uint32_t pc = 0; pc < code_len; pc++) {
-    depth += delta[pc];
-    if (depth > max) max = depth;
+  int32_t max = 0;
+  if (has_empty) {
+    int32_t depth = 0;
+    for (uint32_t pc = 0; pc < code_len; pc++) {
+      depth += delta[pc];
+      if (depth > max) max = depth;
+    }
   }
-  mrb_free(mrb, delta);
+  if (delta != inline_buf) mrb_free(mrb, delta);
   return max > UINT8_MAX ? UINT8_MAX : (uint8_t)max;
 }
 
@@ -5468,7 +5508,7 @@ compute_first_set(mrb_state *mrb, const re_inst *code, uint32_t code_len,
   }
   memset(seen, 0, n);
   mrb_bool narrow = first_set_walk(code, code_len, classes, 0, bm, seen, stack);
-  mrb_free(mrb, heap);
+  if (heap) mrb_free(mrb, heap);
   if (!narrow) return FALSE;
   /* Check if bitmap is all-ones (no benefit to skip) */
   int set_bits = 0;
@@ -5664,7 +5704,7 @@ bytes_contain(const uint8_t *hay, uint32_t hay_len,
  * A run the literal prefix already holds is nothing to add: the prefix
  * search answers the same question at every attempt, and does it first.
  */
-static void
+static RE_NOINLINE void
 compute_required(mrb_state *mrb, mrb_regexp_pattern *pat, uint32_t code_len)
 {
   const re_inst *code = pat->code;
@@ -5672,25 +5712,56 @@ compute_required(mrb_state *mrb, mrb_regexp_pattern *pat, uint32_t code_len)
 
   /* A call jumps out to a trampoline and back, and an absent repeater's body
      is a test the scan runs rather than text a match passes through; neither
-     is a shape this walk reads. */
+     is a shape this walk reads. At the same time, check whether any RE_CHAR
+     exists outside lookarounds; if not, no required literal can be found. */
+  mrb_bool has_char = FALSE;
+  mrb_bool past_match = FALSE;
+  uint32_t look_end = 0;
   for (uint32_t pc = 0; pc < code_len; pc++) {
     uint8_t op = code[pc].op;
     if (op == RE_CALL || op == RE_RETURN || op == RE_ABSENT_START ||
         op == RE_ABSENT || op == RE_ABSENT_END) {
       return;
     }
+    if (!past_match) {
+      if (op == RE_MATCH) {
+        past_match = TRUE;
+      }
+      else if (pc >= look_end) {
+        if (op == RE_LOOKAHEAD || op == RE_NEG_LOOKAHEAD ||
+            op == RE_LOOKBEHIND || op == RE_NEG_LOOKBEHIND) {
+          look_end = code[pc].offset;
+        }
+        else if (op == RE_CHAR) {
+          has_char = TRUE;
+        }
+      }
+    }
   }
+  if (!has_char) return;
 
-  /* One block: the walk's stack, the length of the run starting at each pc
-     (0 where none does), the walk's marks, and each pc's literal byte. */
-  uint32_t *stack = (uint32_t*)mrb_malloc_simple(
-      mrb, (size_t)n * (2 * sizeof(uint32_t) + 2));
-  if (!stack) return;
-  uint32_t *run = stack + n;
-  uint8_t *seen = (uint8_t*)(run + n);
-  uint8_t *bytes = seen + n;
+  /* Inline workspace for short programs; one heap block for longer ones: the
+     walk's stack, the length of the run starting at each pc (0 where none
+     does), the walk's marks, and each pc's literal byte. */
+  uint32_t inline_stack[RE_WALK_INLINE];
+  uint32_t inline_run[RE_WALK_INLINE];
+  uint8_t inline_seen[RE_WALK_INLINE];
+  uint8_t inline_bytes[RE_WALK_INLINE];
+  uint32_t *heap = NULL;
+  uint32_t *stack = inline_stack;
+  uint32_t *run = inline_run;
+  uint8_t *seen = inline_seen;
+  uint8_t *bytes = inline_bytes;
+  if (n > RE_WALK_INLINE) {
+    heap = (uint32_t*)mrb_malloc_simple(
+        mrb, (size_t)n * (2 * sizeof(uint32_t) + 2));
+    if (!heap) return;
+    stack = heap;
+    run = stack + n;
+    seen = (uint8_t*)(run + n);
+    bytes = seen + n;
+  }
   memset(run, 0, sizeof(uint32_t) * n);
-  memset(bytes, 0, n);
   for (uint32_t pc = 0; pc < code_len; pc++) {
     uint8_t op = code[pc].op;
     if (op == RE_MATCH) break;
@@ -5755,7 +5826,7 @@ compute_required(mrb_state *mrb, mrb_regexp_pattern *pat, uint32_t code_len)
     }
     break;
   }
-  mrb_free(mrb, stack);
+  if (heap) mrb_free(mrb, heap);
 }
 
 /* ---- subexpression calls -------------------------------------------------
@@ -6283,9 +6354,9 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
   }
 
   /* Compute first-byte bitmap: set of bytes that could start a match.
-     Used when prefix is empty (e.g. alternation, character class patterns). */
+     Used only when prefix is empty (e.g. alternation, character class patterns). */
   pat->has_first_bytes = FALSE;
-  if (pat->anchor != RE_ANCHOR_BOT) {
+  if (pat->anchor != RE_ANCHOR_BOT && pat->prefix_len == 0) {
     uint8_t bm[32];
     memset(bm, 0, sizeof(bm));
     pat->has_first_bytes = compute_first_set(mrb, pat->code, code_len,
@@ -6309,17 +6380,21 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
     }
   }
 
-  /* Where every match has to end, and what every match has to hold: two
-     more ways for a search to leave positions untried, answered once here.
-     Under \A there is one position to try and no scan to shorten, and a
-     literal pattern's search is the prefix search alone. */
-  pat->end_anchor = compute_end_anchor(mrb, pat->code, code_len, pat->classes,
-                                       &pat->end_reach);
-  if (!pat->is_literal && pat->anchor != RE_ANCHOR_BOT) {
-    compute_required(mrb, pat, code_len);
+  /* Where every match has to end, what every match has to hold, and which
+     loops can match empty: skipped for pure literals, which have no end
+     anchors, no loops, and match directly through the prefix search. */
+  if (pat->is_literal) {
+    pat->end_anchor = RE_END_NONE;
+    pat->loop_depth = 0;
   }
-
-  pat->loop_depth = mark_empty_loops(mrb, pat->code, code_len);
+  else {
+    pat->end_anchor = compute_end_anchor(mrb, pat->code, code_len, pat->classes,
+                                         &pat->end_reach);
+    if (pat->anchor != RE_ANCHOR_BOT) {
+      compute_required(mrb, pat, code_len);
+    }
+    pat->loop_depth = mark_empty_loops(mrb, pat->code, code_len);
+  }
 
   /* pike_vm's cached state is allocated lazily on the first pike_vm search
      (cache_alloc() in re_exec.c) so compiled-only, literal, and backtracking
