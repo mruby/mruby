@@ -802,3 +802,30 @@ assert("Regexp lazy VM cache allocation on first pike_vm search") do
   assert_equal "bbbc", "xxabbbcd"[later]
   assert_equal "a", later.match("abc").pre_match
 end
+
+assert("Regexp and MatchData are told by their data, not by the constants") do
+  # The constants can name another class; a check through them handed an
+  # Integer to DATA_PTR() and read it as a Regexp.
+  re = Object.send(:remove_const, :Regexp)
+  begin
+    Object.const_set(:Regexp, Integer)
+    assert_raise(TypeError) { re.new(40) }
+    assert_false re.new("a") == 40
+    assert_raise(TypeError) { "abc".match?(40) }
+    assert_raise(TypeError) { "abc".sub(40, "x") }
+    assert_equal "a.c", re.new(re.new("a.c")).source
+  ensure
+    Object.send(:remove_const, :Regexp)
+    Object.const_set(:Regexp, re)
+  end
+
+  md = "abc".match(/b/)
+  mdc = Object.send(:remove_const, :MatchData)
+  begin
+    Object.const_set(:MatchData, Integer)
+    assert_false md == 40
+  ensure
+    Object.send(:remove_const, :MatchData)
+    Object.const_set(:MatchData, mdc)
+  end
+end
