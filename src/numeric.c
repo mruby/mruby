@@ -997,7 +997,13 @@ flo_eq(mrb_state *mrb, mrb_value x)
     return mrb_bool_value(mrb_equal(mrb, y, x));
 #endif
   default:
+#ifdef MRB_USE_COERCE
+    /* an operand of a class of its own answers for itself, as `y == x`, as
+       in CRuby */
+    return mrb_bool_value(mrb_equal(mrb, y, x));
+#else
     return mrb_false_value();
+#endif
   }
 }
 
@@ -1688,7 +1694,13 @@ int_equal(mrb_state *mrb, mrb_value x)
     return mrb_bool_value(mrb_equal(mrb, y, x));
 #endif
   default:
+#ifdef MRB_USE_COERCE
+    /* an operand of a class of its own answers for itself, as `y == x`, as
+       in CRuby */
+    return mrb_bool_value(mrb_equal(mrb, y, x));
+#else
     return mrb_false_value();
+#endif
   }
 }
 

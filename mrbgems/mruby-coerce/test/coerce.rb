@@ -98,3 +98,30 @@ assert('an operand without coerce fails as before') do
   assert_raise(TypeError) { 1.5 * Object.new }
   assert_raise(ArgumentError) { 1 < Object.new }
 end
+
+# equal to a number by its own ==
+class CoerceTestEqual
+  def initialize(n); @n = n; end
+  def ==(o); o == @n; end
+end
+
+assert('Integer#== and Float#== ask an operand of another class') do
+  assert_true 1 == CoerceTestEqual.new(1)
+  assert_false 1 == CoerceTestEqual.new(2)
+  assert_false 1 == Object.new
+  assert_false 1 == "1"
+  skip unless Object.const_defined?(:Float)
+  assert_true 1.5 == CoerceTestEqual.new(1.5)
+  assert_false 1.5 == Object.new
+end
+
+assert('Rational operators coerce an operand that answers coerce') do
+  skip unless Object.const_defined?(:Rational)
+  len = CoerceTestLength.new(3)
+  assert_equal Rational(7, 2), (Rational(1, 2) + len).n
+  assert_equal Rational(-5, 2), (Rational(1, 2) - len).n
+  assert_equal Rational(3, 2), (Rational(1, 2) * len).n
+  assert_equal Rational(1, 6), (Rational(1, 2) / len).n
+  assert_equal Rational(1, 6), Rational(1, 2).quo(len).n
+  assert_raise(TypeError) { Rational(1, 2) / Object.new }
+end

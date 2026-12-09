@@ -22,6 +22,11 @@ whose answer is nil raises ArgumentError. An operand without `coerce` fails
 as it does without this gem. The gem also adds `Integer#coerce` and
 `Float#coerce`.
 
+Rational's `-`, `/`, `quo` and `**` (with mruby-rational) take such an
+operand the same way; its `+` and `*` already hand it the operation. And
+`Integer#==` and `Float#==` given an object that is none of mruby's numbers
+answer what `object == self` does, as in CRuby.
+
 ## Cost
 
 The gem defines `MRB_USE_COERCE` for the build. Without it, the calls in
