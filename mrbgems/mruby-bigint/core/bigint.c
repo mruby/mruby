@@ -29,7 +29,6 @@
 /* Forward declarations */
 static void mpz_mul_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e);
 static void mpz_div_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, size_t e);
-static void mpz_mod_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e);
 static void mpz_set_int(mpz_ctx_t *ctx, mpz_t *y, mrb_int v);
 static void mpz_mul(mpz_ctx_t *ctx, mpz_t *ww, mpz_t *u, mpz_t *v);
 static size_t mpz_trailing_zeros(mpz_t *x);
@@ -2545,9 +2544,10 @@ udiv(mpz_ctx_t *ctx, mpz_t *qq, mpz_t *rr, mpz_t *xx, mpz_t *yy)
     return 0;
   }
   else if (cmp < 0) {
+    int nonzero = !uzero_p(xx);
+    if (rr && rr != xx) mpz_set(ctx, rr, xx);
     if (qq) zero(qq);
-    if (rr) mpz_set(ctx, rr, xx);
-    return !uzero_p(xx);
+    return nonzero;
   }
 
   mrb_assert(yy->sn != 0);      /* divided by zero */
@@ -2857,7 +2857,7 @@ char_to_digit(char c, mrb_int base)
 
 #define DC_SET_STR_THRESHOLD 128
 
-static size_t mpz_str_to_decimal(const char *s, mrb_int len, mp_limb *decimal_out, mrb_int *effective_len);
+static size_t mpz_str_to_decimal(const char *s, mrb_int len, mp_limb *decimal_out);
 static size_t mpz_decimal_to_binary(const mp_limb *decimal, size_t decimal_size, mp_limb *limbs_out);
 static void mpz_decimal_to_binary_dc(mpz_ctx_t *ctx, mpz_t *out, const mp_limb *decimal, size_t n);
 
@@ -2900,8 +2900,7 @@ mpz_init_set_str(mpz_ctx_t *ctx, mpz_t *x, const char *s, mrb_int len, mrb_int b
         decimal = temp_alloc(ctx, NULL, decimal_alloc);
       }
 
-      mrb_int effective_len;
-      size_t decimal_size = mpz_str_to_decimal(s, len, decimal, &effective_len);
+      size_t decimal_size = mpz_str_to_decimal(s, len, decimal);
 
       /* Trim leading zero chunks (decimal[] is LSB-first) */
       while (decimal_size > 0 && decimal[decimal_size - 1] == 0) {
@@ -3030,7 +3029,7 @@ mpz_init_set_str(mpz_ctx_t *ctx, mpz_t *x, const char *s, mrb_int len, mrb_int b
 
 /* power of base no bigger than DIG_BASE */
 /* power of 2 is handled differently */
-static const mp_limb base_limit[34*2] = {
+static const mp_limb base_limit[34] = {
 #ifdef MRB_NO_MPZ64BIT
   59049,        // 3^10
   0,            // 4^8 (skip)
@@ -3124,15 +3123,14 @@ static const mp_limb base_limit[34*2] = {
 typedef struct {
   mpz_t lo_stack[DC_MAX_DEPTH]; /* Depth-indexed lo buffers */
   mrb_bool lo_init[DC_MAX_DEPTH]; /* Initialized flags per depth */
-  mpz_t q5;       /* Quotient from division by 5^k */
+  mpz_t q5;       /* Quotient from shift + division by 5^k */
   mpz_t r5;       /* Remainder from division by 5^k */
-  mpz_t q5_low;   /* Low bits of q5 for mod 2^k */
   mpz_t tmp;      /* Temporary for base case (in-place division) */
   mrb_bool initialized;
 } dc_get_str_scratch_t;
 
 static void
-dc_scratch_init(mpz_ctx_t *ctx, dc_get_str_scratch_t *scratch, size_t max_limbs)
+dc_scratch_init(mpz_ctx_t *ctx, dc_get_str_scratch_t *scratch, size_t max_limbs, size_t max_rem_limbs)
 {
   if (scratch->initialized) return;
 
@@ -3141,11 +3139,11 @@ dc_scratch_init(mpz_ctx_t *ctx, dc_get_str_scratch_t *scratch, size_t max_limbs)
     scratch->lo_init[i] = FALSE;
   }
 
-  /* Preallocate other scratch buffers with estimated sizes */
+  /* Preallocate scratch buffers with tight sizes */
+  size_t base_limbs = (DC_GET_STR_THRESHOLD * 4 / DIG_SIZE) + 4;
   mpz_init_heap(ctx, &scratch->q5, max_limbs);
-  mpz_init_heap(ctx, &scratch->r5, max_limbs);
-  mpz_init_heap(ctx, &scratch->q5_low, max_limbs);
-  mpz_init_heap(ctx, &scratch->tmp, max_limbs);
+  mpz_init_heap(ctx, &scratch->r5, max_rem_limbs);
+  mpz_init_heap(ctx, &scratch->tmp, base_limbs);
   scratch->initialized = TRUE;
 }
 
@@ -3163,7 +3161,6 @@ dc_scratch_clear(mpz_ctx_t *ctx, dc_get_str_scratch_t *scratch)
 
   mpz_clear(ctx, &scratch->q5);
   mpz_clear(ctx, &scratch->r5);
-  mpz_clear(ctx, &scratch->q5_low);
   mpz_clear(ctx, &scratch->tmp);
   scratch->initialized = FALSE;
 }
@@ -3221,6 +3218,12 @@ mpz_get_str_dc_recur(mpz_ctx_t *ctx, char *s, mpz_t *x, size_t num_digits,
                   mpz_t *pow5, size_t num_powers, size_t depth,
                   dc_get_str_scratch_t *scratch)
 {
+  /* Short-circuit zero subtrees */
+  if (zero_p(x)) {
+    memset(s, '0', num_digits);
+    return;
+  }
+
   /* Base case: use simple conversion for small numbers */
   if (num_digits <= DC_GET_STR_THRESHOLD || num_powers == 0) {
     /* Convert to string in reverse order using batch extraction */
@@ -3228,9 +3231,6 @@ mpz_get_str_dc_recur(mpz_ctx_t *ctx, char *s, mpz_t *x, size_t num_digits,
 
     /* Use scratch buffer for working copy */
     mpz_t *tmp = &scratch->tmp;
-
-    /* Ensure tmp has enough capacity and copy x */
-    mpz_realloc(ctx, tmp, x->sz);
     mpz_set(ctx, tmp, x);
 
     while (pos > 0 && !zero_p(tmp)) {
@@ -3282,85 +3282,74 @@ mpz_get_str_dc_recur(mpz_ctx_t *ctx, char *s, mpz_t *x, size_t num_digits,
   /*
    * Optimization: Use the factorization 10^k = 2^k * 5^k
    *
-   * Instead of dividing by 10^k directly:
-   * 1. Divide by 5^k (smaller divisor = faster division)
-   * 2. Use bit operations to handle the 2^k part
-   *
-   * If x = hi * 10^k + lo, and we compute q5 = x / 5^k, r5 = x % 5^k:
-   *   hi = q5 >> k  (right shift by k bits)
-   *   lo = (q5 & ((1<<k)-1)) * 5^k + r5
+   * Shift by 2^k BEFORE dividing by 5^k:
+   *   x  = q2 * 2^k + x_low,   where q2 = x >> k, x_low = x & (2^k - 1)
+   *   q2 = hi * 5^k + rem,     where 0 <= rem < 5^k
+   * Then:
+   *   x  = hi * 10^k + ((rem << k) | x_low)
+   * So hi is already floor(x / 10^k) and lo needs no multiply or add.
    */
+  size_t hi_digits = num_digits - split_digits;
+  size_t digs = split_digits / DIG_SIZE;
+  size_t bs = split_digits % DIG_SIZE;
 
-  /* Reuse scratch buffers: q5, r5, q5_low */
-  mpz_t *q5 = &scratch->q5;
-  mpz_t *r5 = &scratch->r5;
-  mpz_t *q5_low = &scratch->q5_low;
-
-  /* Step 1: Divide by 5^k (cheaper than dividing by 10^k) */
-  mpz_mdivmod(ctx, q5, r5, x, &pow5[split_idx]);
-  r5->sn = (r5->sn < 0) ? -r5->sn : r5->sn;
-
-  /* Step 2: Extract q5_low = q5 mod 2^k BEFORE modifying q5 */
-  mpz_mod_2exp(ctx, q5_low, q5, (mrb_int)split_digits);
-
-  /* Step 3: hi = q5 >> k - shift q5 in place to reuse as hi */
-  /* This avoids allocating a separate hi buffer */
-  mpz_t *hi = q5;  /* Reuse q5 as hi after shifting */
-  {
-    size_t limb_shift = split_digits / DIG_SIZE;
-    size_t bit_shift = split_digits % DIG_SIZE;
-
-    if (limb_shift >= q5->sz) {
-      zero(q5);
-    }
-    else {
-      size_t new_sz = q5->sz - limb_shift;
-      /* Shift limbs down */
-      memmove(q5->p, q5->p + limb_shift, new_sz * sizeof(mp_limb));
-      q5->sz = new_sz;
-      /* Apply bit shift if needed */
-      if (bit_shift > 0) {
-        mpn_rshift(q5->p, q5->p, q5->sz, (unsigned int)bit_shift);
-      }
-      trim(q5);
-    }
-  }
-
-  /* Step 4: lo = q5_low * 5^k + r5 - use depth-indexed lo buffer */
-  if (depth >= DC_MAX_DEPTH) {
-    /* Fallback: allocate fresh if depth exceeds limit (shouldn't happen) */
-    mpz_t lo;
-    mpz_init(ctx, &lo);
-    mpz_mul(ctx, &lo, q5_low, &pow5[split_idx]);
-    mpz_add(ctx, &lo, &lo, r5);
-    lo.sn = (lo.sn < 0) ? -lo.sn : lo.sn;
-
-    size_t hi_digits = num_digits - split_digits;
-    mpz_get_str_dc_recur(ctx, s, hi, hi_digits, pow5, split_idx, depth + 1, scratch);
-    mpz_get_str_dc_recur(ctx, s + hi_digits, &lo, split_digits, pow5, split_idx, depth + 1, scratch);
-    mpz_clear(ctx, &lo);
+  /* If x < 2^k (< 10^k), high digits are all zero; recurse directly on x */
+  if (digs >= x->sz || (digs == x->sz - 1 && bs > 0 && (x->p[digs] >> bs) == 0)) {
+    memset(s, '0', hi_digits);
+    mpz_get_str_dc_recur(ctx, s + hi_digits, x, split_digits, pow5, split_idx, depth + 1, scratch);
     return;
   }
 
-  /* Initialize lo_stack[depth] on first use at this depth */
+  mrb_assert(depth < DC_MAX_DEPTH);
   mpz_t *lo = &scratch->lo_stack[depth];
+  size_t lo_cap = pow5[split_idx].sz + digs + (bs ? 1 : 0);
   if (!scratch->lo_init[depth]) {
-    /* Allocate with appropriate size for this depth level */
-    /* At depth d, lo is roughly x->sz / 2^(d+1) limbs, plus some margin */
-    size_t est_limbs = (x->sz >> 1) + 2;
-    mpz_init_heap(ctx, lo, est_limbs);
+    mpz_init_heap(ctx, lo, lo_cap);
     scratch->lo_init[depth] = TRUE;
   }
+  else {
+    mpz_realloc(ctx, lo, lo_cap);
+  }
 
-  mpz_mul(ctx, lo, q5_low, &pow5[split_idx]);
-  mpz_add(ctx, lo, lo, r5);
-  lo->sn = (lo->sn < 0) ? -lo->sn : lo->sn;
+  /* Save low k bits of x into lo before q5 (which may alias x) is modified */
+  if (digs > 0) {
+    mpn_copyi(lo->p, x->p, digs);
+  }
+  mp_limb lo_mid = bs ? (x->p[digs] & (((mp_limb)1 << bs) - 1)) : 0;
 
-  /* Recursively convert high part (using q5 which now contains hi) */
-  size_t hi_digits = num_digits - split_digits;
-  mpz_get_str_dc_recur(ctx, s, hi, hi_digits, pow5, split_idx, depth + 1, scratch);
+  mpz_t *q5 = &scratch->q5;
+  mpz_t *r5 = &scratch->r5;
 
-  /* Recursively convert low part (exactly split_digits digits with padding) */
+  /* Step 1: q2 = x >> k */
+  mpz_div_2exp(ctx, q5, x, split_digits);
+
+  /* Step 2: (hi, rem) = udiv(q2, 5^k) */
+  udiv(ctx, q5, r5, q5, &pow5[split_idx]);
+
+  /* Step 3: lo = (rem << k) | (x & (2^k - 1)) */
+  if (zero_p(r5)) {
+    if (bs > 0) {
+      lo->p[digs] = lo_mid;
+      lo->sz = digs + 1;
+    }
+    else {
+      lo->sz = digs;
+    }
+  }
+  else if (bs > 0) {
+    lo->p[digs + r5->sz] = mpn_lshift(lo->p + digs, r5->p, r5->sz, (unsigned int)bs);
+    lo->p[digs] |= lo_mid;
+    lo->sz = digs + r5->sz + 1;
+  }
+  else {
+    mpn_copyi(lo->p + digs, r5->p, r5->sz);
+    lo->sz = digs + r5->sz;
+  }
+  lo->sn = 1;
+  trim(lo);
+
+  /* Recursively convert high part (q5 holds hi) and low part */
+  mpz_get_str_dc_recur(ctx, s, q5, hi_digits, pow5, split_idx, depth + 1, scratch);
   mpz_get_str_dc_recur(ctx, s + hi_digits, lo, split_digits, pow5, split_idx, depth + 1, scratch);
 }
 
@@ -3369,11 +3358,10 @@ mpz_get_str_dc_recur(mpz_ctx_t *ctx, char *s, mpz_t *x, size_t num_digits,
  * Returns pointer to start of string (after optional sign).
  *
  * Optimization: Uses 10^k = 2^k * 5^k factorization.
- * Dividing by 5^k is ~30% faster than dividing by 10^k because
- * 5^k has fewer bits (2.32k vs 3.32k). The 2^k part is handled
- * with fast bit shifts.
+ * Shifting out 2^k before dividing by 5^k shrinks the dividend and
+ * avoids reconstructing lo with a multiply and add.
  */
-#define MAX_POWERS 64
+#define MAX_POWERS 32
 
 struct mpz_get_str_dc_data {
   mpz_ctx_t *ctx;
@@ -3413,9 +3401,10 @@ mpz_get_str_dc_body(mrb_state *mrb, void *userdata)
   /* Shallow positive view of x (mpz_get_str_dc_recur does not mutate x) */
   mpz_t abs_x = *x;
   abs_x.sn = 1;
+  trim(&abs_x);
 
-  /* Initialize scratch buffers for base case optimization */
-  dc_scratch_init(ctx, &d->scratch, x->sz);
+  /* Initialize scratch buffers for D&C and base case */
+  dc_scratch_init(ctx, &d->scratch, abs_x.sz, d->pow5[d->num_powers - 1].sz + 1);
 
   /* Do the recursive conversion (starting at depth 0) */
   mpz_get_str_dc_recur(ctx, s, &abs_x, num_digits, d->pow5, d->num_powers, 0, &d->scratch);
@@ -3508,20 +3497,10 @@ mpz_base_convert_decimal(const mp_limb *limbs, size_t size, mp_limb *decimal_out
  * Parse decimal string into decimal-base array.
  * Parses in chunks of DECIMAL_DIGITS_CONV digits from right to left.
  * Returns number of decimal base digits written to decimal_out.
- * Also returns the effective string length (excluding underscores) via *effective_len.
  */
 static size_t
-mpz_str_to_decimal(const char *s, mrb_int len, mp_limb *decimal_out, mrb_int *effective_len)
+mpz_str_to_decimal(const char *s, mrb_int len, mp_limb *decimal_out)
 {
-  /* First pass: count effective digits (excluding underscores) */
-  mrb_int eff_len = 0;
-  for (mrb_int i = 0; i < len; i++) {
-    if (s[i] != '_') eff_len++;
-  }
-  *effective_len = eff_len;
-
-  if (eff_len == 0) return 0;
-
   /* Parse from right to left in chunks of DECIMAL_DIGITS_CONV digits */
   size_t decimal_size = 0;
   mrb_int pos = len - 1;
@@ -4047,62 +4026,6 @@ mpz_neg(mpz_ctx_t *ctx, mpz_t *x, mpz_t *y)
   mpz_set(ctx, x, y);
   trim(x);
   x->sn = -(y->sn);
-}
-
-/* Fast modular reduction by power of 2: z = x mod 2^e */
-static void
-mpz_mod_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e)
-{
-  if (e <= 0) {
-    zero(z);
-    trim(z);
-    return;
-  }
-
-  size_t eint = e / DIG_SIZE;
-  size_t bs = e % DIG_SIZE;
-  size_t sz = x->sz;
-
-  if (eint >= sz) {
-    /* x < 2^e, so x mod 2^e = x */
-    if (z != x) {
-      mpz_set(ctx, z, x);
-      trim(z);
-    }
-    return;
-  }
-
-  /* Need to mask off high bits */
-  size_t result_sz = eint + (bs > 0 ? 1 : 0);
-
-  /* Handle the case where z == x (in-place operation) */
-  if (z == x) {
-    /* In-place modification */
-    z->sz = result_sz;
-
-    /* Mask partial limb if needed */
-    if (bs > 0) {
-      mp_limb mask = ((mp_limb)1 << bs) - 1;
-      z->p[eint] &= mask;
-    }
-  }
-  else {
-    /* z != x, write directly into z without clear + re-init */
-    mpz_realloc(ctx, z, result_sz);
-    z->sn = x->sn;
-    z->sz = result_sz;
-
-    /* Copy full limbs */
-    mpn_copyi(z->p, x->p, eint);
-
-    /* Mask partial limb if needed */
-    if (bs > 0) {
-      mp_limb mask = ((mp_limb)1 << bs) - 1;
-      z->p[eint] = x->p[eint] & mask;
-    }
-  }
-
-  trim(z);
 }
 
 #define make_2comp(v,c) do { v=~(v)+(c); c=((v)==0 && (c));} while (0)
@@ -6116,6 +6039,7 @@ mrb_bint_to_s(mrb_state *mrb, mrb_value x, mrb_int base)
   MPZ_CTX_INIT(mrb, ctx, pool);
   mpz_get_str(ctx, RSTRING_PTR(str), len, base, &a);
   RSTR_SET_LEN(RSTRING(str), strlen(RSTRING_PTR(str)));
+  RSTR_CODERANGE_SET(RSTRING(str), MRB_STR_CODERANGE_7BIT);
   return str;
 }
 
