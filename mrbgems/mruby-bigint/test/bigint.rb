@@ -1342,3 +1342,52 @@ assert('Integer.sqrt edge cases for Bigint (isqrt64 fast path and Newton-Raphson
 
   assert_raise(ArgumentError) { Integer.sqrt(-(1 << 100)) }
 end
+assert('Bigint squaring (schoolbook, Karatsuba, Toom-3) and asymmetric multiplication') do
+  # Verify squaring against x * (x + 1) - x across limb boundaries (32-bit limbs)
+  # covering schoolbook (<32), Karatsuba (32..99), and Toom-3 (>=100).
+  [1, 2, 15, 31, 32, 33, 47, 48, 63, 64, 65, 99, 100, 101, 140].each do |limbs|
+    bits = limbs * 32
+    # Dense pseudo-random-like pattern with varying low/high halves
+    x = ((1 << bits) - 1) / 3 + (1 << (bits - 1)) + limbs * 0x123456789
+    expected = x * (x + 1) - x
+    assert_equal expected, x * x, "x*x limbs=#{limbs}"
+    assert_equal expected, x ** 2, "x**2 limbs=#{limbs}"
+    assert_equal expected, (-x) * (-x), "(-x)*(-x) limbs=#{limbs}"
+    assert_equal(-expected, x * (-x), "x*(-x) limbs=#{limbs}")
+
+    # Equal halves: x0 == x1 (exercises diff == 0 in Karatsuba squaring)
+    half_bits = (limbs / 2) * 32
+    if half_bits > 0
+      h = ((1 << half_bits) - 1) / 5 + 1
+      eq_x = (h << half_bits) + h
+      assert_equal eq_x * (eq_x + 1) - eq_x, eq_x ** 2, "eq_halves limbs=#{limbs}"
+    end
+
+    # All-ones (2^bits - 1) and powers of 2 (2^bits)
+    ones = (1 << bits) - 1
+    assert_equal((1 << (2 * bits)) - (1 << (bits + 1)) + 1, ones ** 2)
+    assert_equal((1 << (2 * bits)) - (1 << (bits + 1)) + 1, ones * ones)
+    pow2 = 1 << bits
+    assert_equal(1 << (2 * bits), pow2 ** 2)
+    assert_equal(1 << (2 * bits), pow2 * pow2)
+    # Near all-ones (max carry without hitting all-ones fast path)
+    near_ones = ones - 2
+    assert_equal near_ones * (near_ones + 1) - near_ones, near_ones ** 2
+  end
+
+  # Asymmetric balance multiplication (min_sz >= 100 limbs, max_sz >= 2 * min_sz)
+  # including leftover chunk, zero middle chunk, and negative signs.
+  b = ((1 << 3300) - 1) / 7 + (1 << 3299)
+  a_dense = ((1 << 11000) - 1) / 3 + (1 << 10999)
+  a_gap = (1 << 10500) + 123456789012345678901234567890 + ((1 << 3400) - 1) / 5
+  [a_dense, a_gap].each do |a|
+    # Check distributive law: a * b + a * 1 == a * (b + 1) and (a * b) / b == a
+    prod = a * b
+    assert_equal a, prod / b
+    assert_equal 0, prod % b
+    assert_equal prod + a, a * (b + 1)
+    assert_equal(-prod, (-a) * b)
+    assert_equal(-prod, a * (-b))
+    assert_equal prod, (-a) * (-b)
+  end
+end
