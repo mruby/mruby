@@ -1121,47 +1121,56 @@ static mrb_value int_ceil_by(mrb_state *mrb, mrb_value x, mrb_value f);
 static mrb_value int_floor_by(mrb_state *mrb, mrb_value x, mrb_value f);
 static mrb_value int_round_by(mrb_state *mrb, mrb_value x, mrb_value f);
 
+static inline mrb_bool
+no_args_p(mrb_state *mrb)
+{
+  mrb_callinfo *ci = mrb->c->ci;
+  return ci->n == 0 && !ci->kw;
+}
+
 static mrb_value
 flo_rounding(mrb_state *mrb, mrb_value num, double (*func)(double),
              mrb_value (*int_func)(mrb_state*, mrb_value, mrb_value))
 {
   mrb_float f = mrb_float(num);
-  mrb_int ndigits = 0;
 #ifdef MRB_USE_FLOAT32
   const int fprec =  7;
 #else
   const int fprec =  15;
 #endif
 
-  mrb_get_args(mrb, "|i", &ndigits);
-  if (f == 0.0) {
-    return ndigits > 0 ? mrb_float_value(mrb, f) : mrb_fixnum_value(0);
-  }
-  if (ndigits > 0) {
-    if (ndigits > fprec) return num;
-    mrb_float d = pow(10, (double)ndigits);
-    f = func(f * d) / d;
-    mrb_check_num_exact(mrb, f);
-    return mrb_float_value(mrb, f);
-  }
-  if (ndigits < 0) {
-    mrb_float t = func(f);
-    mrb_check_num_exact(mrb, t);
-#ifndef MRB_USE_BIGINT
-    if (FIXABLE_FLOAT(t))
-#endif
-    {
-      /* round the integer part, as CRuby does, so the result is exact */
-      mrb_value i = flo_rounding_int(mrb, t);
-      mrb_value unit = int_rounding_unit(mrb, i, ndigits);
-      if (!mrb_undef_p(unit)) return int_func(mrb, i, unit);
+  if (!no_args_p(mrb)) {
+    mrb_int ndigits = 0;
+    mrb_get_args(mrb, "|i", &ndigits);
+    if (f == 0.0) {
+      return ndigits > 0 ? mrb_float_value(mrb, f) : mrb_fixnum_value(0);
     }
-    mrb_float d = pow(10, -(double)ndigits);
-    f = func(f / d) * d;
+    if (ndigits > 0) {
+      if (ndigits > fprec) return num;
+      mrb_float d = pow(10, (double)ndigits);
+      f = func(f * d) / d;
+      mrb_check_num_exact(mrb, f);
+      return mrb_float_value(mrb, f);
+    }
+    if (ndigits < 0) {
+      mrb_float t = func(f);
+      mrb_check_num_exact(mrb, t);
+#ifndef MRB_USE_BIGINT
+      if (FIXABLE_FLOAT(t))
+#endif
+      {
+        /* round the integer part, as CRuby does, so the result is exact */
+        mrb_value i = flo_rounding_int(mrb, t);
+        mrb_value unit = int_rounding_unit(mrb, i, ndigits);
+        if (!mrb_undef_p(unit)) return int_func(mrb, i, unit);
+      }
+      mrb_float d = pow(10, -(double)ndigits);
+      f = func(f / d) * d;
+      goto finish;
+    }
   }
-  else {                        /* ndigits == 0 */
-    f = func(f);
-  }
+  f = func(f);
+finish:
   mrb_check_num_exact(mrb, f);
   return flo_rounding_int(mrb, f);
 }
@@ -1291,63 +1300,62 @@ flo_ceil(mrb_state *mrb, mrb_value num)
 static mrb_value
 flo_round(mrb_state *mrb, mrb_value num)
 {
-  double number, f;
+  double number = mrb_float(num);
   mrb_int ndigits = 0;
 
-  mrb_get_args(mrb, "|i", &ndigits);
-  number = mrb_float(num);
-
-  if (0 < ndigits && (isinf(number) || isnan(number))) {
-    return num;
-  }
-  mrb_check_num_exact(mrb, number);
-
-#ifndef MRB_USE_BIGINT
-  if (ndigits < 0 && FIXABLE_FLOAT(number))
-#else
-  if (ndigits < 0)
-#endif
-  {
-    /* round the truncated value, as CRuby does, so the result is exact */
-    mrb_value i = flo_to_i(mrb, num);
-    mrb_value unit = int_rounding_unit(mrb, i, ndigits);
-    if (!mrb_undef_p(unit)) return int_round_by(mrb, i, unit);
+  if (!no_args_p(mrb)) {
+    mrb_get_args(mrb, "|i", &ndigits);
   }
 
-  f = 1.0;
-  if (ndigits < -DBL_MAX_10_EXP-1) return mrb_fixnum_value(0);
-
-  mrb_int i = ndigits >= 0 ? ndigits : -ndigits;
-  if (ndigits > DBL_DIG+2) return num;
-  while  (--i >= 0)
-    f = f*10.0;
-
-  if (isinf(f)) {
-    if (ndigits < 0) number = 0;
+  if (ndigits == 0) {
+    mrb_check_num_exact(mrb, number);
+    number = round(number);
   }
   else {
-    double d;
+    double f;
 
-    if (ndigits < 0) number /= f;
-    else number *= f;
-
-    /* home-made inline implementation of round(3) */
-    if (number > 0.0) {
-      d = floor(number);
-      number = d + (number - d >= 0.5);
+    if (0 < ndigits && (isinf(number) || isnan(number))) {
+      return num;
     }
-    else if (number < 0.0) {
-      d = ceil(number);
-      number = d - (d - number >= 0.5);
+    mrb_check_num_exact(mrb, number);
+
+#ifndef MRB_USE_BIGINT
+    if (ndigits < 0 && FIXABLE_FLOAT(number))
+#else
+    if (ndigits < 0)
+#endif
+    {
+      /* round the truncated value, as CRuby does, so the result is exact */
+      mrb_value i = flo_to_i(mrb, num);
+      mrb_value unit = int_rounding_unit(mrb, i, ndigits);
+      if (!mrb_undef_p(unit)) return int_round_by(mrb, i, unit);
     }
 
-    if (ndigits < 0) number *= f;
-    else number /= f;
-  }
+    f = 1.0;
+    if (ndigits < -DBL_MAX_10_EXP-1) return mrb_fixnum_value(0);
 
-  if (ndigits > 0) {
-    if (!isfinite(number)) return num;
-    return mrb_float_value(mrb, number);
+    mrb_int i = ndigits >= 0 ? ndigits : -ndigits;
+    if (ndigits > DBL_DIG+2) return num;
+    while (--i >= 0)
+      f = f*10.0;
+
+    if (isinf(f)) {
+      if (ndigits < 0) number = 0;
+    }
+    else {
+      if (ndigits < 0) number /= f;
+      else number *= f;
+
+      number = round(number);
+
+      if (ndigits < 0) number *= f;
+      else number /= f;
+    }
+
+    if (ndigits > 0) {
+      if (!isfinite(number)) return num;
+      return mrb_float_value(mrb, number);
+    }
   }
 #ifdef MRB_USE_BIGINT
   return flo_rounding_int(mrb, number);
@@ -1372,9 +1380,6 @@ flo_to_i(mrb_state *mrb, mrb_value num)
     mrb_int_overflow(mrb, "to_i");
 #endif
   }
-  if (f > 0.0) f = floor(f);
-  if (f < 0.0) f = ceil(f);
-
   return mrb_int_value(mrb, (mrb_int)f);
 }
 
@@ -1390,7 +1395,11 @@ flo_to_i(mrb_state *mrb, mrb_value num)
 static mrb_value
 flo_truncate(mrb_state *mrb, mrb_value num)
 {
-  if (signbit(mrb_float(num))) return flo_ceil(mrb, num);
+  mrb_float f = mrb_float(num);
+  if (no_args_p(mrb) && FIXABLE_FLOAT(f)) {
+    return mrb_int_value(mrb, (mrb_int)f);
+  }
+  if (signbit(f)) return flo_ceil(mrb, num);
   return flo_floor(mrb, num);
 }
 
