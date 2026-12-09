@@ -6476,7 +6476,7 @@ mrb_bint_and(mrb_state *mrb, mrb_value x, mrb_value y)
   if (mrb_integer_p(y)) {
     mrb_int z = mrb_integer(y);
     if (z == 0) return mrb_fixnum_value(0);
-    if (z > 0 && (mp_dbl_limb)z < DIG_BASE) {
+    if (z > 0 && (mrb_uint)z <= DIG_MASK) {
       mp_limb v = a.p[0];
       /* a negative value meets the mask as its two's complement; only the
          lowest limb can reach z, and its complement is ~p[0]+1 with nothing
@@ -6530,7 +6530,7 @@ mrb_bint_xor(mrb_state *mrb, mrb_value x, mrb_value y)
   if (mrb_integer_p(y) && a.sn > 0) {
     mrb_int z = mrb_integer(y);
     if (z == 0) return x;
-    if (0 < z && (mp_dbl_limb)z < DIG_BASE) {
+    if (0 < z && (mrb_uint)z <= DIG_MASK) {
       mpz_init_set(ctx, &c, &a);
       if (a.sz == 0) {
         mpz_realloc(ctx, &c, 1);

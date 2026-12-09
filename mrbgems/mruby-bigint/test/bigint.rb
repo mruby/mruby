@@ -1637,3 +1637,14 @@ assert('Bigint right shift full-shift-out and negative low-bit rounding') do
   assert_equal(0, (1 << 200) >> 201)
   assert_equal(1, (1 << 200) >> 200)
 end
+
+assert('Bigint & and ^ with an Integer wider than a limb') do
+  # the single-limb fast path must not take an operand that only looks
+  # small once cut to a double limb (16-bit limbs keep a 32-bit one)
+  big = (1 << 100) + 0x123456789abcdef
+  assert_equal 1099511627883, big & ((1 << 40) + 123)
+  assert_equal 1267650600228311385926408064404, big ^ ((1 << 40) + 123)
+  assert_equal 1267650600228311387025919692287, big | ((1 << 40) + 123)
+  assert_equal 5, big & ((1 << 20) + 5)
+  assert_equal 1267650600228311387025920740842, big ^ ((1 << 20) + 5)
+end
