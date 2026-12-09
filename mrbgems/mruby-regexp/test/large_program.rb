@@ -16,3 +16,33 @@ assert('Regexp program past 65535 instructions') do
   lit = Regexp.union(words[0, 3000] + ["end"])
   assert_equal 4, "the end" =~ lit
 end
+
+assert('Regexp compilation with many quantifiers, alternations, and multi-branch lookbehinds') do
+  # Many sequential optional / star / ranged / possessive quantifiers
+  re_q = Regexp.new((1..300).map { |i| "a#{i % 10}?b*c{0,2}" }.join)
+  assert_true re_q.match?("a1" + ("a" * 300))
+  assert_true re_q.match?("a" * 300)
+  assert_false re_q.match?("z" * 10)
+
+  # Many alternations inside a long sequence
+  re_alt = Regexp.new((1..200).map { |i| "(?:x#{i}|y#{i}|z#{i})" }.join)
+  sample = (1..200).map { |i| (i % 3 == 0 ? "x" : (i % 3 == 1 ? "y" : "z")) + i.to_s }.join
+  assert_equal 0, (sample =~ re_alt)
+  assert_equal sample, $~[0]
+  assert_nil ("nope" =~ re_alt)
+
+  # Multi-branch variable-width lookbehind after preceding code (fixup_from = sub_start)
+  need_backtracking_stack
+  prefix_part = (1..40).map { |i| "k#{i}?" }.join
+  lb_re = Regexp.new("(?:" + prefix_part + ")?(?<=a|bc|def|ghij)TARGET")
+  assert_equal "TARGET", "aTARGET"[lb_re]
+  assert_equal "TARGET", "bcTARGET"[lb_re]
+  assert_equal "TARGET", "defTARGET"[lb_re]
+  assert_equal "TARGET", "ghijTARGET"[lb_re]
+  assert_nil "zzTARGET"[lb_re]
+
+  # Possessive quantifier + {0} with capture group + deferred lookbehind
+  re_mix = Regexp.new("(?<g>ab){0}(?<=\\g<g>)(?:c?)*+d*e")
+  assert_equal "ccde", "abccde"[re_mix]
+  assert_nil "xxccde"[re_mix]
+end
