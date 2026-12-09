@@ -15,6 +15,18 @@
 #include <string.h>
 #include <math.h>
 #include <stdint.h>
+#include <float.h>
+#if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0
+#if defined(__has_include)
+#if __has_include(<fenv.h>)
+#include <fenv.h>
+#define FP_USCALE_HAVE_FENV 1
+#endif
+#elif (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L) || defined(_MSC_VER) || defined(__cplusplus)
+#include <fenv.h>
+#define FP_USCALE_HAVE_FENV 1
+#endif
+#endif
 
 /* ======== Platform support ======== */
 
@@ -1076,6 +1088,14 @@ static void shortest(mrb_float f, uint64_t *d, int *p)
   *p = -(*p);
 }
 
+#if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0 && defined(FP_USCALE_HAVE_FENV) && defined(FE_TONEAREST)
+static const double exact_pow10[23] = {
+  1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,
+  1e8,  1e9,  1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+  1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+};
+#endif
+
 static double parse_decimal(uint64_t d, int p)
 {
   int b, lp, e;
@@ -1083,6 +1103,15 @@ static double parse_decimal(uint64_t d, int p)
   uint64_t m;
 
   if (d == 0) return 0.0;
+
+  if (d <= (1ULL << 53)) {
+    if (p == 0) return (double)d;
+#if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0 && defined(FP_USCALE_HAVE_FENV) && defined(FE_TONEAREST)
+    if (p >= -22 && p <= 22 && fegetround() == FE_TONEAREST) {
+      return p > 0 ? (double)d * exact_pow10[p] : (double)d / exact_pow10[-p];
+    }
+#endif
+  }
 
   b = bits_len64(d);
   lp = log2_pow10(p);
