@@ -340,11 +340,14 @@ op_holds_code_index(uint8_t op)
 
 /* Open `count` slots at position `pos` by shifting the code once, and leave
    RE_JMP placeholders in them for the caller to fill. Adjusts code indices
-   so they still point at the same instructions. An alternation reserves its
-   whole SPLIT chain here in one call: the shift and the fixup below each walk
-   the code, so a reservation per branch would walk it once per branch. */
+   from `fixup_from` onwards so they still point at the same instructions:
+   during left-to-right parsing no completed construct before `pos` holds a
+   patched index past `pos`, so callers pass `pos + count` except
+   add_lookbehind_widths(), which inserts into an already-closed alternation
+   and passes `sub_start`. An alternation reserves its whole SPLIT chain here
+   in one call so the shift and fixup each run once for the whole group. */
 static void
-insert_insts(re_compiler *c, uint32_t pos, uint32_t count)
+insert_insts(re_compiler *c, uint32_t pos, uint32_t count, uint32_t fixup_from)
 {
   /* The alternation record is positions this does not adjust, so an insertion
      is the end of it; see the record in re_compiler. The alternation that
@@ -352,11 +355,21 @@ insert_insts(re_compiler *c, uint32_t pos, uint32_t count)
      read what it needs of the record before it inserts anything, so nothing
      that needs the record loses it here. */
   c->alt_count = 0;
-  for (uint32_t i = 0; i < count; i++) {
-    emit(c, RE_JMP, 0, 0);  /* grow array */
+  if (count > RE_MAX_CODE_LEN || c->code_len > RE_MAX_CODE_LEN - count) {
+    compile_error(c, "regexp too large");
   }
-  uint32_t len = c->code_len - count - pos;
-  memmove(&c->pat->code[pos + count], &c->pat->code[pos], sizeof(re_inst) * len);
+  uint32_t need = c->code_len + count;
+  if (need > c->code_capa) {
+    uint32_t capa = c->code_capa ? c->code_capa : 64;
+    while (capa < need) capa *= 2;
+    c->code_capa = capa;
+    c->pat->code = (re_inst*)mrb_realloc(c->mrb, c->pat->code, sizeof(re_inst) * capa);
+  }
+  uint32_t len = c->code_len - pos;
+  c->code_len = need;
+  if (len > 0) {
+    memmove(&c->pat->code[pos + count], &c->pat->code[pos], sizeof(re_inst) * len);
+  }
   for (uint32_t i = 0; i < count; i++) {
     c->pat->code[pos + i].op = RE_JMP;
     c->pat->code[pos + i].a = 0;
@@ -374,7 +387,7 @@ insert_insts(re_compiler *c, uint32_t pos, uint32_t count)
        lies ahead of it: leaving the end at `pos` puts the inserted
        instruction after the sub-pattern rather than inside it, which is what
        the quantifier wrapping the whole group wants. */
-  for (uint32_t i = 0; i < c->code_len; i++) {
+  for (uint32_t i = fixup_from; i < c->code_len; i++) {
     if (i >= pos && i < pos + count) continue;
     if (op_holds_code_index(c->pat->code[i].op) &&
         (c->pat->code[i].offset > pos || (c->pat->code[i].offset == pos && i >= pos + count))) {
@@ -383,14 +396,23 @@ insert_insts(re_compiler *c, uint32_t pos, uint32_t count)
   }
 }
 
+/* Insert one instruction at position `pos`, fixing code indices from
+   `fixup_from` onwards; see insert_insts(). */
+static void
+insert_inst_from(re_compiler *c, uint32_t pos, uint32_t fixup_from,
+                 uint8_t op, uint8_t a, uint32_t offset)
+{
+  insert_insts(c, pos, 1, fixup_from);
+  c->pat->code[pos].op = op;
+  c->pat->code[pos].a = a;
+  c->pat->code[pos].offset = offset;
+}
+
 /* Insert one instruction at position `pos`; see insert_insts(). */
 static void
 insert_inst(re_compiler *c, uint32_t pos, uint8_t op, uint8_t a, uint32_t offset)
 {
-  insert_insts(c, pos, 1);
-  c->pat->code[pos].op = op;
-  c->pat->code[pos].a = a;
-  c->pat->code[pos].offset = offset;
+  insert_inst_from(c, pos, pos + 1, op, a, offset);
 }
 
 static int
@@ -2906,7 +2928,7 @@ add_lookbehind_widths(re_compiler *c, uint32_t lb_pos, uint32_t sub_start,
      measures is the branch behind each rewind, which the inserted
      instructions have moved but not changed. */
   for (uint32_t i = n; i > 0; i--) {
-    insert_inst(c, branch_head(c, sub_start, n, i - 1), RE_LB_WIDTH, 0, 0);
+    insert_inst_from(c, branch_head(c, sub_start, n, i - 1), sub_start, RE_LB_WIDTH, 0, 0);
   }
   body_end += n;
   for (uint32_t i = 0; i < n; i++) {
@@ -4516,7 +4538,7 @@ close_alternation(re_compiler *c, re_level *lv)
   if (lv->branches == 0) return;
   uint32_t n = lv->branches + 1;
   uint32_t split_count = n - 1;
-  insert_insts(c, lv->alt_start, split_count);
+  insert_insts(c, lv->alt_start, split_count, lv->alt_start + split_count);
   uint32_t first = lv->alt_start + split_count;  /* where branch 0 now begins */
   uint32_t end = c->code_len;
   uint32_t k = 0;
