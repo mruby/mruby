@@ -925,6 +925,86 @@ assert("String#start_with? with regexp sets the match globals") do
   assert_equal "z", $~[0]
 end
 
+assert("String#start_with? bounded at offset 0: misses, later matches, \\K, anchors, lookahead, $~") do
+  long_s = ("x" * 2000) + "needle_bar"
+
+  # Literal, prefix+required, first-byte+required, and NFA misses / later matches
+  "seed" =~ /seed/
+  assert_false long_s.start_with?(/needle_bar/)
+  assert_nil $~
+
+  "seed" =~ /seed/
+  assert_false long_s.start_with?(/needle.*bar/)
+  assert_nil $~
+
+  "seed" =~ /seed/
+  assert_false long_s.start_with?(/[a-n]+_bar/)
+  assert_nil $~
+
+  assert_true long_s.start_with?(/x+needle_bar/)
+  assert_equal long_s, $~[0]
+
+  # \K where attempt == 0 even though captures[0] > 0
+  assert_true "foobar".start_with?(/foo\Kbar/)
+  assert_equal "bar", $~[0]
+  assert_equal [3, 6], $~.offset(0)
+
+  "seed" =~ /seed/
+  assert_false "xxfoobar".start_with?(/foo\Kbar/)
+  assert_nil $~
+
+  # End anchors ($, \z, \Z) still see the full subject length
+  assert_true "hello".start_with?(/hello$/)
+  assert_equal "hello", $~[0]
+  assert_false "hello world".start_with?(/hello$/)
+  assert_nil $~
+  assert_true "hello\nworld".start_with?(/hello$/)
+  assert_false "hello\nworld".start_with?(/hello\z/)
+  assert_true "hello\n".start_with?(/hello\Z/)
+
+  # Lookahead and backreference (backtracker path)
+  assert_true "foobar".start_with?(/(?=foo)f/)
+  assert_equal "f", $~[0]
+  assert_false "barfoo".start_with?(/(?=foo)f/)
+  assert_nil $~
+  assert_true "foobar".start_with?(/(?!bar)foo/)
+  assert_true "aabb".start_with?(/(a)\1/)
+  assert_equal ["aa", "a"], $~.to_a
+  assert_false "xaa".start_with?(/(a)\1/)
+  assert_nil $~
+
+  # Empty string edge cases
+  assert_true "".start_with?(//)
+  assert_equal "", $~[0]
+  assert_true "".start_with?(/^$/)
+  assert_false "".start_with?(/a/)
+  assert_nil $~
+  assert_false "".start_with?(/[a-z]/)
+  assert_nil $~
+
+  # Missed regexp clears $~ even if a later String arg matches
+  "seed" =~ /seed/
+  assert_true "hello".start_with?(/miss/, "he")
+  assert_nil $~
+
+  # End-window and line-start skips bounded by start_cap (no over-read)
+  assert_false "hello world".start_with?(/hello(?!x)\z/)
+  assert_nil $~
+  assert_nil "xxxxxxx\nhello".rindex(/^hello/, 2)
+
+  # Multiple regexp args, frozen receiver, and UTF-8 / binary subjects
+  assert_true "hello".start_with?(/world/, /hel/)
+  assert_equal "hel", $~[0]
+  assert_true "hello".freeze.start_with?(/he/)
+  assert_equal "he", $~[0]
+  if "あ".length == 1
+    assert_true "あいう".start_with?(/あ/)
+    assert_equal "あ", $~[0]
+    assert_true "あいう".b.start_with?(/\xE3/n)
+    assert_equal "\xE3".b, $~[0]
+  end
+end
+
 assert("String#start_with? delegates every non-regexp argument") do
   assert_true "hello".start_with?("he")
   assert_false "hello".start_with?("z")

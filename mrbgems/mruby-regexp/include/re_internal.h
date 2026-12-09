@@ -696,6 +696,13 @@ int mrb_re_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
             const char *str, mrb_int len, mrb_int start,
             int *captures, int captures_size, mrb_bool binary);
 
+/* Execute a match anchored at byte offset `start` (start_limit == start):
+   only a match whose attempt begins at `start` is considered, while the
+   match itself may read through the end of `str`. Answers as mrb_re_exec(). */
+int mrb_re_exec_at(mrb_state *mrb, const mrb_regexp_pattern *pat,
+                   const char *str, mrb_int len, mrb_int start,
+                   int *captures, int captures_size, mrb_bool binary);
+
 /* Execute a match backward: the last match that starts at or before `limit`.
    Answers as mrb_re_exec() does, and clears the capture buffer itself before
    each of the searches it makes, having to make more than one. */

@@ -90,6 +90,7 @@ find_prefix_ends(const uint8_t *prefix, mrb_int plen, const char *sp, const char
 static inline const char*
 find_prefix(const uint8_t *prefix, mrb_int plen, const char *sp, const char *str_end)
 {
+  if (str_end <= sp || str_end - sp < plen) return NULL;
   const char *p = (const char*)memchr(sp, prefix[0], (size_t)(str_end - sp));
   if (!p || plen == 1) return p;
   /* A first occurrence of the first byte too near the end settles the whole
@@ -907,6 +908,7 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
       if (curr.count == 0) {
         if (pat->end_anchor != RE_END_NONE) {
           sp = skip_to_end_window(pat, sp, str_end, &eol);
+          if (sp > start_cap) break;
         }
         /* ^: every branch asserts a line start first, so only those are
            candidates. \A was folded into start_cap on entry; such a pattern
@@ -914,16 +916,19 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
            the position unchanged. */
         if (pat->anchor != RE_ANCHOR_NONE) {
           const char *skip = skip_to_line_start(str, sp, str_end);
-          if (!skip) break;
+          if (!skip || skip > start_cap) break;
           sp = skip;
         }
         if (pat->prefix_len > 0) {
-          const char *skip = skip_to_prefix(pat, sp, str_end);
+          const char *prefix_end = (str_end - start_cap > pat->prefix_len)
+                                     ? start_cap + pat->prefix_len : str_end;
+          const char *skip = skip_to_prefix(pat, sp, prefix_end);
           if (!skip) break;
           sp = skip;
         }
         else if (pat->has_first_bytes) {
-          const char *skip = skip_to_first_byte(pat, sp, str_end);
+          const char *fb_end = (start_cap < str_end) ? start_cap + 1 : str_end;
+          const char *skip = skip_to_first_byte(pat, sp, fb_end);
           if (!skip) break;
           sp = skip;
         }
@@ -2183,19 +2188,23 @@ backtrack_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
        the first-byte bitmap; the same composition as pike_vm's. */
     if (pat->end_anchor != RE_END_NONE) {
       sp = skip_to_end_window(pat, sp, str_end, &eol);
+      if (sp > start_cap) break;
     }
     if (pat->anchor != RE_ANCHOR_NONE) {
       const char *skip = skip_to_line_start(str, sp, str_end);
-      if (!skip) break;
+      if (!skip || skip > start_cap) break;
       sp = skip;
     }
     if (pat->prefix_len > 0) {
-      const char *skip = skip_to_prefix(pat, sp, str_end);
+      const char *prefix_end = (str_end - start_cap > pat->prefix_len)
+                                 ? start_cap + pat->prefix_len : str_end;
+      const char *skip = skip_to_prefix(pat, sp, prefix_end);
       if (!skip) break;
       sp = skip;
     }
     else if (pat->has_first_bytes) {
-      const char *skip = skip_to_first_byte(pat, sp, str_end);
+      const char *fb_end = (start_cap < str_end) ? start_cap + 1 : str_end;
+      const char *skip = skip_to_first_byte(pat, sp, fb_end);
       if (!skip) break;
       sp = skip;
     }
@@ -2266,9 +2275,10 @@ literal_exec(const mrb_regexp_pattern *pat,
   const char *sp = str + start;
   const char *str_end = str + len;
   mrb_int plen = pat->prefix_len;
+  const char *scan_end = (str_end - start_cap > plen) ? start_cap + plen : str_end;
 
-  while (sp + plen <= str_end && sp <= start_cap) {
-    const char *found = find_prefix(pat->prefix, plen, sp, str_end);
+  while (sp <= start_cap && scan_end - sp >= plen) {
+    const char *found = find_prefix(pat->prefix, plen, sp, scan_end);
     if (!found || found > start_cap) return 0;
     if (!binary && mrb_re_char_interior_p(str, found, str_end)) {
       sp = found + 1;  /* not a char boundary, same rule as the other engines */
@@ -2302,6 +2312,23 @@ exec_range(mrb_state *mrb, const mrb_regexp_pattern *pat,
   if (pat->is_literal) {
     return literal_exec(pat, str, len, start, start_limit, captures, captures_size, binary);
   }
+  /* When anchored to a single start offset, test prefix or first-byte at
+     that offset in O(1) before scanning the whole subject for `required`. */
+  if (start == start_limit && start >= 0 && start <= len) {
+    const char *sp = str + start;
+    const char *str_end = str + len;
+    if (pat->prefix_len > 0) {
+      if (str_end - sp < pat->prefix_len ||
+          memcmp(sp, pat->prefix, pat->prefix_len) != 0) {
+        return 0;
+      }
+    }
+    else if (pat->has_first_bytes) {
+      if (sp >= str_end || !FIRST_BYTE_OK(pat, (uint8_t)*sp)) {
+        return 0;
+      }
+    }
+  }
   /* Bytes every match holds at or after where it begins: a subject holding
      them nowhere from `start` on holds no match, which one scan answers
      before any attempt is made. */
@@ -2324,6 +2351,15 @@ mrb_re_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
   /* The end of the subject is the last position anything can start at, so
      the forward search is the unbounded case of the above. */
   return exec_range(mrb, pat, str, len, start, len, captures, captures_size, binary);
+}
+
+int
+mrb_re_exec_at(mrb_state *mrb, const mrb_regexp_pattern *pat,
+               const char *str, mrb_int len, mrb_int start,
+               int *captures, int captures_size, mrb_bool binary)
+{
+  if (start < 0 || start > len) return 0;
+  return exec_range(mrb, pat, str, len, start, start, captures, captures_size, binary);
 }
 
 /* How far the backward probe below may read before it stops being the cheap

@@ -564,8 +564,8 @@ re_check_exec_error(mrb_state *mrb, int n)
    `unread` is passed on to re_search_binary(). `literal` says what the
    MatchData records (below); the two part only in `scan`. */
 static mrb_value
-exec_match(mrb_state *mrb, mrb_value self, mrb_value str, mrb_int pos,
-           mrb_bool unread, mrb_bool literal)
+exec_match_common(mrb_state *mrb, mrb_value self, mrb_value str, mrb_int pos,
+                  mrb_bool unread, mrb_bool literal, mrb_bool at_pos)
 {
   mrb_regexp_pattern *pat;
   mrb_bool binary = re_search_binary(mrb, self, str, unread, &pat);
@@ -576,8 +576,11 @@ exec_match(mrb_state *mrb, mrb_value self, mrb_value str, mrb_int pos,
   int exec_size = pat->keep_slot ? pat->keep_slot + 2 : cap_size;
   int captures[RE_MAX_CAPTURES * 2 + 2];
   memset(captures, -1, sizeof(int) * exec_size);
-  int ncap = mrb_re_exec(mrb, pat, RSTRING_PTR(str), RSTRING_LEN(str), pos,
-                     captures, exec_size, binary);
+  int ncap = at_pos
+    ? mrb_re_exec_at(mrb, pat, RSTRING_PTR(str), RSTRING_LEN(str), pos,
+                     captures, exec_size, binary)
+    : mrb_re_exec(mrb, pat, RSTRING_PTR(str), RSTRING_LEN(str), pos,
+                  captures, exec_size, binary);
   re_check_exec_error(mrb, ncap);
 
   if (ncap == 0) {
@@ -593,6 +596,13 @@ exec_match(mrb_state *mrb, mrb_value self, mrb_value str, mrb_int pos,
     m->attempt = captures[pat->keep_slot];
   }
   return md;
+}
+
+static mrb_value
+exec_match(mrb_state *mrb, mrb_value self, mrb_value str, mrb_int pos,
+           mrb_bool unread, mrb_bool literal)
+{
+  return exec_match_common(mrb, self, str, pos, unread, literal, FALSE);
 }
 
 /*
@@ -3682,18 +3692,11 @@ str_start_with_p(mrb_state *mrb, mrb_value self)
   for (mrb_int i = 0; i < argc; i++) {
     mrb_value arg = RARRAY_PTR(args)[i];
     if (regexp_arg_p(mrb, arg)) {
-      /* A regexp is anchored at the start, not searched for, while the
-         search runs forward from its position. The engine matches leftmost,
-         so a pattern that can match at 0 does, which makes a match starting
-         at 0 the anchored answer rather than an approximation of it. */
-      mrb_value md = re_search(mrb, arg, self, 0, FALSE);
-      if (!mrb_nil_p(md)) {
-        mrb_match_data *m = DATA_GET_PTR(mrb, md, &matchdata_type, mrb_match_data);
-        if (m->attempt == 0) return mrb_true_value();
-        /* A match further along is not an answer and CRuby leaves none
-           behind for one, so clear what the search published. */
-        clear_match_globals(mrb);
-      }
+      /* Bound the search to offset 0 (start_limit == 0): only a match whose
+         attempt begins at 0 is considered, avoiding scanning the rest of
+         `self` or allocating MatchData on misses and later matches. */
+      mrb_value md = exec_match_common(mrb, arg, self, 0, FALSE, FALSE, TRUE);
+      if (!mrb_nil_p(md)) return mrb_true_value();
     }
     else if (mrb_test(mrb_funcall_argv(mrb, self, MRB_SYM_Q(__start_with), 1, &arg))) {
       return mrb_true_value();
