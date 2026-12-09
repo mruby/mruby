@@ -5677,6 +5677,108 @@ class_max_width(const re_charclass *cc)
   return (cc->num_ranges == 0 && !cc->utf8_any) ? 1 : 4;
 }
 
+/* Offset of the first occurrence of `needle` in `hay`, or -1 if absent. */
+static int32_t
+bytes_find(const uint8_t *hay, uint32_t hay_len,
+           const uint8_t *needle, uint32_t needle_len)
+{
+  for (uint32_t i = 0; i + needle_len <= hay_len; i++) {
+    if (memcmp(hay + i, needle, needle_len) == 0) return (int32_t)i;
+  }
+  return -1;
+}
+
+/* Forward-DAG maximum byte distance from pc 0.
+ * When `lit == NULL`, stops at end assertions (compute_end_anchor()) and
+ * writes the weakest assertion reached to `*end_kind_out`.
+ * When `lit != NULL`, stops at the first literal run holding `lit`
+ * (compute_required()).
+ * Returns UINT32_MAX if any path loops or reaches an unmeasurable op. */
+static RE_NOINLINE uint32_t
+dag_max_reach(const re_inst *code, uint32_t code_len,
+              const re_charclass *classes,
+              const uint32_t *run, const uint8_t *bytes,
+              const uint8_t *lit, uint32_t lit_len,
+              int32_t *dist, uint8_t *end_kind_out)
+{
+  for (uint32_t i = 0; i < code_len; i++) dist[i] = -1;
+  if (code_len > 0) dist[0] = 0;
+
+  uint8_t kind = RE_END_NONE;
+  uint32_t reach = 0;
+  mrb_bool ok = TRUE;
+  for (uint32_t pc = 0; ok && pc < code_len; pc++) {
+    int32_t d = dist[pc];
+    if (d < 0) continue;
+    if (lit && run[pc]) {
+      int32_t off = bytes_find(bytes + pc, run[pc], lit, lit_len);
+      if (off >= 0) {
+        uint32_t total = (uint32_t)d + (uint32_t)off;
+        if (total > reach) reach = total;
+        continue;
+      }
+    }
+    re_inst in = code[pc];
+    uint32_t succ[2];
+    int nsucc = 0;
+    uint32_t width = 0;
+    uint8_t here = RE_END_NONE;
+    switch (in.op) {
+    case RE_EOT: case RE_EOTNL: case RE_EOL:
+      if (!lit) {
+        here = (in.op == RE_EOT) ? RE_END_EOT
+             : (in.op == RE_EOTNL) ? RE_END_EOTNL : RE_END_EOL;
+        break;
+      }
+      succ[nsucc++] = pc + 1;
+      break;
+    case RE_SAVE:
+    case RE_BOL: case RE_BOT: case RE_GPOS:
+    case RE_WBOUND: case RE_NWBOUND:
+    case RE_ATOMIC: case RE_ATOMIC_END:
+      succ[nsucc++] = pc + 1;
+      break;
+    case RE_CHAR: case RE_BYTE:
+      width = 1;
+      succ[nsucc++] = pc + 1;
+      break;
+    case RE_ANY: case RE_ANY_NL: case RE_NCLASS:
+      width = 4;
+      succ[nsucc++] = pc + 1;
+      break;
+    case RE_CLASS:
+      width = class_max_width(&classes[in.offset]);
+      succ[nsucc++] = pc + 1;
+      break;
+    case RE_JMP:
+    case RE_LOOKAHEAD: case RE_NEG_LOOKAHEAD:
+    case RE_LOOKBEHIND: case RE_NEG_LOOKBEHIND:
+      succ[nsucc++] = in.offset;
+      break;
+    case RE_SPLIT: case RE_SPLITNG: case RE_COND:
+      succ[nsucc++] = pc + 1;
+      succ[nsucc++] = in.offset;
+      break;
+    default:
+      ok = FALSE;
+      continue;
+    }
+    if (here != RE_END_NONE) {
+      if (here > kind) kind = here;
+      if ((uint32_t)d > reach) reach = (uint32_t)d;
+      continue;
+    }
+    for (int i = 0; i < nsucc; i++) {
+      if (succ[i] <= pc || succ[i] >= code_len) { ok = FALSE; break; }
+      int32_t nd = d + (int32_t)width;
+      if (nd > dist[succ[i]]) dist[succ[i]] = nd;
+    }
+  }
+  if (!ok) return UINT32_MAX;
+  if (end_kind_out) *end_kind_out = kind;
+  return reach;
+}
+
 /*
  * The end assertion every path from pc 0 to RE_MATCH passes, the weakest
  * across them, and the most bytes a path consumes before passing it; see
@@ -5709,70 +5811,11 @@ compute_end_anchor(mrb_state *mrb, const re_inst *code, uint32_t code_len,
     dist = (int32_t*)mrb_malloc_simple(mrb, sizeof(int32_t) * code_len);
     if (!dist) return RE_END_NONE;
   }
-  for (uint32_t i = 0; i < code_len; i++) dist[i] = -1;
-  if (code_len > 0) dist[0] = 0;
-
   uint8_t kind = RE_END_NONE;
-  uint32_t reach = 0;
-  mrb_bool ok = TRUE;
-  for (uint32_t pc = 0; ok && pc < code_len; pc++) {
-    int32_t d = dist[pc];
-    if (d < 0) continue;
-    re_inst in = code[pc];
-    uint32_t succ[2];
-    int nsucc = 0;
-    uint32_t width = 0;
-    uint8_t here = RE_END_NONE;
-    switch (in.op) {
-    case RE_EOT:   here = RE_END_EOT; break;
-    case RE_EOTNL: here = RE_END_EOTNL; break;
-    case RE_EOL:   here = RE_END_EOL; break;
-    case RE_SAVE:
-    case RE_BOL: case RE_BOT: case RE_GPOS:
-    case RE_WBOUND: case RE_NWBOUND:
-    case RE_ATOMIC: case RE_ATOMIC_END:
-      succ[nsucc++] = pc + 1;
-      break;
-    case RE_CHAR: case RE_BYTE:
-      width = 1;
-      succ[nsucc++] = pc + 1;
-      break;
-    case RE_ANY: case RE_ANY_NL: case RE_NCLASS:
-      width = 4;
-      succ[nsucc++] = pc + 1;
-      break;
-    case RE_CLASS:
-      width = class_max_width(&classes[in.offset]);
-      succ[nsucc++] = pc + 1;
-      break;
-    case RE_JMP:
-    case RE_LOOKAHEAD: case RE_NEG_LOOKAHEAD:
-    case RE_LOOKBEHIND: case RE_NEG_LOOKBEHIND:
-      succ[nsucc++] = in.offset;
-      break;
-    case RE_SPLIT: case RE_SPLITNG: case RE_COND:
-      succ[nsucc++] = pc + 1;
-      succ[nsucc++] = in.offset;
-      break;
-    default:
-      /* RE_MATCH reached with no end assertion on the way, or something the
-         walk cannot measure. */
-      ok = FALSE;
-      continue;
-    }
-    if (here != RE_END_NONE) {
-      if (here > kind) kind = here;
-      if ((uint32_t)d > reach) reach = (uint32_t)d;
-      continue;
-    }
-    for (int i = 0; i < nsucc; i++) {
-      if (succ[i] <= pc || succ[i] >= code_len) { ok = FALSE; break; }
-      int32_t nd = d + (int32_t)width;
-      if (nd > dist[succ[i]]) dist[succ[i]] = nd;
-    }
-  }
+  uint32_t reach = dag_max_reach(code, code_len, classes,
+                                 NULL, NULL, NULL, 0, dist, &kind);
   if (dist != inline_dist) mrb_free(mrb, dist);
-  if (!ok) return RE_END_NONE;
+  if (reach == UINT32_MAX) return RE_END_NONE;
   *reach_out = reach;
   return kind;
 }
@@ -5812,17 +5855,6 @@ match_reachable(const re_inst *code, uint32_t code_len, uint8_t *seen,
     if (top == 0) return FALSE;
     pc = stack[--top];
   }
-}
-
-/* Whether `needle` stands anywhere in `hay`. */
-static mrb_bool
-bytes_contain(const uint8_t *hay, uint32_t hay_len,
-              const uint8_t *needle, uint32_t needle_len)
-{
-  for (uint32_t i = 0; i + needle_len <= hay_len; i++) {
-    if (memcmp(hay + i, needle, needle_len) == 0) return TRUE;
-  }
-  return FALSE;
 }
 
 /* How many runs of literal bytes compute_required() tries as the answer. */
@@ -5952,14 +5984,14 @@ compute_required(mrb_state *mrb, mrb_regexp_pattern *pat, uint32_t code_len)
     const uint8_t *lit = bytes + try_at[t];
     uint32_t len = try_len[t];
     if (pat->prefix_len > 0 &&
-        bytes_contain(pat->prefix, pat->prefix_len, lit, len)) {
+        bytes_find(pat->prefix, pat->prefix_len, lit, len) >= 0) {
       continue;
     }
     /* Mark the first pc of every run holding the bytes, then ask whether a
        path to the match goes around all of them. */
     memset(seen, 0, n);
     for (uint32_t pc = 0; pc < code_len; pc++) {
-      if (run[pc] && bytes_contain(bytes + pc, run[pc], lit, len)) seen[pc] = 1;
+      if (run[pc] && bytes_find(bytes + pc, run[pc], lit, len) >= 0) seen[pc] = 1;
     }
     if (match_reachable(code, code_len, seen, stack)) continue;
     uint8_t *req = (uint8_t*)mrb_malloc_simple(mrb, len);
@@ -5967,6 +5999,9 @@ compute_required(mrb_state *mrb, mrb_regexp_pattern *pat, uint32_t code_len)
       memcpy(req, lit, len);
       pat->required = req;
       pat->required_len = (uint8_t)len;
+      pat->required_max_off = dag_max_reach(code, code_len, pat->classes,
+                                            run, bytes, lit, len,
+                                            (int32_t*)stack, NULL);
     }
     break;
   }
@@ -6533,6 +6568,7 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
   /* Where every match has to end, what every match has to hold, and which
      loops can match empty: skipped for pure literals, which have no end
      anchors, no loops, and match directly through the prefix search. */
+  pat->required_max_off = UINT32_MAX;
   if (pat->is_literal) {
     pat->end_anchor = RE_END_NONE;
     pat->loop_depth = 0;
