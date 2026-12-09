@@ -36,7 +36,7 @@ jobs:
           {
             echo "# Coverage report"
             echo \`\`\`
-            gcovr --gcov-executable "llvm-cov-18 gcov" --gcov-ignore-errors=source_not_found --merge-mode-functions=separate -e ".*_test.c" -e ".*/test/.*" -e ".*prism.*" -s --html-details -o coverage/ build
+            gcovr --gcov-executable "llvm-cov-18 gcov" --gcov-ignore-errors=source_not_found --gcov-ignore-parse-errors=suspicious_hits.warn_once_per_file --merge-mode-functions=separate -e ".*_test.c" -e ".*/test/.*" -e ".*prism.*" -s --html-details -o coverage/ build
             echo \`\`\`
           } > "$GITHUB_STEP_SUMMARY"
       - name: Upload coverage report
