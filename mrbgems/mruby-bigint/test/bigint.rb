@@ -1391,3 +1391,56 @@ assert('Bigint squaring (schoolbook, Karatsuba, Toom-3) and asymmetric multiplic
     assert_equal prod, (-a) * (-b)
   end
 end
+
+assert('Bigint#** fast paths, trailing zeros, and sign handling') do
+  z0 = BigintTest.unnormalized(0)
+  z1 = BigintTest.unnormalized(1)
+  zm1 = BigintTest.unnormalized(-1)
+
+  # 0**0, 0**n, 1**n, (-1)**n through Bigint path
+  assert_equal 1, z0 ** 0
+  assert_equal 0, z0 ** 1
+  assert_equal 0, z0 ** 2
+  assert_equal 0, z0 ** 100
+  assert_equal 1, z1 ** 0
+  assert_equal 1, z1 ** 1
+  assert_equal 1, z1 ** 1000
+  assert_equal 1, zm1 ** 0
+  assert_equal(-1, zm1 ** 1)
+  assert_equal 1, zm1 ** 2
+  assert_equal(-1, zm1 ** 3)
+  assert_equal 1, zm1 ** 1000
+  assert_equal(-1, zm1 ** 1001)
+
+  # +/- power-of-2 bases (zero multiplications path)
+  assert_equal 1 << 100000, 2 ** 100000
+  assert_equal 1 << 100000, (-2) ** 100000
+  assert_equal(-(1 << 100001), (-2) ** 100001)
+  assert_equal 1 << (32 * 50), (1 << 32) ** 50
+  assert_equal(-(1 << (32 * 51)), (-(1 << 32)) ** 51)
+  assert_equal 1 << (65 * 40), (1 << 65) ** 40
+  assert_equal(-(1 << (65 * 41)), (-(1 << 65)) ** 41)
+
+  # +/- even non-power-of-2 bases (trailing zero factoring + odd-part pow)
+  assert_equal 10 ** 5000, (5 ** 5000) << 5000
+  assert_equal 10 ** 5000, (-10) ** 5000
+  assert_equal(-(10 ** 5001), (-10) ** 5001)
+  assert_equal((3 ** 300) << (300 * 32), (3 << 32) ** 300)
+  assert_equal(-((3 ** 301) << (301 * 32)), (-(3 << 32)) ** 301)
+  assert_equal(((1 << 100) + 3) ** 25 << (25 * 40), (((1 << 100) + 3) << 40) ** 25)
+
+  # Single-limb odd bases (single-limb mul + mpz_swap path, including > 16-bit and > 31-bit)
+  p3 = 3 ** 5000
+  assert_equal p3, (3 ** 2500) * (3 ** 2500)
+  assert_equal(-p3 * 3, (-3) ** 5001)
+  b31 = (1 << 31) + 12345
+  assert_equal b31 * b31 * b31 * b31 * b31, b31 ** 5
+  assert_equal(-(b31 * b31 * b31 * b31 * b31), (-b31) ** 5)
+  b16 = (1 << 15) + 77
+  assert_equal b16 * b16 * b16 * b16 * b16 * b16 * b16, b16 ** 7
+
+  # e == 1 with multi-limb positive and negative bases
+  big = (1 << 200) + 98765
+  assert_equal big, big ** 1
+  assert_equal(-big, (-big) ** 1)
+end

@@ -32,6 +32,8 @@ static void mpz_div_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, size_t e);
 static void mpz_mod_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e);
 static void mpz_set_int(mpz_ctx_t *ctx, mpz_t *y, mrb_int v);
 static void mpz_mul(mpz_ctx_t *ctx, mpz_t *ww, mpz_t *u, mpz_t *v);
+static size_t mpz_trailing_zeros(mpz_t *x);
+static size_t mpz_bits(const mpz_t *x);
 
 #if MRB_BIGINT_POOL_SIZE != 0
 static size_t
@@ -4525,40 +4527,104 @@ mpz_pow(mpz_ctx_t *ctx, mpz_t *zz, mpz_t *x, mrb_int e)
     mpz_init_set_int(ctx, zz, 1L);
     return;
   }
-
-  mrb_uint mask = 1ULL << (sizeof(mrb_int) * 8 - 1);
-  while (mask != 0 && !(mask & e)) {
-    mask >>= 1;
+  if (zero_p(x)) {
+    mpz_init(ctx, zz);
+    return;
   }
-
-  /* Set initial value to x for exponentiation */
-  mpz_init_set(ctx, zz, x);
-
-  if (mask == 0) { /* e is 0 or 1 */
-    if (e == 0) mpz_set_int(ctx, zz, 1L);
+  if (e == 1) {
+    mpz_init_set(ctx, zz, x);
     return;
   }
 
+  /* Final sign depends only on base sign and exponent parity */
+  short sn = (x->sn < 0 && (e & 1)) ? -1 : 1;
+
+  /* Fast path for |x| == 1 */
+  if (x->sz == 1 && x->p[0] == 1) {
+    mpz_init_set_int(ctx, zz, sn);
+    return;
+  }
+
+  /* Factor out trailing zero bits: |x| = odd_x * 2^tz */
+  size_t tz = mpz_trailing_zeros(x);
+  size_t shift_bits = 0;
+  mpz_t odd_x;
+  int has_odd_buf = 0;
+
+  if (tz > 0) {
+    if ((uint64_t)e > MRB_BIGINT_BIT_LIMIT / tz) {
+      mrb_state *mrb = MPZ_MRB(ctx);
+      mrb_raise(mrb, E_RANGE_ERROR, "exponent too large");
+    }
+    shift_bits = tz * (size_t)e;
+
+    /* Power-of-2 base (|x| == 2^tz): set single bit directly, zero muls */
+    if (tz + 1 == mpz_bits(x)) {
+      size_t digs = shift_bits / DIG_SIZE;
+      size_t bs = shift_bits % DIG_SIZE;
+      mpz_init_heap(ctx, zz, digs + 1);
+      zz->p[digs] = (mp_limb)1 << bs;
+      zz->sn = sn;
+      return;
+    }
+
+    size_t pool_state = pool_save(ctx);
+    mpz_init(ctx, &odd_x);
+    mpz_div_2exp(ctx, &odd_x, x, tz);
+    pool_restore(ctx, pool_state);
+    odd_x.sn = 1;
+    has_odd_buf = 1;
+  }
+  else {
+    odd_x = *x;
+    odd_x.sn = 1;
+  }
+
+  mrb_uint ue = (mrb_uint)e;
+  mrb_uint mask = (mrb_uint)1 << (sizeof(mrb_int) * 8 - 1);
+  while (!(mask & ue)) {
+    mask >>= 1;
+  }
   mask >>= 1;
 
-  /* Pre-allocate a single temporary variable */
+  /* Set initial value to odd_x for MSB-to-LSB binary exponentiation */
+  mpz_init_set(ctx, zz, &odd_x);
+
   mpz_t temp;
   mpz_init(ctx, &temp);
 
+  int single_limb = (odd_x.sz == 1);
+  mp_limb odd_limb = single_limb ? odd_x.p[0] : 0;
+
   for (; mask != 0; mask >>= 1) {
     /* squaring: temp = zz * zz */
-    mpz_mul(ctx, &temp, zz, zz);
+    mpz_sqr(ctx, &temp, zz);
 
-    if (e & mask) {
-      /* multiplication: zz = temp * x */
-      mpz_mul(ctx, zz, &temp, x);
+    if (ue & mask) {
+      if (single_limb) {
+        /* in-place single-limb multiply: temp *= odd_limb */
+        mpz_mul_add_limb(ctx, &temp, odd_limb, 0);
+        mpz_swap(zz, &temp);
+      }
+      else {
+        /* multiplication: zz = temp * odd_x */
+        mpz_mul(ctx, zz, &temp, &odd_x);
+      }
     }
     else {
-      /* move result: zz = temp */
-      mpz_move(ctx, zz, &temp);
+      /* O(1) swap instead of mpz_move */
+      mpz_swap(zz, &temp);
     }
   }
   mpz_clear(ctx, &temp);
+  if (has_odd_buf) {
+    mpz_clear(ctx, &odd_x);
+  }
+
+  if (shift_bits > 0) {
+    mpz_mul_2exp(ctx, zz, zz, (mrb_int)shift_bits);
+  }
+  zz->sn = sn;
 }
 
 /* Forward declaration for Montgomery modular exponentiation */
