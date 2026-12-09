@@ -196,6 +196,17 @@ rat_type_error(mrb_state *mrb, mrb_value x)
   mrb_raisef(mrb, E_TYPE_ERROR, "%T cannot be converted to Rational", x);
 }
 
+#ifdef MRB_USE_COERCE
+/* `x op y` from `y.coerce(x)`, for a `y` of no numeric type of mruby's own
+   that answers coerce (mruby-coerce) */
+#define RAT_COERCE(mrb, x, y, op) do {\
+  mrb_value coerced_ = mrb_num_coerce_bin(mrb, x, y, op);\
+  if (!mrb_undef_p(coerced_)) return coerced_;\
+} while (0)
+#else
+#define RAT_COERCE(mrb, x, y, op) (void)0
+#endif
+
 void
 mrb_rational_copy(mrb_state *mrb, mrb_value x, mrb_value y)
 {
@@ -1032,12 +1043,14 @@ mrb_rational_sub(mrb_state *mrb, mrb_value x, mrb_value y)
 #ifndef MRB_NO_FLOAT
   case MRB_TT_FLOAT:
   default:
+    if (!mrb_float_p(y)) RAT_COERCE(mrb, x, y, MRB_OPSYM(sub));
     {
       mrb_float z = p1->numerator - mrb_as_float(mrb, y) * p1->denominator;
       return mrb_float_value(mrb, mrb_div_float(z, (mrb_float)p1->denominator));
     }
 #else
   default:
+    RAT_COERCE(mrb, x, y, MRB_OPSYM(sub));
     rat_type_error(mrb, y);
 #endif
   }
@@ -1253,6 +1266,7 @@ mrb_rational_div(mrb_state *mrb, mrb_value x, mrb_value y)
 #endif
 
   default:
+    RAT_COERCE(mrb, x, y, MRB_OPSYM(div));
     rat_type_error(mrb, y);
     /* not reached */
     return mrb_nil_value();
@@ -1343,6 +1357,10 @@ rational_pow(mrb_state *mrb, mrb_value x)
 #endif
       ) {
     return rat_pow_int(mrb, x, e);
+  }
+
+  if (!mrb_float_p(y) && mrb_type(y) != MRB_TT_RATIONAL) {
+    RAT_COERCE(mrb, x, y, MRB_OPSYM(pow));
   }
 
 #ifndef MRB_NO_FLOAT
