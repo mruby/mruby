@@ -1033,16 +1033,13 @@ karatsuba_scratch_size(size_t n)
   size_t half = (n + 1) / 2;
 
   /*
-   * Per level storage:
+   * Per level storage (z0 and z2 are computed in place in result):
    * - 2 evaluation results: (A0+A1), (B0+B1), each up to (half+1) limbs
-   * - 3 products: z0, z1, z2, each up to 2*(half+1) limbs
+   * - 1 middle product: z1, up to 2*(half+1) limbs
    */
   size_t eval_len = half + 1;
   size_t prod_len = 2 * eval_len;
-
-  size_t eval_size = 2 * eval_len;    /* 2 evaluation temps */
-  size_t prod_size = 3 * prod_len;    /* 3 products */
-  size_t current_level = eval_size + prod_size;
+  size_t current_level = 2 * eval_len + prod_len;
 
   /* Recursive scratch - sequential calls reuse same buffer */
   size_t sub_scratch = karatsuba_scratch_size(eval_len);
@@ -1083,6 +1080,7 @@ mpz_mul_karatsuba_limbs(mp_limb *result,
    * where B = base^half
    */
   size_t half = (max_len + 1) / 2;
+  size_t result_len = x_len + y_len;
 
   /* Determine actual lengths of each part */
   size_t x0_len = (x_len > half) ? half : x_len;
@@ -1095,81 +1093,82 @@ mpz_mul_karatsuba_limbs(mp_limb *result,
   const mp_limb *y0 = y;
   const mp_limb *y1 = y + half;
 
-  /* Allocate scratch space */
+  /* Allocate scratch space: sum_x, sum_y, and z1 (z0 and z2 are in place) */
   size_t eval_len = half + 1;
   size_t prod_len = 2 * eval_len;
 
-  size_t offset = 0;
-  mp_limb *sum_x = scratch + offset; offset += eval_len;  /* x0 + x1 */
-  mp_limb *sum_y = scratch + offset; offset += eval_len;  /* y0 + y1 */
-  mp_limb *z0 = scratch + offset; offset += prod_len;     /* x0 * y0 */
-  mp_limb *z2 = scratch + offset; offset += prod_len;     /* x1 * y1 */
-  mp_limb *z1 = scratch + offset; offset += prod_len;     /* (x0+x1)*(y0+y1) */
-  mp_limb *recursive_scratch = scratch + offset;
+  mp_limb *sum_x = scratch;
+  mp_limb *sum_y = sum_x + eval_len;
+  mp_limb *z1 = sum_y + eval_len;
+  mp_limb *recursive_scratch = z1 + prod_len;
 
-  /* Compute sum_x = x0 + x1 */
-  mpn_zero(sum_x, eval_len);
-  mpn_copyi(sum_x, x0, x0_len);
-  if (x1_len > 0) {
-    mpn_add(sum_x, sum_x, eval_len, x1, x1_len);
+  /* Unbalanced fallback (defense-in-depth): 2-mul split when one high half is empty */
+  if (x1_len == 0 || y1_len == 0) {
+    size_t lo_len = x0_len + y0_len;
+    mpn_zero(result + lo_len, result_len - lo_len);
+    mpz_mul_karatsuba_limbs(result, x0, x0_len, y0, y0_len, recursive_scratch);
+
+    size_t hi_len;
+    if (x1_len > 0) {
+      hi_len = x1_len + y_len;
+      mpz_mul_karatsuba_limbs(z1, x1, x1_len, y, y_len, recursive_scratch);
+    }
+    else {
+      hi_len = x_len + y1_len;
+      mpz_mul_karatsuba_limbs(z1, x, x_len, y1, y1_len, recursive_scratch);
+    }
+    while (hi_len > 0 && z1[hi_len - 1] == 0) hi_len--;
+    if (hi_len > 0) {
+      limb_add_at(result, result_len, z1, hi_len, half);
+    }
+    return;
   }
-  size_t sum_x_len = eval_len;
+
+  /* Both x1_len > 0 and y1_len > 0, so x0_len == half and y0_len == half.
+   * result[0 .. 2*half - 1] holds z0 = x0 * y0, and
+   * result[2*half .. result_len - 1] holds z2 = x1 * y1 (disjoint exact partition). */
+  size_t z0_len = 2 * half;
+  size_t z2_len = x1_len + y1_len;
+
+  /* z0 = x0 * y0 directly into result[0 .. 2*half - 1] */
+  mpz_mul_karatsuba_limbs(result, x0, x0_len, y0, y0_len, recursive_scratch);
+
+  /* z2 = x1 * y1 directly into result[2*half .. result_len - 1] */
+  mpz_mul_karatsuba_limbs(result + z0_len, x1, x1_len, y1, y1_len, recursive_scratch);
+
+  /* Single-pass sum_x = x0 + x1 (x0_len == half >= x1_len) */
+  mp_limb cx = mpn_add(sum_x, x0, x0_len, x1, x1_len);
+  sum_x[half] = cx;
+  size_t sum_x_len = cx ? eval_len : half;
   while (sum_x_len > 1 && sum_x[sum_x_len - 1] == 0) sum_x_len--;
 
-  /* Compute sum_y = y0 + y1 */
-  mpn_zero(sum_y, eval_len);
-  mpn_copyi(sum_y, y0, y0_len);
-  if (y1_len > 0) {
-    mpn_add(sum_y, sum_y, eval_len, y1, y1_len);
-  }
-  size_t sum_y_len = eval_len;
+  /* Single-pass sum_y = y0 + y1 (y0_len == half >= y1_len) */
+  mp_limb cy = mpn_add(sum_y, y0, y0_len, y1, y1_len);
+  sum_y[half] = cy;
+  size_t sum_y_len = cy ? eval_len : half;
   while (sum_y_len > 1 && sum_y[sum_y_len - 1] == 0) sum_y_len--;
 
-  /* z0 = x0 * y0 */
-  mpn_zero(z0, prod_len);
-  if (x0_len > 0 && y0_len > 0) {
-    mpz_mul_karatsuba_limbs(z0, x0, x0_len, y0, y0_len, recursive_scratch);
-  }
-
-  /* z2 = x1 * y1 */
-  mpn_zero(z2, prod_len);
-  if (x1_len > 0 && y1_len > 0) {
-    mpz_mul_karatsuba_limbs(z2, x1, x1_len, y1, y1_len, recursive_scratch);
-  }
-
   /* z1 = (x0 + x1) * (y0 + y1) */
-  mpn_zero(z1, prod_len);
+  size_t z1_len = sum_x_len + sum_y_len;
   mpz_mul_karatsuba_limbs(z1, sum_x, sum_x_len, sum_y, sum_y_len, recursive_scratch);
 
-  /* z1 = z1 - z0 - z2 */
-  mpn_sub(z1, z1, prod_len, z0, prod_len);
-  mpn_sub(z1, z1, prod_len, z2, prod_len);
+  /* z1 = z1 - z0 - z2 (trim z0/z2 so mpn_sub precondition z1_len >= bn always holds) */
+  size_t z0_eff = z0_len;
+  while (z0_eff > 0 && result[z0_eff - 1] == 0) z0_eff--;
+  if (z0_eff > 0) {
+    mpn_sub(z1, z1, z1_len, result, z0_eff);
+  }
 
-  /*
-   * Combine: result = z2*B^(2*half) + z1*B^half + z0
-   */
-  size_t result_len = x_len + y_len;
-  mpn_zero(result, result_len);
-
-  /* Add z0 at position 0 */
-  size_t z0_actual_len = prod_len;
-  while (z0_actual_len > 0 && z0[z0_actual_len - 1] == 0) z0_actual_len--;
-  if (z0_actual_len > 0) {
-    mpn_copyi(result, z0, z0_actual_len);
+  size_t z2_eff = z2_len;
+  while (z2_eff > 0 && result[z0_len + z2_eff - 1] == 0) z2_eff--;
+  if (z2_eff > 0) {
+    mpn_sub(z1, z1, z1_len, result + z0_len, z2_eff);
   }
 
   /* Add z1 at position half */
-  size_t z1_actual_len = prod_len;
-  while (z1_actual_len > 0 && z1[z1_actual_len - 1] == 0) z1_actual_len--;
-  if (z1_actual_len > 0) {
-    limb_add_at(result, result_len, z1, z1_actual_len, half);
-  }
-
-  /* Add z2 at position 2*half */
-  size_t z2_actual_len = prod_len;
-  while (z2_actual_len > 0 && z2[z2_actual_len - 1] == 0) z2_actual_len--;
-  if (z2_actual_len > 0 && 2 * half < result_len) {
-    limb_add_at(result, result_len, z2, z2_actual_len, 2 * half);
+  while (z1_len > 0 && z1[z1_len - 1] == 0) z1_len--;
+  if (z1_len > 0) {
+    limb_add_at(result, result_len, z1, z1_len, half);
   }
 }
 
@@ -2379,10 +2378,10 @@ mpz_mul(mpz_ctx_t *ctx, mpz_t *ww, mpz_t *u, mpz_t *v)
 
   /*
    * Balance multiplication for highly asymmetric operands.
-   * When max >= 2*min and the smaller is above Toom-3 threshold,
+   * When max >= 2*min and the smaller is above Karatsuba threshold,
    * split the larger operand into chunks for better efficiency.
    */
-  if (max_sz >= 2 * min_sz && should_use_toom3(min_sz)) {
+  if (max_sz >= 2 * min_sz && should_use_karatsuba(min_sz)) {
     mpz_mul_balance(ctx, ww, u, v);
     return;
   }
