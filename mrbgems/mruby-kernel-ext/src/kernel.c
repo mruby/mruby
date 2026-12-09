@@ -10,17 +10,17 @@
 #include <mruby/variable.h>
 #include <mruby/internal.h>
 
-/* The entries `caller` and `caller_locations` answer with, for the
-   arguments they are given: FALSE when the answer is nil, else `*levp`
+/* The entries `caller`, `caller_locations` and
+   `Thread.each_caller_location` answer with, for the `argc` arguments `v`
+   and `len` they are given: FALSE when the answer is nil, else `*levp`
    entries are skipped and `*np` taken after the first of `bt_len`, which is
    the method itself. */
 static mrb_bool
-caller_range(mrb_state *mrb, mrb_int bt_len, mrb_int *levp, mrb_int *np)
+caller_range(mrb_state *mrb, mrb_int argc, mrb_value v, mrb_value len,
+             mrb_int bt_len, mrb_int *levp, mrb_int *np)
 {
-  mrb_value v, len;
-  mrb_int argc, lev, n;
+  mrb_int lev, n;
 
-  argc = mrb_get_args(mrb, "|oo", &v, &len);
   /* a nil length is no length, as in CRuby */
   if (argc == 2) {
     if (mrb_nil_p(len)) argc = 1;
@@ -66,7 +66,8 @@ caller_range(mrb_state *mrb, mrb_int bt_len, mrb_int *levp, mrb_int *np)
   if (n < 0) {
     mrb_raisef(mrb, E_ARGUMENT_ERROR, "negative size (%d)", n);
   }
-  if (bt_len <= n + lev) n = bt_len - lev - 1;
+  /* n + lev would overflow for a length near MRB_INT_MAX; lev < bt_len */
+  if (n >= bt_len - lev) n = bt_len - lev - 1;
   *levp = lev;
   *np = n;
   return TRUE;
@@ -97,9 +98,11 @@ static mrb_value
 mrb_f_caller(mrb_state *mrb, mrb_value self)
 {
   mrb_value bt = mrb_get_backtrace(mrb);
+  mrb_value v, len;
+  mrb_int argc = mrb_get_args(mrb, "|oo", &v, &len);
   mrb_int lev, n;
 
-  if (!caller_range(mrb, RARRAY_LEN(bt), &lev, &n)) return mrb_nil_value();
+  if (!caller_range(mrb, argc, v, len, RARRAY_LEN(bt), &lev, &n)) return mrb_nil_value();
   if (n == 0) return mrb_ary_new(mrb);
   return mrb_ary_new_from_values(mrb, n, RARRAY_PTR(bt)+lev+1);
 }
@@ -116,12 +119,18 @@ location_new(mrb_state *mrb, struct RClass *location, mrb_value bt, mrb_int i)
   return mrb_obj_value(loc);
 }
 
-static mrb_value
-locations_new(mrb_state *mrb, mrb_value bt, mrb_int lev, mrb_int n)
+static struct RClass*
+location_class(mrb_state *mrb)
 {
   struct RClass *thread = mrb_class_get_id(mrb, MRB_SYM(Thread));
   struct RClass *backtrace = mrb_class_get_under_id(mrb, thread, MRB_SYM(Backtrace));
-  struct RClass *location = mrb_class_get_under_id(mrb, backtrace, MRB_SYM(Location));
+  return mrb_class_get_under_id(mrb, backtrace, MRB_SYM(Location));
+}
+
+static mrb_value
+locations_new(mrb_state *mrb, mrb_value bt, mrb_int lev, mrb_int n)
+{
+  struct RClass *location = location_class(mrb);
   mrb_value ary = mrb_ary_new_capa(mrb, n);
   int ai = mrb_gc_arena_save(mrb);
 
@@ -153,10 +162,50 @@ static mrb_value
 mrb_f_caller_locations(mrb_state *mrb, mrb_value self)
 {
   mrb_value bt = mrb_get_packed_backtrace(mrb);
+  mrb_value v, len;
+  mrb_int argc = mrb_get_args(mrb, "|oo", &v, &len);
   mrb_int lev, n;
 
-  if (!caller_range(mrb, mrb_backtrace_len(bt), &lev, &n)) return mrb_nil_value();
+  if (!caller_range(mrb, argc, v, len, mrb_backtrace_len(bt), &lev, &n)) return mrb_nil_value();
   return locations_new(mrb, bt, lev+1, n);
+}
+
+/*
+ * call-seq:
+ *   Thread.each_caller_location(start = 1) {|loc| ... }          -> nil
+ *   Thread.each_caller_location(range) {|loc| ... }              -> nil
+ *   Thread.each_caller_location(start, length) {|loc| ... }      -> nil
+ *
+ * Yields the locations `caller_locations` answers with for the same
+ * arguments, one Thread::Backtrace::Location at a time, made as it is
+ * yielded: a block that finds what it looks for can break early.
+ *
+ *   def find_caller
+ *     Thread.each_caller_location { |loc| return loc if loc.path != __FILE__ }
+ *   end
+ */
+static mrb_value
+thread_s_each_caller_location(mrb_state *mrb, mrb_value self)
+{
+  mrb_value bt = mrb_get_packed_backtrace(mrb);
+  mrb_value v, len, blk;
+  mrb_int argc = mrb_get_args(mrb, "|oo&", &v, &len, &blk);
+  mrb_int lev, n;
+
+  if (mrb_nil_p(blk)) {
+    mrb_raise(mrb, mrb_exc_get_id(mrb, MRB_SYM(LocalJumpError)), "no block given");
+  }
+  if (!caller_range(mrb, argc, v, len, mrb_backtrace_len(bt), &lev, &n)) return mrb_nil_value();
+
+  struct RClass *location = location_class(mrb);
+  /* the block may remove the constant, and the class is still needed */
+  mrb_gc_protect(mrb, mrb_obj_value(location));
+  int ai = mrb_gc_arena_save(mrb);
+  for (mrb_int i = 0; i < n; i++) {
+    mrb_yield(mrb, blk, location_new(mrb, location, bt, lev + 1 + i));
+    mrb_gc_arena_restore(mrb, ai);
+  }
+  return mrb_nil_value();
 }
 
 /*
@@ -588,6 +637,10 @@ static const mrb_mt_entry location_rom_entries[] = {
   MRB_MT_ENTRY(location_inspect, MRB_SYM(inspect),       MRB_ARGS_NONE()),
 };
 
+static const mrb_mt_entry thread_ext_class_entries[] = {
+  MRB_MT_ENTRY(thread_s_each_caller_location, MRB_SYM(each_caller_location), MRB_ARGS_OPT(2) | MRB_ARGS_BLOCK()),
+};
+
 static const mrb_mt_entry exception_ext_rom_entries[] = {
   MRB_MT_ENTRY(mrb_exc_backtrace_locations, MRB_SYM(backtrace_locations), MRB_ARGS_NONE()),
 };
@@ -608,6 +661,7 @@ mrb_mruby_kernel_ext_gem_init(mrb_state *mrb)
   MRB_UNDEF_ALLOCATOR(location);
   mrb_undef_class_method_id(mrb, location, MRB_SYM(new));
   MRB_MT_INIT_ROM(mrb, location, location_rom_entries);
+  MRB_MT_INIT_ROM(mrb, mrb_singleton_class_ptr(mrb, mrb_obj_value(thread)), thread_ext_class_entries);
   MRB_MT_INIT_ROM(mrb, mrb->eException_class, exception_ext_rom_entries);
 }
 
