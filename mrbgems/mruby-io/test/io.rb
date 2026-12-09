@@ -909,3 +909,11 @@ assert('IO#autoclose?, IO#autoclose=') do
 end
 
 MRubyIOTestUtil.io_test_cleanup
+
+assert('IO#sysread leaves the buffer alone on a stream it cannot read') do
+  r, w = IO.pipe
+  buf = "ab"
+  assert_raise(IOError) { w.sysread(64, buf) }
+  assert_equal "ab", buf
+  r.close; w.close
+end

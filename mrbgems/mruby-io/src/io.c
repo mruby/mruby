@@ -834,6 +834,11 @@ static mrb_value
 io_sysread_done(mrb_state *mrb, struct mrb_io *fptr, mrb_value buf, mrb_int n)
 {
   if (n < 0) {
+    /* the buffer was sized for the read and holds what the heap left there:
+       empty it before raising, keeping the errno the error is chosen by */
+    int e = errno;
+    mrb_str_resize(mrb, buf, 0);
+    errno = e;
     mrb_sys_fail(mrb, "sysread failed");
   }
   if (RSTRING_LEN(buf) != n) {
@@ -854,9 +859,11 @@ io_sysread(mrb_state *mrb, mrb_value io)
 
   mrb_get_args(mrb, "i|S", &maxlen, &buf);
 
+  /* take the stream before sizing the buffer: growing a string leaves the
+     new bytes holding whatever the heap left there */
+  struct mrb_io *fptr = maxlen > 0 ? io_get_read_fptr(mrb, io) : NULL;
   buf = io_sysread_buf(mrb, buf, maxlen);
   if (maxlen == 0) return buf;
-  struct mrb_io *fptr = io_get_read_fptr(mrb, io);
   mrb_int n = mrb_hal_io_read(mrb, fptr->fd, RSTRING_PTR(buf), (size_t)maxlen);
   return io_sysread_done(mrb, fptr, buf, n);
 }
@@ -1782,9 +1789,9 @@ io_pread(mrb_state *mrb, mrb_value io)
   mrb_get_args(mrb, "io|S!", &maxlen, &off, &buf);
 
   off_t offset = (off_t)mrb_as_int(mrb, off);
+  struct mrb_io *fptr = maxlen > 0 ? io_get_read_fptr(mrb, io) : NULL;
   buf = io_sysread_buf(mrb, buf, maxlen);
   if (maxlen == 0) return buf;
-  struct mrb_io *fptr = io_get_read_fptr(mrb, io);
   mrb_int n = (mrb_int)pread(fptr->fd, RSTRING_PTR(buf), (size_t)maxlen, offset);
   return io_sysread_done(mrb, fptr, buf, n);
 }

@@ -1260,6 +1260,10 @@ mrb_basicsocket_recv_sysread(mrb_state *mrb, mrb_value self)
     return mrb_nil_value();
   }
 
+  /* take the socket before sizing the buffer: growing a string leaves the
+     new bytes holding whatever the heap left there */
+  int sd = socket_fd(mrb, self);
+
   if (mrb_nil_p(buf)) {
     buf = mrb_str_new(mrb, NULL, maxlen);
   }
@@ -1267,7 +1271,6 @@ mrb_basicsocket_recv_sysread(mrb_state *mrb, mrb_value self)
     buf = mrb_str_resize(mrb, buf, maxlen);
   }
 
-  int sd = socket_fd(mrb, self);
   int ret = recv(sd, RSTRING_PTR(buf), (int)maxlen, 0);
 
   switch (ret) {
@@ -1276,10 +1279,16 @@ mrb_basicsocket_recv_sysread(mrb_state *mrb, mrb_value self)
         buf = mrb_str_new_cstr(mrb, "");
       }
       else {
+        mrb_str_resize(mrb, buf, 0);
         mrb_raise(mrb, E_EOF_ERROR, "sysread failed: End of File");
       }
       break;
     case -1: /* Error */
+      {
+        int e = errno;
+        mrb_str_resize(mrb, buf, 0);
+        errno = e;
+      }
       sock_sys_fail(mrb, "recv");
       break;
     default:
