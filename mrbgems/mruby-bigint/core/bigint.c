@@ -33,6 +33,7 @@ static void mpz_set_int(mpz_ctx_t *ctx, mpz_t *y, mrb_int v);
 static void mpz_mul(mpz_ctx_t *ctx, mpz_t *ww, mpz_t *u, mpz_t *v);
 static size_t mpz_trailing_zeros(mpz_t *x);
 static size_t mpz_bits(const mpz_t *x);
+static mrb_bool mpz_has_low_bit(const mpz_t *x, size_t e);
 
 #if MRB_BIGINT_POOL_SIZE != 0
 static size_t
@@ -5406,50 +5407,75 @@ mrb_value
 mrb_bint_new_float(mrb_state *mrb, mrb_float x)
 {
   /* x should not be NaN nor Infinity */
-  mrb_assert(x == x && x != x * 0.5);
+  mrb_assert(!isnan(x) && !isinf(x));
 
   if (FIXABLE_FLOAT(x)) {
     return mrb_int_value(mrb, (mrb_int)x);
   }
 
-  int sn;
+  short sn = 1;
   if (x < 0.0) {
     x = -x;
     sn = -1;
   }
+
+  int exp;
+#ifdef MRB_USE_FLOAT32
+  mrb_float fm = frexpf(x, &exp);
+#else
+  mrb_float fm = frexp(x, &exp);
+#endif
+  uint64_t mant = (uint64_t)(fm * (mrb_float)((uint64_t)1 << MRB_FLT_MANT_DIG));
+
+  size_t shift;
+#if MRB_INT_BIT <= MRB_FLT_MANT_DIG
+  if (exp <= MRB_FLT_MANT_DIG) {
+    mant >>= (MRB_FLT_MANT_DIG - exp);
+    if (sn < 0 && mant == (uint64_t)MRB_INT_MAX + 1) {
+      return mrb_int_value(mrb, MRB_INT_MIN);
+    }
+    shift = 0;
+  }
   else {
-    sn = 1;
+    shift = (size_t)(exp - MRB_FLT_MANT_DIG);
   }
-  if (x < 1.0) {
-    return mrb_fixnum_value(0);
+#else
+  shift = (size_t)(exp - MRB_FLT_MANT_DIG);
+#endif
+
+  size_t sz = ((size_t)exp + DIG_SIZE - 1) / DIG_SIZE;
+  size_t digs = shift / DIG_SIZE;
+  unsigned int bs = (unsigned int)(shift % DIG_SIZE);
+
+  struct RBigint *b = MRB_OBJ_ALLOC(mrb, MRB_TT_BIGINT, mrb->integer_class);
+  mp_limb *p;
+  if (sz <= RBIGINT_EMBED_SIZE_MAX) {
+    RBIGINT_SET_EMBED_SIZE(b, sz);
+    RBIGINT_SET_EMBED_SIGN(b, sn);
+    p = RBIGINT_EMBED_ARY(b);
+  }
+  else {
+    RBIGINT_SET_HEAP(b);
+    b->as.heap.p = NULL;
+    b->as.heap.sz = 0;
+    b->as.heap.sn = 0;
+    p = (mp_limb*)mrb_malloc(mrb, sz * sizeof(mp_limb));
+    b->as.heap.p = p;
+    b->as.heap.sz = sz;
+    b->as.heap.sn = sn;
   }
 
-  MPZ_CTX_INIT(mrb, ctx, pool);
-  mpz_t r;
-  mpz_init(ctx, &r);
-  r.sn = sn;
-
-  mrb_float b = (double)DIG_BASE;
-  mrb_float bi = 1.0 / b;
-  size_t rn;
-
-  for (rn = 1; x >= b; rn++)
-    x *= bi;
-
-  mpz_realloc(ctx, &r, rn);
-  mp_limb *rp = r.p;
-  for (size_t i=rn-1;;i--) {
-    mp_limb f = LOW((mp_limb)x);
-    x -= f;
-    mrb_assert(x < 1.0);
-    rp[i] = f;
-    if (i == 0) break;
-    /* The digit just taken leaves the fraction below it, which is the next
-       digit divided by the base. Without scaling it back the loop reads zero
-       for every digit but the highest, and 1e20 came out as 5 * 2**64. */
-    x *= b;
+  mpn_zero(p, digs);
+  size_t i = digs;
+  if (bs > 0) {
+    p[i++] = LOW((mp_limb)(mant << bs));
+    mant >>= (DIG_SIZE - bs);
   }
-  return bint_norm(mrb, bint_new(ctx, &r));
+  while (i < sz) {
+    p[i++] = LOW((mp_limb)mant);
+    mant >>= DIG_SIZE;
+  }
+  return mrb_obj_value(b);
 }
 
 mrb_float
@@ -5889,32 +5915,52 @@ mrb_bint_divmod(mrb_state *mrb, mrb_value x, mrb_value y)
 mrb_int
 mrb_bint_cmp(mrb_state *mrb, mrb_value x, mrb_value y)
 {
-#ifdef MRB_NO_FLOAT
   (void)mrb;
-#else
+  mpz_t a;
+  bint_as_mpz(RBIGINT(x), &a);
+
+#ifndef MRB_NO_FLOAT
   if (mrb_float_p(y)) {
     mrb_float f = mrb_float(y);
-    /* NaN and an infinity have no integer part to split off, so both are
-       answered before the split. */
     if (isnan(f)) return -2;
     if (isinf(f)) return f < 0 ? 1 : -1;
-    /* Split `y` where the exact comparison can be made: `trunc()` is exact and
-       neither arm below rounds the integer part, so the fraction is all that is
-       left to decide. `mrb_bint_new_float()` is written for what no `mrb_int`
-       holds, which is what every caller checks before reaching it. */
-    mrb_float fi = trunc(f);
-    mrb_value yi = FIXABLE_FLOAT(fi) ? mrb_int_value(mrb, (mrb_int)fi)
-                                     : mrb_bint_new_float(mrb, fi);
-    mrb_int c = mrb_bint_cmp(mrb, x, yi);
-    if (c != 0) return c;
-    if (f > fi) return -1;
-    if (f < fi) return 1;
-    return 0;
+
+    size_t abits = mpz_bits(&a);
+    int asn = abits ? (a.sn > 0 ? 1 : -1) : 0;
+
+    if (f == 0.0) return asn;
+    int fsn = f > 0.0 ? 1 : -1;
+    if (asn != fsn) return asn > fsn ? 1 : -1;
+
+    mrb_float af = f < 0.0 ? -f : f;
+    if (af < 1.0) return asn;
+    int fexp;
+#ifdef MRB_USE_FLOAT32
+    mrb_float fm = frexpf(af, &fexp);
+#else
+    mrb_float fm = frexp(af, &fexp);
+#endif
+    if (abits != (size_t)fexp) {
+      return abits > (size_t)fexp ? asn : -asn;
+    }
+
+    uint64_t fmant = (uint64_t)(fm * (mrb_float)((uint64_t)1 << MRB_FLT_MANT_DIG));
+    size_t shift = abits > (size_t)MRB_FLT_MANT_DIG
+                   ? abits - (size_t)MRB_FLT_MANT_DIG : 0;
+    uint64_t amant = mpz_extract_top64(&a, shift);
+    if (shift == 0) {
+      amant <<= (size_t)MRB_FLT_MANT_DIG - abits;
+    }
+    int cmp;
+    if (amant != fmant) {
+      cmp = amant > fmant ? 1 : -1;
+    }
+    else {
+      cmp = (shift > 0 && mpz_has_low_bit(&a, shift)) ? 1 : 0;
+    }
+    return asn > 0 ? cmp : -cmp;
   }
 #endif
-  mpz_t a;
-
-  bint_as_mpz(RBIGINT(x), &a);
   if (!mrb_bigint_p(y)) {
     if (!mrb_integer_p(y)) return -2; /* type mismatch */
 
