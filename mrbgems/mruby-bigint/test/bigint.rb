@@ -1566,3 +1566,46 @@ assert('Bigint Karatsuba in-place and balanced multiplication edge cases') do
     assert_equal((15 << (2 * w * 32 - 64)) + (26 << (w * 32 - 32)) + 7, x_top * y_top)
   end
 end
+
+assert('Bigint add/sub carry, borrow, cancellation, and multi-limb boundaries') do
+  # Carry propagation across 16-bit and 32-bit limb boundaries
+  [64, 96, 128, 256, 512].each do |bits|
+    all_ones = (1 << bits) - 1
+    assert_equal(1 << bits, all_ones + 1)
+    assert_equal(-(1 << bits), -all_ones - 1)
+    assert_equal(all_ones, (1 << bits) - 1)
+    assert_equal(-all_ones, -(1 << bits) + 1)
+    # Exact cancellation
+    assert_equal 0, all_ones - all_ones
+    assert_equal 0, all_ones + (-all_ones)
+    assert_equal 0, (-all_ones) + all_ones
+    # Single-limb + multi-limb both operand orders and signs
+    assert_equal((1 << bits) + 6, (all_ones) + 7)
+    assert_equal((1 << bits) + 6, 7 + (all_ones))
+    assert_equal(all_ones - 7, all_ones + (-7))
+    assert_equal(all_ones - 7, (-7) + all_ones)
+    assert_equal(-(all_ones - 7), (-all_ones) + 7)
+    assert_equal(-(all_ones - 7), 7 + (-all_ones))
+    # Multi-limb carry stopping early vs propagating all the way
+    hi = (1 << bits) + (1 << (bits / 2))
+    lo = (1 << (bits / 2)) - 1
+    assert_equal((1 << bits) + (1 << (bits / 2 + 1)) - 1, hi + lo)
+    assert_equal((1 << bits) + 1, hi - lo)
+    assert_equal(-((1 << bits) + 1), lo - hi)
+  end
+
+  # Exercise in-place mpz_add/mpz_sub in divmod, gcd, sqrt, mul, powm
+  a = (1 << 400) - 1
+  b = (1 << 200) + 1
+  assert_equal(a * a, ((1 << 800) - (1 << 401) + 1))
+  q, r = (a * b + 12345).divmod(b)
+  assert_equal a, q
+  assert_equal 12345, r
+  q2, r2 = (-a * b - 12345).divmod(b)
+  assert_equal(-a - 1, q2)
+  assert_equal b - 12345, r2
+  assert_equal b, a.gcd(b)
+  assert_equal 1, a.gcd(b + 2)
+  assert_equal a, Integer.sqrt(a * a + a)
+  assert_equal a, (1 << 400).pow(3, a) + a - 1
+end
