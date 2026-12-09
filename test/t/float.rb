@@ -592,4 +592,58 @@ assert('Float comparison redefined on Float itself reaches the redefinition') do
   assert_true a >= b
 end
 
+assert('Float#round, #floor, #ceil, #truncate, #to_i edge cases') do
+  # Halfway ties round away from zero; signed zero and small fractions
+  assert_equal( 0,  0.0.round)
+  assert_equal( 0, (-0.0).round)
+  assert_equal( 1,  0.5.round)
+  assert_equal(-1, (-0.5).round)
+  assert_equal( 2,  1.5.round)
+  assert_equal(-2, (-1.5).round)
+  assert_equal( 3,  2.5.round)
+  assert_equal(-3, (-2.5).round)
+  assert_equal( 0,  0.499999.round)
+  assert_equal( 0, (-0.499999).round)
+  assert_equal( 0,  0.0.floor)
+  assert_equal( 0, (-0.0).floor)
+  assert_equal( 0,  0.0.ceil)
+  assert_equal( 0, (-0.0).ceil)
+  assert_equal( 0,  0.0.truncate)
+  assert_equal( 0, (-0.0).truncate)
+  assert_equal( 0,  0.9.to_i)
+  assert_equal( 0, (-0.9).to_i)
+  assert_equal( 0,  0.9.truncate)
+  assert_equal( 0, (-0.9).truncate)
+
+  # Truncate with ndigits
+  assert_float( 3.14,  3.149.truncate(2))
+  assert_float(-3.14, (-3.149).truncate(2))
+  assert_equal( 12300,  12345.67.truncate(-2))
+  assert_equal(-12300, (-12345.67).truncate(-2))
+  assert_equal( 3,  3.9.truncate(0))
+  assert_equal(-3, (-3.9).truncate(0))
+
+  # Non-finite 0-arg calls raise FloatDomainError
+  [Float::INFINITY, -Float::INFINITY, Float::NAN].each do |v|
+    assert_raise(FloatDomainError) { v.floor }
+    assert_raise(FloatDomainError) { v.ceil }
+    assert_raise(FloatDomainError) { v.round }
+    assert_raise(FloatDomainError) { v.truncate }
+    assert_raise(FloatDomainError) { v.to_i }
+  end
+
+  # Empty splat and invalid/keyword argument handling
+  empty = []
+  assert_equal(1, 1.5.floor(*empty))
+  assert_equal(2, 1.5.ceil(*empty))
+  assert_equal(2, 1.5.round(*empty))
+  assert_equal(1, 1.5.truncate(*empty))
+
+  [:floor, :ceil, :round, :truncate].each do |m|
+    assert_raise(TypeError) { 1.5.__send__(m, foo: 1) }
+    assert_raise(TypeError) { 1.5.__send__(m, "1") }
+    assert_raise(ArgumentError) { 1.5.__send__(m, 1, 2) }
+  end
+end
+
 end # const_defined?(:Float)
