@@ -100,6 +100,15 @@ find_prefix(const uint8_t *prefix, mrb_int plen, const char *sp, const char *str
   return find_prefix_ends(prefix, plen, p, str_end);
 }
 
+const char*
+mrb_re_find_literal(const uint8_t *needle, mrb_int nlen,
+                    const char *sp, const char *str_end)
+{
+  if (nlen <= 0) return sp <= str_end ? sp : NULL;
+  if (str_end - sp < nlen) return NULL;
+  return find_prefix(needle, nlen, sp, str_end);
+}
+
 /*
  * Skip to the next position where the pattern's literal prefix could match.
  * Returns the found position, or NULL if no match is possible.
