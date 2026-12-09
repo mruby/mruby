@@ -674,6 +674,93 @@ assert 'Bigint gcd' do
 
   # Euclidean fallback path: operand sizes differ by several limbs
   assert_equal 7, (7 * (1 << 4000)).gcd(7 * 13)
+  assert_equal 1, (1 << 4000).gcd(3)
+
+  # Equal operands across 64-bit and multi-limb boundaries
+  [2**63 - 1, 2**64 - 1, 2**64, 2**64 + 1, (1 << 200) + 12345, (1 << 1000) - 1].each do |v|
+    assert_equal v, v.gcd(v)
+    assert_equal v, (-v).gcd(v)
+    assert_equal v, v.gcd(-v)
+  end
+
+  # 64-bit fast path (exact boundary values)
+  assert_equal 1, (2**64 - 1).gcd(2**64 - 2)
+  assert_equal 2**32 + 1, (2**64 - 1).gcd((2**32 + 1) * 7)
+  assert_equal 3, (3 * (2**61 + 1)).gcd(3 * (2**61 + 3))
+
+  # Large Fibonacci neighbors (worst-case all-1 quotients for Lehmer)
+  fa, fb = 0, 1
+  2000.times { fa, fb = fb, fa + fb }
+  assert_equal 1, fb.gcd(fa)
+  assert_equal 1, fa.gcd(fb)
+  # Fibonacci identity: gcd(F(m), F(n)) == F(gcd(m, n))
+  f120 = (1..120).inject([0, 1]) { |(x, y), _| [y, x + y] }[0]
+  f200 = (1..200).inject([0, 1]) { |(x, y), _| [y, x + y] }[0]
+  f40  = (1..40).inject([0, 1])  { |(x, y), _| [y, x + y] }[0]
+  assert_equal f40, f120.gcd(f200)
+
+  # Adversarial Lehmer pairs: identical top prefixes and oversized quotients
+  base = (1 << 512) + (1 << 448) + 0x123456789abcdef
+  assert_equal 1, (base + 1).gcd(base + 2)
+  assert_equal 2, (base + 1).gcd(base + 3)
+  assert_equal 17, (17 * (base + 1)).gcd(17 * (base + 2))
+  # Quotient near 2^16 and 2^32 boundaries (exercises both 16-bit and 32-bit limbs)
+  x = (1 << 200) + 123456789
+  [65535, 65536, 65537, 2**32 - 1, 2**32, 2**32 + 1, 2**40 + 3].each do |q|
+    y = x * q + 1
+    assert_equal 1, y.gcd(x)
+    assert_equal 1, x.gcd(y)
+    assert_equal 29, (29 * y).gcd(29 * x)
+  end
+
+  # High trailing zeros with non-power-of-2 odd parts
+  assert_equal 1 << 300, (3 * (1 << 400)).gcd(5 * (1 << 300))
+  assert_equal 7 << 300, (21 * (1 << 400)).gcd(35 * (1 << 300))
+
+  # Deterministic pseudo-random multi-limb pairs
+  s = 0x123456789abcdef
+  next_big = lambda do |limbs|
+    v = 0
+    limbs.times do
+      s = (s * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
+      v = (v << 64) | s
+    end
+    v
+  end
+  [2, 3, 5, 10, 25].each do |w|
+    a = next_big.call(w)
+    b = next_big.call(w)
+    g = a.gcd(b)
+    assert_equal 0, a % g
+    assert_equal 0, b % g
+    assert_equal 1, (a / g).gcd(b / g)
+    c = next_big.call(w / 2 + 1)
+    assert_equal g * c, (a * c).gcd(b * c)
+  end
+end
+
+assert 'Bigint lcm' do
+  assert_equal 0, 0.lcm(1 << 200)
+  assert_equal 0, (1 << 200).lcm(0)
+
+  # Coprime path (gcd == 1 skips division)
+  a = (1 << 200) + 1
+  b = (1 << 200) + 3
+  assert_equal 1, a.gcd(b)
+  assert_equal a * b, a.lcm(b)
+  assert_equal a * b, (-a).lcm(b)
+  assert_equal a * b, a.lcm(-b)
+  assert_equal a * b, (-a).lcm(-b)
+
+  # Non-coprime path
+  c = (1 << 150) + 7
+  assert_equal a * b * c, (a * c).lcm(b * c)
+  assert_equal a * b * c, (-(a * c)).lcm(b * c)
+
+  # Even single-limb intermediate divisor > INT32_MAX (MRB_INT32 unsigned remainder)
+  n = (1 << 100) + 5
+  assert_equal 3, (n + 4000000002).gcd(n)
+  assert_equal((n + 4000000002) * n / 3, (n + 4000000002).lcm(n))
 end
 
 assert 'Bigint large integer literal' do
