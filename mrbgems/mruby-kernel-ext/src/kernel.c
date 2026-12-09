@@ -170,42 +170,34 @@ mrb_f_caller_locations(mrb_state *mrb, mrb_value self)
   return locations_new(mrb, bt, lev+1, n);
 }
 
-/*
- * call-seq:
- *   Thread.each_caller_location(start = 1) {|loc| ... }          -> nil
- *   Thread.each_caller_location(range) {|loc| ... }              -> nil
- *   Thread.each_caller_location(start, length) {|loc| ... }      -> nil
- *
- * Yields the locations `caller_locations` answers with for the same
- * arguments, one Thread::Backtrace::Location at a time, made as it is
- * yielded: a block that finds what it looks for can break early.
- *
- *   def find_caller
- *     Thread.each_caller_location { |loc| return loc if loc.path != __FILE__ }
- *   end
- */
+/* Thread.__caller_location_range(*args): the first location and the number
+   of locations Thread.each_caller_location (mrblib/thread.rb) yields for the
+   arguments, nil for none. The entries are counted from the caller of
+   each_caller_location. */
 static mrb_value
-thread_s_each_caller_location(mrb_state *mrb, mrb_value self)
+thread_s_caller_location_range(mrb_state *mrb, mrb_value self)
 {
   mrb_value bt = mrb_get_packed_backtrace(mrb);
-  mrb_value v, len, blk;
-  mrb_int argc = mrb_get_args(mrb, "|oo&", &v, &len, &blk);
+  mrb_value v, len;
+  mrb_int argc = mrb_get_args(mrb, "|oo", &v, &len);
   mrb_int lev, n;
 
-  if (mrb_nil_p(blk)) {
-    mrb_raise(mrb, mrb_exc_get_id(mrb, MRB_SYM(LocalJumpError)), "no block given");
+  /* the entries before the caller: this method's, and each_caller_location's
+     unless the backtrace skipped it for an irep without debug info */
+  const mrb_callinfo *ci = mrb->c->ci - 1;
+  mrb_int skip = 1;
+  if (ci >= mrb->c->cibase && ci->proc && !MRB_PROC_CFUNC_P(ci->proc) &&
+      ci->proc->body.irep && ci->proc->body.irep->debug_info && ci->pc) {
+    skip++;
   }
-  if (!caller_range(mrb, argc, v, len, mrb_backtrace_len(bt), &lev, &n)) return mrb_nil_value();
+  mrb_int bt_len = mrb_backtrace_len(bt) - (skip - 1);
 
-  struct RClass *location = location_class(mrb);
-  /* the block may remove the constant, and the class is still needed */
-  mrb_gc_protect(mrb, mrb_obj_value(location));
-  int ai = mrb_gc_arena_save(mrb);
-  for (mrb_int i = 0; i < n; i++) {
-    mrb_yield(mrb, blk, location_new(mrb, location, bt, lev + 1 + i));
-    mrb_gc_arena_restore(mrb, ai);
+  if (bt_len < 0) bt_len = 0;
+  if (!caller_range(mrb, argc, v, len, bt_len, &lev, &n) || n == 0) {
+    return mrb_nil_value();
   }
-  return mrb_nil_value();
+  mrb_value loc = location_new(mrb, location_class(mrb), bt, lev + skip);
+  return mrb_assoc_new(mrb, loc, mrb_int_value(mrb, n));
 }
 
 /*
@@ -304,6 +296,20 @@ location_to_s(mrb_state *mrb, mrb_value self)
 
   location_get(mrb, self, &file, &lineno, NULL, &str);
   return str;
+}
+
+/* Location#__succ: the location of the next entry of the same backtrace,
+   nil past the last one. It is of the class of self, which the iteration of
+   Thread.each_caller_location keeps alive while it runs. */
+static mrb_value
+location_succ(mrb_state *mrb, mrb_value self)
+{
+  struct RObject *loc = mrb_obj_ptr(self);
+  mrb_value bt = mrb_obj_iv_get(mrb, loc, MRB_SYM(__bt__));
+  mrb_int i = mrb_integer(mrb_obj_iv_get(mrb, loc, MRB_SYM(__idx__))) + 1;
+
+  if (i >= mrb_backtrace_len(bt)) return mrb_nil_value();
+  return location_new(mrb, mrb_obj_class(mrb, self), bt, i);
 }
 
 static mrb_value
@@ -635,10 +641,11 @@ static const mrb_mt_entry location_rom_entries[] = {
   MRB_MT_ENTRY(location_label,   MRB_SYM(base_label),    MRB_ARGS_NONE()),
   MRB_MT_ENTRY(location_to_s,    MRB_SYM(to_s),          MRB_ARGS_NONE()),
   MRB_MT_ENTRY(location_inspect, MRB_SYM(inspect),       MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(location_succ,    MRB_SYM(__succ),        MRB_ARGS_NONE()),
 };
 
 static const mrb_mt_entry thread_ext_class_entries[] = {
-  MRB_MT_ENTRY(thread_s_each_caller_location, MRB_SYM(each_caller_location), MRB_ARGS_OPT(2) | MRB_ARGS_BLOCK()),
+  MRB_MT_ENTRY(thread_s_caller_location_range, MRB_SYM(__caller_location_range), MRB_ARGS_OPT(2)),
 };
 
 static const mrb_mt_entry exception_ext_rom_entries[] = {
