@@ -2135,3 +2135,69 @@ assert('Bigint <=> Float and Float#to_i exact boundaries') do
     assert_equal(0, (-Float::MAX).to_i <=> (-Float::MAX))
   end
 end
+
+assert('Bigint pool-backed embedded temporaries and normalize-before-allocate') do
+  # Embedded-sized (<= 192 bits) to heap (> 192 bits) boundary transitions
+  e1 = (1 << 192) - 1
+  e2 = e1 + 1
+  assert_equal(1 << 192, e2)
+  assert_equal e1, e2 - 1
+  assert_equal 0, e2 - (1 << 192)
+  assert_equal 1, e2 - e1
+  assert_equal(-1, e1 - e2)
+
+  # Embedded-sized ops across add, sub, mul, shift, divmod, gcd, lcm, pow, powm, to_i
+  a = (1 << 120) + 123456789
+  b = (1 << 120) + 123456700
+  assert_equal 89, a - b
+  assert_equal(-89, b - a)
+  assert_equal 0, a - a
+  assert_equal [1, 89], a.divmod(b)
+  assert_equal [-2, b - 89], (-a).divmod(b)
+  assert_equal [-2, -(b - 89)], a.divmod(-b)
+  assert_equal [1, -89], (-a).divmod(-b)
+  assert_equal 1, a.gcd(b)
+  assert_equal a * b, a.lcm(b)
+  assert_equal 1, (a * 6).gcd(a * 6 + 1)
+  assert_equal a, (a * 6).gcd(a * 7)
+  assert_equal(a * 42, (a * 6).lcm(a * 7))
+
+  # Modular exponentiation with embedded & negative moduli (pool_keep across powm + neg_mod sub)
+  m_odd = (1 << 130) + 7
+  m_even = (1 << 130) + 8
+  assert_equal((a * a) % m_odd, a.pow(2, m_odd))
+  assert_equal((a * a) % (-m_odd), a.pow(2, -m_odd))
+  assert_equal((a * a) % m_even, a.pow(2, m_even))
+  assert_equal((a * a) % (-m_even), a.pow(2, -m_even))
+  assert_equal((a ** 5) % (-m_odd), a.pow(5, -m_odd))
+  assert_equal((a ** 5) % (-m_even), a.pow(5, -m_even))
+
+  # Normalize-before-allocate: results fitting Fixnum normalize cleanly
+  assert_equal 1, (1 << 100) >> 100
+  assert_equal(-1, -(1 << 100) >> 100)
+  assert_equal 0, (1 << 100) >> 101
+  assert_equal 0, ((1 << 100) + 5) - ((1 << 100) + 5)
+  assert_equal 1, ((1 << 100) + 5) % 10
+  assert_equal 1, ((1 << 100) + 1) & 1
+  assert_equal(-1, (~(-(1 << 100))) - ((1 << 100) - 1) - 1)
+  assert_equal 0, "-0".to_i(10)
+  assert_equal 0, "-0".to_i(16)
+  assert_equal 0, "-0".to_i(36)
+
+  # String parsing across embedded and pool-exhausting sizes
+  s_emb = "1234567890123456789012345678901234567890"
+  assert_equal s_emb, s_emb.to_i.to_s
+  assert_equal "-#{s_emb}", "-#{s_emb}".to_i.to_s
+  s_big = "9" * 6000
+  assert_equal s_big, s_big.to_i.to_s
+
+  # divmod GC safety with mixed Fixnum / embedded / heap outputs
+  big_num = (1 << 400) + 12345
+  big_den = (1 << 250) + 7
+  50.times do |i|
+    q, r = (big_num + i).divmod(big_den)
+    assert_equal big_num + i, q * big_den + r
+    q2, r2 = (big_num + i).divmod(big_num + i - 3)
+    assert_equal [1, 3], [q2, r2]
+  end
+end
