@@ -1065,3 +1065,53 @@ assert('Bigint schoolbook and unbalanced multiplication edge cases') do
   assert_equal k1, kp / k2
   assert_equal 0, kp % k2
 end
+
+assert('Bigint udiv, mod, remainder, and Barrett edge cases') do
+  # Knuth D add-back & qhat == B-1 stress cases (ns == 0 and ns > 0)
+  y_addback = (0x80000000 << 64) | (0xffffffff << 32) | 0xffffffff
+  x_addback = (0x80000000 << 96) | (0xfffffffe << 64) | 0x00000001
+  y_norm0 = (0x80000000 << 96) | ((1 << 96) - 1)
+  x_norm0 = (y_norm0 << 64) - 1
+  y_shift = (1 << 128) | ((1 << 96) - 1)
+  x_shift = (y_shift << 96) - 1
+  y_barrett = (1 << 256) + 123456788 # even, 9 limbs (exercises Barrett in pow)
+  x_barrett = (1 << 500) + 987654321
+
+  pairs = [
+    [x_addback, y_addback],
+    [x_norm0, y_norm0],
+    [x_shift, y_shift],
+    [y_addback * 0xffffffff, y_addback],
+    [y_addback * 0xffffffff - 1, y_addback],
+    [y_addback * 0xffffffff + 1, y_addback],
+    [x_barrett, y_barrett],
+    [(1 << 200) + 12345, 1 << 31],
+    [(1 << 200) + 12345, 0xffffffff],
+    [(1 << 200) + 12345, 16],
+    [(1 << 200) + 12345, 1],
+    [(1 << 10000) + 7, (1 << 3000) + 13], # exceeds stack pool
+  ]
+
+  pairs.each do |a, b|
+    [[a, b], [-a, b], [a, -b], [-a, -b]].each do |x, y|
+      q, r = x.divmod(y)
+      assert_equal x, q * y + r
+      assert_equal q, x / y
+      assert_equal r, x % y
+      assert_true(y > 0 ? (0 <= r && r < y) : (y < r && r <= 0))
+      rem = x.remainder(y)
+      tq = (x.abs / y.abs) * ((x < 0) == (y < 0) ? 1 : -1)
+      assert_equal x - tq * y, rem
+    end
+  end
+
+  # Verify simplified mpz_barrett_reduce via even-modulus modular exponentiation
+  [y_barrett, (1 << 160) + 2, (1 << 320) - 2].each do |m|
+    base = (1 << 120) + 37
+    assert_equal((base * base) % m, base.pow(2, m))
+    assert_equal((base * base * base) % m, base.pow(3, m))
+    r7 = 1
+    7.times { r7 = (r7 * base) % m }
+    assert_equal r7, base.pow(7, m)
+  end
+end

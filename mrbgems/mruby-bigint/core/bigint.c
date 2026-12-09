@@ -2741,29 +2741,42 @@ ulshift(mpz_ctx_t *ctx, mpz_t *c1, mpz_t *a, size_t n)
   }
 }
 
-/* Fast division by single limb */
-static void
+/* Subtract-multiply: rp[0..n-1] -= s1p[0..n-1] * limb; return borrow (0..B-1) */
+static inline mp_limb
+mpn_submul_1(mp_limb *rp, const mp_limb *s1p, size_t n, mp_limb limb)
+{
+  mp_limb borrow = 0;
+
+  for (size_t i = 0; i < n; i++) {
+    mp_dbl_limb prod = (mp_dbl_limb)s1p[i] * limb + borrow;
+    mp_limb low = (mp_limb)prod;
+    mp_limb hi = (mp_limb)(prod >> DIG_SIZE);
+    mp_limb r = rp[i];
+    rp[i] = r - low;
+    borrow = hi + (r < low);
+  }
+
+  return borrow;
+}
+
+/* Fast division by single limb; q and/or r may be NULL. Returns 1 if remainder != 0. */
+static int
 div_limb(mpz_ctx_t *ctx, mpz_t *q, mpz_t *r, mpz_t *x, mp_limb d)
 {
   mrb_state *mrb = MPZ_MRB(ctx);
-  size_t pool_state = pool_save(ctx);
-  mpz_t temp_q, temp_r;
-  size_t n;
-  mp_dbl_limb remainder;
-
-  if (zero_p(x)) {
-    zero(q);
-    zero(r);
-    goto cleanup;
-  }
 
   if (d == 0) {
     mrb_raise(mrb, E_ZERODIV_ERROR, "divided by 0");
   }
 
+  if (zero_p(x) || x->sz == 0) {
+    if (q) zero(q);
+    if (r) zero(r);
+    return 0;
+  }
+
   /* Power-of-2 divisor optimization */
   if ((d & (d - 1)) == 0) {
-    /* d is power of 2, use bit operations */
     int shift = 0;
     mp_limb temp = d;
     while (temp > 1) {
@@ -2771,302 +2784,268 @@ div_limb(mpz_ctx_t *ctx, mpz_t *q, mpz_t *r, mpz_t *x, mp_limb d)
       shift++;
     }
 
-    /* Quotient = x >> shift */
-    if (shift == 0) {
-      mpz_init(ctx, &temp_q);
-      mpz_init(ctx, &temp_r);
-      mpz_set(ctx, &temp_q, x);
-    }
-    else {
-      /* Manual right shift implementation */
-      size_t limb_shift = shift / DIG_SIZE;
-      size_t bit_shift = shift % DIG_SIZE;
+    mp_limb rem = x->p[0] & (d - 1);
 
-      if (limb_shift >= x->sz) {
-        mpz_init(ctx, &temp_q);
-        mpz_init(ctx, &temp_r);
-        zero(&temp_q);
+    if (q) {
+      if (shift == 0) {
+        mpz_set(ctx, q, x);
+        trim(q);
+        q->sn = (q->sz == 0) ? 0 : 1;
       }
       else {
-        size_t new_size = x->sz - limb_shift;
-        mpz_init_temp(ctx, &temp_q, new_size);
-        mpz_init(ctx, &temp_r);
-
-        if (bit_shift == 0) {
-          /* Simple limb copy */
-          for (size_t i = 0; i < new_size; i++) {
-            temp_q.p[i] = x->p[i + limb_shift];
-          }
-        }
-        else {
-          /* Bit shift within limbs */
-          mp_limb carry = 0;
-          for (size_t i = new_size; i > 0; i--) {
-            mp_limb current = x->p[i - 1 + limb_shift];
-            temp_q.p[i - 1] = (current >> bit_shift) | carry;
-            carry = (current << (DIG_SIZE - bit_shift)) & DIG_MASK;
-          }
-        }
-        temp_q.sz = new_size;
-        trim(&temp_q);
-        temp_q.sn = (temp_q.sz == 0) ? 0 : 1;
+        size_t xsz = x->sz;
+        mpz_realloc(ctx, q, xsz);
+        mpn_rshift(q->p, x->p, xsz, (unsigned int)shift);
+        q->sz = xsz;
+        trim(q);
+        q->sn = (q->sz == 0) ? 0 : 1;
       }
     }
 
-    /* Remainder = x & (d - 1) */
-    /* temp_r is already initialized in all code paths above */
-    mpz_realloc(ctx, &temp_r, 1);
-    temp_r.p[0] = x->p[0] & (d - 1);
-    temp_r.sz = (temp_r.p[0] == 0) ? 0 : 1;
-    temp_r.sn = (temp_r.sz == 0) ? 0 : 1;
-    mpz_move(ctx, q, &temp_q);
-    mpz_move(ctx, r, &temp_r);
-    goto cleanup;
+    if (r) {
+      if (rem == 0) {
+        zero(r);
+      }
+      else {
+        mpz_realloc(ctx, r, 1);
+        r->p[0] = rem;
+        r->sz = 1;
+        r->sn = 1;
+      }
+    }
+    return rem != 0;
   }
 
-  /* General single-limb division */
+  /* Single-limb dividend, single-limb divisor */
   if (x->sz == 1) {
-    /* Both dividend and divisor are single limb */
-    mpz_init_temp(ctx, &temp_q, 1);
-    mpz_init_temp(ctx, &temp_r, 1);
+    mp_limb xv = x->p[0];
+    mp_limb qv = xv / d;
+    mp_limb rv = xv % d;
 
-    temp_q.p[0] = x->p[0] / d;
-    temp_r.p[0] = x->p[0] % d;
-
-    temp_q.sz = (temp_q.p[0] == 0) ? 0 : 1;
-    temp_q.sn = (temp_q.sz == 0) ? 0 : 1;
-
-    temp_r.sz = (temp_r.p[0] == 0) ? 0 : 1;
-    temp_r.sn = (temp_r.sz == 0) ? 0 : 1;
-    mpz_move(ctx, q, &temp_q);
-    mpz_move(ctx, r, &temp_r);
-    goto cleanup;
+    if (q) {
+      if (qv == 0) {
+        zero(q);
+      }
+      else {
+        mpz_realloc(ctx, q, 1);
+        q->p[0] = qv;
+        q->sz = 1;
+        q->sn = 1;
+      }
+    }
+    if (r) {
+      if (rv == 0) {
+        zero(r);
+      }
+      else {
+        mpz_realloc(ctx, r, 1);
+        r->p[0] = rv;
+        r->sz = 1;
+        r->sn = 1;
+      }
+    }
+    return rv != 0;
   }
 
   /* Multi-limb dividend, single-limb divisor */
-  n = x->sz;
-  mpz_init_temp(ctx, &temp_q, n);
-  mpz_init_temp(ctx, &temp_r, 1);
+  size_t n = x->sz;
+  mp_dbl_limb remainder = 0;
 
-  remainder = 0;
-
-  /* Process from most significant limb to least significant */
-  for (size_t i = n; i > 0; i--) {
-    remainder = (remainder << DIG_SIZE) + x->p[i-1];
-    temp_q.p[i-1] = (mp_limb)(remainder / d);
-    remainder = remainder % d;
+  if (q) {
+    mpz_realloc(ctx, q, n);
+    for (size_t i = n; i > 0; i--) {
+      remainder = (remainder << DIG_SIZE) + x->p[i - 1];
+      q->p[i - 1] = (mp_limb)(remainder / d);
+      remainder %= d;
+    }
+    q->sz = n;
+    trim(q);
+    q->sn = (q->sz == 0) ? 0 : 1;
+  }
+  else {
+    for (size_t i = n; i > 0; i--) {
+      remainder = (remainder << DIG_SIZE) + x->p[i - 1];
+      remainder %= d;
+    }
   }
 
-  /* Set remainder */
-  temp_r.p[0] = (mp_limb)remainder;
-  temp_r.sz = (remainder == 0) ? 0 : 1;
-  temp_r.sn = (temp_r.sz == 0) ? 0 : 1;
-
-  /* Trim leading zeros from quotient */
-  trim(&temp_q);
-  temp_q.sn = (temp_q.sz == 0) ? 0 : 1;
-
-  /* Copy results to avoid pool/heap mixing */
-  mpz_move(ctx, q, &temp_q);
-  mpz_move(ctx, r, &temp_r);
-
-cleanup:
-  pool_restore(ctx, pool_state);
+  if (r) {
+    if (remainder == 0) {
+      zero(r);
+    }
+    else {
+      mpz_realloc(ctx, r, 1);
+      r->p[0] = (mp_limb)remainder;
+      r->sz = 1;
+      r->sn = 1;
+    }
+  }
+  return remainder != 0;
 }
 
-static void
+/* Unsigned division: qq = floor(|xx| / |yy|), rr = |xx| mod |yy|.
+ * Either qq or rr may be NULL when only one output is needed.
+ * Returns 1 if the remainder is non-zero, 0 otherwise. */
+static int
 udiv(mpz_ctx_t *ctx, mpz_t *qq, mpz_t *rr, mpz_t *xx, mpz_t *yy)
 {
   /* Handle simple cases */
   int cmp = ucmp(xx, yy);
   if (cmp == 0) {
-    mpz_set_int(ctx, qq, 1);
-    zero(rr);
-    return;
+    if (qq) mpz_set_int(ctx, qq, 1);
+    if (rr) zero(rr);
+    return 0;
   }
   else if (cmp < 0) {
-    zero(qq);
-    mpz_set(ctx, rr, xx);
-    return;
-  }
-
-  /* Fast path for single-limb divisor */
-  if (yy->sz == 1) {
-    div_limb(ctx, qq, rr, xx, yy->p[0]);
-    return;
+    if (qq) zero(qq);
+    if (rr) mpz_set(ctx, rr, xx);
+    return !uzero_p(xx);
   }
 
   mrb_assert(yy->sn != 0);      /* divided by zero */
   mrb_assert(yy->sz > 0);       /* divided by zero */
   mrb_assert(!uzero_p(yy));     /* divided by zero */
 
-  /* Pre-check size constraints to avoid memory leaks on exception.
-   * Check both dividend and divisor sizes as ulshift uses size+1 for both.
-   * Fail early before any allocation to prevent leaks. */
+  size_t yd = digits(yy);
+  /* Fast path for single-limb divisor */
+  if (yd == 1) {
+    return div_limb(ctx, qq, rr, xx, yy->p[0]);
+  }
+
+  size_t xd = digits(xx);
+  mrb_assert(xd >= yd);
+
   size_t max_mpz_size = SIZE_MAX / sizeof(mp_limb);
-  if (xx->sz + 1 > max_mpz_size || yy->sz + 1 > max_mpz_size) {
+  if (xd + 1 > max_mpz_size) {
     mrb_state *mrb = MPZ_MRB(ctx);
     mrb_raise(mrb, E_RUNTIME_ERROR, "bigint size too large");
   }
 
-  /* Use new context architecture with automatic pool/heap management */
+  /* Allocate normalized buffers in pool (falling back to heap if needed) */
   size_t pool_state = pool_save(ctx);
   mpz_t q, x, y;
-  mpz_init_temp(ctx, &q, xx->sz - yy->sz + 1);  /* Quotient size estimate */
-  mpz_init_temp(ctx, &x, xx->sz + 1);           /* Dividend with potential carry */
-  mpz_init_temp(ctx, &y, yy->sz);               /* Divisor copy */
-  mpz_realloc(ctx, &x, xx->sz+1);
-  size_t yd = digits(yy);
-  size_t ns = lzb(yy->p[yd-1]);
-  ulshift(ctx, &x, xx, ns);
-  ulshift(ctx, &y, yy, ns);
-  trim(&y);  /* Trim after shift to remove any zero limbs */
-  size_t xd = digits(&x);
-  yd = digits(&y);
-
-  /* Handle edge case: divisor became zero after normalization */
-  if (yd == 0 || y.p[yd-1] == 0) {
-    /* This should not happen with valid inputs, but handle gracefully */
-    zero(qq);
-    zero(rr);
-    mpz_clear(ctx, &q);
-    mpz_clear(ctx, &x);
-    mpz_clear(ctx, &y);
-    pool_restore(ctx, pool_state);
-    return;
+  if (qq) {
+    mpz_init_temp(ctx, &q, xd - yd + 1);
   }
+  mpz_init_temp(ctx, &x, xd + 1);
+  mpz_init_temp(ctx, &y, yd);
 
-  mpz_realloc(ctx, &q, xd-yd+1);  // Quotient has xd-yd+1 digits maximum
+  size_t ns = lzb(yy->p[yd - 1]);
+  if (ns > 0) {
+    x.p[xd] = mpn_lshift(x.p, xx->p, xd, (unsigned int)ns);
+    mpn_lshift(y.p, yy->p, yd, (unsigned int)ns);
+  }
+  else {
+    mpn_copyi(x.p, xx->p, xd);
+    x.p[xd] = 0;
+    mpn_copyi(y.p, yy->p, yd);
+  }
+  x.sz = xd + 1;
+  y.sz = yd;
 
   /* Core Knuth Algorithm D division loop */
-  mp_dbl_limb z = y.p[yd-1];
-  mrb_assert(z != 0);  /* Divisor high limb must be non-zero after normalization */
+  mp_dbl_limb z = y.p[yd - 1];
+  mp_dbl_limb y_second = y.p[yd - 2];
+  mrb_assert(z != 0);
 
-  if (xd >= yd) {
-    for (size_t j = xd - yd;; j--) {
-      mp_dbl_limb qhat;
-      mp_dbl_limb rhat;
+  for (size_t j = xd - yd;; j--) {
+    mp_dbl_limb qhat;
+    mp_dbl_limb rhat;
 
-      if (j + yd == xd) {
-        /* Only one high limb available */
-        mp_dbl_limb dividend_val = (((mp_dbl_limb)0 << DIG_SIZE) + x.p[j+yd-1]);
-        qhat = dividend_val / z;
-        rhat = dividend_val % z;
+    if (x.p[j + yd] >= z) {
+      qhat = (mp_dbl_limb)DIG_MASK;
+      rhat = (mp_dbl_limb)x.p[j + yd - 1] + z;
+    }
+    else {
+      mp_dbl_limb dividend_val = ((mp_dbl_limb)x.p[j + yd] << DIG_SIZE) + x.p[j + yd - 1];
+      qhat = dividend_val / z;
+      rhat = dividend_val % z;
+    }
+
+    /* Knuth Algorithm D qhat refinement (2-limb check) */
+    mp_limb x_third = x.p[j + yd - 2];
+    while (rhat < DIG_BASE && qhat * y_second > (rhat << DIG_SIZE) + x_third) {
+      qhat--;
+      rhat += z;
+    }
+
+    if (qhat > 0) {
+      mp_limb borrow = mpn_submul_1(x.p + j, y.p, yd, (mp_limb)qhat);
+      if (borrow > x.p[j + yd]) {
+        /* qhat was 1 too large: add back y */
+        x.p[j + yd] -= borrow;
+        qhat--;
+        mp_limb carry = mpn_add_n(x.p + j, x.p + j, y.p, yd);
+        x.p[j + yd] += carry;
       }
       else {
-        /* Two limbs available - standard Knuth estimation */
-        mp_dbl_limb dividend_val = ((mp_dbl_limb)x.p[j+yd] << DIG_SIZE) + x.p[j+yd-1];
-        qhat = dividend_val / z;
-        rhat = dividend_val % z;
+        x.p[j + yd] -= borrow;
       }
+    }
 
-      /* Standard Knuth Algorithm D qhat refinement (2-limb check) */
-      if (yd >= 2) {
-        mp_dbl_limb y_second = y.p[yd-2];
-        mp_dbl_limb x_third = (j+yd-2 < x.sz) ? x.p[j+yd-2] : 0;
-        mp_dbl_limb left_side = qhat * y_second;
-        mp_dbl_limb right_side = (rhat << DIG_SIZE) + x_third;
-
-        while (qhat >= ((mp_dbl_limb)1 << DIG_SIZE) || (left_side > right_side)) {
-          qhat--;
-          rhat += z;
-          if (rhat >= ((mp_dbl_limb)1 << DIG_SIZE)) break;
-          left_side -= y_second;
-          right_side = (rhat << DIG_SIZE) + x_third;
-        }
-      }
-
-      if (qhat > 0) {
-        /* Subtract qhat * divisor from dividend */
-        /* Use pointers to avoid repeated i+j index calculation */
-        mp_dbl_limb_signed borrow = 0;
-        mp_limb *xp = x.p + j;
-        mp_limb *xp_end = x.p + x.sz;
-        const mp_limb *yp = y.p;
-
-        for (size_t i = 0; i < yd; i++) {
-          mp_dbl_limb product = qhat * *yp++;
-          mp_dbl_limb_signed diff = (mp_dbl_limb_signed)*xp - (mp_dbl_limb_signed)LOW(product) + borrow;
-          *xp++ = LOW(diff);
-          borrow = HIGH(diff) - (mp_dbl_limb_signed)HIGH(product);
-        }
-
-        /* Handle final borrow propagation */
-        if (xp < xp_end) {
-          borrow += (mp_dbl_limb_signed)*xp;
-          *xp = LOW(borrow);
-          borrow = HIGH(borrow);
-        }
-
-        /* Correction: if borrow is negative, qhat was too large, add back */
-        if (borrow < 0) {
-          qhat--;
-          mp_dbl_limb carry = 0;
-          xp = x.p + j;
-          yp = y.p;
-          for (size_t i = 0; i < yd; i++) {
-            carry += (mp_dbl_limb)*xp + (mp_dbl_limb)*yp++;
-            *xp++ = LOW(carry);
-            carry = HIGH(carry);
-          }
-          if (xp < xp_end && carry > 0) {
-            *xp += (mp_limb)carry;
-          }
-        }
-      }
-
+    if (qq) {
       q.p[j] = (mp_limb)qhat;
-      if (j == 0) break;
+    }
+    if (j == 0) break;
+  }
+
+  x.sz = yd;
+  int rem_nonzero = !uzero_p(&x);
+  if (rr) {
+    if (rem_nonzero) {
+      x.sn = 1;
+      urshift(ctx, rr, &x, ns);
+      rr->sn = (rr->sz == 0) ? 0 : 1;
+    }
+    else {
+      zero(rr);
     }
   }
-  x.sz = yd;
-  urshift(ctx, rr, &x, ns);
-  trim(&q);
-  mpz_move(ctx, qq, &q);
-  mpz_clear(ctx, &q);
+  if (qq) {
+    q.sz = xd - yd + 1;
+    q.sn = 1;
+    trim(&q);
+    mpz_move(ctx, qq, &q);
+    mpz_clear(ctx, &q);
+  }
   mpz_clear(ctx, &x);
   mpz_clear(ctx, &y);
   pool_restore(ctx, pool_state);
+  return rem_nonzero;
 }
 
 static void
 mpz_mdiv(mpz_ctx_t *ctx, mpz_t *q, mpz_t *x, mpz_t *y)
 {
-  mpz_t r;
   short sn1 = x->sn, sn2 = y->sn, qsign;
 
   if (zero_p(x)) {
-    mpz_init_set_int(ctx, q, 0);
+    mpz_set_int(ctx, q, 0);
     return;
   }
-  mpz_init(ctx, &r);
-  udiv(ctx, q, &r, x, y);
+  int rem_nonzero = udiv(ctx, q, NULL, x, y);
   qsign = q->sn = sn1 * sn2;
   if (uzero_p(q))
     q->sn = 0;
   /* now if r != 0 and q < 0 we need to round q towards -inf */
-  if (!uzero_p(&r) && qsign < 0) {
+  if (rem_nonzero && qsign < 0) {
     /* add 1 to magnitude */
     mpz_add_int(ctx, q, 1);
     /* force negative sign in case the value of q was zero before rounding */
     q->sn = -1;
   }
-  mpz_clear(ctx, &r);
 }
 
 static void
 mpz_mmod(mpz_ctx_t *ctx, mpz_t *r, mpz_t *x, mpz_t *y)
 {
-  mpz_t q;
   short sn1 = x->sn, sn2 = y->sn, sn3;
 
-  mpz_init(ctx, &q);
   if (sn1 == 0) {
     zero(r);
     return;
   }
-  udiv(ctx, &q, r, x, y);
-  mpz_clear(ctx, &q);
+  udiv(ctx, NULL, r, x, y);
   if (uzero_p(r)) {
     r->sn = 0;
     return;
@@ -3158,7 +3137,6 @@ mpz_mod_limb(mpz_ctx_t *ctx, mpz_t *r, mpz_t *x, mp_limb m)
 /* Forward declarations for Barrett reduction functions */
 static void mpz_barrett_mu(mpz_ctx_t *ctx, mpz_t *mu, mpz_t *m);
 static void mpz_barrett_reduce(mpz_ctx_t *ctx, mpz_t *r, mpz_t *x, mpz_t *m, mpz_t *mu);
-static size_t mpz_bits(const mpz_t *x);
 
 static void
 mpz_mod(mpz_ctx_t *ctx, mpz_t *r, mpz_t *x, mpz_t *y)
@@ -3177,39 +3155,10 @@ mpz_mod(mpz_ctx_t *ctx, mpz_t *r, mpz_t *x, mpz_t *y)
     return;
   }
 
-  /* Barrett reduction for moderate-sized moduli (>= 4 limbs where setup is worthwhile).
-   * Barrett's precondition is x < 2^(2*bits(m)); inputs beyond it make the
-   * algorithm silently truncate high bits. It is counted in bits, not limbs:
-   * x->sz <= 2*y->sz still lets x run past 2*bits(m) when the top limb of y
-   * is sparsely filled. Fall through to general division for those. */
-  if (y->sz >= 4 && y->sz <= 16 && x->sz >= y->sz + 2 &&
-      mpz_bits(x) <= 2 * mpz_bits(y)) {
-    /* Barrett reads its operands as signed, so it is handed their
-       magnitudes, as the division below is: given a negative x it found
-       x < m and answered x unreduced. The sign goes on afterwards. */
-    mpz_t ax = *x, ay = *y;
-    mpz_t mu;
-    ax.sn = ay.sn = 1;
-    mpz_init_temp(ctx, &mu, y->sz + 1);
-    mpz_barrett_mu(ctx, &mu, &ay);
-    mpz_realloc(ctx, r, y->sz);
-    mpz_barrett_reduce(ctx, r, &ax, &ay, &mu);
-    r->sn = sn;
-    if (uzero_p(r))
-      r->sn = 0;
-    mpz_clear(ctx, &mu);
-    return;
-  }
-
-  /* General division fallback */
-  mpz_t q;
-  mpz_init_temp(ctx, &q, x->sz);
-  mpz_realloc(ctx, r, y->sz);
-  udiv(ctx, &q, r, x, y);
+  udiv(ctx, NULL, r, x, y);
   r->sn = sn;
   if (uzero_p(r))
     r->sn = 0;
-  mpz_clear(ctx, &q);
 }
 
 static mrb_int
@@ -5057,16 +5006,14 @@ mpz_barrett_reduce(mpz_ctx_t *ctx, mpz_t *r, mpz_t *x, mpz_t *m, mpz_t *mu)
   /* Save pool state for proper cleanup of temporary allocations */
   size_t pool_state = pool_save(ctx);
 
-  mpz_t q1, q2, q3, r1, r2;
+  mpz_t q1, q2, q3, qm;
   /* Conservative size estimates for Barrett reduction temporaries */
   size_t q_size = x->sz + mu->sz + 1;  /* For multiplication results */
-  size_t r_size = m->sz + 1;           /* For modular reduction results */
 
   mpz_init_temp(ctx, &q1, x->sz + 1);
   mpz_init_temp(ctx, &q2, q_size);
   mpz_init_temp(ctx, &q3, q_size);
-  mpz_init_temp(ctx, &r1, r_size);
-  mpz_init_temp(ctx, &r2, r_size);
+  mpz_init_temp(ctx, &qm, x->sz + 1);
 
   /* Step 1: q1 = floor(x / 2^(k-1)) */
   if (k > 1) {
@@ -5082,34 +5029,11 @@ mpz_barrett_reduce(mpz_ctx_t *ctx, mpz_t *r, mpz_t *x, mpz_t *m, mpz_t *mu)
   /* Step 3: q3 = floor(q2 / 2^(k+1)) */
   mpz_div_2exp(ctx, &q3, &q2, k + 1);
 
-  /* Steps 4-6 recover r = x - q3*m modulo a power of two.  q3 falls
-     short of the quotient by at most 2, so r < 3m.  The textbook takes
-     2^(k+1) for that power, which holds 3m only for a base above 3; in
-     base 2, m near 2^k puts r past 2^(k+1) and the top bit is lost.
-     2^(k+2) holds 3m < 3*2^k for any m. */
+  /* Step 4: r = x - q3 * m (q3 <= floor(x / m), so q3 * m <= x always) */
+  mpz_mul(ctx, &qm, &q3, m);
+  mpz_sub(ctx, r, x, &qm);
 
-  /* Step 4: r1 = x mod 2^(k+2) */
-  mpz_mod_2exp(ctx, &r1, x, k + 2);
-
-  /* Step 5: r2 = (q3 * m) mod 2^(k+2) */
-  mpz_mul(ctx, &r2, &q3, m);
-  mpz_mod_2exp(ctx, &r2, &r2, k + 2);
-
-  /* Step 6: r = r1 - r2 */
-  if (mpz_cmp(&r1, &r2) >= 0) {
-    mpz_sub(ctx, r, &r1, &r2);
-  }
-  else {
-    /* r1 < r2, so add 2^(k+2) to r1 */
-    mpz_t power;
-    mpz_init_set_int(ctx, &power, 1);
-    mpz_mul_2exp(ctx, &power, &power, k + 2);
-    mpz_add(ctx, &r1, &r1, &power);
-    mpz_sub(ctx, r, &r1, &r2);
-    mpz_clear(ctx, &power);
-  }
-
-  /* Step 7: Final correction - ensure 0 <= r < m */
+  /* Step 5: Final correction - ensure 0 <= r < m */
   while (mpz_cmp(r, m) >= 0) {
     mpz_sub(ctx, r, r, m);
   }
@@ -5118,8 +5042,7 @@ mpz_barrett_reduce(mpz_ctx_t *ctx, mpz_t *r, mpz_t *x, mpz_t *m, mpz_t *mu)
   mpz_clear(ctx, &q1);
   mpz_clear(ctx, &q2);
   mpz_clear(ctx, &q3);
-  mpz_clear(ctx, &r1);
-  mpz_clear(ctx, &r2);
+  mpz_clear(ctx, &qm);
 
   /* Restore pool state to free any temporary pool allocations */
   pool_restore(ctx, pool_state);
