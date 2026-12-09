@@ -3198,8 +3198,11 @@ char_to_digit(char c, mrb_int base)
 #define DECIMAL_DIGITS_CONV 9
 #endif
 
+#define DC_SET_STR_THRESHOLD 128
+
 static size_t mpz_str_to_decimal(const char *s, mrb_int len, mp_limb *decimal_out, mrb_int *effective_len);
 static size_t mpz_decimal_to_binary(const mp_limb *decimal, size_t decimal_size, mp_limb *limbs_out);
+static void mpz_decimal_to_binary_dc(mpz_ctx_t *ctx, mpz_t *out, const mp_limb *decimal, size_t n);
 
 static int
 mpz_init_set_str(mpz_ctx_t *ctx, mpz_t *x, const char *s, mrb_int len, mrb_int base)
@@ -3243,17 +3246,27 @@ mpz_init_set_str(mpz_ctx_t *ctx, mpz_t *x, const char *s, mrb_int len, mrb_int b
       mrb_int effective_len;
       size_t decimal_size = mpz_str_to_decimal(s, len, decimal, &effective_len);
 
+      /* Trim leading zero chunks (decimal[] is LSB-first) */
+      while (decimal_size > 0 && decimal[decimal_size - 1] == 0) {
+        decimal_size--;
+      }
+
       if (decimal_size > 0) {
-        /* Estimate binary limbs needed: roughly (effective_len * 10) / (32 * 3) limbs */
-        size_t limb_alloc = (size_t)((effective_len * 4 + 9) / 10) + 2;
-        /* Use realloc to reuse x->p buffer, avoiding extra malloc+free */
-        x->p = temp_alloc(ctx, x->p, limb_alloc);
-        memset(x->p, 0, limb_alloc * sizeof(mp_limb));
+        if (decimal_size > DC_SET_STR_THRESHOLD) {
+          mpz_decimal_to_binary_dc(ctx, x, decimal, decimal_size);
+          x->sn = zero_p(x) ? 0 : sn;
+        }
+        else {
+          /* Each decimal chunk < DECIMAL_BASE_CONV < DIG_BASE, so decimal_size limbs suffice */
+          size_t limb_alloc = decimal_size;
+          x->p = temp_alloc(ctx, x->p, limb_alloc);
+          memset(x->p, 0, limb_alloc * sizeof(mp_limb));
 
-        size_t limb_size = mpz_decimal_to_binary(decimal, decimal_size, x->p);
+          size_t limb_size = mpz_decimal_to_binary(decimal, decimal_size, x->p);
 
-        x->sz = (mrb_int)limb_size;
-        x->sn = limb_size == 0 ? 0 : sn;
+          x->sz = limb_size;
+          x->sn = limb_size == 0 ? 0 : sn;
+        }
       }
 
       if (use_heap) {
@@ -3711,7 +3724,6 @@ struct mpz_get_str_dc_data {
   mpz_t *x;
   size_t num_digits;
   mpz_t pow5[MAX_POWERS];
-  mpz_t tmp;
   dc_get_str_scratch_t scratch;
   size_t num_powers; /* cleanup target count */
 };
@@ -3730,25 +3742,26 @@ mpz_get_str_dc_body(mrb_state *mrb, void *userdata)
   mpz_set_int(ctx, &d->pow5[0], 5);
   d->num_powers = 1;
 
-  /* Build powers by squaring: 5^(2^k) = (5^(2^(k-1)))^2 */
+  /* Build powers by squaring: 5^(2^k) = (5^(2^(k-1)))^2.
+     mpz_get_str_dc_recur only uses powers with 2 * 2^k <= num_digits. */
   while (d->num_powers < MAX_POWERS) {
     size_t power_digits = (size_t)1 << d->num_powers;
-    if (power_digits > num_digits) break;
+    if (power_digits > num_digits / 2) break;
 
     mpz_init(ctx, &d->pow5[d->num_powers]);
     mpz_sqr(ctx, &d->pow5[d->num_powers], &d->pow5[d->num_powers - 1]);
     d->num_powers++;
   }
 
-  /* Make a copy of x for conversion (to preserve original) */
-  mpz_init_set(ctx, &d->tmp, x);
-  d->tmp.sn = 1;  /* Work with absolute value */
+  /* Shallow positive view of x (mpz_get_str_dc_recur does not mutate x) */
+  mpz_t abs_x = *x;
+  abs_x.sn = 1;
 
   /* Initialize scratch buffers for base case optimization */
   dc_scratch_init(ctx, &d->scratch, x->sz);
 
   /* Do the recursive conversion (starting at depth 0) */
-  mpz_get_str_dc_recur(ctx, s, &d->tmp, num_digits, d->pow5, d->num_powers, 0, &d->scratch);
+  mpz_get_str_dc_recur(ctx, s, &abs_x, num_digits, d->pow5, d->num_powers, 0, &d->scratch);
 
   /* Null-terminate the string */
   s[num_digits] = '\0';
@@ -3765,10 +3778,10 @@ mpz_get_str_dc(mpz_ctx_t *ctx, char *s, mpz_t *x)
     *s++ = '-';
   }
 
-  /* Calculate number of decimal digits needed */
-  /* Use log10(2) ≈ 0.30103, so bits * 0.30103 + 1 gives upper bound */
-  size_t bits = digits(x) * DIG_SIZE;
-  size_t num_digits = (size_t)(bits * 30103UL / 100000UL) + 2;
+  /* Calculate number of decimal digits needed.
+     Use log10(2) ≈ 0.30103 with uint64_t to avoid 32-bit unsigned long overflow. */
+  size_t bits = mpz_bits(x);
+  size_t num_digits = (size_t)((uint64_t)bits * 30103ULL / 100000ULL) + 2;
 
   struct mpz_get_str_dc_data d;
   memset(&d, 0, sizeof(d));
@@ -3784,7 +3797,6 @@ mpz_get_str_dc(mpz_ctx_t *ctx, char *s, mpz_t *x)
     for (size_t i = 0; i < d.num_powers; i++) {
       mpz_clear(ctx, &d.pow5[i]);
     }
-    mpz_clear(ctx, &d.tmp);
     dc_scratch_clear(ctx, &d.scratch);
   }
 
@@ -3919,6 +3931,94 @@ mpz_decimal_to_binary(const mp_limb *decimal, size_t decimal_size, mp_limb *limb
   }
 
   return limb_size;
+}
+
+/*
+ * Recursive divide-and-conquer decimal-chunk to binary conversion.
+ * Splits at the largest power of 2 < n, converting lo and hi recursively
+ * and combining via lo + hi * pow10[k] where pow10[k] = DECIMAL_BASE_CONV^(2^k).
+ */
+static void
+mpz_decimal_to_binary_dc_recur(mpz_ctx_t *ctx, mpz_t *out,
+                               const mp_limb *decimal, size_t n,
+                               mpz_t *pow10)
+{
+  while (n > 0 && decimal[n - 1] == 0) {
+    n--;
+  }
+  if (n == 0) {
+    zero(out);
+    return;
+  }
+
+  if (n <= DC_SET_STR_THRESHOLD) {
+    mpz_realloc(ctx, out, n);
+    size_t sz = mpz_decimal_to_binary(decimal, n, out->p);
+    out->sz = sz;
+    out->sn = (sz > 0) ? 1 : 0;
+    return;
+  }
+
+  /* Find largest split = 2^k <= n / 2 for balanced operands and smaller pow10 */
+  size_t k = 0;
+  size_t split = 1;
+  size_t quarter = n / 4;
+  while (split <= quarter) {
+    split <<= 1;
+    k++;
+  }
+
+  mpz_t lo, hi;
+  mpz_init(ctx, &lo);
+  mpz_init(ctx, &hi);
+
+  mpz_decimal_to_binary_dc_recur(ctx, &lo, decimal, split, pow10);
+  mpz_decimal_to_binary_dc_recur(ctx, &hi, decimal + split, n - split, pow10);
+
+  if (zero_p(&hi)) {
+    mpz_move(ctx, out, &lo);
+  }
+  else {
+    mpz_mul(ctx, out, &hi, &pow10[k]);
+    if (!zero_p(&lo)) {
+      mpz_add(ctx, out, out, &lo);
+    }
+    mpz_clear(ctx, &lo);
+  }
+  mpz_clear(ctx, &hi);
+}
+
+static void
+mpz_decimal_to_binary_dc(mpz_ctx_t *ctx, mpz_t *out,
+                         const mp_limb *decimal, size_t n)
+{
+  size_t max_k = 0;
+  size_t split = 1;
+  size_t quarter = n / 4;
+  while (split <= quarter) {
+    split <<= 1;
+    max_k++;
+  }
+
+  /* Precompute pow10[k] = DECIMAL_BASE_CONV^(2^k) via repeated squaring.
+     All heap allocations are tracked in ctx->temps for OOM safety. */
+  mpz_t pow10[MAX_POWERS];
+  mpz_init(ctx, &pow10[0]);
+  mpz_realloc(ctx, &pow10[0], 1);
+  pow10[0].p[0] = (mp_limb)DECIMAL_BASE_CONV;
+  pow10[0].sz = 1;
+  pow10[0].sn = 1;
+
+  for (size_t k = 1; k <= max_k; k++) {
+    mpz_init(ctx, &pow10[k]);
+    mpz_sqr(ctx, &pow10[k], &pow10[k - 1]);
+  }
+
+  mpz_decimal_to_binary_dc_recur(ctx, out, decimal, n, pow10);
+
+  for (size_t k = 0; k <= max_k; k++) {
+    mpz_clear(ctx, &pow10[k]);
+  }
 }
 
 /*
