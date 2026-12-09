@@ -6686,6 +6686,166 @@ mrb_bint_to_s(mrb_state *mrb, mrb_value x, mrb_int base)
 }
 
 mrb_value
+mrb_bint_digits(mrb_state *mrb, mrb_value x, mrb_int base)
+{
+  mpz_t a;
+  bint_as_mpz(RBIGINT(x), &a);
+  mrb_assert(a.sn >= 0);
+  mrb_assert(base >= 2);
+
+  size_t len = a.sz;
+  while (len > 0 && a.p[len - 1] == 0) {
+    len--;
+  }
+  if (len == 0 || a.sn == 0) {
+    mrb_value digits = mrb_ary_new_capa(mrb, 1);
+    mrb_ary_push(mrb, digits, mrb_fixnum_value(0));
+    return digits;
+  }
+
+  mrb_uint ubase = (mrb_uint)base;
+
+  /* Power-of-2 base <= DIG_BASE: direct linear bit extraction from limbs */
+  if ((uint64_t)ubase <= (uint64_t)DIG_BASE && (ubase & (ubase - 1)) == 0) {
+    unsigned int k = 0;
+    for (uint64_t t = (uint64_t)ubase; t > 1; t >>= 1) {
+      k++;
+    }
+    size_t total_bits = (len - 1) * DIG_SIZE + (DIG_SIZE - lzb(a.p[len - 1]));
+    size_t ndigits = (total_bits + k - 1) / k;
+    if (ndigits > (size_t)MRB_INT_MAX) {
+      mrb_raise(mrb, E_ARGUMENT_ERROR, "too many digits");
+    }
+    mrb_value digits = mrb_ary_new_capa(mrb, (mrb_int)ndigits);
+    int ai = mrb_gc_arena_save(mrb);
+
+    if (k == DIG_SIZE) {
+      for (size_t i = 0; i < len; i++) {
+        mrb_value v = mrb_int_value(mrb, (mrb_int)a.p[i]);
+        mrb_ary_push(mrb, digits, v);
+        if (!mrb_fixnum_p(v)) mrb_gc_arena_restore(mrb, ai);
+      }
+    }
+    else {
+      mp_limb mask = (mp_limb)(ubase - 1);
+      mp_dbl_limb acc = 0;
+      unsigned int acc_bits = 0;
+      size_t limb_idx = 0;
+      for (size_t d = 0; d < ndigits; d++) {
+        if (acc_bits < k && limb_idx < len) {
+          acc |= (mp_dbl_limb)a.p[limb_idx++] << acc_bits;
+          acc_bits += DIG_SIZE;
+        }
+        mp_limb digit = (mp_limb)acc & mask;
+        acc >>= k;
+        acc_bits = acc_bits >= k ? acc_bits - k : 0;
+        mrb_value v = mrb_int_value(mrb, (mrb_int)digit);
+        mrb_ary_push(mrb, digits, v);
+        if (!mrb_fixnum_p(v)) mrb_gc_arena_restore(mrb, ai);
+      }
+    }
+    return digits;
+  }
+
+  /* General base <= DIG_MASK: batched in-place limb division by base^batch */
+  if ((uint64_t)ubase <= (uint64_t)DIG_MASK) {
+    mp_limb b = (mp_limb)ubase;
+    mp_limb mult = b;
+    size_t batch = 1;
+    mp_limb max_mult = (mp_limb)(DIG_MASK / b);
+    while (mult <= max_mult) {
+      mult *= b;
+      batch++;
+    }
+
+    size_t total_bits = (len - 1) * DIG_SIZE + (DIG_SIZE - lzb(a.p[len - 1]));
+    unsigned int b_bits = (unsigned int)(DIG_SIZE - 1 - lzb(b));
+    /* Lower bound on digit count: a >= 2^(total_bits-1) and b < 2^(b_bits+1),
+       so est <= actual_digits. Round down to a power of two matching
+       ary_expand_capa()'s doubling sequence so growth cannot overshoot
+       MRB_ARY_LENGTH_MAX and bypass its length check. */
+    size_t est = (total_bits - 1) / (b_bits + 1) + 1;
+    mrb_int capa = 4;
+    while ((size_t)capa <= est / 2 && capa <= MRB_INT_MAX / 2) {
+      capa *= 2;
+    }
+
+    mrb_value digits = mrb_ary_new_capa(mrb, capa);
+    MPZ_CTX_INIT(mrb, ctx, pool);
+    mpz_t work;
+    mpz_init_temp(ctx, &work, len);
+    memcpy(work.p, a.p, len * sizeof(mp_limb));
+
+    int ai = mrb_gc_arena_save(mrb);
+    mp_limb *wp = work.p;
+    size_t work_len = len;
+
+    while (work_len > 0) {
+      mp_dbl_limb rem = 0;
+      for (size_t i = work_len; i > 0; i--) {
+        mp_dbl_limb cur = (rem << DIG_SIZE) | wp[i - 1];
+        wp[i - 1] = (mp_limb)(cur / mult);
+        rem = cur % mult;
+      }
+      while (work_len > 0 && wp[work_len - 1] == 0) {
+        work_len--;
+      }
+      mp_limb chunk = (mp_limb)rem;
+      if (work_len > 0) {
+        for (size_t j = 0; j < batch; j++) {
+          mp_limb digit = chunk % b;
+          chunk /= b;
+          mrb_value v = mrb_int_value(mrb, (mrb_int)digit);
+          mrb_ary_push(mrb, digits, v);
+          if (!mrb_fixnum_p(v)) mrb_gc_arena_restore(mrb, ai);
+        }
+      }
+      else {
+        while (chunk > 0) {
+          mp_limb digit = chunk % b;
+          chunk /= b;
+          mrb_value v = mrb_int_value(mrb, (mrb_int)digit);
+          mrb_ary_push(mrb, digits, v);
+          if (!mrb_fixnum_p(v)) mrb_gc_arena_restore(mrb, ai);
+        }
+      }
+    }
+    mpz_clear(ctx, &work);
+    return digits;
+  }
+
+  /* Fallback for base > DIG_MASK: single mrb_bint_divmod per digit */
+  mrb_value digits = mrb_ary_new(mrb);
+  mrb_value bv = mrb_int_value(mrb, base);
+  int ai = mrb_gc_arena_save(mrb);
+
+  for (;;) {
+    mrb_value dm = mrb_bint_divmod(mrb, x, bv);
+    mrb_value q = RARRAY_PTR(dm)[0];
+    mrb_value r = RARRAY_PTR(dm)[1];
+    mrb_ary_push(mrb, digits, r);
+    x = q;
+    mrb_gc_arena_restore(mrb, ai);
+    if (!mrb_bigint_p(x)) {
+      mrb_int n = mrb_integer(x);
+      while (n > 0) {
+        mrb_int rem = n % base;
+        mrb_value v = mrb_int_value(mrb, rem);
+        mrb_ary_push(mrb, digits, v);
+        if (!mrb_fixnum_p(v)) mrb_gc_arena_restore(mrb, ai);
+        n /= base;
+      }
+      break;
+    }
+    if (mrb_bint_sign(mrb, x) == 0) {
+      break;
+    }
+    mrb_gc_protect(mrb, x);
+  }
+  return digits;
+}
+
+mrb_value
 mrb_bint_and(mrb_state *mrb, mrb_value x, mrb_value y)
 {
   mpz_t a, b, c;

@@ -1832,3 +1832,28 @@ assert('Bigint stack-backed Fixnum operands and MRB_INT_MIN') do
     assert_raise(TypeError) { big ^ bad }
   end
 end
+
+assert('Bigint#digits edge cases') do
+  skip unless 0.respond_to?(:digits)
+  assert_equal [0], BigintTest.unnormalized(0).digits
+  assert_equal [0], BigintTest.unnormalized(0).digits(2)
+  assert_equal [5, 4, 3, 2, 1], BigintTest.unnormalized(12345).digits
+  assert_equal [1, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1], BigintTest.unnormalized(12345).digits(2)
+  assert_equal [0, 0, 0, 0, 0, 0, 0, 0, 0, 1], BigintTest.unnormalized(10**9).digits(10)
+  assert_raise(ArgumentError) { BigintTest.unnormalized(-1).digits }
+  # Large multi-limb number exceeding pool size (300+ limbs)
+  huge = (1 << 9000) + 123456789
+  [2, 10, 16].each do |b|
+    s = huge.to_s(b)
+    expected = []
+    i = s.size - 1
+    while i >= 0
+      expected << s[i].to_i(b)
+      i -= 1
+    end
+    assert_equal expected, huge.digits(b)
+  end
+  # Regression: initial capacity estimate must not falsely exceed MRB_ARY_LENGTH_MAX
+  # when actual digit count fits (2**132000 has 83,283 base-3 digits <= 131,072).
+  assert_equal 83283, (1 << 132000).digits(3).size
+end
