@@ -253,37 +253,6 @@ re_initialize(mrb_state *mrb, mrb_value self, mrb_value pattern, uint32_t flags)
     mrb_iv_set(mrb, self, MRB_IVSYM(flags), mrb_int_value(mrb, (mrb_int)pat->flags));
   }
 
-  /* Store named captures as a hash of name -> [group, ...]. A name may be
-     given to several groups, and each keeps its own number, so the table
-     carries them all; a name's slot in the hash is made by its first group
-     and later ones append to it, which is the order CRuby's named_captures
-     lists both the names and each name's groups in. */
-  if (pat->num_named > 0) {
-    mrb_value nc = mrb_hash_new_capa(mrb, pat->num_named);
-    mrb_iv_set(mrb, self, MRB_IVSYM(named_captures), nc);
-    int ai = mrb_gc_arena_save(mrb);
-    for (uint16_t i = 0; i < pat->num_named; i++) {
-      mrb_value name = mrb_str_new(mrb, pat->named_captures[i].name, pat->named_captures[i].name_len);
-      mrb_value groups = mrb_hash_get(mrb, nc, name);
-      if (mrb_nil_p(groups)) {
-        groups = mrb_ary_new_capa(mrb, 1);
-        mrb_hash_set(mrb, nc, name, groups);
-      }
-      mrb_ary_push(mrb, groups, mrb_fixnum_value(pat->named_captures[i].group));
-      mrb_gc_arena_restore(mrb, ai);
-    }
-  }
-  else {
-    /* The table belongs to the pattern compiled just above, so a pattern that
-       names nothing has to leave nothing behind. A copy arrives here with the
-       original's table already on it, mrb_iv_copy() having run before
-       initialize_copy(), and an original whose @source was rewritten to a
-       pattern with no names would hand the copy names its own pattern cannot
-       resolve. Regexp.new reaches this on an object that has no table to
-       remove. */
-    mrb_iv_remove(mrb, self, MRB_IVSYM(named_captures));
-  }
-
   return self;
 }
 
@@ -781,17 +750,67 @@ regexp_case_match(mrb_state *mrb, mrb_value self)
 }
 
 /*
- * Regexp#__check_initialized - the guard above, for the readers in mrblib
+ * Regexp#named_captures - {"name" => [group_number, ...], ...}
  *
- * `names` and `named_captures` are readings of a compiled pattern too, and
- * only this side can see DATA_PTR, so they raise through here rather than
- * testing @source from Ruby and missing what an IV cannot show.
+ * Built directly from pat->named_captures on demand so compiling a named
+ * pattern allocates no Ruby Hash/Array/String up front, and each call hands
+ * back a fresh Hash whose arrays the caller may mutate freely.
  */
 static mrb_value
-regexp_check_initialized(mrb_state *mrb, mrb_value self)
+regexp_named_captures(mrb_state *mrb, mrb_value self)
 {
   re_check_initialized(mrb, self);
-  return self;
+  const mrb_regexp_pattern *pat = (const mrb_regexp_pattern*)DATA_PTR(self);
+  if (re_uninitialized_p(pat) || pat->num_named == 0) {
+    return mrb_hash_new(mrb);
+  }
+  mrb_value nc = mrb_hash_new_capa(mrb, pat->num_named);
+  int ai = mrb_gc_arena_save(mrb);
+  for (uint16_t i = 0; i < pat->num_named; i++) {
+    mrb_value name = mrb_str_new(mrb, pat->named_captures[i].name,
+                                 pat->named_captures[i].name_len);
+    mrb_value groups = mrb_hash_get(mrb, nc, name);
+    if (mrb_nil_p(groups)) {
+      groups = mrb_ary_new_capa(mrb, 1);
+      mrb_hash_set(mrb, nc, name, groups);
+    }
+    mrb_ary_push(mrb, groups, mrb_fixnum_value(pat->named_captures[i].group));
+    mrb_gc_arena_restore(mrb, ai);
+  }
+  return nc;
+}
+
+/*
+ * Regexp#names - capture names in first-appearance group order
+ *
+ * Deduplicates in-place against earlier entries in pat->named_captures
+ * without allocating a temporary Hash.
+ */
+static mrb_value
+regexp_names(mrb_state *mrb, mrb_value self)
+{
+  re_check_initialized(mrb, self);
+  const mrb_regexp_pattern *pat = (const mrb_regexp_pattern*)DATA_PTR(self);
+  if (re_uninitialized_p(pat) || pat->num_named == 0) {
+    return mrb_ary_new(mrb);
+  }
+  mrb_value ary = mrb_ary_new_capa(mrb, pat->num_named);
+  int ai = mrb_gc_arena_save(mrb);
+  for (uint16_t i = 0; i < pat->num_named; i++) {
+    const re_named_capture *nc = &pat->named_captures[i];
+    mrb_bool dup = FALSE;
+    for (uint16_t j = 0; j < i; j++) {
+      if (pat->named_captures[j].name_len == nc->name_len &&
+          memcmp(pat->named_captures[j].name, nc->name, nc->name_len) == 0) {
+        dup = TRUE;
+        break;
+      }
+    }
+    if (dup) continue;
+    mrb_ary_push(mrb, ary, mrb_str_new(mrb, nc->name, nc->name_len));
+    mrb_gc_arena_restore(mrb, ai);
+  }
+  return ary;
 }
 
 /*
@@ -3997,7 +4016,6 @@ mrb_mruby_regexp_gem_init(mrb_state *mrb)
   /* Class methods */
   mrb_define_method(mrb, re, "initialize", regexp_init, MRB_ARGS_ARG(1, 2));
   mrb_define_method(mrb, re, "initialize_copy", regexp_init_copy, MRB_ARGS_REQ(1));
-  mrb_define_private_method(mrb, re, "__check_initialized", regexp_check_initialized, MRB_ARGS_NONE());
   /* compile is defined in Ruby (mrblib) as alias for new */
   mrb_define_class_method(mrb, re, "escape", regexp_escape, MRB_ARGS_REQ(1));
   mrb_define_class_method(mrb, re, "quote", regexp_escape, MRB_ARGS_REQ(1));
@@ -4019,6 +4037,8 @@ mrb_mruby_regexp_gem_init(mrb_state *mrb)
   mrb_define_method(mrb, re, "casefold?", regexp_casefold_p, MRB_ARGS_NONE());
   mrb_define_method(mrb, re, "fixed_encoding?", regexp_fixed_encoding_p, MRB_ARGS_NONE());
   mrb_define_method(mrb, re, "encoding", regexp_encoding, MRB_ARGS_NONE());
+  mrb_define_method(mrb, re, "named_captures", regexp_named_captures, MRB_ARGS_NONE());
+  mrb_define_method(mrb, re, "names", regexp_names, MRB_ARGS_NONE());
 
   /* The String methods whose regexp form this gem answers. Every core or
      mruby-string-ext method a non-Regexp argument goes back to is captured

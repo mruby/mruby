@@ -871,3 +871,51 @@ assert('Regexp word boundaries, /i backrefs, and failed-anchor empty steps') do
     assert_nil ("あ" * 100) =~ /\bfoo\b/
   end
 end
+
+assert("Regexp#named_captures and Regexp#names in C edge cases") do
+  # Duplicate named groups preserve first-appearance order and deduplicate names
+  re = /(?<first>a)(?<second>b)(?<first>c)(?<third>d)(?<second>e)/
+  assert_equal ["first", "second", "third"], re.names
+  assert_equal({ "first" => [1, 3], "second" => [2, 5], "third" => [4] }, re.named_captures)
+
+  # Mutating returned Hash/Arrays/Strings does not affect subsequent calls
+  h = re.named_captures
+  h["first"] << 99
+  h["extra"] = [0]
+  assert_equal({ "first" => [1, 3], "second" => [2, 5], "third" => [4] }, re.named_captures)
+  ns = re.names
+  ns[0] << "!"
+  ns << "extra"
+  assert_equal ["first", "second", "third"], re.names
+
+  # No @named_captures IV is stored eagerly
+  assert_false re.instance_variables.include?(:@named_captures)
+
+  # Half-initialized Regexp whose compile failed AFTER parsing a named group
+  failed_named = Class.new(Regexp) do
+    def initialize
+      super("(?<ok>a)(")
+    rescue RegexpError
+    end
+  end.new
+  assert_equal [], failed_named.names
+  assert_equal({}, failed_named.named_captures)
+
+  # Subclass with named captures + dup/clone + MatchData#names
+  sub_cls = Class.new(Regexp)
+  sub = sub_cls.new("(?<a>x)(?<b>y)(?<a>z)")
+  assert_equal ["a", "b"], sub.names
+  assert_equal({ "a" => [1, 3], "b" => [2] }, sub.named_captures)
+  assert_equal ["a", "b"], sub.match("xyz").names
+
+  # UTF-8 capture names and encoding of returned strings
+  if __ENCODING__ == "UTF-8"
+    u = /(?<名前>a)(?<値>b)(?<名前>c)/
+    assert_equal ["名前", "値"], u.names
+    assert_equal({ "名前" => [1, 3], "値" => [2] }, u.named_captures)
+    if defined?(Encoding)
+      assert_equal Encoding::UTF_8, u.names[0].encoding
+      assert_equal Encoding::UTF_8, u.named_captures.keys[0].encoding
+    end
+  end
+end
