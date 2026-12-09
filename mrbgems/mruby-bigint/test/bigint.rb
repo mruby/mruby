@@ -1158,3 +1158,33 @@ assert('Bigint shift edge cases: large shifts, carry-out, negative right shifts,
   big10 = 10 ** 800 + 123456789
   assert_equal("1" + "0" * 791 + "123456789", big10.to_s)
 end
+
+assert('Bigint#bit_length and #fdiv on power-of-two boundaries') do
+  if 0.respond_to?(:bit_length)
+    [0, 1, -1, -2, -4].each do |i|
+      assert_equal i.bit_length, BigintTest.unnormalized(i).bit_length, "unnormalized(#{i}).bit_length"
+    end
+    [15, 16, 31, 32, 62, 63, 64, 128, 1000].each do |k|
+      p = 1 << k
+      assert_equal k, (p - 1).bit_length, "(2^#{k}-1).bit_length"
+      assert_equal k + 1, p.bit_length, "(2^#{k}).bit_length"
+      assert_equal k + 1, (p + 1).bit_length, "(2^#{k}+1).bit_length"
+      assert_equal k, (-(p - 1)).bit_length, "(-(2^#{k}-1)).bit_length"
+      assert_equal k, (-p).bit_length, "(-(2^#{k})).bit_length"
+      assert_equal k + 1, (-(p + 1)).bit_length, "(-(2^#{k}+1)).bit_length"
+      # Non-zero low limb with power-of-two top limb
+      assert_equal k + 1, (-(p + (1 << (k - 1)))).bit_length
+    end
+  end
+
+  # Verify fdiv on positive and negative exact powers of 2 (exercises src/numeric.c int_bit_length)
+  if Object.const_defined?(:Float)
+    assert_equal(-1.0, (-(1 << 100)).fdiv(1 << 100))
+    assert_equal(-1.0, (1 << 100).fdiv(-(1 << 100)))
+    assert_equal(1.0, (-(1 << 100)).fdiv(-(1 << 100)))
+    assert_equal(-2.0, (-(1 << 200)).fdiv(1 << 199))
+    assert_equal(-0.5, (-(1 << 199)).fdiv(1 << 200))
+    assert_equal(-1.0, (-(1 << 1000)).fdiv(1 << 1000))
+    assert_equal(-0.25, (-(1 << 1000)).fdiv(1 << 1002))
+  end
+end

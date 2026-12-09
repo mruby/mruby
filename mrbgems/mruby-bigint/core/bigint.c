@@ -6356,6 +6356,58 @@ mrb_bint_abs_bytes(mrb_value x)
   return ((n - 1) * DIG_SIZE + top + 7) / 8;
 }
 
+static size_t
+bint_abs_bit_length(const mpz_t *z, size_t *sig_limbs)
+{
+  if (z->sn == 0) {
+    *sig_limbs = 0;
+    return 0;
+  }
+  size_t n = z->sz;
+  while (n > 0 && z->p[n - 1] == 0) n--;
+  *sig_limbs = n;
+  if (n == 0) return 0;
+  return (n - 1) * DIG_SIZE + (size_t)(DIG_SIZE - lzb(z->p[n - 1]));
+}
+
+/* The number of bits in the magnitude of a Bignum. */
+size_t
+mrb_bint_abs_bit_length(mrb_value x)
+{
+  mpz_t z;
+  size_t n;
+  bint_as_mpz(RBIGINT(x), &z);
+  return bint_abs_bit_length(&z, &n);
+}
+
+/* The number of bits in the two's-complement representation excluding the
+   sign bit (Ruby's Integer#bit_length): the magnitude's bit count for a
+   non-negative value, and (|x| - 1)'s bit count for a negative one. */
+size_t
+mrb_bint_bit_length(mrb_value x)
+{
+  mpz_t z;
+  size_t n;
+  bint_as_mpz(RBIGINT(x), &z);
+  size_t bits = bint_abs_bit_length(&z, &n);
+  if (n == 0) return 0;
+
+  mp_limb top = z.p[n - 1];
+  if (z.sn < 0 && (top & (top - 1)) == 0) {
+    /* Subtracting 1 from |x| shortens the bit length iff |x| is an exact
+       power of two (top is a power of two and all lower limbs are zero). */
+    mrb_bool pow2 = TRUE;
+    for (size_t i = 0; i + 1 < n; i++) {
+      if (z.p[i] != 0) {
+        pow2 = FALSE;
+        break;
+      }
+    }
+    if (pow2) bits--;
+  }
+  return bits;
+}
+
 mrb_int
 mrb_bint_bytes_size(mrb_state *mrb, mrb_value bint)
 {

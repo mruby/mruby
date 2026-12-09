@@ -216,8 +216,20 @@ assert('Integer#bit_length') do
   assert_equal 2, (-4).bit_length
   assert_equal 3, (-5).bit_length
 
-  # bigint cases may be enabled depending on config
-  # assert_equal 100, (2**100 - 1).bit_length
-  # assert_equal 101, (2**100).bit_length
-  # assert_equal 0,  (-1).bit_length
+  # bigint cases when mruby-bigint is enabled
+  begin
+    1 << (1.size * 8)   # probe: a value past mrb_int needs mruby-bigint
+  rescue RangeError
+    # mruby-bigint is not enabled
+  else
+    [62, 63, 64, 128, 1000].each do |k|
+      p = 1 << k
+      assert_equal k, (p - 1).bit_length
+      assert_equal k + 1, p.bit_length
+      assert_equal k + 1, (p + 1).bit_length
+      assert_equal k, (-(p - 1)).bit_length
+      assert_equal k, (-p).bit_length
+      assert_equal k + 1, (-(p + 1)).bit_length
+    end
+  end
 end
