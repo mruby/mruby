@@ -1194,20 +1194,19 @@ mrb_format_float(mrb_float f, char *buf, size_t buf_size, char fmt, int prec, ch
   }
   buf_remaining -= (int)(s - buf);
 
-  {
+  if (!isfinite(f)) {
     char uc = fmt & 0x20;
     if (isinf(f)) {
       *s++ = 'I' ^ uc;
       *s++ = 'N' ^ uc;
       *s++ = 'F' ^ uc;
-      goto done;
     }
-    if (isnan(f)) {
+    else {
       *s++ = 'N' ^ uc;
       *s++ = 'A' ^ uc;
       *s++ = 'N' ^ uc;
-      goto done;
     }
+    goto done;
   }
 
   {
@@ -1240,6 +1239,13 @@ mrb_format_float(mrb_float f, char *buf, size_t buf_size, char fmt, int prec, ch
       if (prec > 0 || alt_form) {
         *s++ = '.';
         for (i = 0; i < prec; i++) *s++ = '0';
+      }
+    }
+    else if (fmt == 'S') {
+      *s++ = '0';
+      if (alt_form) {
+        *s++ = '.';
+        *s++ = '0';
       }
     }
     else { /* g */
@@ -1276,6 +1282,10 @@ mrb_format_float(mrb_float f, char *buf, size_t buf_size, char fmt, int prec, ch
           *s++ = '.';
           for (i = 1; i < nd; i++) *s++ = digs[i];
         }
+        else if (alt_form) {
+          *s++ = '.';
+          *s++ = '0';
+        }
         s += emit_exp(s, e_char, exp);
       }
       else {
@@ -1292,6 +1302,10 @@ mrb_format_float(mrb_float f, char *buf, size_t buf_size, char fmt, int prec, ch
           if (nd > exp + 1) {
             *s++ = '.';
             for (i = exp + 1; i < nd; i++) *s++ = digs[i];
+          }
+          else if (alt_form) {
+            *s++ = '.';
+            *s++ = '0';
           }
         }
       }

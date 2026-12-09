@@ -737,21 +737,11 @@ mrb_value
 mrb_float_to_str(mrb_state *mrb, mrb_value flo, const char *fmt)
 {
   char buf[25];
-  char *p;
+  int len;
 
-  mrb_format_float(mrb_float(flo), buf, sizeof(buf), 'g', -2, '\0');
-  for (p = buf; *p; p++) {
-    if (*p == '.') goto exit;
-    if (*p == 'e') {
-      memmove(p+2, p, strlen(p)+1);
-      p[0] = '.';
-      p[1] = '0';
-      goto exit;
-    }
-  }
-  memcpy(p, ".0", sizeof(".0"));   /* `p` points to the terminating NUL */
- exit:
-  return mrb_str_new_cstr(mrb, buf);
+  (void)fmt;
+  len = mrb_format_float(mrb_float(flo), buf, sizeof(buf), (char)('g' | 0x80), -2, '\0');
+  return mrb_str_new(mrb, buf, len);
 }
 
 /* 15.2.9.3.16(x) */
@@ -775,12 +765,14 @@ mrb_flo_to_s(mrb_state *mrb, mrb_value flt)
   mrb_float f = mrb_float(flt);
   mrb_value str;
 
-  if (isinf(f)) {
-    str = f < 0 ? mrb_str_new_lit(mrb, "-Infinity")
-                : mrb_str_new_lit(mrb, "Infinity");
-  }
-  else if (isnan(f)) {
-    str = mrb_str_new_lit(mrb, "NaN");
+  if (!isfinite(f)) {
+    if (isinf(f)) {
+      str = f < 0 ? mrb_str_new_lit(mrb, "-Infinity")
+                  : mrb_str_new_lit(mrb, "Infinity");
+    }
+    else {
+      str = mrb_str_new_lit(mrb, "NaN");
+    }
   }
   else {
     str = mrb_float_to_str(mrb, flt, NULL);
