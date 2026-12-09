@@ -17,8 +17,8 @@
 #
 # Like re_prop.h, re_script.h is read by the compiler alone and only in a
 # build that classifies characters by Unicode. The scripts partition the
-# codepoints, so the table is runs of one script, a 32-bit entry each: the
-# codepoint the run starts at in the high bits and the script in the low 8.
+# codepoints, so the table is packed byte runs covering U+0000..U+10FFFF:
+# a 1-byte script number followed by a ULEB128-encoded run length.
 
 require_relative '../../../tools/unicode/ucd'
 
@@ -29,7 +29,7 @@ version = Unicode::UCD::VERSION
 
 MAX_CP = 0x10FFFF
 SCRIPT_BITS = 8
-MAX_START = (1 << (32 - SCRIPT_BITS)) - 1
+ALIAS_LEN = 4
 
 # A name as the compiler looks it up: lower case, no '_', '-' or ' '.
 def norm(name) = name.downcase.delete('_ -')
@@ -47,13 +47,26 @@ ranges.each do |name, rs|
 end
 
 runs = []
-prev = nil
-script.each_with_index do |v, cp|
-  next if v == prev
-  runs << [cp, v]
-  prev = v
+cp = 0
+while cp <= MAX_CP
+  v = script[cp]
+  j = cp + 1
+  j += 1 while j <= MAX_CP && script[j] == v
+  runs << [j - cp, v]
+  cp = j
 end
-runs.each { |start, _| abort "run at 0x%05X: start does not fit" % start if start > MAX_START }
+
+run_bytes = []
+runs.each do |len, v|
+  run_bytes << v
+  n = len
+  loop do
+    b = n & 0x7f
+    n >>= 7
+    run_bytes << (n > 0 ? (b | 0x80) : b)
+    break if n == 0
+  end
+end
 
 long = scripts.map { |n| norm(n) }
 aliases = []
@@ -64,13 +77,11 @@ Unicode::UCD.each_line(dir, 'PropertyValueAliases.txt') do |line|
   f[1..].each do |n|
     n = norm(n)
     next if long.include?(n) || aliases.any? { |a, _| a == n }
+    abort "script alias #{n.inspect} is not #{ALIAS_LEN} chars" unless n.size == ALIAS_LEN
     aliases << [n, i]
   end
 end
 aliases.sort!
-
-name_width = long.map(&:size).max + 1
-alias_width = aliases.map { |a, _| a.size }.max + 1
 
 # ------------------------------------------------------------------- emit
 
@@ -93,45 +104,47 @@ File.open(path, 'w') do |out|
     #ifndef MRB_RE_SCRIPT_H
     #define MRB_RE_SCRIPT_H
 
-    /* The scripts' long names, normalized (lower case, no '_'), in the order
-       the table numbers them; Unknown, every codepoint no script holds, is 0. */
-    static const char re_script_names[][#{name_width}] = {
+    /* The scripts' long names, normalized (lower case, no '_'), NUL-separated
+       in the order the table numbers them; Unknown is 0. */
+    static const char re_script_names[] =
   HEAD
-  long.each_slice(4) { |s| out.puts "  " + s.map { |n| "\"#{n}\"," }.join(" ") }
+  long.each_slice(4) { |s| out.puts "  " + s.map { |n| "\"#{n}\\0\"" }.join(" ") }
   out.puts <<~MID
-    };
+    ;
     #define RE_SCRIPT_COUNT #{scripts.size}
 
-    /* The scripts' short names, normalized, with the script each names. */
+    /* The scripts' 4-character short names, normalized, with the script each
+       names. Character-array initializers keep C++11 compatibility without a
+       trailing NUL byte. */
+    #define RE_SCRIPT_ALIAS_LEN #{ALIAS_LEN}
     static const struct {
-      char name[#{alias_width}];
+      char name[RE_SCRIPT_ALIAS_LEN];
       uint8_t script;
     } re_script_aliases[] = {
   MID
-  aliases.each_slice(5) { |s| out.puts "  " + s.map { |n, i| "{\"#{n}\", #{i}}," }.join(" ") }
+  aliases.each_slice(3) do |s|
+    out.puts "  " + s.map { |n, i| "{{#{n.chars.map { |c| "'#{c}'" }.join(',')}}, #{i}}," }.join(" ")
+  end
   out.puts <<~MID
     };
     #define RE_SCRIPT_ALIAS_COUNT (sizeof(re_script_aliases) / sizeof(re_script_aliases[0]))
 
-    /* One run of codepoints of one script, as a 32-bit entry: the script in
-       bits 0-#{SCRIPT_BITS - 1} and the codepoint the run starts at in the bits
-       above. Ascending from U+0000; a run ends where the next begins, and the
-       last at U+10FFFF. */
+    /* Packed runs of codepoints covering U+0000..U+10FFFF:
+       one byte script number followed by a ULEB128-encoded run length. */
     #define RE_SCRIPT_BITS #{SCRIPT_BITS}
 
-    static const uint32_t re_script_runs[] = {
+    static const uint8_t re_script_runs[] = {
   MID
-  runs.each do |start, v|
-    out.puts "  0x%08X,  /* U+%04X %s */" % [(start << SCRIPT_BITS) | v, start, scripts[v]]
-  end
+  run_bytes.each_slice(16) { |s| out.puts "  " + s.map { |b| "0x%02X," % b }.join(" ") }
   out.puts <<~TAIL
     };
-    #define RE_SCRIPT_RUN_COUNT (sizeof(re_script_runs) / sizeof(re_script_runs[0]))
+    #define RE_SCRIPT_RUN_SIZE sizeof(re_script_runs)
 
     #endif /* MRB_RE_SCRIPT_H */
   TAIL
 end
 
-total = scripts.size * name_width + aliases.size * (alias_width + 1) + runs.size * 4
-$stderr.puts "wrote #{path}: #{scripts.size} scripts, #{aliases.size} aliases, " \
-             "#{runs.size} runs, about #{total} bytes"
+name_bytes = long.sum { |n| n.size + 1 } + 1
+total = name_bytes + aliases.size * (ALIAS_LEN + 1) + run_bytes.size
+$stderr.puts "wrote #{path}: #{scripts.size} scripts (#{name_bytes}B names), #{aliases.size} aliases, " \
+             "#{runs.size} runs (#{run_bytes.size}B), about #{total} bytes"

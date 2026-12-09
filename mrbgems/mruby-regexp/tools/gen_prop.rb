@@ -19,10 +19,12 @@
 #
 # Two tables, since the properties come in two shapes. The general category
 # is a partition, every codepoint having exactly one, so the codepoint space
-# is cut into runs of one category and a run is one 32-bit entry: the
-# codepoint it starts at in the high 21 bits and the category in the low 5.
-# The emoji properties overlap each other, so their runs carry a set of them
-# instead, the way re_ctype.h carries the POSIX types.
+# is cut into runs of one category (or alternating Lu/Ll singletons, coded as
+# categories 30 and 31) and packed into bytes: a header byte holds the
+# category in the low 5 bits and an inline length 1..7 in the high 3, with 0
+# meaning a ULEB128 length follows. The emoji properties overlap each other,
+# so their runs carry a 3-bit set in the low 3 bits and an inline length
+# 1..31 in the high 5 (0 meaning a ULEB128 length follows).
 
 require_relative '../../../tools/unicode/ucd'
 
@@ -32,15 +34,17 @@ Unicode::UCD.verify(dir)
 version = Unicode::UCD::VERSION
 
 MAX_CP = 0x10FFFF
-MAX_START = (1 << 21) - 1
 
 # The categories in the order the table numbers them, the long-standing order
 # of the Unicode Standard's table of them. Cn is last: a codepoint
-# UnicodeData.txt does not list is unassigned.
+# UnicodeData.txt does not list is unassigned. Values 30 and 31 are reserved
+# for alternating Lu/Ll and Ll/Lu singleton runs.
 CATEGORIES = %w[Lu Ll Lt Lm Lo Mn Mc Me Nd Nl No Pc Pd Ps Pe Pi Pf Po
         Sm Sc Sk So Zs Zl Zp Cc Cf Co Cs Cn]
 GC_BITS = 5
-abort "#{CATEGORIES.size} categories do not fit #{GC_BITS} bits" if CATEGORIES.size > (1 << GC_BITS)
+GC_ALT_UL = CATEGORIES.size      # 30: Lu, Ll, Lu, Ll, ...
+GC_ALT_LU = CATEGORIES.size + 1  # 31: Ll, Lu, Ll, Lu, ...
+abort "#{CATEGORIES.size} categories + 2 alt codes do not fit #{GC_BITS} bits" if GC_ALT_LU >= (1 << GC_BITS)
 
 EMOJI = %w[Emoji Emoji_Presentation Extended_Pictographic]
 EMOJI_BITS = 3
@@ -63,20 +67,65 @@ end
 
 def runs_of(values)
   runs = []
-  prev = nil
-  values.each_with_index do |v, cp|
-    next if v == prev
-    runs << [cp, v]
-    prev = v
+  n = values.size
+  cp = 0
+  while cp < n
+    v = values[cp]
+    j = cp + 1
+    j += 1 while j < n && values[j] == v
+    runs << [j - cp, v]
+    cp = j
   end
   runs
 end
 
-gc_runs = runs_of(cat)
-emoji_runs = runs_of(emoji)
-[gc_runs, emoji_runs].each do |runs|
-  runs.each { |start, _| abort "run at 0x%05X: start does not fit" % start if start > MAX_START }
+# Collapse consecutive 1-codepoint runs alternating between Lu (0) and Ll (1)
+# into a single alternating run (category 30 for Lu-first, 31 for Ll-first).
+def collapse_alt_lu_ll(runs)
+  out = []
+  i = 0
+  while i < runs.size
+    len, v = runs[i]
+    if len == 1 && v <= 1 && i + 1 < runs.size &&
+       runs[i + 1][0] == 1 && runs[i + 1][1] == (v ^ 1)
+      j = i + 2
+      while j < runs.size && runs[j][0] == 1 && runs[j][1] == (runs[j - 1][1] ^ 1)
+        j += 1
+      end
+      out << [j - i, v == 0 ? GC_ALT_UL : GC_ALT_LU]
+      i = j
+    else
+      out << runs[i]
+      i += 1
+    end
+  end
+  out
 end
+
+def pack_runs(runs, bits)
+  inline_max = bits < 8 ? (1 << (8 - bits)) - 1 : 0
+  bytes = []
+  runs.each do |len, v|
+    if len <= inline_max
+      bytes << ((len << bits) | v)
+    else
+      bytes << v
+      n = len
+      loop do
+        b = n & 0x7f
+        n >>= 7
+        bytes << (n > 0 ? (b | 0x80) : b)
+        break if n == 0
+      end
+    end
+  end
+  bytes
+end
+
+gc_runs = collapse_alt_lu_ll(runs_of(cat))
+emoji_runs = runs_of(emoji)
+gc_bytes = pack_runs(gc_runs, GC_BITS)
+emoji_bytes = pack_runs(emoji_runs, EMOJI_BITS)
 
 gc_counts = CATEGORIES.each_index.map { |i| cat.count(i) }
 emoji_counts = EMOJI.each_index.map { |bit| emoji.count { |m| m[bit] == 1 } }
@@ -102,54 +151,54 @@ File.open(path, 'w') do |out|
     #ifndef MRB_RE_PROP_H
     #define MRB_RE_PROP_H
 
-    /* The general categories in the order the table numbers them. */
-    static const char re_prop_gc_names[][3] = {
+    /* The general categories in the order the table numbers them, two bytes
+       per code with no separator. */
+    static const char re_prop_gc_names[] =
   HEAD
-  CATEGORIES.each_slice(10) { |s| out.puts "  " + s.map { |n| "\"#{n}\"," }.join(" ") }
+  CATEGORIES.each_slice(15) { |s| out.puts "  \"#{s.join}\"" }
   out.puts <<~MID
-    };
+    ;
     #define RE_PROP_GC_COUNT #{CATEGORIES.size}
+    #define RE_PROP_GC_ALT_UL #{GC_ALT_UL}
+    #define RE_PROP_GC_ALT_LU #{GC_ALT_LU}
 
-    /* One run of codepoints of one category, as a 32-bit entry: the category
-       in bits 0-#{GC_BITS - 1} and the codepoint the run starts at in the bits
-       above. Ascending from U+0000; a run ends where the next begins, and the
-       last at U+10FFFF. */
+    /* Packed runs of codepoints covering U+0000..U+10FFFF:
+       one byte (len3 << #{GC_BITS}) | cat5, where cat5 is 0..#{CATEGORIES.size - 1} for a single
+       category, #{GC_ALT_UL} for alternating Lu/Ll, and #{GC_ALT_LU} for alternating Ll/Lu.
+       len3 == 1..7 is the run length inline; len3 == 0 is followed by a
+       ULEB128-encoded run length. */
     #define RE_PROP_GC_BITS #{GC_BITS}
 
-    static const uint32_t re_prop_gc_runs[] = {
+    static const uint8_t re_prop_gc_runs[] = {
   MID
-  gc_runs.each do |start, v|
-    out.puts "  0x%08X,  /* U+%04X %s */" % [(start << GC_BITS) | v, start, CATEGORIES[v]]
-  end
+  gc_bytes.each_slice(16) { |s| out.puts "  " + s.map { |b| "0x%02X," % b }.join(" ") }
   out.puts <<~MID
     };
-    #define RE_PROP_GC_RUN_COUNT (sizeof(re_prop_gc_runs) / sizeof(re_prop_gc_runs[0]))
+    #define RE_PROP_GC_RUN_SIZE sizeof(re_prop_gc_runs)
 
-    /* The emoji properties, one bit each in this order. */
-    static const char *const re_prop_emoji_names[] = {
+    /* The emoji properties, normalized and NUL-separated, one bit each in
+       this order. */
+    static const char re_prop_emoji_names[] =
   MID
-  EMOJI.each { |n| out.puts "  \"#{n}\"," }
+  EMOJI.each { |n| out.puts "  \"#{n.downcase.delete('_')}\\0\"" }
   out.puts <<~MID
-    };
+    ;
     #define RE_PROP_EMOJI_COUNT #{EMOJI.size}
 
-    /* One run of codepoints sharing a set of emoji properties: the set in bits
-       0-#{EMOJI_BITS - 1} and the codepoint the run starts at above, as for the
-       categories. */
+    /* Packed runs of codepoints sharing a set of emoji properties covering
+       U+0000..U+10FFFF: one byte (len5 << #{EMOJI_BITS}) | mask3, where len5 == 1..31
+       is the run length inline and len5 == 0 is followed by a ULEB128 length. */
     #define RE_PROP_EMOJI_BITS #{EMOJI_BITS}
 
-    static const uint32_t re_prop_emoji_runs[] = {
+    static const uint8_t re_prop_emoji_runs[] = {
   MID
-  emoji_runs.each do |start, m|
-    names = m == 0 ? '-' : EMOJI.each_index.select { |i| m[i] == 1 }.map { |i| EMOJI[i] }.join(' ')
-    out.puts "  0x%08X,  /* U+%04X %s */" % [(start << EMOJI_BITS) | m, start, names]
-  end
+  emoji_bytes.each_slice(16) { |s| out.puts "  " + s.map { |b| "0x%02X," % b }.join(" ") }
   out.puts <<~TAIL
     };
-    #define RE_PROP_EMOJI_RUN_COUNT (sizeof(re_prop_emoji_runs) / sizeof(re_prop_emoji_runs[0]))
+    #define RE_PROP_EMOJI_RUN_SIZE sizeof(re_prop_emoji_runs)
 
   TAIL
-  out.puts "/* #{gc_runs.size} category runs and #{emoji_runs.size} emoji runs. Each holds:"
+  out.puts "/* #{gc_runs.size} category runs (#{gc_bytes.size} bytes) and #{emoji_runs.size} emoji runs (#{emoji_bytes.size} bytes). Each holds:"
   CATEGORIES.each_with_index { |n, i| out.puts "     %-21s %7d codepoints" % [n, gc_counts[i]] }
   EMOJI.each_with_index { |n, i| out.puts "     %-21s %7d codepoints" % [n, emoji_counts[i]] }
   out.puts "*/"
@@ -157,5 +206,5 @@ File.open(path, 'w') do |out|
   out.puts "#endif /* MRB_RE_PROP_H */"
 end
 
-total = (gc_runs.size + emoji_runs.size) * 4
-$stderr.puts "wrote #{path}: #{gc_runs.size} + #{emoji_runs.size} runs, #{total} bytes"
+total = gc_bytes.size + emoji_bytes.size
+$stderr.puts "wrote #{path}: #{gc_runs.size} (#{gc_bytes.size}B) + #{emoji_runs.size} (#{emoji_bytes.size}B) runs, #{total} bytes"

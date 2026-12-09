@@ -228,3 +228,33 @@ assert("Regexp - deduplicates repeated Unicode properties") do
   assert_nil re_prop =~ "αβγδa!"
   assert_nil re_prop =~ "αβ1γδaΩ"
 end
+
+assert("Regexp - packed property runs cover alternating Lu/Ll, scripts, and high planes") do
+  skip unless __ENCODING__ == "UTF-8"
+  # Even-start alternating Lu/Ll run (U+0100..U+012F: Ā ā Ă ă Ą ą)
+  alt_even = "\u0100\u0101\u0102\u0103\u0104\u0105"
+  assert_equal ["\u0100", "\u0102", "\u0104"], alt_even.scan(/\p{Lu}/)
+  assert_equal ["\u0101", "\u0103", "\u0105"], alt_even.scan(/\p{Ll}/)
+  assert_equal alt_even, alt_even[/\p{LC}+/]
+  assert_equal alt_even, alt_even[/\p{L}+/]
+  assert_equal [], alt_even.scan(/\p{Lt}/)
+
+  # Odd-start alternating Lu/Ll run (U+0139..U+0148: Ĺ ĺ Ļ ļ Ľ ľ) and Ll-start (U+017F.. or U+1D79..)
+  alt_odd = "\u0139\u013A\u013B\u013C\u013D\u013E"
+  assert_equal ["\u0139", "\u013B", "\u013D"], alt_odd.scan(/\p{Lu}/)
+  assert_equal ["\u013A", "\u013C", "\u013E"], alt_odd.scan(/\p{Ll}/)
+  assert_equal alt_odd, alt_odd[/\p{Cased_Letter}+/]
+
+  # High-plane runs requiring multi-byte ULEB128 lengths (Han Ext B/G, Tags, Variation Selectors)
+  assert_true(/\p{Han}/.match?("\u{20000}"))
+  assert_true(/\p{Hani}/.match?("\u{30000}"))
+  assert_true(/\p{Inherited}/.match?("\u{E0100}"))
+  assert_true(/\p{Zinh}/.match?("\u{E01EF}"))
+  assert_true(/\p{Unknown}/.match?("\u{10FFFF}"))
+  assert_true(/\p{Cn}/.match?("\u{10FFFF}"))
+
+  # Non-4-char unknown property names and 4-char unknown script alias
+  assert_raise(RegexpError) { Regexp.new("\\p{NotAProp}") }
+  assert_raise(RegexpError) { Regexp.new("\\p{Xxxx}") }
+  assert_raise(RegexpError) { Regexp.new("\\p{}") }
+end
