@@ -1479,3 +1479,61 @@ assert('Bigint base-10 D&C parsing and to_s round-trips') do
   assert_equal plain_str, u_str.to_i.to_s
   assert_equal "-#{plain_str}", "-#{u_str}".to_i.to_s
 end
+
+assert('Bigint Karatsuba in-place and balanced multiplication edge cases') do
+  s = 0x517cc1b727220a95
+  make_num = lambda do |limbs|
+    v = 0
+    limbs.times do
+      s = (s * 6364136223846793005 + 1442695040888963407) & ((1 << 64) - 1)
+      v = (v << 32) | (s >> 32)
+    end
+    v | (1 << (limbs * 32 - 1)) | 1
+  end
+
+  # Balanced Karatsuba & Toom-3 across 32..600 limbs
+  [32, 33, 47, 48, 63, 64, 65, 99, 100, 150, 300, 600].each do |w|
+    a = make_num.call(w)
+    b = make_num.call(w)
+    p = a * b
+    assert_equal b, p / a
+    assert_equal 0, p % a
+    assert_equal(-p, (-a) * b)
+    assert_equal(-p, a * (-b))
+    assert_equal p, (-a) * (-b)
+  end
+
+  # Slightly asymmetric (1 < max/min < 2) and strongly asymmetric (max >= 2*min -> mpz_mul_balance)
+  [[32, 48], [33, 65], [40, 80], [40, 200], [50, 400], [64, 99], [64, 300], [99, 500], [120, 600]].each do |w1, w2|
+    a = make_num.call(w1)
+    b = make_num.call(w2)
+    p1 = a * b
+    p2 = b * a
+    assert_equal p1, p2
+    assert_equal b, p1 / a
+    assert_equal 0, p1 % a
+    assert_equal(-p1, (-a) * b)
+    assert_equal(-p1, a * (-b))
+    assert_equal p1, (-a) * (-b)
+  end
+
+  # Zero lower halves and sparse upper/lower halves (exercises z0 == 0 and trimmed sum_x/sum_y)
+  [32, 48, 64, 96, 128].each do |w|
+    half_bits = (w / 2) * 32
+    hi_a = make_num.call(w / 2)
+    hi_b = make_num.call(w / 2)
+    # Zero lower half in one or both operands
+    a_z0 = (hi_a << half_bits) + 3
+    b_z0 = (hi_b << half_bits) + 5
+    expected = ((hi_a * hi_b) << (2 * half_bits)) + ((hi_a * 5 + hi_b * 3) << half_bits) + 15
+    assert_equal expected, a_z0 * b_z0
+    # Zero middle/upper limbs inside lower half (sum_x trims smaller than half)
+    a_hi = ((1 << (half_bits + 7)) + 1)
+    b_hi = ((1 << (half_bits + 11)) + 3)
+    assert_equal((1 << (2 * half_bits + 18)) + (3 << (half_bits + 7)) + (1 << (half_bits + 11)) + 3, a_hi * b_hi)
+    # Leading-zero lower half with pure top limb
+    x_top = (3 << (w * 32 - 32)) + 1
+    y_top = (5 << (w * 32 - 32)) + 7
+    assert_equal((15 << (2 * w * 32 - 64)) + (26 << (w * 32 - 32)) + 7, x_top * y_top)
+  end
+end
