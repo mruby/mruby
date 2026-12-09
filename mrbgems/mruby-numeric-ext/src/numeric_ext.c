@@ -332,33 +332,10 @@ int_digits(mrb_state *mrb, mrb_value self)
   }
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(self)) {
-    mrb_value x = self;
-    mrb_value zero = mrb_fixnum_value(0);
-    mrb_value bv = mrb_int_value(mrb, base);
-    if (mrb_bint_cmp(mrb, x, zero) < 0) {
+    if (mrb_bint_sign(mrb, self) < 0) {
       mrb_raise(mrb, E_ARGUMENT_ERROR, "number should be positive");
     }
-    mrb_value digits = mrb_ary_new(mrb);
-
-    while (mrb_bint_cmp(mrb, x, zero) == 0) {
-      mrb_ary_push(mrb, digits, zero);
-      return digits;
-    }
-
-    while (mrb_bint_cmp(mrb, x, zero) > 0) {
-      mrb_ary_push(mrb, digits, mrb_bint_mod(mrb, x, bv));
-      x = mrb_bint_div(mrb, x, bv);
-      if (!mrb_bigint_p(x)) {
-        mrb_int n = mrb_integer(x);
-        while (n > 0) {
-          mrb_int q = n % base;
-          mrb_ary_push(mrb, digits, mrb_int_value(mrb, q));
-          n /= base;
-        }
-        break;
-      }
-    }
-    return digits;
+    return mrb_bint_digits(mrb, self, base);
   }
 #endif
   mrb_int n = mrb_integer(self);
