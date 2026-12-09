@@ -871,3 +871,101 @@ assert('Regexp word boundaries, /i backrefs, and failed-anchor empty steps') do
     assert_nil ("あ" * 100) =~ /\bfoo\b/
   end
 end
+
+assert('Regexp POSIX classes and shorthands exact ASCII and UTF-8 membership') do
+  ascii = (0..127).map { |b| b.chr }
+  digits = ('0'..'9').to_a
+  upper = ('A'..'Z').to_a
+  lower = ('a'..'z').to_a
+  alpha = upper + lower
+  alnum = alpha + digits
+  word = alnum + ['_']
+  space = [' ', "\t", "\n", "\r", "\f", "\v"]
+  blank = [' ', "\t"]
+  xdigit = digits + ('a'..'f').to_a + ('A'..'F').to_a
+  cntrl = (0..0x1f).map { |b| b.chr } + [0x7f.chr]
+  print_c = (0x20..0x7e).map { |b| b.chr }
+  graph = (0x21..0x7e).map { |b| b.chr }
+  punct = graph.reject { |c| alnum.include?(c) }
+
+  expected = {
+    'digit'  => digits,
+    'word'   => word,
+    'space'  => space,
+    'xdigit' => xdigit,
+    'alpha'  => alpha,
+    'alnum'  => alnum,
+    'upper'  => upper,
+    'lower'  => lower,
+    'blank'  => blank,
+    'cntrl'  => cntrl,
+    'print'  => print_c,
+    'graph'  => graph,
+    'ascii'  => ascii,
+    'punct'  => punct,
+  }
+
+  expected.each do |name, set|
+    want = ascii.select { |c| set.include?(c) }
+    want_neg = ascii.reject { |c| set.include?(c) }
+    pos_re = Regexp.new("\\A[[:#{name}:]]\\z")
+    neg_re = Regexp.new("\\A[[:^#{name}:]]\\z")
+    assert_equal want, ascii.select { |c| pos_re.match?(c) }, "[:#{name}:]"
+    assert_equal want_neg, ascii.select { |c| neg_re.match?(c) }, "[:^#{name}:]"
+  end
+
+  # Shorthands standalone and inside [...]
+  shorthands = [
+    ['d', 'D', digits],
+    ['w', 'W', word],
+    ['s', 'S', space],
+    ['h', 'H', xdigit],
+  ]
+  shorthands.each do |lo, hi, set|
+    want = ascii.select { |c| set.include?(c) }
+    want_neg = ascii.reject { |c| set.include?(c) }
+    re_lo = Regexp.new("\\A\\#{lo}\\z")
+    re_hi = Regexp.new("\\A\\#{hi}\\z")
+    re_lo_cls = Regexp.new("\\A[\\#{lo}]\\z")
+    re_hi_cls = Regexp.new("\\A[\\#{hi}]\\z")
+    assert_equal want, ascii.select { |c| re_lo.match?(c) }, "\\#{lo}"
+    assert_equal want_neg, ascii.select { |c| re_hi.match?(c) }, "\\#{hi}"
+    assert_equal want, ascii.select { |c| re_lo_cls.match?(c) }, "[\\#{lo}]"
+    assert_equal want_neg, ascii.select { |c| re_hi_cls.match?(c) }, "[\\#{hi}]"
+  end
+
+  # \p{Punct} drops ASCII symbols "$+<=>^`|~", \P{Punct} includes them
+  syms = "$+<=>^`|~".chars
+  p_punct_want = punct.reject { |c| syms.include?(c) }
+  p_npunct_want = ascii.reject { |c| p_punct_want.include?(c) }
+  p_punct = /\A\p{Punct}\z/
+  p_npunct = /\A\P{Punct}\z/
+  assert_equal p_punct_want, ascii.select { |c| p_punct.match?(c) }
+  assert_equal p_npunct_want, ascii.select { |c| p_npunct.match?(c) }
+
+  # UTF-8 behavior: negated shorthands match non-ASCII, [:ascii:] and \w stay ASCII under /i
+  if __ENCODING__ == "UTF-8"
+    ['D', 'W', 'S', 'H'].each do |hi|
+      assert_true Regexp.new("\\A\\#{hi}\\z").match?("あ")
+      assert_true Regexp.new("\\A[\\#{hi}]\\z").match?("あ")
+    end
+    ['d', 'w', 's', 'h'].each do |lo|
+      assert_false Regexp.new("\\A\\#{lo}\\z").match?("あ")
+      assert_false Regexp.new("\\A[\\#{lo}]\\z").match?("あ")
+    end
+    assert_false(/\A[[:ascii:]]\z/i.match?("\u017F"))
+    assert_false(/\A[[:ascii:]]\z/i.match?("\u212A"))
+    assert_false(/\A[\w]\z/i.match?("\u017F"))
+    assert_false(/\A[\w]\z/i.match?("\u212A"))
+    assert_true(/\A[[:^ascii:]]\z/.match?("あ"))
+    assert_true(/\A[[:^xdigit:]]\z/.match?("あ"))
+    assert_true(/\A[[:lower:]]\z/i.match?("\u017F"))
+    assert_true(/\A[[:lower:]]\z/i.match?("\u212A"))
+    if "Ā".downcase == "ā"
+      assert_true(/\A[[:alpha:]]\z/.match?("Ā"))
+      assert_true(/\A[[:word:]]\z/.match?("Ā"))
+      assert_true(/\A\p{Alpha}\z/.match?("Ā"))
+      assert_true(/\A\p{Punct}\z/.match?("。"))
+    end
+  end
+end
