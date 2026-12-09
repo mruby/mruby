@@ -11,11 +11,16 @@ if Object.const_defined?(:IO) && IO.respond_to?(:select)
     run_in_task do
       r, w = IO.pipe
       ticks = []
-      t = Thread.new { 5.times { ticks << 1; sleep_ms 5 } }
-      assert_nil IO.select([r], nil, nil, 0.1)
+      t = Thread.new do
+        5.times { ticks << 1; Thread.pass }
+        w.write("x")
+      end
+      assert_equal [[r], [], []], IO.select([r])
       ran_meanwhile = ticks.size
       t.join
-      assert_true ran_meanwhile >= 3
+      assert_equal 5, ran_meanwhile
+      assert_equal "x", r.read(1)
+      assert_nil IO.select([r], nil, nil, 0.01)
       r.close
       w.close
     end
