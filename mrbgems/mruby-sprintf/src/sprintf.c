@@ -190,18 +190,14 @@ fmt_float(char *buf, size_t buf_size, char fmt, int flags, int width, int prec, 
   int len = mrb_format_float(f, buf, buf_size, fmt, prec, sign);
   int sign_len = 0;
 
-  // buf[0] < '0' returns true if the first character is space, + or -
-  // buf[1] < '9' matches a digit, and doesn't match when we get back +nan or +inf
-  if (buf[0] < '0' && buf[1] <= '9' && zero_pad) {
-    // the sign stays in front, and the zeros go after it
+  /* buf[0] < '0' is true when the first character is space, '+' or '-'.
+     Caller already handled non-finite values, so digits always follow. */
+  if (buf[0] < '0' && zero_pad) {
+    /* the sign stays in front, and the zeros go after it */
     buf++;
     width--;
     len--;
     sign_len = 1;
-  }
-  if (*buf < '0' || *buf > '9') {
-    // For inf or nan, we don't want to zero pad.
-    zero_pad = 0;
   }
   if (len >= width) {
     return sign_len + len;
@@ -212,15 +208,41 @@ fmt_float(char *buf, size_t buf_size, char fmt, int flags, int width, int prec, 
     return sign_len + width;
   }
   memmove(&buf[width - len], buf, len);
-  if (zero_pad) {
-    memset(buf, '0', width - len);
-  }
-  else {
-    memset(buf, ' ', width - len);
-  }
+  memset(buf, zero_pad ? '0' : ' ', width - len);
   return sign_len + width;
 }
 #endif
+
+static char *
+sprintf_grow(mrb_state *mrb, mrb_value *resultp, const char *sbuf,
+             mrb_int *bsizp, mrb_int blen, mrb_int need)
+{
+  mrb_int bsiz = *bsizp;
+
+  while (need >= bsiz - blen) {
+    if (bsiz > MRB_INT_MAX/2) {
+      mrb_raise(mrb, E_ARGUMENT_ERROR, "too big specifier");
+    }
+    bsiz *= 2;
+  }
+  *bsizp = bsiz;
+  if (mrb_nil_p(*resultp)) {
+    mrb_value res = mrb_str_new_capa(mrb, bsiz);
+    /* bsiz and buf track result's buffer, so a to_s/inspect callback must not
+       reach it through ObjectSpace and swap that buffer; the class is set back
+       on return. */
+    mrb_str_ptr(res)->c = NULL; /* hide from ObjectSpace.each_object */
+    RSTR_SET_LEN(mrb_str_ptr(res), bsiz);
+    if (blen > 0) {
+      memcpy(RSTRING_PTR(res), sbuf, (size_t)blen);
+    }
+    *resultp = res;
+  }
+  else {
+    mrb_str_resize(mrb, *resultp, bsiz);
+  }
+  return RSTRING_PTR(*resultp);
+}
 
 /* Compare by subtracting from bsiz rather than adding to blen: blen+(l) is
    evaluated in mrb_int and wraps where (l) is near MRB_INT_MAX, which on a
@@ -229,14 +251,9 @@ fmt_float(char *buf, size_t buf_size, char fmt, int flags, int width, int prec, 
    b58094c88 while cutting redundant mrb_str_resize calls).  bsiz-blen cannot
    wrap: blen is how much of bsiz is written, so it never exceeds it. */
 #define CHECK(l) do { \
-  if ((l) >= bsiz - blen) {\
-    while ((l) >= bsiz - blen) {\
-      if (bsiz > MRB_INT_MAX/2) mrb_raise(mrb, E_ARGUMENT_ERROR, "too big specifier");\
-      bsiz*=2;\
-    }\
-    mrb_str_resize(mrb, result, bsiz);\
+  if ((mrb_int)(l) >= bsiz - blen) {\
+    buf = sprintf_grow(mrb, &result, sbuf, &bsiz, blen, (mrb_int)(l));\
   }\
-  buf = RSTRING_PTR(result);\
 } while (0)
 
 #define PUSH(s, l) do { \
@@ -364,26 +381,27 @@ get_hash(mrb_state *mrb, mrb_value *hash, mrb_int argc, const mrb_value *argv)
    themselves, the same as an append through mrb_str_cat_str(). ASCII bytes
    read the same under any reading and move nothing. */
 static void
-mark_written_bytes(mrb_value result, mrb_value src)
+mark_written_bytes(int *enc, mrb_value src)
 {
-  struct RString *r = mrb_str_ptr(result);
   struct RString *s = mrb_str_ptr(src);
 
-  if (RSTR_BINARY_P(r) || !RSTR_BINARY_P(s)) return;
+  if (*enc == MRB_STR_ENCODING_BINARY || !RSTR_BINARY_P(s)) return;
   const char *p = RSTR_PTR(s);
   const char *e = p + RSTR_LEN(s);
   while (p < e && !(*p & 0x80)) p++;
-  if (p < e) RSTR_ENCODING_SET(r, MRB_STR_ENCODING_BINARY);
+  if (p < e) *enc = MRB_STR_ENCODING_BINARY;
 }
 
 static mrb_value
 mrb_str_format(mrb_state *mrb, mrb_int argc, const mrb_value *argv, mrb_value fmt)
 {
   const char *p, *end;
+  char sbuf[128];
   char *buf;
   mrb_int blen;
   mrb_int bsiz;
   mrb_value result;
+  int enc;
   int n;
   int width;
   int prec;
@@ -421,29 +439,14 @@ mrb_str_format(mrb_state *mrb, mrb_int argc, const mrb_value *argv, mrb_value fm
   p = RSTRING_PTR(fmt);
   end = p + RSTRING_LEN(fmt);
   blen = 0;
-  /* Estimate initial buffer size to reduce reallocations:
-   * - format string length (for literal text)
-   * - base headroom (120 bytes)
-   * - per-specifier headroom (24 bytes each)
-   * - capped at 4096 to prevent over-allocation
-   */
-  bsiz = (end - p) + 120;
-  for (const char *scan = p; scan < end; scan++) {
-    if (*scan == '%') bsiz += 24;
-  }
-  if (bsiz > 4096) bsiz = 4096;
-  result = mrb_str_new_capa(mrb, bsiz);
-  /* bsiz and buf track result's buffer, so a to_s/inspect callback must not
-     reach it through ObjectSpace and swap that buffer; the class is set back
-     on return. */
-  mrb_str_ptr(result)->c = NULL; /* hide from ObjectSpace.each_object */
+  bsiz = (mrb_int)sizeof(sbuf);
+  buf = sbuf;
+  result = mrb_nil_value();
   /* The bytes between the specifiers are the format string's own, so what is
      built out of them is read the way the format string was read, ASCII bytes
      and all: the reading a receiver holds, which nothing written into it
      lifts. */
-  RSTR_ENC_COPY(mrb_str_ptr(result), mrb_str_ptr(fmt));
-  buf = RSTRING_PTR(result);
-  memset(buf, 0, bsiz);
+  enc = (int)RSTR_ENCODING(mrb_str_ptr(fmt));
 
   int ai = mrb_gc_arena_save(mrb);
   for (; p < end; p++) {
@@ -599,7 +602,7 @@ retry:
             if (RSTRING_LEN(tmp) != 1) {
               mrb_raise(mrb, E_ARGUMENT_ERROR, "%c requires a character");
             }
-            mark_written_bytes(result, tmp);
+            mark_written_bytes(&enc, tmp);
             c = RSTRING_PTR(tmp);
             clen = (int)RSTRING_LEN(tmp);
           }
@@ -634,12 +637,8 @@ retry:
           /* What the argument is read as is a property of the argument, so
              precision cutting the byte above ASCII off the written part moves
              nothing. This is where CRuby lands on every pair it accepts. */
-          mark_written_bytes(result, str);
+          mark_written_bytes(&enc, str);
           len = RSTRING_LEN(str);
-
-          /* Keep the result's length at what has been written into it, which
-             CHECK() leaves at the size of the whole buffer. */
-          RSTR_SET_LEN(mrb_str_ptr(result), blen);
 
           /* Handle precision and width formatting */
           if (flags&(FPREC|FWIDTH)) {
@@ -662,11 +661,14 @@ retry:
               if (flags&FMINUS) {
                 FILL(' ', width);
               }
+              mrb_gc_arena_restore(mrb, ai);
+              if (!mrb_nil_p(result)) mrb_gc_protect(mrb, result);
               break;
             }
           }
           PUSH(RSTRING_PTR(str), len);
           mrb_gc_arena_restore(mrb, ai);
+          if (!mrb_nil_p(result)) mrb_gc_protect(mrb, result);
         }
         break;
 
@@ -870,7 +872,6 @@ retry:
         }
 
         if (prec > len) {
-          CHECK(prec - len);
           if (dots) {
             FILL(fc, prec - len);
           }
@@ -975,8 +976,14 @@ retry:
   }
 
   sprint_exit:
-  mrb_str_resize(mrb, result, blen);
-  mrb_str_ptr(result)->c = mrb->string_class;
+  if (mrb_nil_p(result)) {
+    result = mrb_str_new(mrb, sbuf, blen);
+  }
+  else {
+    mrb_str_resize(mrb, result, blen);
+    mrb_str_ptr(result)->c = mrb->string_class;
+  }
+  RSTR_ENCODING_SET(mrb_str_ptr(result), enc);
 
   return result;
 }
