@@ -46,9 +46,9 @@ ctype_lookup(uint32_t cp, uint32_t *endp)
     }
     if (endp) {
       *endp = lo + 1 < re_ctype_page[page + 1]
-                ? (uint32_t)((page << RE_CTYPE_PAGE_SHIFT) +
-                             (re_ctype_runs16[lo + 1] >> RE_CTYPE_IDX_BITS) - 1)
-                : (uint32_t)(((page + 1) << RE_CTYPE_PAGE_SHIFT) - 1);
+                ? (((uint32_t)page << RE_CTYPE_PAGE_SHIFT) +
+                   (uint32_t)(re_ctype_runs16[lo + 1] >> RE_CTYPE_IDX_BITS) - 1)
+                : (((uint32_t)(page + 1) << RE_CTYPE_PAGE_SHIFT) - 1);
     }
     return re_ctype_runs16[lo] & RE_CTYPE_IDX_MASK;
   }
