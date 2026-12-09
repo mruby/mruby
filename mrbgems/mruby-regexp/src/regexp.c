@@ -95,16 +95,16 @@ data_of_p(mrb_state *mrb, mrb_value v, const struct mrb_data_type *type, mrb_sym
 typedef struct {
   mrb_value source;        /* source string */
   mrb_value regexp;        /* Regexp object (for named captures) */
-  int *captures;           /* capture positions [start0,end0,start1,end1,...] */
   int num_captures;        /* number of capture groups (including 0) */
   int attempt;             /* where the attempt that matched began: group 0's
                               start, unless a \K moved that later; `=~` and
                               `start_with?` answer from it */
+  int captures[1];         /* capture positions [start0,end0,start1,end1,...] */
 } mrb_match_data;
 
 static void matchdata_free(mrb_state *mrb, void *ptr) {
   mrb_match_data *md = (mrb_match_data*)ptr;
-  /* One block holds the struct and the positions it points into, so this is
+  /* One block holds the struct and its inline captures[] tail, so this is
      the whole of what a MatchData took. */
   mrb_free(mrb, md);
 }
@@ -525,14 +525,14 @@ create_matchdata(mrb_state *mrb, mrb_value regexp, mrb_value str, int *captures,
      matchdata_free() takes, and after that what the object holds is everything
      the match asked for. */
   mrb_value obj = mrb_obj_value(mrb_data_object_alloc(mrb, md_class, NULL, &matchdata_type));
-  mrb_match_data *md = (mrb_match_data*)mrb_malloc(mrb, sizeof(mrb_match_data) + sizeof(int) * ncap);
+  mrb_match_data *md = (mrb_match_data*)mrb_malloc(
+    mrb, offsetof(mrb_match_data, captures) + sizeof(int) * (size_t)ncap);
   DATA_PTR(obj) = md;
   md->source = str;
   md->regexp = regexp;
   md->num_captures = ncap / 2;
-  md->captures = (int*)(md + 1);
-  memcpy(md->captures, captures, sizeof(int) * ncap);
   md->attempt = captures[0];
+  memcpy(md->captures, captures, sizeof(int) * (size_t)ncap);
   /* Keep `source` and `regexp` GC-reachable via instance variables.
    * The mrb_values are also held in mrb_match_data, but C-allocated
    * structs are not scanned by the GC. */
@@ -1149,15 +1149,14 @@ regexp_hash(mrb_state *mrb, mrb_value self)
   return mrb_int_value(mrb, (mrb_int)h);
 }
 
-/* The bytes of `str` with everything a pattern reads as syntax escaped, which
-   is what `Regexp.escape` answers and what a quoted String pattern is compiled
-   from where one is needed. */
+/* Append `str` to `dst` with everything a pattern reads as syntax escaped.
+   When `dst` is nil, allocates lazily so unescaped strings return an
+   exact-sized mrb_str_new() copy without triggering mrb_str_cat() growth. */
 static mrb_value
-re_escape_str(mrb_state *mrb, mrb_value str)
+re_escape_cat(mrb_state *mrb, mrb_value dst, mrb_value str)
 {
   const char *s = RSTRING_PTR(str);
   mrb_int len = RSTRING_LEN(str);
-  mrb_value result = mrb_nil_value();
   mrb_int run_start = 0;
 
   for (mrb_int i = 0; i < len; i++) {
@@ -1183,24 +1182,33 @@ re_escape_str(mrb_state *mrb, mrb_value str)
     default:
       continue;
     }
-    if (mrb_nil_p(result)) {
-      result = mrb_str_new_capa(mrb, len + len / 4);
+    if (mrb_nil_p(dst)) {
+      dst = mrb_str_new_capa(mrb, len + len / 4);
       s = RSTRING_PTR(str);
     }
     if (i > run_start) {
-      mrb_str_cat(mrb, result, s + run_start, i - run_start);
+      mrb_str_cat(mrb, dst, s + run_start, i - run_start);
     }
     char esc[2] = { '\\', esc_ch };
-    mrb_str_cat(mrb, result, esc, 2);
+    mrb_str_cat(mrb, dst, esc, 2);
     run_start = i + 1;
   }
-  if (mrb_nil_p(result)) {
+  if (mrb_nil_p(dst)) {
     return mrb_str_new(mrb, s, len);
   }
   if (len > run_start) {
-    mrb_str_cat(mrb, result, s + run_start, len - run_start);
+    mrb_str_cat(mrb, dst, s + run_start, len - run_start);
   }
-  return result;
+  return dst;
+}
+
+/* The bytes of `str` with everything a pattern reads as syntax escaped, which
+   is what `Regexp.escape` answers and what a quoted String pattern is compiled
+   from where one is needed. */
+static mrb_value
+re_escape_str(mrb_state *mrb, mrb_value str)
+{
+  return re_escape_cat(mrb, mrb_nil_value(), str);
 }
 
 /*
@@ -1274,7 +1282,7 @@ regexp_union(mrb_state *mrb, mrb_value self)
       /* a BINARY String keeps its bytes past ASCII as they are, so the
          source is read by byte, which makes the union BINARY */
       if (re_pattern_binary(str) && re_has_high_byte(str)) binary = TRUE;
-      mrb_str_cat_str(mrb, src, re_escape_str(mrb, str));
+      re_escape_cat(mrb, src, str);
     }
     mrb_gc_arena_restore(mrb, ai);
   }
@@ -1885,11 +1893,10 @@ matchdata_init_copy(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_TYPE_ERROR, "uninitialized MatchData");
   }
 
-  size_t len = sizeof(int) * src->num_captures * 2;
-  mrb_match_data *md = (mrb_match_data*)mrb_malloc(mrb, sizeof(mrb_match_data) + len);
-  *md = *src;
-  md->captures = (int*)(md + 1);
-  memcpy(md->captures, src->captures, len);
+  size_t total = offsetof(mrb_match_data, captures) +
+                 sizeof(int) * (size_t)src->num_captures * 2;
+  mrb_match_data *md = (mrb_match_data*)mrb_malloc(mrb, total);
+  memcpy(md, src, total);
   DATA_PTR(self) = md;
   DATA_TYPE(self) = &matchdata_type;
   /* The instance variables are what keep the two values reachable. */
@@ -2145,6 +2152,43 @@ re_mark_spliced(mrb_state *mrb, mrb_value result, mrb_value subject,
   RSTR_ENCODING_SET(mrb_str_ptr(result), MRB_STR_ENCODING_BINARY);
 }
 
+static mrb_bool
+re_bytes_have_high(const char *p, mrb_int len)
+{
+  for (mrb_int i = 0; i < len; i++) {
+    if (p[i] & 0x80) return TRUE;
+  }
+  return FALSE;
+}
+
+/* Assemble `source[0, beg] + piece + source[end, slen - end]` into a single
+   exact-sized String without temporary slices or mrb_str_cat() doubling. */
+static mrb_value
+re_sub_build(mrb_state *mrb, mrb_value source, mrb_int beg, mrb_int end,
+             mrb_value piece, mrb_bool binary)
+{
+  mrb_int slen = RSTRING_LEN(source);
+  mrb_int plen = RSTRING_LEN(piece);
+  mrb_int tail = slen - end;
+  mrb_int out_len = beg + tail;
+  if (plen > MRB_INT_MAX - out_len) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "string too long");
+  }
+  out_len += plen;
+  mrb_value result = mrb_str_new(mrb, NULL, out_len);
+  const char *s = RSTRING_PTR(source);
+  const char *pp = RSTRING_PTR(piece);
+  char *dst = RSTRING_PTR(result);
+  if (beg > 0) memcpy(dst, s, (size_t)beg);
+  if (plen > 0) memcpy(dst + beg, pp, (size_t)plen);
+  if (tail > 0) memcpy(dst + beg + plen, s + end, (size_t)tail);
+  if ((binary && (re_bytes_have_high(s, beg) || re_bytes_have_high(s + end, tail))) ||
+      (RSTR_BINARY_P(RSTRING(piece)) && re_bytes_have_high(pp, plen))) {
+    RSTR_ENCODING_SET(mrb_str_ptr(result), MRB_STR_ENCODING_BINARY);
+  }
+  return result;
+}
+
 /*
  * gsub core with a String replacement and no block.
  *
@@ -2279,24 +2323,19 @@ re_sub_str(mrb_state *mrb, mrb_value re, mrb_value str, mrb_value replacement, m
      reference leaves $~ / $& reflecting the successful match. */
   create_matchdata(mrb, re, str, captures, cap_size);
 
-  mrb_value result = mrb_str_new_capa(mrb, slen);
-
-  /* pre-match */
-  if (captures[0] > 0) {
-    mrb_str_cat(mrb, result, s, captures[0]);
-  }
-
-  /* replacement */
+  mrb_value result;
   if (has_backslash(rep, rep_len)) {
+    result = mrb_str_new_capa(mrb, slen);
+    if (captures[0] > 0) {
+      mrb_str_cat(mrb, result, s, captures[0]);
+    }
     apply_replacement(mrb, result, rep, rep_len, s, slen, captures, pat->num_captures, pat);
+    if (captures[1] < slen) {
+      mrb_str_cat(mrb, result, s + captures[1], slen - captures[1]);
+    }
   }
   else {
-    mrb_str_cat(mrb, result, rep, rep_len);
-  }
-
-  /* post-match */
-  if (captures[1] < slen) {
-    mrb_str_cat(mrb, result, s + captures[1], slen - captures[1]);
+    result = re_sub_build(mrb, str, captures[0], captures[1], replacement, FALSE);
   }
 
   re_mark_spliced(mrb, result, str, replacement, TRUE);
@@ -2392,7 +2431,7 @@ re_gsub_lit(mrb_state *mrb, mrb_value lit, mrb_value str, mrb_value replacement,
     captures[0] = (int)beg;
     captures[1] = (int)(beg + plen);
 
-    if (beg > pos) re_cat_bytes(mrb, result, s + pos, beg - pos, binary);
+    if (beg > pos) mrb_str_cat(mrb, result, s + pos, beg - pos);
     if (need_expand) {
       apply_replacement(mrb, result, rep, rep_len, s, slen, captures, 1, NULL);
     }
@@ -2406,7 +2445,7 @@ re_gsub_lit(mrb_state *mrb, mrb_value lit, mrb_value str, mrb_value replacement,
     if (plen == 0) {
       if (beg < slen) {
         int clen = mrb_re_charlen(s + beg, s + slen, binary);
-        re_cat_bytes(mrb, result, s + beg, clen, binary);
+        mrb_str_cat(mrb, result, s + beg, clen);
         pos = beg + clen;
       }
       else {
@@ -2419,7 +2458,7 @@ re_gsub_lit(mrb_state *mrb, mrb_value lit, mrb_value str, mrb_value replacement,
     beg = re_lit_search(s, slen, p, plen, pos);
   } while (beg >= 0);
 
-  if (pos < slen) re_cat_bytes(mrb, result, s + pos, slen - pos, binary);
+  if (pos < slen) mrb_str_cat(mrb, result, s + pos, slen - pos);
 
   re_lit_matchdata(mrb, str, captures[0], captures[1]);
   re_mark_spliced(mrb, result, str, replacement, TRUE);
@@ -2436,7 +2475,6 @@ re_sub_lit(mrb_state *mrb, mrb_value lit, mrb_value str, mrb_value replacement, 
   mrb_int slen = RSTRING_LEN(str);
   const char *rep = RSTRING_PTR(replacement);
   mrb_int rep_len = RSTRING_LEN(replacement);
-  mrb_bool binary = re_subject_binary(mrb, str, TRUE);
 
   mrb_int beg = re_lit_search(s, slen, RSTRING_PTR(lit), RSTRING_LEN(lit), 0);
   if (beg < 0) {
@@ -2445,18 +2483,19 @@ re_sub_lit(mrb_state *mrb, mrb_value lit, mrb_value str, mrb_value replacement, 
   }
   mrb_int end = beg + RSTRING_LEN(lit);
 
-  mrb_value result = mrb_str_new_capa(mrb, slen);
-  if (beg > 0) re_cat_bytes(mrb, result, s, beg, binary);
+  mrb_value result;
   if (has_backslash(rep, rep_len)) {
     int captures[2];
     captures[0] = (int)beg;
     captures[1] = (int)end;
+    result = mrb_str_new_capa(mrb, slen);
+    if (beg > 0) mrb_str_cat(mrb, result, s, beg);
     apply_replacement(mrb, result, rep, rep_len, s, slen, captures, 1, NULL);
+    if (end < slen) mrb_str_cat(mrb, result, s + end, slen - end);
   }
   else {
-    mrb_str_cat(mrb, result, rep, rep_len);
+    result = re_sub_build(mrb, str, beg, end, replacement, FALSE);
   }
-  if (end < slen) re_cat_bytes(mrb, result, s + end, slen - end, binary);
 
   re_lit_matchdata(mrb, str, beg, end);
   re_mark_spliced(mrb, result, str, replacement, TRUE);
@@ -2953,20 +2992,14 @@ str_aset(mrb_state *mrb, mrb_value str)
    needs into locals before anything can push a frame over them. */
 
 /* Replace `str`'s bytes and their reading with `newstr`'s, which is what
-   `String#replace` leaves behind: the write path of `sub!`, `gsub!` and
-   `slice!`. Encoding and coderange cross together, as str_replace() carries
-   them: mrb_str_modify() has just reset the coderange, so without the copy
-   the next reader would re-derive what `newstr` already knows.
-   mrb_str_modify() also runs the frozen check, so a receiver a block froze
-   mid-call still raises, as it did when mrblib called `replace`. */
+   `String#replace` leaves behind: the write path of `sub!` and `gsub!`.
+   Delegates to core's mrb_str_replace_str() so `newstr`'s buffer, encoding,
+   and coderange move directly into `str` without copying `str`'s old buffer
+   or re-copying `newstr`, while still checking frozenness. */
 static void
 str_assign(mrb_state *mrb, mrb_value str, mrb_value newstr)
 {
-  mrb_int len = RSTRING_LEN(newstr);
-  mrb_str_modify(mrb, mrb_str_ptr(str));
-  mrb_str_resize(mrb, str, len);
-  memcpy(RSTRING_PTR(str), RSTRING_PTR(newstr), (size_t)len);
-  RSTR_ENC_CR_COPY(mrb_str_ptr(str), mrb_str_ptr(newstr));
+  mrb_str_replace_str(mrb, mrb_str_ptr(str), mrb_str_ptr(newstr));
 }
 
 /*
@@ -3072,43 +3105,6 @@ sub_argnum_check(mrb_state *mrb, mrb_int argc, mrb_value block)
   else if (argc != 2) {
     mrb_argnum_error(mrb, argc, 2, 2);
   }
-}
-
-static mrb_bool
-re_bytes_have_high(const char *p, mrb_int len)
-{
-  for (mrb_int i = 0; i < len; i++) {
-    if (p[i] & 0x80) return TRUE;
-  }
-  return FALSE;
-}
-
-/* Assemble `source[0, beg] + piece + source[end, slen - end]` into a single
-   exact-sized String without temporary slices or mrb_str_cat() doubling. */
-static mrb_value
-re_sub_build(mrb_state *mrb, mrb_value source, mrb_int beg, mrb_int end,
-             mrb_value piece, mrb_bool binary)
-{
-  mrb_int slen = RSTRING_LEN(source);
-  mrb_int plen = RSTRING_LEN(piece);
-  mrb_int tail = slen - end;
-  mrb_int out_len = beg + tail;
-  if (plen > MRB_INT_MAX - out_len) {
-    mrb_raise(mrb, E_ARGUMENT_ERROR, "string too long");
-  }
-  out_len += plen;
-  mrb_value result = mrb_str_new(mrb, NULL, out_len);
-  const char *s = RSTRING_PTR(source);
-  const char *pp = RSTRING_PTR(piece);
-  char *dst = RSTRING_PTR(result);
-  if (beg > 0) memcpy(dst, s, (size_t)beg);
-  if (plen > 0) memcpy(dst + beg, pp, (size_t)plen);
-  if (tail > 0) memcpy(dst + beg + plen, s + end, (size_t)tail);
-  if ((binary && (re_bytes_have_high(s, beg) || re_bytes_have_high(s + end, tail))) ||
-      (RSTR_BINARY_P(RSTRING(piece)) && re_bytes_have_high(pp, plen))) {
-    RSTR_ENCODING_SET(mrb_str_ptr(result), MRB_STR_ENCODING_BINARY);
-  }
-  return result;
 }
 
 /*
@@ -3876,6 +3872,10 @@ str_start_with_p(mrb_state *mrb, mrb_value self)
   mrb_int argc;
 
   mrb_get_args(mrb, "*", &argv, &argc);
+  if (argc == 1 && regexp_arg_p(mrb, argv[0])) {
+    mrb_value md = exec_match_common(mrb, argv[0], self, 0, FALSE, FALSE, TRUE);
+    return mrb_bool_value(!mrb_nil_p(md));
+  }
   /* The common call holds no Regexp and goes back whole: one dispatch, and
      the captured method reads its arguments left to right as this loop
      would. `argv` points into the VM stack, so the walk below, which calls
