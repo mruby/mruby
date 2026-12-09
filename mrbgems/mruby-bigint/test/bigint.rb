@@ -1648,3 +1648,100 @@ assert('Bigint & and ^ with an Integer wider than a limb') do
   assert_equal 5, big & ((1 << 20) + 5)
   assert_equal 1267650600228311387025920740842, big ^ ((1 << 20) + 5)
 end
+
+assert('Bigint stack-backed Fixnum operands and MRB_INT_MIN') do
+  # Exercise Fixnum overflow into Bignum (mrb_bint_add_ii / sub_ii / mul_ii)
+  # across both 32-bit and 64-bit mrb_int widths.
+  [30, 31, 62, 63].each do |bits|
+    min_v = -(1 << bits)
+    max_v = (1 << bits) - 1
+    assert_equal(-(1 << (bits + 1)), min_v + min_v)
+    assert_equal 0, min_v - min_v
+    assert_equal(-1, min_v + max_v)
+    assert_equal(-(1 << (bits + 1)) + 1, min_v - max_v)
+    assert_equal((1 << (bits + 1)) - 1, max_v - min_v)
+    assert_equal((1 << (bits + 1)) - 2, max_v + max_v)
+    assert_equal(1 << bits, min_v * -1)
+    assert_equal(1 << bits, 0 - min_v)
+    assert_equal min_v, min_v * 1
+    assert_equal 0, min_v * 0
+    assert_equal(1 << (2 * bits), min_v * min_v)
+    assert_equal(-((1 << (2 * bits)) - (1 << bits)), min_v * max_v)
+    assert_equal((1 << 100).pow(3, min_v), ((1 << 100) ** 3) % min_v)
+    begin
+      assert_equal(min_v, BigintTest.unnormalized(min_v))
+    rescue RangeError
+      # min_v exceeds mrb_int on narrower builds (e.g. MRB_INT32)
+    end
+  end
+
+  # Mixed Bignum / Fixnum operations (including values > 2^31 and negative)
+  big = (1 << 100) + 0x123456789abcdef
+  nbig = -big
+  fixnums = [0, 1, -1, 7, -7, (1 << 30) - 1, -(1 << 30), (1 << 40) + 123, -((1 << 40) + 123)]
+  fixnums.each do |f|
+    if f.abs < (1 << 30)
+      bf = BigintTest.unnormalized(f)
+      assert_equal big + bf, big + f
+      assert_equal big - bf, big - f
+      assert_equal big * bf, big * f
+      assert_equal nbig + bf, nbig + f
+      assert_equal nbig - bf, nbig - f
+      assert_equal nbig * bf, nbig * f
+      assert_equal big & bf, big & f
+      assert_equal big | bf, big | f
+      assert_equal big ^ bf, big ^ f
+      assert_equal nbig & bf, nbig & f
+      assert_equal nbig | bf, nbig | f
+      assert_equal nbig ^ bf, nbig ^ f
+    end
+    # Cross-check algebraic identities for all Fixnums (including > 32-bit)
+    [big, nbig].each do |b|
+      assert_equal b, (b + f) - f
+      assert_equal b, (b - f) + f
+      assert_equal b, (b ^ f) ^ f
+      assert_equal(b | f, (b & f) | (b ^ f))
+      assert_equal(b + f, (b & f) + (b | f))
+      assert_equal(f == 0 ? 0 : b, f == 0 ? b * f : (b * f) / f)
+    end
+    if f != 0
+      q, r = big.divmod(f)
+      assert_equal big / f, q
+      assert_equal big % f, r
+      assert_equal big, q * f + r
+      rem = big.remainder(f)
+      assert_equal big, (big.abs / f.abs) * (f < 0 ? -1 : 1) * f + rem
+
+      nq, nr = nbig.divmod(f)
+      assert_equal nbig / f, nq
+      assert_equal nbig % f, nr
+      assert_equal nbig, nq * f + nr
+      nrem = nbig.remainder(f)
+      assert_equal nbig, -(nbig.abs / f.abs) * (f < 0 ? -1 : 1) * f + nrem
+      assert_equal((big ** 3) % f, big.pow(3, f))
+    end
+  end
+
+  # Unnormalized zero bigint with Fixnum bitwise operations
+  uz = BigintTest.unnormalized(0)
+  assert_equal 0, uz & 0xff
+  assert_equal 0, uz & -12345
+  assert_equal 12345, uz | 12345
+  assert_equal(-12345, uz | -12345)
+  assert_equal 12345, uz ^ 12345
+  assert_equal(-12345, uz ^ -12345)
+
+  # Non-Integer operands must still raise TypeError
+  ["1", nil, []].each do |bad|
+    assert_raise(TypeError) { big + bad }
+    assert_raise(TypeError) { big - bad }
+    assert_raise(TypeError) { big * bad }
+    assert_raise(TypeError) { big / bad }
+    assert_raise(TypeError) { big % bad }
+    assert_raise(TypeError) { big.remainder(bad) }
+    assert_raise(TypeError) { big.divmod(bad) }
+    assert_raise(TypeError) { big & bad }
+    assert_raise(TypeError) { big | bad }
+    assert_raise(TypeError) { big ^ bad }
+  end
+end
