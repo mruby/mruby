@@ -195,6 +195,21 @@ assert("sprintf %g with high precision") do
   assert_equal "7",                                                "%.*g" % [1000, 7.0]
 end
 
+assert("sprintf %g/%G/%f magnitude buffer sizing") do
+  skip unless Object.const_defined?(:Float)
+  assert_equal "0.000000", "%f" % 0.0
+  assert_equal "0.500000", "%f" % 0.5
+  assert_equal "1.000000", "%f" % 1.0
+  unless 1e39.infinite?
+    assert_equal "1e+308", "%g" % 1e308
+    assert_equal "1E+308", "%G" % 1e308
+    assert_equal "1e+308", "%.10g" % 1e308
+    assert_equal "1.000000000e+308", "%#.10g" % 1e308
+    assert_equal "100000000000000000000.000000", "%f" % 1e20
+    assert_equal "-100000000000000000000.000000", "%f" % -1e20
+  end
+end
+
 assert("sprintf with a prefix and an integer precision near INT_MAX") do
   # The prefix takes the width below 0 before the precision comes off it,
   # which once overflowed an int.  Where mrb_int is 32-bit the precision is
