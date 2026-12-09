@@ -5138,41 +5138,94 @@ mpz_barrett_reduce(mpz_ctx_t *ctx, mpz_t *r, mpz_t *x, mpz_t *m, mpz_t *mu)
   pool_restore(ctx, pool_state);
 }
 
+/* Exact floor integer square root for all uint64_t (pure integer, works with MRB_NO_FLOAT). */
+static uint64_t
+isqrt64(uint64_t n)
+{
+  if (n < 2) return n;
+
+  unsigned int bits = 64u;
+  while (bits > (unsigned int)DIG_SIZE && (n >> (bits - (unsigned int)DIG_SIZE)) == 0) {
+    bits -= (unsigned int)DIG_SIZE;
+  }
+  bits -= (unsigned int)lzb((mp_limb)(n >> (bits - (unsigned int)DIG_SIZE)));
+  uint64_t x = (uint64_t)1 << ((bits + 1u) >> 1);
+  for (;;) {
+    uint64_t y = (x + n / x) >> 1;
+    if (y >= x) return x;
+    x = y;
+  }
+}
+
+/* Extract floor(x / 2^drop_bits) into uint64_t; requires mpz_bits(x) - drop_bits <= 64. */
+static uint64_t
+mpz_extract_top64(const mpz_t *x, size_t drop_bits)
+{
+  size_t limb_idx = drop_bits / DIG_SIZE;
+  unsigned int bit_off = (unsigned int)(drop_bits % DIG_SIZE);
+  uint64_t top = 0;
+
+  if (limb_idx >= x->sz) return 0;
+
+  if (bit_off == 0) {
+    for (size_t i = x->sz; i > limb_idx; i--) {
+      top = (top << DIG_SIZE) | x->p[i - 1];
+    }
+  }
+  else {
+    for (size_t i = x->sz; i > limb_idx + 1; i--) {
+      top = (top << DIG_SIZE) | x->p[i - 1];
+    }
+    top = (top << (DIG_SIZE - bit_off)) | (uint64_t)(x->p[limb_idx] >> bit_off);
+  }
+  return top;
+}
+
 static void
 mpz_sqrt(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x)
 {
   mrb_assert(x->sn >= 0);
 
-  if (x->sz == 0) {
-    // sqrt(0) = 0
-    mpz_init(ctx, z);
-    z->sn = 0;
-    z->sz = 0;
+  size_t xbits = mpz_bits(x);
+  if (xbits == 0) {
+    zero(z);
+    trim(z);
     return;
   }
 
-  // Use heap-only implementation for now
-  size_t xbits = mpz_bits(x);
-  size_t sbit = (xbits + 1) / 2;
+  if (xbits <= 64) {
+    uint64_t r = isqrt64(mpz_extract_top64(x, 0));
+    mpz_set_uint64(ctx, z, r);
+    return;
+  }
+
+  /* Extract top 63 or 64 bits so that drop_bits = 2 * shift is even.
+     Let r = floor(sqrt(top)); then top + 1 <= (r + 1)^2, so
+     x < (top + 1) * 2^(2*shift) <= ((r + 1) << shift)^2,
+     giving a strict overestimate with 31-32 bits of initial precision. */
+  size_t shift = (xbits - 63) / 2;
+  uint64_t top = mpz_extract_top64(x, 2 * shift);
+  uint64_t r = isqrt64(top);
+
   mpz_t s, t;
-  mpz_init_set_int(ctx, &s, 1);
-  mpz_mul_2exp(ctx, &s, &s, sbit);
+  mpz_init(ctx, &s);
+  mpz_set_uint64(ctx, &s, r + 1);
+  mpz_mul_2exp(ctx, &s, &s, (mrb_int)shift);
 
-  mpz_init_temp(ctx, &t, x->sz + 1);
+  mpz_init(ctx, &t);
 
-  // Iteratively refine s using Newton-Raphson method:
-  // s = (s + x / s) / 2
+  /* Iteratively refine s using Newton-Raphson: s = (s + x / s) / 2 */
   for (;;) {
-    mpz_mdiv(ctx, &t, x, &s);     // t = x / s
-    mpz_add(ctx, &t, &t, &s);     // t = s + x/s
-    mpz_div_2exp(ctx, &t, &t, 1); // t = (s + x/s) / 2
+    mpz_mdiv(ctx, &t, x, &s);     /* t = x / s */
+    mpz_add(ctx, &t, &t, &s);     /* t = s + x/s */
+    mpz_div_2exp(ctx, &t, &t, 1); /* t = (s + x/s) / 2 */
 
     if (mpz_cmp(&t, &s) >= 0) {
-      // Converged: t >= s
+      /* Converged: t >= s */
       break;
     }
 
-    mpz_set(ctx, &s, &t);
+    mpz_swap(&s, &t);
   }
 
   mpz_move(ctx, z, &s);
@@ -6469,6 +6522,15 @@ mrb_bint_sqrt(mrb_state *mrb, mrb_value x)
   if (a.sn < 0) {
     mrb_raise(mrb, E_ARGUMENT_ERROR, "square root of negative number");
   }
+  size_t abits = mpz_bits(&a);
+  if (abits <= 64) {
+    uint64_t r = abits == 0 ? 0 : isqrt64(mpz_extract_top64(&a, 0));
+    if (r <= (uint64_t)MRB_INT_MAX) {
+      return mrb_int_value(mrb, (mrb_int)r);
+    }
+    return mrb_bint_new_uint64(mrb, r);
+  }
+
   MPZ_CTX_INIT(mrb, ctx, pool);
 
   mpz_t z;

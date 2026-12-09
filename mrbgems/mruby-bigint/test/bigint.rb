@@ -1302,3 +1302,43 @@ assert('Bigint string parsing and formatting across power-of-2 and arbitrary bas
   assert_equal 0, "2222".to_i(2)
   assert_equal 0, "!!!!".to_i(36)
 end
+
+assert('Integer.sqrt edge cases for Bigint (isqrt64 fast path and Newton-Raphson)') do
+  skip unless Integer.respond_to?(:sqrt)
+
+  # Small / unnormalized Bignum inputs (<= 64 bits)
+  [0, 1, 2, 3, 4, 8, 9, 15, 16, 17, 100, (1 << 30) - 1].each do |n|
+    r = Integer.sqrt(BigintTest.unnormalized(n))
+    assert_true r * r <= n && (r + 1) * (r + 1) > n, "unnormalized n=#{n}"
+  end
+
+  # Exact 64-bit boundary: 2^64 - 1 (r == 0xffffffff) and 2^64 (xbits == 65)
+  assert_equal((1 << 32) - 1, Integer.sqrt((1 << 64) - 1))
+  assert_equal(1 << 32, Integer.sqrt(1 << 64))
+  assert_equal(1 << 32, Integer.sqrt((1 << 64) + 1))
+
+  # (2^k)^2 - 1, (2^k)^2, (2^k)^2 + 1 across k = 32, 33, 64, 128, 512
+  [32, 33, 63, 64, 65, 128, 256, 512].each do |k|
+    root = 1 << k
+    sq = root * root
+    assert_equal root - 1, Integer.sqrt(sq - 1), "(2^#{k})^2 - 1"
+    assert_equal root, Integer.sqrt(sq), "(2^#{k})^2"
+    assert_equal root, Integer.sqrt(sq + 1), "(2^#{k})^2 + 1"
+
+    # Also test (2^k - 1)^2 +- 1 and top == UINT64_MAX (r == 0xffffffff, r + 1 == 2^32)
+    root_m1 = root - 1
+    sq_m1 = root_m1 * root_m1
+    assert_equal root_m1 - 1, Integer.sqrt(sq_m1 - 1), "(2^#{k}-1)^2 - 1"
+    assert_equal root_m1, Integer.sqrt(sq_m1), "(2^#{k}-1)^2"
+    assert_equal root_m1, Integer.sqrt(sq_m1 + 1), "(2^#{k}-1)^2 + 1"
+  end
+
+  # All-ones inputs of even and odd bit lengths (exercises top == UINT64_MAX and 2^63-1)
+  [64, 65, 66, 67, 127, 128, 129, 255, 256, 257, 1023, 1024, 1025].each do |bits|
+    n = (1 << bits) - 1
+    r = Integer.sqrt(n)
+    assert_true r * r <= n && (r + 1) * (r + 1) > n, "all-ones bits=#{bits}"
+  end
+
+  assert_raise(ArgumentError) { Integer.sqrt(-(1 << 100)) }
+end
