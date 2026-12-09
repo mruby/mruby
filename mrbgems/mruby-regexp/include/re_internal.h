@@ -519,7 +519,13 @@ void mrb_re_free(mrb_state *mrb, mrb_regexp_pattern *pat);
 void mrb_re_flags_cat(mrb_state *mrb, mrb_value str, uint32_t flags);
 
 /* Word character (\w) test */
-mrb_bool mrb_re_is_word_char(uint32_t c);
+static inline mrb_bool
+mrb_re_is_word_char(uint32_t c)
+{
+  return ((c | 32u) - (uint32_t)'a' <= (uint32_t)('z' - 'a')) ||
+         (c - (uint32_t)'0' <= 9u) ||
+         c == '_';
+}
 
 /* The two foldings whose result is an ASCII letter. Every build carries them,
    whether or not it has the Unicode table, so that folding "ASCII only" covers

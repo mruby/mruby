@@ -293,6 +293,19 @@ memcmp_ci(const char *a, const char *a_end, const char *b, const char *b_end,
   const char *a0 = a;
   while (b < b_end) {
     if (a >= a_end) return -1;
+    uint8_t ba = (uint8_t)*a;
+    uint8_t bb = (uint8_t)*b;
+    if (ba < 0x80 && bb < 0x80) {
+      if (ba != bb) {
+        uint32_t fa = ba | 32u;
+        if (fa != (uint32_t)(bb | 32u) || fa - (uint32_t)'a' > (uint32_t)('z' - 'a')) {
+          return -1;
+        }
+      }
+      a++;
+      b++;
+      continue;
+    }
     int alen = 0, blen = 0;
     uint32_t ca = mrb_re_decode_char(a, a_end, &alen, binary);
     uint32_t cb = mrb_re_decode_char(b, b_end, &blen, binary);
@@ -1039,10 +1052,11 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
        of every live thread's slots, which at every step cost more than the
        step's own work on a short pattern. Half is what leaves the step that
        follows room for as many slots again without growing. */
-    if (!no_pool && curr.count == 0) {
-      s.pool_next = 0;
+    if (curr.count == 0) {
+      if (!no_pool) s.pool_next = 0;
+      continue;
     }
-    else if (!no_pool && s.pool_next > s.pool_capa / 2) {
+    if (!no_pool && s.pool_next > s.pool_capa / 2) {
       /* Renumber each live thread's capture slot to its list index (unshared)
          so the pool can be reset to curr.count. Stage the copies through
          freshly allocated tail slots first: writing straight to CAP(i) would
