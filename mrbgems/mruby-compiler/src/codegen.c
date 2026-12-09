@@ -2442,6 +2442,7 @@ gen_assignment(mrc_codegen_scope *s, mrc_node *tree, mrc_node *rhs, int sp, int 
       genop_2(s, OP_MOVE, cursp(), sp);
       push();  /* reserve the value register so nregs accounts for it */
       if (n == 1) {
+        push(); pop();  /* and the block slot the OP_SETIDX fallback sets */
         pop_n(3);
         genop_1(s, OP_SETIDX, cursp());
       }
@@ -4568,6 +4569,8 @@ gen_ensure(mrc_codegen_scope *s, mrc_node *tree, uint32_t catch_entry, uint32_t 
      restore above by, so the restore is also an ensure over the body. */
   body_end = s->pc;
   genop_1(s, OP_EXCEPT, cursp());
+  push();                       /* counted in nregs: nothing else used it */
+  pop();
   genop_2(s, OP_SETGV, errsave, new_sym(s, MRC_SYM_2(errinfo)));
   genop_1(s, OP_RAISEIF, cursp());
   catch_handler_set(s, body_catch, MRC_CATCH_ENSURE, body_begin, body_end, body_end);
@@ -7238,6 +7241,8 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
           push();
           idx = cursp();
           genop_1(s, OP_EXCEPT, idx);
+          push();                 /* counted in nregs */
+          pop();
           genop_2(s, OP_SETGV, errsave, new_sym(s, MRC_SYM_2(errinfo)));
           genop_1(s, OP_RAISEIF, idx);
           pop();
@@ -7338,6 +7343,8 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
         push();
         int idx = cursp();
         genop_1(s, OP_EXCEPT, idx);
+        push();                 /* counted in nregs */
+        pop();
         genop_2(s, OP_SETGV, errsave, new_sym(s, MRC_SYM_2(errinfo)));
         genop_1(s, OP_RAISEIF, idx);
         pop();
