@@ -12,6 +12,9 @@ MRuby::Gem::Specification.new('mruby-task-thread') do |spec|
   # IO.select is made to wait as a thread does where mruby-io is in the build
   # (initialized before this gem, as a gembox lists it); its tests need it
   spec.add_test_dependency 'mruby-io', core: 'mruby-io'
+  # So are Process.waitpid and the others where mruby-process is; the tests
+  # start the children with mruby-process-spawn, which brings mruby-process
+  spec.add_test_dependency 'mruby-process-spawn', core: 'mruby-process-spawn'
 
   # test/helper.rb holds what the other test files share, so it loads first
   helper = "#{spec.dir}/test/helper.rb"
