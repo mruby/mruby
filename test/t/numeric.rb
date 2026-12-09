@@ -155,3 +155,18 @@ assert('a Numeric whose to_f is answered by method_missing') do
   skip unless Object.const_defined?(:Float)
   assert_equal 5.5, 1.5 + ToFTestMissing.new
 end
+
+assert('mrb_as_float conversions and TypeError messages') do
+  skip unless Object.const_defined?(:Float)
+  assert_equal 4.5, 1.5 + 3
+  assert_equal 4.5, 1.5 + 3.0
+  assert_raise_with_message(TypeError, "can't convert nil into Float") { 1.5 + nil }
+  assert_raise(TypeError) { 1.5 + false }
+  assert_raise(TypeError) { 1.5 + "3.0" }
+  big = begin
+    1 << 70
+  rescue RangeError
+    nil
+  end
+  assert_equal big.to_f, 0.0 + big if big
+end
