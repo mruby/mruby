@@ -2056,6 +2056,42 @@ has_backslash(const char *s, mrb_int len)
   return memchr(s, '\\', len) != NULL;
 }
 
+/* Return TRUE if `rep` contains a malformed or undefined `\k<...>` reference
+   that will make apply_replacement() raise, so callers that defer publishing
+   match globals can publish the first match before raising. */
+static mrb_bool
+re_replacement_will_raise(mrb_regexp_pattern *pat, const char *rep, mrb_int rep_len)
+{
+  mrb_int i = 0;
+  while (i < rep_len) {
+    const char *bs = (const char*)memchr(rep + i, '\\', (size_t)(rep_len - i));
+    if (!bs) return FALSE;
+    i = (mrb_int)(bs - rep);
+    if (i + 1 >= rep_len) return FALSE;
+    if (rep[i + 1] == 'k' && i + 2 < rep_len && rep[i + 2] == '<') {
+      const char *name = rep + i + 3;
+      const char *close = (const char*)memchr(name, '>', (size_t)(rep_len - (i + 3)));
+      if (close == NULL) return TRUE;
+      mrb_int name_len = (mrb_int)(close - name);
+      if (!pat || !RE_NAME_LEN_FITS(name_len)) return TRUE;
+      mrb_bool found = FALSE;
+      for (int j = pat->num_named - 1; j >= 0; j--) {
+        if (pat->named_captures[j].name_len == (uint32_t)name_len &&
+            memcmp(pat->named_captures[j].name, name, (size_t)name_len) == 0) {
+          found = TRUE;
+          break;
+        }
+      }
+      if (!found) return TRUE;
+      i = (mrb_int)(close - rep) + 1;
+    }
+    else {
+      i += 2;
+    }
+  }
+  return FALSE;
+}
+
 /* What sub and gsub build is the subject's bytes with the replacement spliced
    in, so it is read the way the subject was; a replacement that was read as
    bytes and goes above ASCII hands its reading over the way any appended
@@ -2082,9 +2118,13 @@ re_mark_spliced(mrb_state *mrb, mrb_value result, mrb_value subject,
  * A compiled pattern only: a String pattern is a literal and reaches
  * re_gsub_lit() instead, which is why there is no `literal` here to say that
  * the subject was left unread.
+ *
+ * `bang` answers nil rather than a copy when nothing matched, so that
+ * `gsub!` asks whether a substitution happened off this search instead of
+ * running a second one ahead of it.
  */
 static mrb_value
-re_gsub_str(mrb_state *mrb, mrb_value re, mrb_value str, mrb_value replacement)
+re_gsub_str(mrb_state *mrb, mrb_value re, mrb_value str, mrb_value replacement, mrb_bool bang)
 {
   mrb_regexp_pattern *pat;
   mrb_bool binary = re_search_binary(mrb, re, str, FALSE, &pat);
@@ -2098,21 +2138,27 @@ re_gsub_str(mrb_state *mrb, mrb_value re, mrb_value str, mrb_value replacement)
   int ncap = pat->num_captures;
   int cap_size = ncap * 2;
   int captures[RE_MAX_CAPTURES * 2];
+  memset(captures, -1, sizeof(int) * cap_size);
+  int n = mrb_re_exec(mrb, pat, s, slen, 0, captures, cap_size, binary);
+  re_check_exec_error(mrb, n);
+  if (n == 0) {
+    clear_match_globals(mrb);
+    return bang ? mrb_nil_value() : mrb_str_dup(mrb, str);
+  }
+
+  if (need_expand && re_replacement_will_raise(pat, rep, rep_len)) {
+    /* Publish the first match before apply_replacement() raises, preserving
+       $~ and derived globals without a duplicate pre-search. */
+    create_matchdata(mrb, re, str, captures, cap_size);
+  }
+
   mrb_value result = mrb_str_new_capa(mrb, slen);
   int ai = mrb_gc_arena_save(mrb);
-
   mrb_int pos = 0;
-  int last_ncap = 0;
   int last_captures[RE_MAX_CAPTURES * 2];
 
-  while (pos <= slen) {
-    memset(captures, -1, sizeof(int) * cap_size);
-    int n = mrb_re_exec(mrb, pat, s, slen, pos, captures, cap_size, binary);
-    re_check_exec_error(mrb, n);
-    if (n == 0) break;
-
+  for (;;) {
     /* save last match for $~ */
-    last_ncap = cap_size;
     memcpy(last_captures, captures, sizeof(int) * cap_size);
 
     /* append pre-match */
@@ -2146,6 +2192,15 @@ re_gsub_str(mrb_state *mrb, mrb_value re, mrb_value str, mrb_value replacement)
       pos = captures[1];
     }
     mrb_gc_arena_restore(mrb, ai);
+
+    if (pos > slen) break;
+    memset(captures, -1, sizeof(int) * cap_size);
+    n = mrb_re_exec(mrb, pat, s, slen, pos, captures, cap_size, binary);
+    if (n < 0) {
+      create_matchdata(mrb, re, str, last_captures, cap_size);
+      re_check_exec_error(mrb, n);
+    }
+    if (n == 0) break;
   }
 
   /* append remainder */
@@ -2154,14 +2209,9 @@ re_gsub_str(mrb_state *mrb, mrb_value re, mrb_value str, mrb_value replacement)
   }
 
   /* set $~ from last match */
-  if (last_ncap > 0) {
-    create_matchdata(mrb, re, str, last_captures, last_ncap);
-  }
-  else {
-    clear_match_globals(mrb);
-  }
+  create_matchdata(mrb, re, str, last_captures, cap_size);
 
-  re_mark_spliced(mrb, result, str, replacement, last_ncap > 0);
+  re_mark_spliced(mrb, result, str, replacement, TRUE);
   return result;
 }
 
@@ -2171,7 +2221,7 @@ re_gsub_str(mrb_state *mrb, mrb_value re, mrb_value str, mrb_value replacement)
  * A compiled pattern only, as re_gsub_str() above.
  */
 static mrb_value
-re_sub_str(mrb_state *mrb, mrb_value re, mrb_value str, mrb_value replacement)
+re_sub_str(mrb_state *mrb, mrb_value re, mrb_value str, mrb_value replacement, mrb_bool bang)
 {
   mrb_regexp_pattern *pat;
   mrb_bool binary = re_search_binary(mrb, re, str, FALSE, &pat);
@@ -2189,8 +2239,12 @@ re_sub_str(mrb_state *mrb, mrb_value re, mrb_value str, mrb_value replacement)
   re_check_exec_error(mrb, n);
   if (n == 0) {
     clear_match_globals(mrb);
-    return mrb_str_dup(mrb, str);
+    return bang ? mrb_nil_value() : mrb_str_dup(mrb, str);
   }
+
+  /* Publish match globals before apply_replacement() so an invalid \k<...>
+     reference leaves $~ / $& reflecting the successful match. */
+  create_matchdata(mrb, re, str, captures, cap_size);
 
   mrb_value result = mrb_str_new_capa(mrb, slen);
 
@@ -2212,7 +2266,6 @@ re_sub_str(mrb_state *mrb, mrb_value re, mrb_value str, mrb_value replacement)
     mrb_str_cat(mrb, result, s + captures[1], slen - captures[1]);
   }
 
-  create_matchdata(mrb, re, str, captures, cap_size);
   re_mark_spliced(mrb, result, str, replacement, TRUE);
   return result;
 }
@@ -2442,34 +2495,40 @@ sub_piece(mrb_state *mrb, mrb_value block, mrb_value hash, mrb_value matched)
  */
 static mrb_value
 re_gsub_walk(mrb_state *mrb, mrb_value re, mrb_value str, mrb_bool literal,
-             mrb_value block, mrb_value hash)
+             mrb_value block, mrb_value hash, mrb_bool bang)
 {
   mrb_regexp_pattern *pat;
   mrb_bool binary = re_search_binary(mrb, re, str, literal, &pat);
   int cap_size = pat->num_captures * 2;
   int captures[RE_MAX_CAPTURES * 2];
-  mrb_value result = mrb_str_new_capa(mrb, RSTRING_LEN(str));
+  /* The subject the walk is bounded by. Every turn checks its length against
+     the receiver the block hands back, so it holds for the whole walk; the
+     bytes and their reading are taken afresh after every block call. */
+  const char *s = RSTRING_PTR(str);
+  mrb_int slen = RSTRING_LEN(str);
+
+  memset(captures, -1, sizeof(int) * cap_size);
+  int n = mrb_re_exec(mrb, pat, s, slen, 0, captures, cap_size, binary);
+  re_check_exec_error(mrb, n);
+  if (n == 0) {
+    /* A gsub that matched nothing leaves globals cleared, as CRuby does. */
+    clear_match_globals(mrb);
+    return bang ? mrb_nil_value() : mrb_str_dup(mrb, str);
+  }
+
+  mrb_value result = mrb_str_new_capa(mrb, slen);
   /* The block, a Hash's default proc and a piece's to_s run Ruby, which must
      not reach the result under construction; the class is set back on
      return. */
   mrb_str_ptr(result)->c = NULL; /* hide from ObjectSpace.each_object */
   /* The match the block was given last, and the offset it was found from:
      what the closing search below starts from, or stands in for. */
-  mrb_value last_md = mrb_nil_value();
+  mrb_value last_md;
   mrb_int last = 0;
   mrb_int pos = 0;
-  /* The subject the walk is bounded by. Every turn checks its length against
-     the receiver the block hands back, so it holds for the whole walk; the
-     bytes and their reading are taken afresh after every block call. */
-  const char *s = RSTRING_PTR(str);
-  mrb_int slen = RSTRING_LEN(str);
   int ai = mrb_gc_arena_save(mrb);
 
-  while (pos <= slen) {
-    memset(captures, -1, sizeof(int) * cap_size);
-    int n = mrb_re_exec(mrb, pat, s, slen, pos, captures, cap_size, binary);
-    re_check_exec_error(mrb, n);
-    if (n == 0) break;
+  for (;;) {
     mrb_int beg = captures[0], end = captures[1];
 
     mrb_value matched = re_byte_substr(mrb, str, beg, end - beg);
@@ -2514,19 +2573,19 @@ re_gsub_walk(mrb_state *mrb, mrb_value re, mrb_value str, mrb_bool literal,
        arena slot for the whole loop rather than one per turn. It cannot be
        left to `$~` alone: the block is free to publish a match of its own. */
     mrb_gc_protect(mrb, last_md);
+
+    if (pos > slen) break;
+    memset(captures, -1, sizeof(int) * cap_size);
+    n = mrb_re_exec(mrb, pat, s, slen, pos, captures, cap_size, binary);
+    re_check_exec_error(mrb, n);
+    if (n == 0) break;
   }
 
   if (pos < slen) {
     re_cat_bytes(mrb, result, s + pos, slen - pos, binary);
   }
 
-  if (mrb_nil_p(last_md)) {
-    /* The loop ends on a failed search, which clears the globals. A gsub that
-       matched nothing has nothing to restore and keeps the cleared state, as
-       CRuby does. */
-    clear_match_globals(mrb);
-  }
-  else if (re_subject_reads_as(mrb, str, last_md)) {
+  if (re_subject_reads_as(mrb, str, last_md)) {
     set_match_globals(mrb, last_md);
   }
   else {
@@ -2968,7 +3027,7 @@ str_sub_m(mrb_state *mrb, mrb_value self)
     else {
       mrb_value replacement = mrb_obj_as_string(mrb, a1);
       if (literal) return re_sub_lit(mrb, pattern, self, replacement, FALSE);
-      return re_sub_str(mrb, pattern, self, replacement);
+      return re_sub_str(mrb, pattern, self, replacement, FALSE);
     }
   }
   /* CRuby searches for a literal byte by byte and never reads the subject as
@@ -3027,11 +3086,16 @@ str_sub_bang(mrb_state *mrb, mrb_value self)
   mrb_check_frozen(mrb, mrb_str_ptr(self));
   /* Whether a substitution happened is a question about the match, not about
      the result: `"aaa".sub!(/a/, "a")` returns self even though the string
-     is unchanged. The `bang` argument is that question asked of the one
-     search re_sub_lit() already makes, so the literal path does not walk the
-     subject twice to answer it; a failed search clears $~ there too. */
-  if (literal && argc == 2 && mrb_nil_p(hash)) {
-    mrb_value str = re_sub_lit(mrb, pattern, self, mrb_obj_as_string(mrb, a1), TRUE);
+     is unchanged. The `bang` argument asks that question of the one search
+     re_sub_lit() or re_sub_str() already makes, so neither walks the subject
+     twice; a failed search clears $~ there too. Overwriting `self` afterwards
+     is safe: a MatchData snapshots its subject, so $~ keeps describing the
+     string as it was matched. */
+  if (argc == 2 && mrb_nil_p(hash)) {
+    mrb_value replacement = mrb_obj_as_string(mrb, a1);
+    mrb_value str = literal
+      ? re_sub_lit(mrb, pattern, self, replacement, TRUE)
+      : re_sub_str(mrb, pattern, self, replacement, TRUE);
     if (mrb_nil_p(str)) return mrb_nil_value();
     str_assign(mrb, self, str);
     return self;
@@ -3040,17 +3104,6 @@ str_sub_bang(mrb_state *mrb, mrb_value self)
   /* A full search and not `match?`, so a failed match clears $~. */
   mrb_value md = re_search(mrb, pattern, self, 0, literal);
   if (mrb_nil_p(md)) return mrb_nil_value();
-  if (argc == 2 && mrb_nil_p(hash)) {
-    /* re_sub_str() matches again and publishes its own $~ over this one,
-       leaving the caller the match `sub` would have left, which is what the
-       mrblib override bought by delegating to `sub`. A literal with a
-       replacement never reaches here, having been answered by re_sub_lit()
-       above. Overwriting `self` afterwards is safe: a MatchData snapshots
-       its subject, so $~ keeps describing the string as it was matched. */
-    mrb_value str = re_sub_str(mrb, pattern, self, mrb_obj_as_string(mrb, a1));
-    str_assign(mrb, self, str);
-    return self;
-  }
   /* The block form does not share `sub`'s tail, which builds its answer from
      the snapshot the MatchData holds, because CRuby's rb_str_sub_bang builds
      it from the receiver as the block left it: `s = "hello"; s.sub!(/l/) {
@@ -3113,11 +3166,11 @@ str_gsub_m(mrb_state *mrb, mrb_value self)
          is searched for as bytes and compiles nothing, as in `sub`. */
       mrb_value replacement = mrb_obj_as_string(mrb, a1);
       if (literal) return re_gsub_lit(mrb, pattern, self, replacement, FALSE);
-      return re_gsub_str(mrb, pattern, self, replacement);
+      return re_gsub_str(mrb, pattern, self, replacement, FALSE);
     }
   }
   if (literal) pattern = quote_to_regexp(mrb, pattern);
-  return re_gsub_walk(mrb, pattern, self, literal, block, hash);
+  return re_gsub_walk(mrb, pattern, self, literal, block, hash, FALSE);
 }
 
 /*
@@ -3148,29 +3201,21 @@ str_gsub_bang(mrb_state *mrb, mrb_value self)
     hash = a1;
   }
   /* As in `sub!`: the match decides the return value, and a failed search
-     clears $~. What it publishes on success is replaced right away by the
-     last match of the walk below, which is the one CRuby leaves behind. A
-     literal with a replacement asks the question of re_gsub_lit() itself
-     rather than searching once to ask and again to substitute; a Hash is no
-     replacement to hand it, and goes down the lookup walk instead. */
-  if (literal && argc == 2 && mrb_nil_p(hash)) {
-    mrb_value str = re_gsub_lit(mrb, pattern, self, mrb_obj_as_string(mrb, a1), TRUE);
-    if (mrb_nil_p(str)) return mrb_nil_value();
-    str_assign(mrb, self, str);
-    return self;
-  }
-  if (literal) pattern = quote_to_regexp(mrb, pattern);
-  if (mrb_nil_p(re_search(mrb, pattern, self, 0, literal))) return mrb_nil_value();
+     clears $~. Each core handles `bang` directly so `gsub!` never searches
+     once to ask whether anything matched and a second time to substitute. */
   mrb_value str;
   if (argc == 2 && mrb_nil_p(hash)) {
-    str = re_gsub_str(mrb, pattern, self, mrb_obj_as_string(mrb, a1));
-  }
-  else if (!mrb_nil_p(hash)) {
-    str = re_gsub_walk(mrb, pattern, self, literal, mrb_nil_value(), hash);
+    mrb_value replacement = mrb_obj_as_string(mrb, a1);
+    str = literal
+      ? re_gsub_lit(mrb, pattern, self, replacement, TRUE)
+      : re_gsub_str(mrb, pattern, self, replacement, TRUE);
   }
   else {
-    str = re_gsub_walk(mrb, pattern, self, literal, block, mrb_nil_value());
+    if (literal) pattern = quote_to_regexp(mrb, pattern);
+    str = re_gsub_walk(mrb, pattern, self, literal,
+                       mrb_nil_p(hash) ? block : mrb_nil_value(), hash, TRUE);
   }
+  if (mrb_nil_p(str)) return mrb_nil_value();
   str_assign(mrb, self, str);
   return self;
 }
@@ -3293,16 +3338,25 @@ str_split_m(mrb_state *mrb, mrb_value self)
      branch of the check is unreachable here and nothing needs quoting. */
   pattern = check_pattern(mrb, pattern);
 
-  mrb_value result = mrb_ary_new(mrb);
-  mrb_int field_start = 0, search_pos = 0;
-  mrb_int len = RSTRING_LEN(self);
-  mrb_int count = 0;
   /* The pattern before the subject, the one search where CRuby has that
      order: its `split` reads the pattern to see whether it can be split on
      as a literal, and refuses one that never compiled there. */
   mrb_regexp_pattern *pat = DATA_GET_PTR(mrb, pattern, &regexp_type, mrb_regexp_pattern);
   if (re_uninitialized_p(pat)) mrb_raise(mrb, E_ARGUMENT_ERROR, "uninitialized Regexp");
   mrb_bool binary = re_subject_binary(mrb, self, FALSE);
+
+  const char *s = RSTRING_PTR(self);
+  int ncap = pat->num_captures;
+  int cap_size = ncap * 2;
+  int exec_size = pat->keep_slot ? pat->keep_slot + 2 : cap_size;
+  int captures[RE_MAX_CAPTURES * 2 + 2];
+  int last_captures[RE_MAX_CAPTURES * 2 + 2];
+  mrb_bool last_matched = FALSE;
+
+  mrb_value result = mrb_ary_new(mrb);
+  mrb_int field_start = 0, search_pos = 0;
+  mrb_int len = RSTRING_LEN(self);
+  mrb_int count = 0;
   int ai = mrb_gc_arena_save(mrb);
 
   while (search_pos <= len) {
@@ -3310,12 +3364,27 @@ str_split_m(mrb_state *mrb, mrb_value self)
       mrb_value tail = re_byte_substr(mrb, self, field_start, len - field_start);
       if (mrb_nil_p(tail)) tail = mrb_str_new(mrb, NULL, 0);
       mrb_ary_push(mrb, result, tail);
-      return result;
+      goto done;
     }
-    mrb_value md = exec_match(mrb, pattern, self, search_pos, FALSE, FALSE);
-    if (mrb_nil_p(md)) break;
-    mrb_match_data *m = DATA_GET_PTR(mrb, md, &matchdata_type, mrb_match_data);
-    mrb_int ms = m->captures[0], me = m->captures[1];
+    memset(captures, -1, sizeof(int) * exec_size);
+    int n = mrb_re_exec(mrb, pat, s, len, search_pos, captures, exec_size, binary);
+    if (n < 0) {
+      if (last_matched) {
+        mrb_value md = create_matchdata(mrb, pattern, self, last_captures, cap_size);
+        if (pat->keep_slot) {
+          mrb_match_data *m = DATA_GET_PTR(mrb, md, &matchdata_type, mrb_match_data);
+          m->attempt = last_captures[pat->keep_slot];
+        }
+      }
+      re_check_exec_error(mrb, n);
+    }
+    if (n == 0) {
+      last_matched = FALSE;
+      break;
+    }
+    last_matched = TRUE;
+    memcpy(last_captures, captures, sizeof(int) * exec_size);
+    mrb_int ms = captures[0], me = captures[1];
 
     if (ms == me) {
       if (binary) {
@@ -3325,7 +3394,7 @@ str_split_m(mrb_state *mrb, mrb_value self)
         search_pos = me + 1;
       }
       else if (me < len) {
-        search_pos = me + mrb_re_charlen(RSTRING_PTR(self) + me, RSTRING_PTR(self) + len, binary);
+        search_pos = me + mrb_re_charlen(s + me, s + len, binary);
       }
       else {
         search_pos = me + 1;
@@ -3342,10 +3411,10 @@ str_split_m(mrb_state *mrb, mrb_value self)
     field_start = me;
     if (ms != me) search_pos = me;
 
-    for (int i = 1; i < m->num_captures; i++) {
-      int cs = m->captures[i * 2];
+    for (int i = 1; i < ncap; i++) {
+      int cs = captures[i * 2];
       if (cs >= 0) {
-        mrb_ary_push(mrb, result, re_byte_substr(mrb, m->source, cs, m->captures[i * 2 + 1] - cs));
+        mrb_ary_push(mrb, result, re_byte_substr(mrb, self, cs, captures[i * 2 + 1] - cs));
       }
     }
     mrb_gc_arena_restore(mrb, ai);
@@ -3368,6 +3437,18 @@ str_split_m(mrb_state *mrb, mrb_value self)
       if (RSTRING_LEN(last) != 0) break;
       mrb_ary_pop(mrb, result);
     }
+  }
+
+done:
+  if (last_matched) {
+    mrb_value md = create_matchdata(mrb, pattern, self, last_captures, cap_size);
+    if (pat->keep_slot) {
+      mrb_match_data *m = DATA_GET_PTR(mrb, md, &matchdata_type, mrb_match_data);
+      m->attempt = last_captures[pat->keep_slot];
+    }
+  }
+  else {
+    clear_match_globals(mrb);
   }
   return result;
 }

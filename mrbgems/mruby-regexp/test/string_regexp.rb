@@ -1398,3 +1398,155 @@ assert("String#sub / #gsub / #scan / #split raise where a search hits a limit") 
   assert_equal ["b", fits + "c"], t.scan(re)
   assert_equal [], t.split(re)
 end
+
+assert("String#split updates $~ across limit, capture, zero-width, and \\K edge cases") do
+  # limit == 0 and limit < 0 end on a miss and clear $~
+  "seed" =~ /seed/
+  assert_equal ["a", "b", "c"], "a,b,c".split(/,/)
+  assert_nil $~
+
+  "seed" =~ /seed/
+  assert_equal ["a", "b", ""], "a,b,".split(/,/, -1)
+  assert_nil $~
+
+  # limit == 1 returns without searching and leaves $~ untouched
+  "seed" =~ /seed/
+  assert_equal ["a,b,c"], "a,b,c".split(/,/, 1)
+  assert_equal "seed", $~[0]
+
+  # limit > 1 stops early and publishes the last separator match
+  assert_equal ["a", "b,c"], "a,b,c".split(/,/, 2)
+  assert_equal ",", $~[0]
+  assert_equal 1, $~.begin(0)
+  assert_equal 2, $~.end(0)
+
+  # captures (including unmatched optional groups) and $~
+  assert_equal ["a", ",", "b", ";", "c"], "a,b;c".split(/(,)|(;)/)
+  assert_nil $~
+
+  assert_equal ["a", ",", "b;c"], "a,b;c".split(/(,)|(;)/, 2)
+  assert_equal ",", $~[0]
+  assert_equal ",", $~[1]
+  assert_nil $~[2]
+
+  # zero-width matches ending past end of string publish the final match
+  assert_equal ["a"], "a".split(/$/)
+  assert_equal "", $~[0]
+  assert_equal 1, $~.begin(0)
+
+  assert_equal ["a", "b"], "ab".split(//)
+  assert_equal "", $~[0]
+  assert_equal 2, $~.begin(0)
+
+  assert_equal [], "".split(//)
+  assert_equal "", $~[0]
+  assert_equal 0, $~.begin(0)
+
+  # \K preserves match start/end on early stop and clears on miss
+  assert_equal ["a", ",cd"], "ab,cd".split(/a\Kb/, 2)
+  assert_equal "b", $~[0]
+  assert_equal 1, $~.begin(0)
+  assert_equal 2, $~.end(0)
+
+  "seed" =~ /seed/
+  assert_equal ["a", ",cd"], "ab,cd".split(/a\Kb/)
+  assert_nil $~
+
+  # mutating source after split does not affect returned captures or fields
+  src = ("x" * 40) + "," + ("y" * 40) + "," + ("z" * 40)
+  parts = src.split(/(,)/)
+  src.replace("mutated")
+  assert_equal [("x" * 40), ",", ("y" * 40), ",", ("z" * 40)], parts
+end
+
+assert("String#sub! / #gsub! single-pass miss, match, captures, and argument conversion") do
+  # miss clears $~ and returns nil without mutating
+  "seed" =~ /seed/
+  s = "hello world".dup
+  assert_nil s.sub!(/xyz/, "!")
+  assert_equal "hello world", s
+  assert_nil $~
+
+  "seed" =~ /seed/
+  assert_nil s.gsub!(/xyz/, "!")
+  assert_equal "hello world", s
+  assert_nil $~
+
+  "seed" =~ /seed/
+  assert_nil s.gsub!(/xyz/) { flunk "block called on miss" }
+  assert_equal "hello world", s
+  assert_nil $~
+
+  "seed" =~ /seed/
+  assert_nil s.gsub!(/xyz/, "xyz" => "!")
+  assert_equal "hello world", s
+  assert_nil $~
+
+  # match publishes captures in $~ and returns self
+  s = "a1 b2 c3".dup
+  assert_same s, s.sub!(/([a-z])(\d)/, '\2\1')
+  assert_equal "1a b2 c3", s
+  assert_equal "a1", $~[0]
+  assert_equal "a", $~[1]
+  assert_equal "1", $~[2]
+
+  s = "a1 b2 c3".dup
+  assert_same s, s.gsub!(/([a-z])(\d)/, '\2\1')
+  assert_equal "1a 2b 3c", s
+  assert_equal "c3", $~[0]
+  assert_equal "c", $~[1]
+  assert_equal "3", $~[2]
+
+  # non-String replacement converted via to_s even on miss, after frozen check
+  calls = 0
+  rep = Object.new
+  rep.define_singleton_method(:to_s) do
+    calls += 1
+    "X"
+  end
+  assert_nil "abc".dup.sub!(/z/, rep)
+  assert_equal 1, calls
+  assert_nil "abc".dup.gsub!(/z/, rep)
+  assert_equal 2, calls
+  assert_raise(FrozenError) { "abc".freeze.sub!(/z/, rep) }
+  assert_raise(FrozenError) { "abc".freeze.gsub!(/z/, rep) }
+  assert_equal 2, calls
+  s = "abc".dup
+  assert_same s, s.sub!(/b/, 9)
+  assert_equal "a9c", s
+  s = "aba".dup
+  assert_same s, s.gsub!(/a/, 9)
+  assert_equal "9b9", s
+
+  # raising during replacement expansion preserves $~ / $& for the successful match
+  "seed" =~ /seed/
+  assert_raise(IndexError) { "abc".dup.sub!(/(b)/, '\k<missing>') }
+  assert_equal "b", $&
+  assert_equal "b", $~[1]
+
+  "seed" =~ /seed/
+  assert_raise(IndexError) { "abc".dup.gsub!(/(b)/, '\k<missing>') }
+  assert_equal "b", $&
+  assert_equal "b", $~[1]
+
+  "seed" =~ /seed/
+  assert_raise(RuntimeError) { "abc".dup.sub!(/(b)/, '\k<unclosed') }
+  assert_equal "b", $&
+
+  "seed" =~ /seed/
+  assert_raise(RuntimeError) { "abc".dup.gsub!(/(b)/, '\k<unclosed') }
+  assert_equal "b", $&
+
+  # raising on a later execution-limit error preserves $~ / $& from the last match
+  if Regexp.const_defined?(:STACK_LIMIT)
+    boom = "b" + ("a" * (2 * Regexp::STACK_LIMIT)) + "c"
+    pat = /b|(?:(?>a))*c/
+    "seed" =~ /seed/
+    assert_raise(RegexpError) { boom.split(pat) }
+    assert_equal "b", $&
+
+    "seed" =~ /seed/
+    assert_raise(RegexpError) { boom.dup.gsub!(pat, "X") }
+    assert_equal "b", $&
+  end
+end
