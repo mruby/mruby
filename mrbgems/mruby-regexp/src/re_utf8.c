@@ -23,8 +23,47 @@ mrb_static_assert(RE_CTYPE_TABLE_ALPHA == RE_CTYPE_ALPHA &&
                   RE_CTYPE_TABLE_BLANK == RE_CTYPE_BLANK &&
                   RE_CTYPE_TABLE_GRAPH == RE_CTYPE_GRAPH &&
                   RE_CTYPE_TABLE_PRINT == RE_CTYPE_PRINT &&
-                  RE_CTYPE_CNTRL >= (1 << RE_CTYPE_MASK_BITS),
+                  RE_CTYPE_CNTRL >= (1 << RE_CTYPE_MASK_BITS) &&
+                  (RE_CTYPE_IDX_ALT_EVEN_UPPER & 1) == 1 &&
+                  (RE_CTYPE_IDX_ALT_EVEN_LOWER & 1) == 0,
                   "re_ctype.h and re_internal.h number the types differently");
+
+/* Look up the mask index of `cp` (>= RE_CTYPE_MIN) in the paged table below
+   U+20000 or the 32-bit high table at/above U+20000. If `endp` is non-NULL,
+   stores the last codepoint of the containing run (clamped to the page end). */
+static inline uint32_t
+ctype_lookup(uint32_t cp, uint32_t *endp)
+{
+  if (cp < RE_CTYPE_PAGED_END) {
+    size_t page = cp >> RE_CTYPE_PAGE_SHIFT;
+    size_t lo = re_ctype_page[page];
+    size_t hi = re_ctype_page[page + 1];
+    uint16_t off = (uint16_t)(cp & RE_CTYPE_PAGE_MASK);
+    while (hi - lo > 1) {
+      size_t mid = lo + (hi - lo) / 2;
+      if ((re_ctype_runs16[mid] >> RE_CTYPE_IDX_BITS) <= off) lo = mid;
+      else hi = mid;
+    }
+    if (endp) {
+      *endp = lo + 1 < re_ctype_page[page + 1]
+                ? (uint32_t)((page << RE_CTYPE_PAGE_SHIFT) +
+                             (re_ctype_runs16[lo + 1] >> RE_CTYPE_IDX_BITS) - 1)
+                : (uint32_t)(((page + 1) << RE_CTYPE_PAGE_SHIFT) - 1);
+    }
+    return re_ctype_runs16[lo] & RE_CTYPE_IDX_MASK;
+  }
+  size_t lo = 0, hi = RE_CTYPE_RUNS32_COUNT;
+  while (hi - lo > 1) {
+    size_t mid = lo + (hi - lo) / 2;
+    if ((re_ctype_runs32[mid] >> RE_CTYPE_IDX_BITS) <= cp) lo = mid;
+    else hi = mid;
+  }
+  if (endp) {
+    *endp = lo + 1 < RE_CTYPE_RUNS32_COUNT
+              ? (re_ctype_runs32[lo + 1] >> RE_CTYPE_IDX_BITS) - 1 : 0x10ffff;
+  }
+  return re_ctype_runs32[lo] & RE_CTYPE_IDX_MASK;
+}
 
 /* The types of a codepoint above ASCII: the set of the run it falls in, which
    is the last run starting at or below it, and cntrl from its range. */
@@ -32,13 +71,10 @@ uint16_t
 mrb_re_ctype(uint32_t cp)
 {
   if (cp < RE_CTYPE_MIN) return 0;
-  size_t lo = 0, hi = RE_CTYPE_RUN_COUNT;
-  while (hi - lo > 1) {
-    size_t mid = lo + (hi - lo) / 2;
-    if ((re_ctype_runs[mid] >> RE_CTYPE_MASK_BITS) <= cp) lo = mid;
-    else hi = mid;
-  }
-  uint16_t t = (uint16_t)(re_ctype_runs[lo] & ((1u << RE_CTYPE_MASK_BITS) - 1));
+  uint32_t idx = ctype_lookup(cp, NULL);
+  uint16_t t = idx < RE_CTYPE_MASK_COUNT
+                 ? re_ctype_masks[idx]
+                 : (((cp ^ idx) & 1) ? RE_CTYPE_MASK_UPPER : RE_CTYPE_MASK_LOWER);
   if (cp >= RE_CTYPE_CNTRL_LO && cp <= RE_CTYPE_CNTRL_HI) t |= RE_CTYPE_CNTRL;
   return t;
 }
@@ -90,14 +126,16 @@ mrb_re_class_ctype_match(const re_charclass *cc, uint32_t cp)
 uint32_t
 mrb_re_ctype_span(const re_charclass *cc, uint32_t lo, uint32_t hi, mrb_bool *in)
 {
-  size_t i = 0, j = RE_CTYPE_RUN_COUNT;
-  while (j - i > 1) {
-    size_t mid = i + (j - i) / 2;
-    if ((re_ctype_runs[mid] >> RE_CTYPE_MASK_BITS) <= lo) i = mid;
-    else j = mid;
+  uint32_t end;
+  uint32_t idx = ctype_lookup(lo, &end);
+  /* Alternating upper/lower runs share one answer across the run only when
+     the class treats both masks identically and does not fold case (some
+     alternating codepoints, such as U+0130, have no 1:1 case fold). */
+  if (idx >= RE_CTYPE_MASK_COUNT &&
+      (cc->ctype_fold ||
+       ctype_admits(cc, RE_CTYPE_MASK_UPPER) != ctype_admits(cc, RE_CTYPE_MASK_LOWER))) {
+    end = lo;
   }
-  uint32_t end = i + 1 < RE_CTYPE_RUN_COUNT
-                   ? (re_ctype_runs[i + 1] >> RE_CTYPE_MASK_BITS) - 1 : 0x10ffff;
   /* The control range is not a run of its own: mrb_re_ctype() lays it over
      whatever runs it falls in, so it breaks a run the same way one does. */
   if (lo < RE_CTYPE_CNTRL_LO) {

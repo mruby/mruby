@@ -266,3 +266,34 @@ assert("Regexp - class deduplication distinguishes ctype_fold") do
   assert_equal 0, re_rev =~ "Āā"
   assert_nil re_rev =~ "āā"
 end
+
+assert("Regexp - paged ctype table alternating runs, page boundaries, and high planes") do
+  skip unless __ENCODING__ == "UTF-8"
+  # Even-start alternating upper/lower run (U+0100..U+0105) and intersections
+  alt_even = "\u0100\u0101\u0102\u0103\u0104\u0105"
+  assert_equal ["\u0100", "\u0102", "\u0104"], alt_even.scan(/[\u0100-\u0105&&[[:upper:]]]/)
+  assert_equal ["\u0101", "\u0103", "\u0105"], alt_even.scan(/[\u0100-\u0105&&[[:lower:]]]/)
+  assert_equal alt_even, alt_even[/[\u0100-\u0105&&[[:alpha:]]]+/]
+
+  # Odd-start alternating upper/lower run (U+0139..U+013E)
+  alt_odd = "\u0139\u013A\u013B\u013C\u013D\u013E"
+  assert_equal ["\u0139", "\u013B", "\u013D"], alt_odd.scan(/[\u0139-\u013E&&[[:upper:]]]/)
+  assert_equal ["\u013A", "\u013C", "\u013E"], alt_odd.scan(/[\u0139-\u013E&&[[:lower:]]]/)
+
+  # U+0130 (Turkish dotted I) inside alternating range has no 1:1 case fold
+  assert_equal ["\u012E", "\u012F", "\u0131"],
+               "\u012E\u012F\u0130\u0131".scan(/[\u012E-\u0131&&[[:lower:]]]/i)
+
+  # Page boundaries (0x0FFF/0x1000, 0x1FFF/0x2000, 0x1FFFF/0x20000) and >= 0x20000 runs
+  assert_false(/[[:alpha:]]/.match?("\u0FFF"))
+  assert_true(/[[:alpha:]]/.match?("\u1000"))
+  assert_true(/[[:space:]]/.match?("\u2000"))
+  assert_false(/[[:alpha:]]/.match?("\u{1FFFF}"))
+  assert_true(/[[:alpha:]]/.match?("\u{20000}"))
+  assert_true(/[[:word:]]/.match?("\u{E0100}"))
+  assert_true(/[[:graph:]]/.match?("\u{F0000}"))
+  assert_false(/[[:print:]]/.match?("\u{10FFFF}"))
+
+  # Word boundaries across paged and high-plane characters
+  assert_equal ["Āā", "\u{20000}"], " Āā \u{20000}!".scan(/\b[[:alpha:]]+\b/)
+end
