@@ -4631,18 +4631,26 @@ mpz_gcd(mpz_ctx_t *ctx, mpz_t *gg, mpz_t *aa, mpz_t *bb)
       mpz_abs(ctx, gg, big);
       goto cleanup;
     }
-    mp_limb rem;
-    if (big->sz <= 1) {
-      rem = (big->sz == 0) ? 0 : big->p[0];
+    mp_limb result;
+    if ((s & (s - 1)) == 0) {
+      /* Power of 2 (including 1): O(1) without scanning all limbs of big */
+      mp_limb lo = (big->sz == 0) ? 0 : big->p[0];
+      result = (lo & (s - 1)) ? (lo & (mp_limb)(0u - (unsigned)lo)) : s;
     }
     else {
-      mp_dbl_limb r = 0;
-      for (size_t i = big->sz; i > 0; i--) {
-        r = ((r << DIG_SIZE) | big->p[i - 1]) % s;
+      mp_limb rem;
+      if (big->sz <= 1) {
+        rem = (big->sz == 0) ? 0 : big->p[0];
       }
-      rem = (mp_limb)r;
+      else {
+        mp_dbl_limb r = 0;
+        for (size_t i = big->sz; i > 0; i--) {
+          r = ((r << DIG_SIZE) | big->p[i - 1]) % s;
+        }
+        rem = (mp_limb)r;
+      }
+      result = limb_gcd(s, rem);
     }
-    mp_limb result = limb_gcd(s, rem);
 
     mpz_init(ctx, gg);
     if (result == 0) {
