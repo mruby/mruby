@@ -3929,7 +3929,7 @@ mrb_str_to_i(mrb_state *mrb, mrb_value self)
 #ifndef MRB_NO_FLOAT
 /* Internal helper for mrb_str_to_dbl */
 static double
-mrb_str_len_to_dbl(mrb_state *mrb, const char *s, size_t len, mrb_bool badcheck)
+mrb_str_len_to_dbl(mrb_state *mrb, const char *s, size_t len, mrb_bool badcheck, mrb_bool nul_terminated)
 {
   char sbuf[DBL_DIG * 4 + 20];
   char *heap = NULL;
@@ -3959,28 +3959,42 @@ mrb_str_len_to_dbl(mrb_state *mrb, const char *s, size_t len, mrb_bool badcheck)
 #endif
     return (double)mrb_integer(x);
   }
-  while (p < pend) {
-    if (!*p) {
-      if (badcheck) {
+  if (!badcheck) {
+    /* Bitmask for valid float chars in ['+'..('+'+63)]: '+', '-', '.', '0'..'9', 'E', 'e' */
+    const uint64_t fmask =
+      (1ULL << ('+' - '+')) | (1ULL << ('-' - '+')) | (1ULL << ('.' - '+')) |
+      (0x3FFULL << ('0' - '+')) | (1ULL << ('E' - '+')) | (1ULL << ('e' - '+'));
+    while (p < pend) {
+      unsigned off = (unsigned)((unsigned char)*p - '+');
+      if (off >= 64u || !((fmask >> off) & 1u)) {
+        if (*p == '_') {
+          strip_us = TRUE;
+          break;
+        }
+        parse = p2;
+        parse_end = p;
+        goto parse;
+      }
+      p++;
+    }
+  }
+  else {
+    while (p < pend) {
+      if (!*p) {
         mrb_raise(mrb, E_ARGUMENT_ERROR, "string for Float contains null byte");
         /* not reached */
       }
-      pend = p;
-      parse = p2;
-      parse_end = pend;
-      goto parse;
+      if (*p == '_') {
+        strip_us = TRUE;
+        break;
+      }
+      p++;
     }
-    if (!badcheck && *p == ' ') {
-      pend = p;
-      parse = p2;
-      parse_end = pend;
-      goto parse;
-    }
-    if (*p == '_') {
-      strip_us = TRUE;
-      break;
-    }
-    p++;
+  }
+  if (!strip_us && nul_terminated) {
+    parse = p2;
+    parse_end = pend;
+    goto parse;
   }
   {
     size_t copylen = (size_t)(pend - p2);
@@ -4050,7 +4064,11 @@ bad:
 MRB_API double
 mrb_str_to_dbl(mrb_state *mrb, mrb_value str, mrb_bool badcheck)
 {
-  return mrb_str_len_to_dbl(mrb, RSTRING_PTR(str), RSTRING_LEN(str), badcheck);
+  struct RString *ps = mrb_str_ptr(str);
+  const char *s = RSTR_PTR(ps);
+  size_t len = (size_t)RSTR_LEN(ps);
+  mrb_bool nul_terminated = (!RSTR_NOFREE_P(ps) && s != NULL && s[len] == '\0');
+  return mrb_str_len_to_dbl(mrb, s, len, badcheck, nul_terminated);
 }
 
 /* 15.2.10.5.39 */
