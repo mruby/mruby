@@ -15,6 +15,7 @@
 #include <mruby/data.h>
 #include <mruby/endian.h>
 #include <mruby/internal.h>
+#include <mruby/opcode.h>
 #include <string.h>
 
 #if SIZE_MAX < UINT32_MAX
@@ -375,6 +376,259 @@ read_irep_record_1(mrb_state *mrb, const uint8_t *bin, const uint8_t *end, size_
   return TRUE;
 }
 
+#ifndef MRB_NO_IREP_VERIFY
+/*
+ * The instructions of a loaded irep, checked against the irep they belong
+ * to: every opcode is one the VM has, every register an operand reaches is
+ * below nregs, every pool, symbol and child index is below its count, every
+ * jump and catch handler lands on the start of an instruction, and the last
+ * instruction does not run on past the end.
+ *
+ * What mrbc writes always passes. This does not make bytecode from an
+ * untrusted source safe to run (SECURITY.md): the VM still takes the values
+ * in the registers for what the compiler put there. It refuses the bytes
+ * that would have it reach outside the frame or the irep.
+ */
+
+/* the operand format of each opcode, from mruby/ops.h */
+enum verify_fmt { VF_Z, VF_B, VF_BB, VF_BBB, VF_BS, VF_BSS, VF_S, VF_W };
+static const uint8_t verify_fmt[] = {
+#define OPCODE(i,ops) VF_ ## ops,
+#include <mruby/ops.h>
+#undef OPCODE
+};
+
+/* One instruction, its operands read as the VM's FETCH_* macros read them
+   (mruby/opcode.h), without running past the iseq. EXT1 widens a, EXT2
+   b, and EXT3 both, of the one-byte operands, except the lone a of a B. */
+static const mrb_code*
+verify_decode(const mrb_code *pc, const mrb_code *end, uint8_t *insnp, uint32_t *ap, uint32_t *bp, uint32_t *cp)
+{
+  uint32_t v[3] = {0, 0, 0};
+  int ext = 0;
+  uint8_t insn;
+
+  if (pc >= end) return NULL;
+  insn = *pc++;
+  if (insn >= OP_EXT1 && insn <= OP_EXT3) {
+    ext = insn - OP_EXT1 + 1;
+    if (pc >= end) return NULL;
+    insn = *pc++;
+    if (insn >= OP_EXT1 && insn <= OP_EXT3) return NULL;
+  }
+  if (insn >= sizeof(verify_fmt)) return NULL;
+
+  /* the size of each operand: 1, 2 or 3 bytes */
+  uint8_t w[3] = {0, 0, 0};
+  switch (verify_fmt[insn]) {
+  case VF_Z:   break;
+  case VF_B:   w[0] = 1; break;
+  case VF_BB:  w[0] = w[1] = 1; break;
+  case VF_BBB: w[0] = w[1] = w[2] = 1; break;
+  case VF_BS:  w[0] = 1; w[1] = 2; break;
+  case VF_BSS: w[0] = 1; w[1] = w[2] = 2; break;
+  case VF_S:   w[0] = 2; break;
+  case VF_W:   w[0] = 3; break;
+  }
+  if ((ext & 1) && w[0] == 1 && !(ext == 3 && verify_fmt[insn] == VF_B)) w[0] = 2;
+  if ((ext & 2) && w[1] == 1) w[1] = 2;
+  for (int i = 0; i < 3; i++) {
+    if (end - pc < w[i]) return NULL;
+    for (int j = 0; j < w[i]; j++) v[i] = (v[i] << 8) | *pc++;
+  }
+  *insnp = insn; *ap = v[0]; *bp = v[1]; *cp = v[2];
+  return pc;
+}
+
+/* the register a send reaches last: its block slot (see OP_SEND in vm.c) */
+static uint32_t
+verify_send_last(uint32_t a, uint32_t c)
+{
+  uint32_t n = c & 0xf, k = (c >> 4) & 0xf;
+
+  if (c < 15) return a + c + 1;
+  if (n == 15) n = 1;
+  n += (k == 15) ? 1 : k * 2;
+  return a + n + 1;
+}
+
+/* the register past the block arguments ARGARY and BLKPUSH read at lv 0 */
+static uint32_t
+verify_blkarg_last(uint32_t b)
+{
+  uint32_t m1 = (b>>11)&0x3f, r = (b>>10)&0x1, m2 = (b>>5)&0x1f, kd = (b>>4)&0x1;
+  return 1 + m1 + r + m2 + kd + kd;
+}
+
+static mrb_bool
+verify_target(const mrb_irep *irep, const uint8_t *starts, int64_t t)
+{
+  return 0 <= t && t < (int64_t)irep->ilen && (starts[t>>3] & (1 << (t & 7)));
+}
+
+static mrb_bool
+verify_insn(const mrb_irep *irep, const uint8_t *starts, uint32_t next,
+            uint8_t insn, uint32_t a, uint32_t b, uint32_t c)
+{
+  uint32_t nregs = irep->nregs;
+#define REG(r)  if ((uint32_t)(r) >= nregs) return FALSE
+#define SYM(i)  if ((i) >= irep->slen) return FALSE
+#define IREP(i) if ((i) >= irep->rlen) return FALSE
+#define POOL(i) if ((i) >= irep->plen) return FALSE
+#define STR(i)  POOL(i); if (irep->pool[i].tt & IREP_TT_NFLAG) return FALSE
+#define JUMP(o) if (!verify_target(irep, starts, (int64_t)next + (int16_t)(o))) return FALSE
+
+  switch (insn) {
+  case OP_NOP: case OP_KEYEND: case OP_RETSELF: case OP_RETNIL:
+  case OP_RETTRUE: case OP_RETFALSE: case OP_CALL: case OP_STOP: case OP_DEBUG:
+    break;
+  case OP_MOVE: case OP_RESCUE: case OP_AREF: case OP_ASET:
+    REG(a); REG(b); break;
+  case OP_LOADL:
+    REG(a); POOL(b); break;
+  case OP_LOADI8: case OP_LOADINEG: case OP_LOADI__1: case OP_LOADI_0:
+  case OP_LOADI_1: case OP_LOADI_2: case OP_LOADI_3: case OP_LOADI_4:
+  case OP_LOADI_5: case OP_LOADI_6: case OP_LOADI_7: case OP_LOADI16:
+  case OP_LOADI32: case OP_LOADNIL: case OP_LOADSELF: case OP_LOADTRUE:
+  case OP_LOADFALSE: case OP_GETUPVAR: case OP_SETUPVAR: case OP_EXCEPT:
+  case OP_RAISEIF: case OP_MATCHERR: case OP_RETURN: case OP_RETURN_BLK:
+  case OP_BREAK: case OP_ADDILV: case OP_SUBILV: case OP_ARYSPLAT:
+  case OP_INTERN: case OP_OCLASS: case OP_SCLASS: case OP_TCLASS:
+    REG(a); break;
+  case OP_LOADSYM: case OP_GETGV: case OP_SETGV: case OP_GETSV: case OP_SETSV:
+  case OP_GETIV: case OP_SETIV: case OP_GETCV: case OP_SETCV:
+  case OP_GETCONST: case OP_SETCONST: case OP_GETMCNST: case OP_KEY_P:
+  case OP_KARG: case OP_MODULE:
+    REG(a); SYM(b); break;
+  case OP_SETMCNST: case OP_CLASS: case OP_DEF:
+    REG(a+1); SYM(b); break;
+  /* these fall back to a send of one argument (two for SETIDX) */
+  case OP_GETIDX: case OP_ADD: case OP_ADDI: case OP_SUB: case OP_SUBI:
+  case OP_MUL: case OP_DIV: case OP_EQ: case OP_LT: case OP_LE:
+  case OP_GT: case OP_GE:
+    REG(a+2); break;
+  case OP_GETIDX0:
+    REG(a+2); REG(b); break;
+  case OP_SETIDX:
+    REG(a+3); break;
+  case OP_JMP: case OP_JMPUW:
+    JUMP(a); break;
+  case OP_JMPIF: case OP_JMPNOT: case OP_JMPNIL:
+    REG(a); JUMP(b); break;
+  case OP_SSEND: case OP_SSENDB: case OP_SEND: case OP_SENDB:
+    SYM(b); REG(verify_send_last(a, c)); break;
+  case OP_SSEND0: case OP_SEND0:
+    SYM(b); REG(a+1); break;
+  case OP_SUPER:
+    REG(verify_send_last(a, b)); break;
+  case OP_BLKCALL: case OP_ARYPUSH:
+    REG(a+b); break;
+  case OP_ARRAY:                /* b values from R[a] */
+    REG(b ? a+b-1 : a); break;
+  case OP_ARGARY:
+    REG(a + 1 + ((b>>4)&0x1));
+    if ((b & 0xf) == 0) REG(verify_blkarg_last(b));
+    break;
+  case OP_BLKPUSH:
+    REG(a);
+    if ((b & 0xf) == 0) REG(verify_blkarg_last(b) - ((b>>4)&0x1));
+    break;
+  case OP_ENTER:
+    {
+      uint32_t len = MRB_ASPEC_REQ(a) + MRB_ASPEC_OPT(a) + MRB_ASPEC_REST(a) + MRB_ASPEC_POST(a);
+      uint32_t kd = (MRB_ASPEC_KEY(a) > 0 || MRB_ASPEC_KDICT(a)) ? 1 : 0;
+      REG(len + kd + 1);        /* self, arguments, kdict, block */
+    }
+    break;
+  case OP_ARRAY2:               /* c values from R[b] */
+    REG(a); REG(c ? b+c-1 : b); break;
+  case OP_ARYCAT: case OP_STRCAT: case OP_HASHCAT:
+  case OP_RANGE_INC: case OP_RANGE_EXC:
+    REG(a+1); break;
+  case OP_APOST:
+    REG(a+c); break;
+  case OP_SYMBOL: case OP_STRING:
+    REG(a); STR(b); break;
+  case OP_HASH:
+    REG(b ? a+2*b-1 : a); break;
+  case OP_HASHADD:
+    REG(a+2*b); break;
+  case OP_LAMBDA: case OP_BLOCK: case OP_METHOD: case OP_EXEC:
+    REG(a); IREP(b); break;
+  case OP_TDEF: case OP_SDEF:
+    REG(a); SYM(b); IREP(c); break;
+  case OP_ALIAS:
+    SYM(a); SYM(b); break;
+  case OP_UNDEF:
+    SYM(a); break;
+  case OP_ERR:
+    STR(a); break;
+  default:
+    return FALSE;
+  }
+  return TRUE;
+#undef REG
+#undef SYM
+#undef IREP
+#undef POOL
+#undef STR
+#undef JUMP
+}
+
+/* instructions after which execution does not go on to the next one */
+static mrb_bool
+verify_last_p(uint8_t insn)
+{
+  switch (insn) {
+  case OP_JMP: case OP_JMPUW: case OP_RETURN: case OP_RETURN_BLK:
+  case OP_RETSELF: case OP_RETNIL: case OP_RETTRUE: case OP_RETFALSE:
+  case OP_BREAK: case OP_STOP: case OP_ERR: case OP_CALL:
+    return TRUE;
+  default:
+    return FALSE;
+  }
+}
+
+static mrb_bool
+verify_irep(mrb_state *mrb, const mrb_irep *irep)
+{
+  const mrb_code *iseq = irep->iseq;
+  const mrb_code *end = iseq + irep->ilen;
+  const mrb_code *pc;
+  uint8_t insn = OP_NOP;
+  uint32_t a, b, c;
+  mrb_bool ok = TRUE;
+
+  if (irep->ilen == 0) return FALSE;  /* mrbc writes none; the VM would read it */
+
+  /* where each instruction starts, for the jumps to be checked against */
+  uint8_t *starts = (uint8_t*)mrb_calloc(mrb, (irep->ilen + 7) / 8, 1);
+  for (pc = iseq; pc < end; ) {
+    uint32_t off = (uint32_t)(pc - iseq);
+    pc = verify_decode(pc, end, &insn, &a, &b, &c);
+    if (!pc) { ok = FALSE; break; }
+    starts[off>>3] |= (uint8_t)(1 << (off & 7));
+  }
+  if (ok && !verify_last_p(insn)) ok = FALSE;
+  for (pc = iseq; ok && pc < end; ) {
+    pc = verify_decode(pc, end, &insn, &a, &b, &c);
+    ok = verify_insn(irep, starts, (uint32_t)(pc - iseq), insn, a, b, c);
+  }
+  if (ok && irep->clen > 0) {
+    const struct mrb_irep_catch_handler *ch = mrb_irep_catch_handler_table(irep);
+    for (int i = 0; ok && i < irep->clen; i++) {
+      uint32_t begin = mrb_irep_catch_handler_unpack(ch[i].begin);
+      uint32_t cend = mrb_irep_catch_handler_unpack(ch[i].end);
+      uint32_t target = mrb_irep_catch_handler_unpack(ch[i].target);
+      ok = begin <= cend && cend <= irep->ilen &&
+           verify_target(irep, starts, (int64_t)target);
+    }
+  }
+  mrb_free(mrb, starts);
+  return ok;
+}
+#endif
+
 static mrb_bool
 read_irep_record(mrb_state *mrb, const uint8_t *bin, const uint8_t *end, size_t *len, uint8_t flags, mrb_irep **irepp)
 {
@@ -387,6 +641,11 @@ read_irep_record(mrb_state *mrb, const uint8_t *bin, const uint8_t *end, size_t 
   if (!readsuccess) {
     return FALSE;
   }
+#ifndef MRB_NO_IREP_VERIFY
+  if (!verify_irep(mrb, *irepp)) {
+    return FALSE;
+  }
+#endif
 
   reps = (mrb_irep**)(*irepp)->reps;  /* in consolidated block */
 

@@ -428,3 +428,31 @@ assert('a C call keeps its receiver while it falls to method_missing') do
   RUBY
   assert_mruby("ok\n", "", true, [script.path])
 end
+
+assert('the loader refuses instructions that reach outside their irep') do
+  # The compiler never writes such bytes, so the loader checks each
+  # instruction against its irep: a register past nregs, an opcode the VM
+  # does not have, a send whose arguments run past the frame.
+  script, bin = Tempfile.new('test.rb'), Tempfile.new('test.mrb')
+  File.write script.path, "a = 1\np a\n"
+  assert_run('mrbc', '--remove-lv', '-o', bin.path, script.path)
+  image = File.binread(bin.path)
+  o, s = Open3.capture2e(*(cmd_list(MRUBY_BIN) + ['-b', bin.path]))
+  assert_true s.success?, o
+  assert_equal "1\n", o
+
+  # LOADI_1 R1; MOVE R3 R1; SSEND R2 :p n=1
+  code = image.index("\x07\x01\x01\x03\x01\x2f\x02\x00\x01".b)
+  assert_not_nil code, "compiler output changed"
+  forge = lambda do |off, byte|
+    forged = image.dup
+    forged.setbyte(code + off, byte)
+    File.binwrite(bin.path, forged)
+    o, s = Open3.capture2e(*(cmd_list(MRUBY_BIN) + ['-b', bin.path]))
+    assert_false s.success?, o
+    assert_include o, "irep load error"
+  end
+  forge.(1, 200)    # LOADI_1 R200
+  forge.(0, 0xff)   # no such opcode
+  forge.(8, 14)     # SSEND with 14 arguments in a frame of 5 registers
+end
