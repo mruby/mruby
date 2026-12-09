@@ -1675,62 +1675,58 @@ class_add_posix(re_compiler *c, re_charclass *cc, re_charclass *ascii_set,
 enum { RE_PROP_NONE, RE_PROP_POSIX, RE_PROP_GC, RE_PROP_EMOJI, RE_PROP_RANGE, RE_PROP_SCRIPT };
 
 /* The POSIX names, as [:name:] spells them and as a property name normalizes
-   to: \p{Alpha} is [[:alpha:]] and \p{XDigit} [[:xdigit:]]. */
-static const char *const prop_posix_names[] = {
-  "alpha", "alnum", "word", "space", "upper", "lower", "digit",
-  "punct", "graph", "print", "blank", "cntrl", "xdigit", "ascii",
-};
+   to: \p{Alpha} is [[:alpha:]] and \p{XDigit} [[:xdigit:]]. Stored as a flat
+   NUL-separated string so it sits in read-only data with no pointer relocations. */
+static const char prop_posix_names[] =
+  "alpha\0alnum\0word\0space\0upper\0lower\0digit\0"
+  "punct\0graph\0print\0blank\0cntrl\0xdigit\0ascii\0";
+
+/* Look up `norm` in a flat NUL-separated string table (terminated by an empty
+   entry), returning its 0-based index or -1 if absent. */
+static int
+prop_find_name(const char *table, const char *norm)
+{
+  const char *p = table;
+  for (int i = 0; *p; i++) {
+    if (strcmp(norm, p) == 0) return i;
+    p += strlen(p) + 1;
+  }
+  return -1;
+}
 
 #ifdef RE_UNICODE_CTYPE
-/* The long names of the general categories, normalized, with the short ones
-   each stands for: \p{Letter} is \p{L} and \p{Uppercase_Letter} \p{Lu}.
-   LC, a cased letter, has no category of its own and is the three it lists.
-   CRuby reads all of these. Digit, Cntrl and Punct are long names too, but
-   the POSIX names come first and hold the same characters. */
-static const struct {
-  const char *name;
-  char codes[3][3];
-} prop_gc_long_names[] = {
-  {"lc", {"Lu", "Ll", "Lt"}},
-  {"casedletter", {"Lu", "Ll", "Lt"}},
-  {"letter", {"L"}},
-  {"uppercaseletter", {"Lu"}},
-  {"lowercaseletter", {"Ll"}},
-  {"titlecaseletter", {"Lt"}},
-  {"modifierletter", {"Lm"}},
-  {"otherletter", {"Lo"}},
-  {"mark", {"M"}},
-  {"combiningmark", {"M"}},
-  {"nonspacingmark", {"Mn"}},
-  {"spacingmark", {"Mc"}},
-  {"enclosingmark", {"Me"}},
-  {"number", {"N"}},
-  {"decimalnumber", {"Nd"}},
-  {"letternumber", {"Nl"}},
-  {"othernumber", {"No"}},
-  {"punctuation", {"P"}},
-  {"connectorpunctuation", {"Pc"}},
-  {"dashpunctuation", {"Pd"}},
-  {"openpunctuation", {"Ps"}},
-  {"closepunctuation", {"Pe"}},
-  {"initialpunctuation", {"Pi"}},
-  {"finalpunctuation", {"Pf"}},
-  {"otherpunctuation", {"Po"}},
-  {"symbol", {"S"}},
-  {"mathsymbol", {"Sm"}},
-  {"currencysymbol", {"Sc"}},
-  {"modifiersymbol", {"Sk"}},
-  {"othersymbol", {"So"}},
-  {"separator", {"Z"}},
-  {"spaceseparator", {"Zs"}},
-  {"lineseparator", {"Zl"}},
-  {"paragraphseparator", {"Zp"}},
-  {"other", {"C"}},
-  {"control", {"Cc"}},
-  {"format", {"Cf"}},
-  {"privateuse", {"Co"}},
-  {"surrogate", {"Cs"}},
-  {"unassigned", {"Cn"}},
+/* The long names of the general categories, normalized, paired with the
+   precomputed category bitmask each stands for: \p{Letter} is \p{L} and
+   \p{Uppercase_Letter} \p{Lu}. LC, a cased letter, has no category of its own
+   and is Lu|Ll|Lt. CRuby reads all of these. Digit, Cntrl and Punct are long
+   names too, but the POSIX names come first and hold the same characters. */
+static const char prop_gc_long_names[] =
+  "lc\0casedletter\0"
+  "letter\0uppercaseletter\0lowercaseletter\0titlecaseletter\0"
+  "modifierletter\0otherletter\0"
+  "mark\0combiningmark\0nonspacingmark\0spacingmark\0enclosingmark\0"
+  "number\0decimalnumber\0letternumber\0othernumber\0"
+  "punctuation\0connectorpunctuation\0dashpunctuation\0openpunctuation\0"
+  "closepunctuation\0initialpunctuation\0finalpunctuation\0otherpunctuation\0"
+  "symbol\0mathsymbol\0currencysymbol\0modifiersymbol\0othersymbol\0"
+  "separator\0spaceseparator\0lineseparator\0paragraphseparator\0"
+  "other\0control\0format\0privateuse\0surrogate\0unassigned\0";
+
+static const uint32_t prop_gc_long_masks[40] = {
+  0x00000007u, 0x00000007u, /* lc, casedletter (Lu|Ll|Lt) */
+  0x0000001Fu, (uint32_t)1 << 0, (uint32_t)1 << 1, (uint32_t)1 << 2,
+  (uint32_t)1 << 3, (uint32_t)1 << 4, /* L, Lu..Lo */
+  0x000000E0u, 0x000000E0u, (uint32_t)1 << 5, (uint32_t)1 << 6,
+  (uint32_t)1 << 7, /* M, Mn..Me */
+  0x00000700u, (uint32_t)1 << 8, (uint32_t)1 << 9, (uint32_t)1 << 10, /* N, Nd..No */
+  0x0003F800u, (uint32_t)1 << 11, (uint32_t)1 << 12, (uint32_t)1 << 13,
+  (uint32_t)1 << 14, (uint32_t)1 << 15, (uint32_t)1 << 16,
+  (uint32_t)1 << 17, /* P, Pc..Po */
+  0x003C0000u, (uint32_t)1 << 18, (uint32_t)1 << 19, (uint32_t)1 << 20,
+  (uint32_t)1 << 21, /* S, Sm..So */
+  0x01C00000u, (uint32_t)1 << 22, (uint32_t)1 << 23, (uint32_t)1 << 24, /* Z, Zs..Zp */
+  0x3E000000u, (uint32_t)1 << 25, (uint32_t)1 << 26, (uint32_t)1 << 27,
+  (uint32_t)1 << 28, (uint32_t)1 << 29, /* C, Cc..Cn */
 };
 
 /* The categories the short name `code`, `n` letters long and in either case,
@@ -1740,35 +1736,12 @@ prop_gc_mask(const char *code, size_t n)
 {
   uint32_t m = 0;
   for (int i = 0; i < RE_PROP_GC_COUNT; i++) {
-    const char *gc = re_prop_gc_names[i];
+    const char *gc = &re_prop_gc_names[i * 2];
     if ((gc[0] | 32) == (code[0] | 32) && (n == 1 || gc[1] == (code[1] | 32))) {
       m |= (uint32_t)1 << i;
     }
   }
   return m;
-}
-
-/* The binary properties that are one run of codepoints, by their normalized
-   names: \p{RI} (Regional_Indicator), the flags' letters. */
-static const struct {
-  const char *name;
-  uint32_t lo, hi;
-} prop_range_names[] = {
-  {"ri", 0x1F1E6, 0x1F1FF},
-  {"regionalindicator", 0x1F1E6, 0x1F1FF},
-};
-
-/* TRUE where `raw`, normalized, is `norm`. */
-static mrb_bool
-prop_name_is(const char *norm, const char *raw)
-{
-  for (; *raw; raw++) {
-    char ch = *raw;
-    if (ch == '_') continue;
-    if (ch >= 'A' && ch <= 'Z') ch += 32;
-    if (*norm++ != ch) return FALSE;
-  }
-  return *norm == '\0';
 }
 #endif
 
@@ -1777,8 +1750,8 @@ prop_name_is(const char *norm, const char *raw)
    For a category the members are `*want` as a mask of the categories it
    holds, a letter standing for every category it begins and a long name for
    the ones prop_gc_long_names lists; for an emoji property they are its
-   bit, for a property of one run its row in prop_range_names, and for a
-   script its number in re_script.h, by its long name or a short one. */
+   bit, for Regional_Indicator RE_PROP_RANGE, and for a script its number in
+   re_script.h, by its long name or a 4-character short one. */
 static int
 prop_lookup(const char *name, size_t len, char *norm, uint32_t *want)
 {
@@ -1790,9 +1763,7 @@ prop_lookup(const char *name, size_t len, char *norm, uint32_t *want)
     norm[n++] = (ch >= 'A' && ch <= 'Z') ? (char)(ch + 32) : ch;
   }
   norm[n] = '\0';
-  for (size_t i = 0; i < sizeof(prop_posix_names) / sizeof(prop_posix_names[0]); i++) {
-    if (strcmp(norm, prop_posix_names[i]) == 0) return RE_PROP_POSIX;
-  }
+  if (prop_find_name(prop_posix_names, norm) >= 0) return RE_PROP_POSIX;
 #ifdef RE_UNICODE_CTYPE
   if (n == 1 || n == 2) {
     uint32_t m = prop_gc_mask(norm, n);
@@ -1801,38 +1772,30 @@ prop_lookup(const char *name, size_t len, char *norm, uint32_t *want)
       return RE_PROP_GC;
     }
   }
-  for (size_t i = 0; i < sizeof(prop_gc_long_names) / sizeof(prop_gc_long_names[0]); i++) {
-    if (strcmp(norm, prop_gc_long_names[i].name) != 0) continue;
-    uint32_t m = 0;
-    for (int j = 0; j < 3 && prop_gc_long_names[i].codes[j][0]; j++) {
-      const char *code = prop_gc_long_names[i].codes[j];
-      m |= prop_gc_mask(code, strlen(code));
-    }
-    *want = m;
+  int idx = prop_find_name(prop_gc_long_names, norm);
+  if (idx >= 0) {
+    *want = prop_gc_long_masks[idx];
     return RE_PROP_GC;
   }
-  for (int i = 0; i < RE_PROP_EMOJI_COUNT; i++) {
-    if (prop_name_is(norm, re_prop_emoji_names[i])) {
-      *want = (uint32_t)1 << i;
-      return RE_PROP_EMOJI;
-    }
+  idx = prop_find_name(re_prop_emoji_names, norm);
+  if (idx >= 0) {
+    *want = (uint32_t)1 << idx;
+    return RE_PROP_EMOJI;
   }
-  for (size_t i = 0; i < sizeof(prop_range_names) / sizeof(prop_range_names[0]); i++) {
-    if (strcmp(norm, prop_range_names[i].name) == 0) {
-      *want = (uint32_t)i;
-      return RE_PROP_RANGE;
-    }
+  if (strcmp(norm, "ri") == 0 || strcmp(norm, "regionalindicator") == 0) {
+    return RE_PROP_RANGE;
   }
-  for (int i = 0; i < RE_SCRIPT_COUNT; i++) {
-    if (strcmp(norm, re_script_names[i]) == 0) {
-      *want = (uint32_t)i;
-      return RE_PROP_SCRIPT;
-    }
+  idx = prop_find_name(re_script_names, norm);
+  if (idx >= 0) {
+    *want = (uint32_t)idx;
+    return RE_PROP_SCRIPT;
   }
-  for (size_t i = 0; i < RE_SCRIPT_ALIAS_COUNT; i++) {
-    if (strcmp(norm, re_script_aliases[i].name) == 0) {
-      *want = re_script_aliases[i].script;
-      return RE_PROP_SCRIPT;
+  if (n == RE_SCRIPT_ALIAS_LEN) {
+    for (size_t i = 0; i < RE_SCRIPT_ALIAS_COUNT; i++) {
+      if (memcmp(norm, re_script_aliases[i].name, RE_SCRIPT_ALIAS_LEN) == 0) {
+        *want = re_script_aliases[i].script;
+        return RE_PROP_SCRIPT;
+      }
     }
   }
 #else
@@ -1861,34 +1824,54 @@ class_add_span(re_compiler *c, re_charclass *cc, uint32_t lo, uint32_t hi)
   class_add_range(c, cc, lo, hi);
 }
 
-/* The runs of one of re_prop.h's tables that `want` admits join the class.
-   A run's value is one category where `set` is FALSE, which `want` holds as a
-   bit, and a set of properties where it is TRUE, any of which will do. The
-   runs ascend, so every range lands at the end of the list. */
+/* Decode packed byte runs from re_prop.h or re_script.h and add the runs
+   admitted by `want` to `cc`. Each run starts with one byte holding the value
+   in its low `bits` bits and (when bits < 8) an inline length in the high bits;
+   inline length 0 (always for bits == 8) is followed by a ULEB128 length.
+   For RE_PROP_GC, values 30/31 encode alternating Lu/Ll and Ll/Lu runs. */
 static void
-class_add_runs(re_compiler *c, re_charclass *cc, const uint32_t *runs, size_t count,
-               int bits, uint32_t want, mrb_bool set)
+class_add_packed_runs(re_compiler *c, re_charclass *cc, const uint8_t *runs,
+                      size_t size, int bits, uint32_t want, int kind)
 {
-  for (size_t i = 0; i < count; i++) {
-    uint32_t v = runs[i] & (((uint32_t)1 << bits) - 1);
-    if (set ? (v & want) == 0 : ((want >> v) & 1) == 0) continue;
-    uint32_t lo = runs[i] >> bits;
-    uint32_t hi = i + 1 < count ? (runs[i + 1] >> bits) - 1 : 0x10FFFF;
-    class_add_span(c, cc, lo, hi);
-  }
-}
+  const uint8_t *p = runs;
+  const uint8_t *end = runs + size;
+  uint32_t cp = 0;
+  uint32_t vmask = ((uint32_t)1 << bits) - 1;
 
-/* The runs of the script `script` join the class. A script's number is a
-   value rather than a bit, there being more scripts than a mask holds. */
-static void
-class_add_script(re_compiler *c, re_charclass *cc, uint32_t script)
-{
-  const uint32_t mask = ((uint32_t)1 << RE_SCRIPT_BITS) - 1;
-  for (size_t i = 0; i < RE_SCRIPT_RUN_COUNT; i++) {
-    if ((re_script_runs[i] & mask) != script) continue;
-    uint32_t lo = re_script_runs[i] >> RE_SCRIPT_BITS;
-    uint32_t hi = i + 1 < RE_SCRIPT_RUN_COUNT ? (re_script_runs[i + 1] >> RE_SCRIPT_BITS) - 1 : 0x10FFFF;
-    class_add_span(c, cc, lo, hi);
+  while (p < end) {
+    uint8_t b = *p++;
+    uint32_t v = b & vmask;
+    uint32_t len = bits < 8 ? (uint32_t)(b >> bits) : 0;
+    if (len == 0) {
+      uint32_t shift = 0;
+      for (;;) {
+        uint8_t u = *p++;
+        len |= (uint32_t)(u & 0x7f) << shift;
+        if ((u & 0x80) == 0) break;
+        shift += 7;
+      }
+    }
+    uint32_t lo = cp;
+    uint32_t hi = cp + len - 1;
+    cp += len;
+
+    if (kind == RE_PROP_GC && v >= RE_PROP_GC_COUNT) {
+      uint32_t pair = want & 3;
+      if (pair == 3) {
+        class_add_span(c, cc, lo, hi);
+      }
+      else if (pair != 0) {
+        uint32_t first = lo + (((pair >> (v - RE_PROP_GC_COUNT)) & 1) ? 0 : 1);
+        for (uint32_t ch = first; ch <= hi; ch += 2) {
+          class_add_span(c, cc, ch, ch);
+        }
+      }
+      continue;
+    }
+    mrb_bool hit = kind == RE_PROP_SCRIPT ? (v == want)
+                 : kind == RE_PROP_EMOJI  ? ((v & want) != 0)
+                                          : (((want >> v) & 1) != 0);
+    if (hit) class_add_span(c, cc, lo, hi);
   }
 }
 #endif
@@ -1946,18 +1929,19 @@ class_add_property(re_compiler *c, uint16_t id, re_charclass *ascii_set,
     uint16_t tmp = neg ? add_class(c) : id;
     re_charclass *set = &c->pat->classes[tmp];
     if (kind == RE_PROP_GC) {
-      class_add_runs(c, set, re_prop_gc_runs, RE_PROP_GC_RUN_COUNT,
-                     RE_PROP_GC_BITS, want, FALSE);
+      class_add_packed_runs(c, set, re_prop_gc_runs, RE_PROP_GC_RUN_SIZE,
+                            RE_PROP_GC_BITS, want, RE_PROP_GC);
     }
     else if (kind == RE_PROP_RANGE) {
-      class_add_range(c, set, prop_range_names[want].lo, prop_range_names[want].hi);
+      class_add_range(c, set, 0x1F1E6, 0x1F1FF);
     }
     else if (kind == RE_PROP_SCRIPT) {
-      class_add_script(c, set, want);
+      class_add_packed_runs(c, set, re_script_runs, RE_SCRIPT_RUN_SIZE,
+                            RE_SCRIPT_BITS, want, RE_PROP_SCRIPT);
     }
     else {
-      class_add_runs(c, set, re_prop_emoji_runs, RE_PROP_EMOJI_RUN_COUNT,
-                     RE_PROP_EMOJI_BITS, want, TRUE);
+      class_add_packed_runs(c, set, re_prop_emoji_runs, RE_PROP_EMOJI_RUN_SIZE,
+                            RE_PROP_EMOJI_BITS, want, RE_PROP_EMOJI);
     }
     if (neg) {
       class_complement(c, set);
