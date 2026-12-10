@@ -1762,6 +1762,20 @@ check_argument_count(mrb_state *mrb, const mrb_callinfo *ci, mrb_aspec aspec)
   }
 }
 
+/* the argument check a call into a C-function proc makes: the aspec its
+   method gave it, else none at all for a proc taking no arguments */
+static void
+cfunc_proc_check_args(mrb_state *mrb, const mrb_callinfo *ci, const struct RProc *p)
+{
+  uint32_t caspec_bits = p->flags & MRB_PROC_CASPEC_MASK;
+  if (caspec_bits != 0) {
+    check_argument_count(mrb, ci, mrb_proc_decompress_caspec(caspec_bits));
+  }
+  else if (MRB_PROC_NOARG_P(p) && (ci->n > 0 || ci->kw)) {
+    check_argument_count(mrb, ci, 0);
+  }
+}
+
 static mrb_value
 exec_irep(mrb_state *mrb, mrb_value self, const struct RProc *p)
 {
@@ -1772,13 +1786,7 @@ exec_irep(mrb_state *mrb, mrb_value self, const struct RProc *p)
   MRB_PROC_RESOLVE_ALIAS(ci, p);
   CI_PROC_SET(ci, p);
   if (MRB_PROC_CFUNC_P(p)) {
-    uint32_t caspec_bits = p->flags & MRB_PROC_CASPEC_MASK;
-    if (caspec_bits != 0) {
-      check_argument_count(mrb, ci, mrb_proc_decompress_caspec(caspec_bits));
-    }
-    else if (MRB_PROC_NOARG_P(p) && (ci->n > 0 || ci->kw)) {
-      check_argument_count(mrb, ci, 0);
-    }
+    cfunc_proc_check_args(mrb, ci, p);
     return MRB_PROC_CFUNC(p)(mrb, self);
   }
   mrb_int nregs = p->body.irep->nregs;
@@ -1806,9 +1814,7 @@ mrb_exec_irep(mrb_state *mrb, mrb_value self, const struct RProc *p)
   else {
     mrb_value ret;
     if (MRB_PROC_CFUNC_P(p)) {
-      if (MRB_PROC_NOARG_P(p) && (ci->n > 0 || ci->kw)) {
-        check_argument_count(mrb, ci, 0);
-      }
+      cfunc_proc_check_args(mrb, ci, p);
       ci = cipush(mrb, 0, CINFO_DIRECT, CI_TARGET_CLASS(ci), p, NULL, ci->mid, ci->n|(ci->kw?15<<4:0));
       mrb->exc = NULL;
       ret = MRB_PROC_CFUNC(p)(mrb, self);
@@ -1994,20 +2000,8 @@ send_method(mrb_state *mrb, mrb_value self, mrb_bool pub)
     check_argument_count(mrb, ci, MRB_MT_ASPEC(m.flags));
     return MRB_METHOD_FUNC(m)(mrb, self);
   }
-  const struct RProc *p = MRB_METHOD_PROC(m);
-  MRB_PROC_RESOLVE_ALIAS(ci, p);
-  CI_PROC_SET(ci, p);
-  if (MRB_PROC_CFUNC_P(p)) {
-    uint32_t caspec_bits = p->flags & MRB_PROC_CASPEC_MASK;
-    if (caspec_bits != 0) {
-      check_argument_count(mrb, ci, mrb_proc_decompress_caspec(caspec_bits));
-    }
-    else if (MRB_PROC_NOARG_P(p) && (ci->n > 0 || ci->kw)) {
-      check_argument_count(mrb, ci, 0);
-    }
-    return MRB_PROC_CFUNC(p)(mrb, self);
-  }
-  return exec_irep(mrb, self, p);
+  /* stack[0] is already self */
+  return exec_irep(mrb, self, MRB_METHOD_PROC(m));
 }
 
 /* 15.3.1.3.4  */
