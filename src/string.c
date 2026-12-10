@@ -321,15 +321,6 @@ mrb_gc_free_str(mrb_state *mrb, struct RString *str)
     mrb_free(mrb, str->as.heap.ptr);
 }
 
-#if defined(__i386) || defined(__i386__) || defined(_M_IX86) || \
-     defined(__x86_64) || defined(__x86_64__) || defined(_M_AMD64) || \
-     defined(__powerpc64__) || defined(__POWERPC__) || defined(__aarch64__) || \
-     defined(__mc68020__)
-# define ALIGNED_WORD_ACCESS 0
-#else
-# define ALIGNED_WORD_ACCESS 1
-#endif
-
 #ifdef MRB_64BIT
 #define bitint uint64_t
 #define MASK01 0x0101010101010101ull

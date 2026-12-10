@@ -104,7 +104,6 @@ mrb_gc_arena_shrink(mrb_state *mrb, int idx)
 #endif
 
 #define CALL_MAXARGS 15
-#define CALL_VARARGS (CALL_MAXARGS<<4 | CALL_MAXARGS)
 
 static inline void
 stack_clear(mrb_value *from, size_t count)
