@@ -5601,14 +5601,10 @@ mrb_as_bint(mrb_state *mrb, mrb_value x)
   return mrb_bint_new_int(mrb, mrb_as_int(mrb, x));
 }
 
-/* a stack view for an Integer, the Bigint itself otherwise */
+/* a stack view for an Integer; see bint_operand() */
 static void
-bint_operand(mrb_state *mrb, mrb_value *v, mpz_t *m, mp_limb buf[MPZ_INT_LIMBS])
+bint_int_operand(mrb_state *mrb, mrb_value *v, mpz_t *m, mp_limb buf[MPZ_INT_LIMBS])
 {
-  if (mrb_bigint_p(*v)) {
-    bint_as_mpz(RBIGINT(*v), m);
-    return;
-  }
   mrb_int n;
   if (mrb_integer_p(*v)) {
     n = mrb_integer(*v);
@@ -5619,6 +5615,13 @@ bint_operand(mrb_state *mrb, mrb_value *v, mpz_t *m, mp_limb buf[MPZ_INT_LIMBS])
   }
   mpz_from_int(m, buf, n);
 }
+
+/* the Bigint itself, or a stack view for an Integer; the Bigint case is
+   tested here so the common Bigint operand costs no call */
+#define bint_operand(mrb, v, m, buf) do {\
+  if (mrb_bigint_p(*(v))) bint_as_mpz(RBIGINT(*(v)), (m));\
+  else bint_int_operand((mrb), (v), (m), (buf));\
+} while (0)
 
 mrb_int
 mrb_bint_as_int(mrb_state *mrb, mrb_value x)
