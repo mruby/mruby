@@ -137,45 +137,86 @@ first_byte_ok(const mrb_regexp_pattern *pat, uint8_t ch)
 }
 
 /*
+ * Where each member of a first-byte set of up to three bytes next occurs, kept
+ * across the calls of one search. The positions are looked for in chunks that
+ * double from 64 bytes up to 64 KiB, so a member found near `sp` is found
+ * without reading far, while a member absent from the rest of the subject is
+ * not looked for again until the search leaves the chunk: every byte is read
+ * at most once per member and chunk, which keeps the search linear where a
+ * scan to the end per call made it quadratic (("bxx"*N) =~ /(?:a|b)\d/).
+ */
+typedef struct re_fb_scan {
+  const char *cand[3];
+  const char *chunk_end;
+  size_t step;
+} re_fb_scan;
+
+/* only chunk_end needs setting: the first chunk sets the rest */
+#define RE_FB_SCAN_INIT(fb) ((fb).chunk_end = NULL)
+
+/* Whether the byte at `sp` (< end) is a member of a first-byte set of up to
+   three: the search asks again after every failed attempt, and on a dense
+   subject the answer is usually the position it is already at. */
+#define FB_AT(pat, sp) \
+  ((uint8_t)*(sp) == (pat)->first_byte[0] || \
+   ((pat)->first_byte_count > 1 && (uint8_t)*(sp) == (pat)->first_byte[1]) || \
+   ((pat)->first_byte_count > 2 && (uint8_t)*(sp) == (pat)->first_byte[2]))
+
+/* The first position in [sp, end) holding a member of the first-byte set
+   (first_byte_count > 0), or NULL; `end` is the same in every call of a
+   search and `sp` never goes back. Callers test `*sp` itself first (see
+   FB_AT()), the usual answer on a dense subject. */
+static const char*
+fb_scan_next(const mrb_regexp_pattern *pat, re_fb_scan *st, const char *sp, const char *end)
+{
+  int n = pat->first_byte_count;
+  if (sp >= end) return NULL;
+  for (;;) {
+    if (!st->chunk_end || sp >= st->chunk_end) {
+      size_t rem = (size_t)(end - sp);
+      if (!st->chunk_end) st->step = 64;
+      st->chunk_end = (rem > st->step) ? sp + st->step : end;
+      if (st->step < (size_t)65536) st->step <<= 1;
+      st->cand[0] = st->cand[1] = st->cand[2] = NULL;
+    }
+    const char *found = NULL;
+    for (int i = 0; i < n; i++) {
+      if (!st->cand[i] || st->cand[i] < sp) {
+        const char *p = (const char*)memchr(sp, pat->first_byte[i],
+                                            (size_t)(st->chunk_end - sp));
+        st->cand[i] = p ? p : st->chunk_end;
+      }
+      if (st->cand[i] < st->chunk_end && (!found || st->cand[i] < found)) {
+        found = st->cand[i];
+      }
+    }
+    if (found) return found;
+    if (st->chunk_end == end) return NULL;
+    sp = st->chunk_end;
+  }
+}
+
+/*
  * Skip to the next position a match could start at, per the first-byte set.
  * Returns NULL when no such position remains: the set never holds a byte the
  * pattern can match empty at (first_set_walk() answers FALSE there), so a
  * subject with none of it left holds no match either.
  *
- * A set of up to three bytes is scanned with one bounded memchr per member,
- * each next call bounded by the nearest find so far, so every byte is read at
- * most first_byte_count times and by memchr rather than one test at a time. A
- * wider set walks the bitmap. Either can stop on a member byte inside a
- * character, which the search's interior test refuses as it refuses any
- * position there; see class_first_bytes().
+ * A set of up to three bytes is scanned by fb_scan_next(); a wider set walks
+ * the bitmap. Either can stop on a member byte inside a character, which the
+ * search's interior test refuses as it refuses any position there; see
+ * class_first_bytes().
  */
 static const char*
-skip_to_first_byte(const mrb_regexp_pattern *pat, const char *sp, const char *str_end)
+skip_to_first_byte(const mrb_regexp_pattern *pat, re_fb_scan *fb,
+                   const char *sp, const char *str_end)
 {
-  int n = pat->first_byte_count;
-  if (n == 0) {
-    while (sp < str_end && !FIRST_BYTE_OK(pat, (uint8_t)*sp)) sp++;
-    return sp < str_end ? sp : NULL;
+  if (pat->first_byte_count > 0) {
+    if (sp < str_end && FB_AT(pat, sp)) return sp;
+    return fb_scan_next(pat, fb, sp, str_end);
   }
-  if (sp >= str_end) return NULL;
-  /* The caller asks again after every failed attempt, and on a dense subject
-     the answer is usually the position it is already at: answer that with the
-     member tests alone, keeping the call per byte no dearer than the bitmap
-     test it replaces. */
-  uint8_t b = (uint8_t)*sp;
-  for (int i = 0; i < n; i++) {
-    if (b == pat->first_byte[i]) return sp;
-  }
-  const char *found = NULL;
-  size_t span = (size_t)(str_end - sp);
-  for (int i = 0; i < n; i++) {
-    const char *p = (const char*)memchr(sp, pat->first_byte[i], span);
-    if (p) {
-      found = p;
-      span = (size_t)(p - sp);
-    }
-  }
-  return found;
+  while (sp < str_end && !FIRST_BYTE_OK(pat, (uint8_t)*sp)) sp++;
+  return sp < str_end ? sp : NULL;
 }
 
 /*
@@ -238,7 +279,7 @@ static inline const char*
 skip_to_candidate(const mrb_regexp_pattern *pat, const char *str,
                   const char *sp, const char *str_end,
                   const char *start_cap, const char **eol,
-                  const char **req_pos)
+                  const char **req_pos, re_fb_scan *fb)
 {
   for (;;) {
     if (pat->required_len > 0) {
@@ -268,7 +309,7 @@ skip_to_candidate(const mrb_regexp_pattern *pat, const char *str,
     }
     else if (pat->has_first_bytes) {
       const char *fb_end = (start_cap < str_end) ? start_cap + 1 : str_end;
-      sp = skip_to_first_byte(pat, sp, fb_end);
+      sp = skip_to_first_byte(pat, fb, sp, fb_end);
       if (!sp) return NULL;
     }
     if (sp > start_cap) return NULL;
@@ -1104,6 +1145,8 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
   else if (use_cache) mpat->cache_in_use = TRUE;
 
   const char *eol = NULL;  /* see skip_to_end_window() */
+  re_fb_scan fb;  /* see fb_scan_next() */
+  RE_FB_SCAN_INIT(fb);
   mrb_bool has_prefilter = (pat->required_len > 0 || pat->end_anchor != RE_END_NONE ||
                             pat->anchor != RE_ANCHOR_NONE || pat->prefix_len > 0 ||
                             pat->has_first_bytes);
@@ -1115,7 +1158,7 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
       /* Skip ahead when no active threads */
       if (curr.count == 0 && has_prefilter) {
         const char *skip = skip_to_candidate(pat, str, sp, str_end,
-                                             start_cap, &eol, &req_pos);
+                                             start_cap, &eol, &req_pos, &fb);
         if (!skip) break;
         sp = skip;
       }
@@ -2361,6 +2404,8 @@ backtrack_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
   memset(m.entered_sig, 0, sizeof(int) * pat->code_len);
 
   const char *eol = NULL;  /* see skip_to_end_window() */
+  re_fb_scan fb;  /* see fb_scan_next() */
+  RE_FB_SCAN_INIT(fb);
   mrb_bool has_prefilter = (pat->required_len > 0 || pat->end_anchor != RE_END_NONE ||
                             pat->anchor != RE_ANCHOR_NONE || pat->prefix_len > 0 ||
                             pat->has_first_bytes);
@@ -2369,7 +2414,7 @@ backtrack_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
        prefix or first-byte bitmap; the same composition as pike_vm's. */
     if (has_prefilter) {
       const char *skip = skip_to_candidate(pat, str, sp, str_end,
-                                           start_cap, &eol, &req_pos);
+                                           start_cap, &eol, &req_pos, &fb);
       if (!skip) break;
       sp = skip;
     }
@@ -2442,49 +2487,18 @@ literal_exec(const mrb_regexp_pattern *pat,
   const char *scan_end = (str_end - start_cap > plen) ? start_cap + plen : str_end;
   if (sp > start_cap || scan_end - sp < plen) return 0;
 
-  /* Retain per-byte candidate positions across retries inside progressively
-     doubling chunks: avoids O(N^2) suffix re-scans both on repeated mismatch
-     retries ("Ax"*N =~ /ab/i) and across repeated scan()/gsub() calls where
-     one folded variant is absent (("xA"*N).scan(/a/i)). */
-  const char *cand[3] = { NULL, NULL, NULL };
+  /* fb_scan_next() keeps where each folded first byte next occurs, so
+     neither repeated mismatch retries ("Ax"*N =~ /ab/i) nor a folded variant
+     absent from the rest (("xA"*N).scan(/a/i)) re-read the subject. */
+  re_fb_scan fb;
+  RE_FB_SCAN_INIT(fb);
   const char *cand_end = scan_end - plen + 1;
-  const char *chunk_end = sp;
-  size_t step = 64;
 
   const uint8_t *prefix = RE_PAT_PREFIX(pat);
   while (sp <= start_cap && scan_end - sp >= plen) {
     const char *found;
     if (pat->is_literal == 2) {
-      found = NULL;
-      uint8_t b0 = (uint8_t)*sp;
-      for (uint8_t i = 0; i < pat->first_byte_count; i++) {
-        if (b0 == pat->first_byte[i]) {
-          found = sp;
-          break;
-        }
-      }
-      if (!found) {
-        for (;;) {
-          if (sp >= chunk_end) {
-            size_t rem = (size_t)(cand_end - sp);
-            chunk_end = (rem > step) ? sp + step : cand_end;
-            if (step < (size_t)65536) step <<= 1;
-            cand[0] = cand[1] = cand[2] = NULL;
-          }
-          for (uint8_t i = 0; i < pat->first_byte_count; i++) {
-            if (!cand[i] || cand[i] < sp) {
-              const char *p = (const char*)memchr(sp, pat->first_byte[i],
-                                                  (size_t)(chunk_end - sp));
-              cand[i] = p ? p : chunk_end;
-            }
-            if (cand[i] < chunk_end && (!found || cand[i] < found)) {
-              found = cand[i];
-            }
-          }
-          if (found || chunk_end == cand_end) break;
-          sp = chunk_end;
-        }
-      }
+      found = FB_AT(pat, sp) ? sp : fb_scan_next(pat, &fb, sp, cand_end);
     }
     else {
       found = find_prefix(prefix, plen, sp, scan_end);

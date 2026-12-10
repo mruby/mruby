@@ -1190,3 +1190,14 @@ assert('Regexp case-insensitive ASCII literal fast path') do
     assert_equal 3, "\xE2\x84\xAAk".b =~ /k/i
   end
 end
+
+assert('Regexp first-byte set found across scan chunks') do
+  # one member absent, the other spread over chunks of growing size
+  s = "bxx" * 30000
+  assert_false s.match?(/(?:a|b)\d/)
+  assert_equal 90000, (s + "a1") =~ /(?:a|b)\d/
+  assert_equal 30000, s.scan(/(?:a|b)x/).size
+  assert_equal 299, (("x" * 299) + "b1" + "a2") =~ /(?:a|b)\d/
+  assert_equal 300, (("x" * 300) + "a1") =~ /(?:a|b|c)\d/
+  assert_equal ["a1", "c2", "b3"], ("x" * 100 + "a1" + "x" * 1000 + "c2" + "x" * 70000 + "b3").scan(/[abc]\d/)
+end
