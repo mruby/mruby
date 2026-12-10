@@ -1099,3 +1099,94 @@ assert('Regexp compact pattern RAM: literals, inline prefix/required, first_byte
     assert_nil "5" =~ re_empty_range
   end
 end
+
+assert('Regexp case-insensitive ASCII literal fast path') do
+  re = /content-type/i
+  assert_equal 0, "Content-Type: text/html" =~ re
+  assert_equal "Content-Type", $~[0]
+  assert_equal 10, ("0123456789CONTENT-TYPE") =~ re
+  assert_nil "Content-Typ" =~ re
+  assert_true "Content-Type: text/html".start_with?(re)
+  assert_false "X-Content-Type: text/html".start_with?(re)
+  assert_false "short".start_with?(re)
+  assert_equal ["Content-Type", "content-type", "CONTENT-TYPE"],
+               "a Content-Type b content-type c CONTENT-TYPE".scan(re)
+  assert_equal "a CT b CT", "a Content-Type b content-type".gsub(re, "CT")
+  assert_equal ["a ", " b ", " c"], "a Content-Type b content-type c".split(re)
+  assert_equal 14, "Content-Type: content-type".rindex(re)
+  assert_equal 0, "Content-Type: content-type".rindex(re, 13)
+
+  # Non-letter leading byte with /i letters
+  dash = /-foo/i
+  assert_equal 2, "ab-FoOcd" =~ dash
+  assert_equal "-FoO", $~[0]
+  assert_true "-FOO".start_with?(dash)
+  assert_false "x-FOO".start_with?(dash)
+
+  # Overlapping rindex
+  assert_equal 1, "AAA".rindex(/aa/i)
+  assert_equal 0, "AAA".rindex(/aa/i, 0)
+
+  # 255-byte (fast path max) and 256-byte (fallback) /i literals
+  s255 = "a" * 254 + "z"
+  re255 = Regexp.new(s255, Regexp::IGNORECASE)
+  assert_equal 1, ("x" + s255.upcase + "y") =~ re255
+  assert_equal s255.upcase, $~[0]
+  s256 = "a" * 255 + "z"
+  re256 = Regexp.new(s256, Regexp::IGNORECASE)
+  assert_equal 1, ("x" + s256.upcase + "y") =~ re256
+
+  # Mixed case-sensitive and case-insensitive must NOT be misclassified
+  mixed = /a(?i:b)/
+  assert_equal 0, "ab" =~ mixed
+  assert_equal 0, "aB" =~ mixed
+  assert_nil "Ab" =~ mixed
+  assert_nil "AB" =~ mixed
+  # Non-letter followed by (?i:...)
+  assert_equal 0, "1B" =~ /1(?i:b)/
+  assert_equal 0, "1b" =~ /1(?i:b)/
+
+  # Explicit [kK] / [sS] without /i must NOT fold Unicode counterparts
+  if __ENCODING__ == "UTF-8"
+    long_s = "\u017F"
+    kelvin = "\u212A"
+    assert_nil kelvin =~ /[kK]/
+    assert_nil long_s =~ /[sS]/
+
+    # /s/i and /k/i match U+017F and U+212A with multi-byte match spans
+    assert_equal 1, ("a" + long_s + "b") =~ /s/i
+    assert_equal long_s, $~[0]
+    assert_equal 1, ("a" + kelvin + "b") =~ /k/i
+    assert_equal kelvin, $~[0]
+    assert_equal 0, ("A" + long_s + "B") =~ /asb/i
+    assert_equal ("A" + long_s + "B"), $~[0]
+    assert_equal 0, (kelvin + "EY") =~ /key/i
+    assert_equal (kelvin + "EY"), $~[0]
+    assert_true long_s.start_with?(/s/i)
+    assert_true kelvin.start_with?(/k/i)
+    assert_equal [long_s, "S", "s"], (long_s + "xSxs").scan(/s/i)
+    assert_equal [kelvin, "K", "k"], (kelvin + "xKxk").scan(/k/i)
+    assert_equal "X-X-X", (long_s + "-S-s").gsub(/s/i, "X")
+    assert_equal "X-X-X", (kelvin + "-K-k").gsub(/k/i, "X")
+    assert_equal ["a", "b", "c"], ("a" + long_s + "bSc").split(/s/i)
+    assert_equal ["a", "b", "c"], ("a" + kelvin + "bKc").split(/k/i)
+    assert_equal 2, ("sx" + long_s).rindex(/s/i)
+    assert_equal 2, ("kx" + kelvin).rindex(/k/i)
+    assert_equal 1, ("あ" + long_s + "S") =~ /s/i
+    assert_equal 1, ("あ" + kelvin + "K") =~ /k/i
+
+    # Non-ASCII /i patterns
+    assert_true "日本".match?(/日本/i)
+    assert_true "k".match?(/\u212A/i)
+    assert_true "K".match?(/\u212A/i)
+  end
+
+  if "".respond_to?(:b)
+    # Binary strings must NOT match UTF-8 bytes of U+017F / U+212A against /s/i or /k/i
+    assert_nil "\xC5\xBF".b =~ /s/i
+    assert_nil "\xE2\x84\xAA".b =~ /k/i
+    assert_equal 0, "Content-Type".b =~ /content-type/i
+    assert_equal 2, "\xC5\xBFs".b =~ /s/i
+    assert_equal 3, "\xE2\x84\xAAk".b =~ /k/i
+  end
+end

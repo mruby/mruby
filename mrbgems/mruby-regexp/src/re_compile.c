@@ -6318,6 +6318,19 @@ resolve_calls(re_compiler *c)
   measure_deferred_lookbehinds(c);
 }
 
+static void
+free_classes(mrb_state *mrb, mrb_regexp_pattern *pat)
+{
+  if (pat->classes) {
+    for (uint16_t i = 0; i < pat->num_classes; i++) {
+      mrb_free(mrb, pat->classes[i].ranges);
+    }
+    mrb_free(mrb, pat->classes);
+    pat->classes = NULL;
+    pat->num_classes = 0;
+  }
+}
+
 void
 mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
                const char *pattern, mrb_int len, uint32_t flags,
@@ -6460,9 +6473,9 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
      test there. */
   pat->prefix.ptr = NULL;
   pat->prefix_len = 0;
+  uint8_t pbuf[256];
+  int plen = 0;
   if (pat->anchor != RE_ANCHOR_BOT) {
-    uint8_t pbuf[256];
-    int plen = 0;
     for (uint32_t i = 0; i < code_len && plen < 255; i++) {
       uint8_t op = pat->code[i].op;
       if (op == RE_SAVE ||
@@ -6482,39 +6495,65 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
       }
       break;
     }
-    if (plen > 0) {
-      if ((size_t)plen <= RE_INLINE_BYTES) {
-        memcpy(pat->prefix.inl, pbuf, (size_t)plen);
+  }
+
+  /* Check if pattern is pure literal (exact or case-insensitive ASCII):
+     SAVE (CHAR | /i ASCII-letter CLASS)+ SAVE MATCH. */
+  pat->is_literal = 0;
+  pat->has_first_bytes = FALSE;
+  if (pat->num_captures == 1 && !pat->has_backref && !pat->needs_backtrack &&
+      code_len >= 4 && code_len <= 258 &&
+      pat->code[0].op == RE_SAVE &&
+      pat->code[code_len - 2].op == RE_SAVE &&
+      pat->code[code_len - 1].op == RE_MATCH) {
+    if (code_len == (uint32_t)(plen + 3)) {
+      pat->is_literal = 1;
+    }
+    else {
+      uint32_t i = 1;
+      for (; i < code_len - 2; i++) {
+        re_inst inst = pat->code[i];
+        uint32_t cp = (inst.op == RE_CHAR) ? inst.a :
+                      (inst.op == RE_CLASS) ? c.literal_cp[inst.offset].cp : 128;
+        if (cp >= 128) break;
+        mrb_bool is_alpha = ((cp | 32u) - (uint32_t)'a' <= (uint32_t)('z' - 'a'));
+        if (is_alpha != (inst.op == RE_CLASS)) break;
+        pbuf[i - 1] = (uint8_t)(is_alpha ? (cp | 32u) : cp);
       }
-      else {
-        pat->prefix.ptr = (uint8_t*)mrb_malloc(mrb, (size_t)plen);
-        memcpy(pat->prefix.ptr, pbuf, (size_t)plen);
+      if (i == code_len - 2) {
+        plen = (int)(code_len - 3);
+        uint8_t b0 = pbuf[0];
+        uint8_t n = 1;
+        pat->first_byte[0] = b0;
+        if (b0 >= 'a' && b0 <= 'z') {
+          pat->first_byte[n++] = (uint8_t)(b0 - 32);
+#ifdef MRB_UTF8_STRING
+          if (b0 == 's') pat->first_byte[n++] = 0xC5;
+          else if (b0 == 'k') pat->first_byte[n++] = 0xE2;
+#endif
+        }
+        pat->first_byte_count = n;
+        pat->has_first_bytes = TRUE;
+        pat->is_literal = 2;
       }
-      pat->prefix_len = (uint8_t)plen;
     }
   }
 
-  /* Check if pattern is pure literal: SAVE CHAR* SAVE MATCH only.
-     prefix_len already holds the literal char count if so. */
-  pat->is_literal = FALSE;
-  if (pat->prefix_len > 0 && pat->num_captures == 1 &&
-      !pat->has_backref && !pat->needs_backtrack) {
-    /* bytecode should be: SAVE(0), CHAR*N, SAVE(1), MATCH
-       = 2 + prefix_len + 2 = prefix_len + 2 instructions
-       (SAVE(0) at 0, CHARs at 1..N, SAVE(1) at N+1, MATCH at N+2) */
-    if (code_len == (uint32_t)(pat->prefix_len + 3) &&
-        pat->code[0].op == RE_SAVE &&
-        pat->code[code_len - 2].op == RE_SAVE &&
-        pat->code[code_len - 1].op == RE_MATCH) {
-      pat->is_literal = TRUE;
+  if (plen > 0) {
+    if ((size_t)plen <= RE_INLINE_BYTES) {
+      memcpy(pat->prefix.inl, pbuf, (size_t)plen);
     }
+    else {
+      pat->prefix.ptr = (uint8_t*)mrb_malloc(mrb, (size_t)plen);
+      memcpy(pat->prefix.ptr, pbuf, (size_t)plen);
+    }
+    pat->prefix_len = (uint8_t)plen;
   }
 
   /* Compute first-byte set: bytes that could start a match.
      Used only when prefix is empty (e.g. alternation, character class patterns).
      A set of up to three bytes is kept inline in first_byte[]; only wider
      sets heap-allocate the 32-byte bitmap. */
-  pat->has_first_bytes = FALSE;
   if (pat->anchor != RE_ANCHOR_BOT && pat->prefix_len == 0) {
     uint8_t bm[32];
     memset(bm, 0, sizeof(bm));
@@ -6563,12 +6602,14 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
      patterns never allocate it. */
 
   /* Pure literals match exclusively via prefix and never execute bytecode, so
-     release the bytecode buffer while keeping pat->code_len non-zero (which
-     marks the pattern as initialized). For all other patterns, shrink the
-     bytecode, class table, and per-class range arrays that grew by doubling. */
+     release the bytecode and class buffers while keeping pat->code_len
+     non-zero (which marks the pattern as initialized). For all other patterns,
+     shrink the bytecode, class table, and per-class range arrays that grew by
+     doubling. */
   if (pat->is_literal) {
     mrb_free(mrb, pat->code);
     pat->code = NULL;
+    free_classes(mrb, pat);
   }
   else if (code_len) {
     re_inst *code = (re_inst*)mrb_realloc_simple(mrb, pat->code,
@@ -6609,12 +6650,7 @@ mrb_re_free(mrb_state *mrb, mrb_regexp_pattern *pat)
 {
   if (pat) {
     mrb_free(mrb, pat->code);
-    if (pat->classes) {
-      for (uint16_t i = 0; i < pat->num_classes; i++) {
-        mrb_free(mrb, pat->classes[i].ranges);
-      }
-      mrb_free(mrb, pat->classes);
-    }
+    free_classes(mrb, pat);
     mrb_free(mrb, pat->named_captures);
     if (pat->prefix_len > RE_INLINE_BYTES) mrb_free(mrb, pat->prefix.ptr);
     if (pat->required_len > RE_INLINE_BYTES) mrb_free(mrb, pat->required.ptr);

@@ -314,7 +314,7 @@ typedef struct mrb_regexp_pattern {
   mrb_bool has_backref;    /* true if pattern uses \1-\9 */
   mrb_bool needs_backtrack; /* true if pattern needs backtracking engine */
   mrb_bool has_first_bytes; /* true if first_byte[] or first_bytes is usable */
-  mrb_bool is_literal;     /* true if pattern is pure literal (no metacharacters) */
+  uint8_t is_literal;      /* 0 = none, 1 = exact literal, 2 = case-insensitive ASCII literal */
   mrb_bool cache_in_use;   /* re-entrancy guard */
 } mrb_regexp_pattern;
 
