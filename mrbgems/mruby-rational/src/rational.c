@@ -833,31 +833,33 @@ rational_minus(mrb_state *mrb, mrb_value x)
 }
 
 #ifdef RAT_BIGINT
+/* the numerator and the denominator of `y`, a Rational or an Integer */
+static void
+rat_parts(mrb_state *mrb, mrb_value y, mrb_value *num, mrb_value *den)
+{
+  if (mrb_type(y) == MRB_TT_RATIONAL) {
+    *num = rat_numerator(mrb, y);
+    *den = rat_denominator(mrb, y);
+  }
+  else {
+    *num = y;
+    *den = ONE;
+  }
+}
+
+/* x + y, or x - y where `sub` says so */
 static mrb_value
-rat_add_b(mrb_state *mrb, mrb_value x, mrb_value y)
+rat_addsub_b(mrb_state *mrb, mrb_value x, mrb_value y, mrb_bool sub)
 {
   mrb_value num1 = rat_numerator(mrb, x);
   mrb_value den1 = rat_denominator(mrb, x);
   mrb_value num2, den2;
 
-  switch(mrb_type(y)) {
-  case MRB_TT_RATIONAL:
-    num2 = rat_numerator(mrb, y);
-    den2 = rat_denominator(mrb, y);
-    break;
-  case MRB_TT_INTEGER:
-  case MRB_TT_BIGINT:
-    num2 = y;
-    den2 = ONE;
-    break;
-  default:
-    /* should not happen */
-    rat_type_error(mrb, y);
-  }
+  rat_parts(mrb, y, &num2, &den2);
 
   mrb_value a = mrb_bint_mul_n(mrb, num1, den2);
   mrb_value b = mrb_bint_mul_n(mrb, num2, den1);
-  a = mrb_bint_add_n(mrb, a, b);
+  a = sub ? mrb_bint_sub_n(mrb, a, b) : mrb_bint_add_n(mrb, a, b);
   b = mrb_bint_mul_n(mrb, den1, den2);
   return rational_new_b(mrb, a, b);
 }
@@ -871,20 +873,20 @@ mrb_rational_add(mrb_state *mrb, mrb_value x, mrb_value y)
   switch (mrb_type(y)) {
   case MRB_TT_INTEGER:
 #ifdef RAT_BIGINT
-    if (RAT_BIGINT_P(x)) return rat_add_b(mrb, x, y);
+    if (RAT_BIGINT_P(x)) return rat_addsub_b(mrb, x, y, FALSE);
 #endif
     {
       mrb_int z = mrb_integer(y);
       if (mrb_int_mul_overflow(z, p1->denominator, &z) ||
           mrb_int_add_overflow(p1->numerator, z, &z)) {
-        RAT_OVERFLOW(mrb, rat_add_b(mrb, x, y));
+        RAT_OVERFLOW(mrb, rat_addsub_b(mrb, x, y, FALSE));
       }
       return rational_new_i(mrb, z, p1->denominator);
     }
   case MRB_TT_RATIONAL:
 #ifdef RAT_BIGINT
     if (RAT_BIGINT_P(x) || RAT_BIGINT_P(y))
-      return rat_add_b(mrb, x, y);
+      return rat_addsub_b(mrb, x, y, FALSE);
 #endif
     {
       struct mrb_rational *p2 = rat_ptr(mrb, y);
@@ -894,7 +896,7 @@ mrb_rational_add(mrb_state *mrb, mrb_value x, mrb_value y)
           mrb_int_mul_overflow(p2->numerator, p1->denominator, &b) ||
           mrb_int_add_overflow(a, b, &a) ||
           mrb_int_mul_overflow(p1->denominator, p2->denominator, &b)) {
-        RAT_OVERFLOW(mrb, rat_add_b(mrb, x, y));
+        RAT_OVERFLOW(mrb, rat_addsub_b(mrb, x, y, FALSE));
       }
       return rational_new_i(mrb, a, b);
     }
@@ -909,7 +911,7 @@ mrb_rational_add(mrb_state *mrb, mrb_value x, mrb_value y)
 
 #ifdef RAT_BIGINT
   case MRB_TT_BIGINT:
-    return rat_add_b(mrb, x, y);
+    return rat_addsub_b(mrb, x, y, FALSE);
 #endif
 
 #if defined(MRB_USE_COMPLEX)
@@ -944,36 +946,6 @@ rational_add(mrb_state *mrb, mrb_value x)
   return mrb_rational_add(mrb, x, y);
 }
 
-#ifdef RAT_BIGINT
-static mrb_value
-rat_sub_b(mrb_state *mrb, mrb_value x, mrb_value y)
-{
-  mrb_value num1 = rat_numerator(mrb, x);
-  mrb_value den1 = rat_denominator(mrb, x);
-  mrb_value num2, den2;
-
-  switch(mrb_type(y)) {
-  case MRB_TT_RATIONAL:
-    num2 = rat_numerator(mrb, y);
-    den2 = rat_denominator(mrb, y);
-    break;
-  case MRB_TT_INTEGER:
-  case MRB_TT_BIGINT:
-    num2 = y;
-    den2 = ONE;
-    break;
-  default:
-    /* should not happen */
-    rat_type_error(mrb, y);
-  }
-
-  mrb_value a = mrb_bint_mul_n(mrb, num1, den2);
-  mrb_value b = mrb_bint_mul_n(mrb, num2, den1);
-  a = mrb_bint_sub_n(mrb, a, b);
-  b = mrb_bint_mul_n(mrb, den1, den2);
-  return rational_new_b(mrb, a, b);
-}
-#endif
 
 mrb_value
 mrb_rational_sub(mrb_state *mrb, mrb_value x, mrb_value y)
@@ -983,20 +955,20 @@ mrb_rational_sub(mrb_state *mrb, mrb_value x, mrb_value y)
   switch (mrb_type(y)) {
   case MRB_TT_INTEGER:
 #ifdef RAT_BIGINT
-    if (RAT_BIGINT_P(x)) return rat_sub_b(mrb, x, y);
+    if (RAT_BIGINT_P(x)) return rat_addsub_b(mrb, x, y, TRUE);
 #endif
     {
       mrb_int z = mrb_integer(y);
       if (mrb_int_mul_overflow(z, p1->denominator, &z) ||
           mrb_int_sub_overflow(p1->numerator, z, &z)) {
-        RAT_OVERFLOW(mrb, rat_sub_b(mrb, x, y));
+        RAT_OVERFLOW(mrb, rat_addsub_b(mrb, x, y, TRUE));
       }
       return rational_new_i(mrb, z, p1->denominator);
     }
   case MRB_TT_RATIONAL:
 #ifdef RAT_BIGINT
     if (RAT_BIGINT_P(x) || RAT_BIGINT_P(y))
-      return rat_sub_b(mrb, x, y);
+      return rat_addsub_b(mrb, x, y, TRUE);
 #endif
     {
       struct mrb_rational *p2 = rat_ptr(mrb, y);
@@ -1006,14 +978,14 @@ mrb_rational_sub(mrb_state *mrb, mrb_value x, mrb_value y)
           mrb_int_mul_overflow(p2->numerator, p1->denominator, &b) ||
           mrb_int_sub_overflow(a, b, &a) ||
           mrb_int_mul_overflow(p1->denominator, p2->denominator, &b)) {
-        RAT_OVERFLOW(mrb, rat_sub_b(mrb, x, y));
+        RAT_OVERFLOW(mrb, rat_addsub_b(mrb, x, y, TRUE));
       }
       return rational_new_i(mrb, a, b);
     }
 
 #ifdef RAT_BIGINT
   case MRB_TT_BIGINT:
-    return rat_sub_b(mrb, x, y);
+    return rat_addsub_b(mrb, x, y, TRUE);
 #endif
 
 #if defined(MRB_USE_COMPLEX)
@@ -1065,20 +1037,7 @@ rat_mul_b(mrb_state *mrb, mrb_value x, mrb_value y)
 {
   mrb_value num, den;
 
-  switch(mrb_type(y)) {
-  case MRB_TT_RATIONAL:
-    num = rat_numerator(mrb, y);
-    den = rat_denominator(mrb, y);
-    break;
-  case MRB_TT_INTEGER:
-  case MRB_TT_BIGINT:
-    num = y;
-    den = ONE;
-    break;
-  default:
-    /* should not happen */
-    rat_type_error(mrb, y);
-  }
+  rat_parts(mrb, y, &num, &den);
 
   mrb_value a = mrb_bint_mul_n(mrb, rat_numerator(mrb, x), num);
   mrb_value b = mrb_bint_mul_n(mrb, rat_denominator(mrb, x), den);
@@ -1171,22 +1130,7 @@ rat_div_b(mrb_state *mrb, mrb_value x, mrb_value y)
 {
   mrb_value num, den;
 
-  switch(mrb_type(y)) {
-  case MRB_TT_RATIONAL:
-    num = rat_numerator(mrb, y);
-    den = rat_denominator(mrb, y);
-    break;
-  case MRB_TT_INTEGER:
-#ifdef MRB_USE_BIGINT
-  case MRB_TT_BIGINT:
-#endif
-    num = y;
-    den = ONE;
-    break;
-  default:
-    /* should not happen */
-    rat_type_error(mrb, y);
-  }
+  rat_parts(mrb, y, &num, &den);
 
   mrb_value a = mrb_bint_mul_n(mrb, rat_numerator(mrb, x), den);
   mrb_value b = mrb_bint_mul_n(mrb, rat_denominator(mrb, x), num);
@@ -1435,14 +1379,7 @@ rational_cmp_b(mrb_state *mrb, mrb_value x, mrb_value y)
   mrb_value d1 = rat_denominator(mrb, x);
   mrb_value n2, d2;
 
-  if (mrb_type(y) == MRB_TT_RATIONAL) {
-    n2 = rat_numerator(mrb, y);
-    d2 = rat_denominator(mrb, y);
-  }
-  else {
-    n2 = y;
-    d2 = mrb_fixnum_value(1);
-  }
+  rat_parts(mrb, y, &n2, &d2);
   /* both denominators are positive, so cross-multiplying keeps the direction */
   return mrb_bint_cmp(mrb, mrb_bint_mul_n(mrb, n1, d2),
                       mrb_bint_mul_n(mrb, n2, d1));
