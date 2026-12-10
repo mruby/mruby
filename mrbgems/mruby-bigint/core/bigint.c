@@ -5862,8 +5862,9 @@ mrb_bint_div(mrb_state *mrb, mrb_value x, mrb_value y)
   return mrb_bint_new_mpz(ctx, &z);
 }
 
-mrb_value
-mrb_bint_add_ii(mrb_state *mrb, mrb_int x, mrb_int y)
+/* x op y for two mrb_int that overflowed it: op is '+', '-' or '*' */
+static mrb_value
+bint_ii(mrb_state *mrb, mrb_int x, mrb_int y, char op)
 {
   mpz_t a, b, z;
   mp_limb abuf[MPZ_INT_LIMBS], bbuf[MPZ_INT_LIMBS];
@@ -5872,36 +5873,30 @@ mrb_bint_add_ii(mrb_state *mrb, mrb_int x, mrb_int y)
   mpz_init(ctx, &z);
   mpz_from_int(&a, abuf, x);
   mpz_from_int(&b, bbuf, y);
-  mpz_add(ctx, &z, &a, &b);
+  switch (op) {
+  case '+': mpz_add(ctx, &z, &a, &b); break;
+  case '-': mpz_sub(ctx, &z, &a, &b); break;
+  default:  mpz_mul(ctx, &z, &a, &b); break;
+  }
   return mrb_bint_new_mpz(ctx, &z);
+}
+
+mrb_value
+mrb_bint_add_ii(mrb_state *mrb, mrb_int x, mrb_int y)
+{
+  return bint_ii(mrb, x, y, '+');
 }
 
 mrb_value
 mrb_bint_sub_ii(mrb_state *mrb, mrb_int x, mrb_int y)
 {
-  mpz_t a, b, z;
-  mp_limb abuf[MPZ_INT_LIMBS], bbuf[MPZ_INT_LIMBS];
-  MPZ_CTX_INIT(mrb, ctx, pool);
-
-  mpz_init(ctx, &z);
-  mpz_from_int(&a, abuf, x);
-  mpz_from_int(&b, bbuf, y);
-  mpz_sub(ctx, &z, &a, &b);
-  return mrb_bint_new_mpz(ctx, &z);
+  return bint_ii(mrb, x, y, '-');
 }
 
 mrb_value
 mrb_bint_mul_ii(mrb_state *mrb, mrb_int x, mrb_int y)
 {
-  mpz_t a, b, z;
-  mp_limb abuf[MPZ_INT_LIMBS], bbuf[MPZ_INT_LIMBS];
-  MPZ_CTX_INIT(mrb, ctx, pool);
-
-  mpz_init(ctx, &z);
-  mpz_from_int(&a, abuf, x);
-  mpz_from_int(&b, bbuf, y);
-  mpz_mul(ctx, &z, &a, &b);
-  return mrb_bint_new_mpz(ctx, &z);
+  return bint_ii(mrb, x, y, '*');
 }
 
 mrb_value
