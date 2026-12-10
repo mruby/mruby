@@ -136,6 +136,16 @@ first_byte_ok(const mrb_regexp_pattern *pat, uint8_t ch)
   return FALSE;
 }
 
+/* Whether `sp` is a word boundary (\b): a word character on exactly one
+   side of it. */
+static mrb_bool
+word_boundary_p(const char *str, const char *sp, const char *str_end, mrb_bool binary)
+{
+  mrb_bool before = (sp > str) && mrb_re_word_before(str, sp, str_end, binary);
+  mrb_bool after = (sp < str_end) && mrb_re_word_at(sp, str_end, binary);
+  return before != after;
+}
+
 /*
  * Where each member of a first-byte set of up to three bytes next occurs, kept
  * across the calls of one search. The positions are looked for in chunks that
@@ -834,19 +844,11 @@ add_thread(pike_state *s, re_threadlist *list,
         goto next;
 
       case RE_WBOUND:
-        {
-          mrb_bool before = (sp > s->str) && mrb_re_word_before(s->str, sp, s->str_end, s->binary);
-          mrb_bool after = (sp < s->str_end) && mrb_re_word_at(sp, s->str_end, s->binary);
-          if (before != after) { pc++; continue; }
-        }
+        if (word_boundary_p(s->str, sp, s->str_end, s->binary)) { pc++; continue; }
         goto next;
 
       case RE_NWBOUND:
-        {
-          mrb_bool before = (sp > s->str) && mrb_re_word_before(s->str, sp, s->str_end, s->binary);
-          mrb_bool after = (sp < s->str_end) && mrb_re_word_at(sp, s->str_end, s->binary);
-          if (before == after) { pc++; continue; }
-        }
+        if (!word_boundary_p(s->str, sp, s->str_end, s->binary)) { pc++; continue; }
         goto next;
 
       case RE_MATCH:
@@ -1952,20 +1954,12 @@ bt_match(bt_state *m, const char *sp, uint32_t pc)
       break;
 
     case RE_WBOUND:
-      {
-        mrb_bool before = (sp > str) && mrb_re_word_before(str, sp, str_end, binary);
-        mrb_bool after = (sp < str_end) && mrb_re_word_at(sp, str_end, binary);
-        if (before == after) goto fail;
-      }
+      if (!word_boundary_p(str, sp, str_end, binary)) goto fail;
       pc++;
       break;
 
     case RE_NWBOUND:
-      {
-        mrb_bool before = (sp > str) && mrb_re_word_before(str, sp, str_end, binary);
-        mrb_bool after = (sp < str_end) && mrb_re_word_at(sp, str_end, binary);
-        if (before != after) goto fail;
-      }
+      if (word_boundary_p(str, sp, str_end, binary)) goto fail;
       pc++;
       break;
 
