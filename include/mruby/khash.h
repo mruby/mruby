@@ -24,6 +24,18 @@ typedef khint_t khiter_t;
 # define KHASH_INITIAL_SIZE 32
 #endif
 #define KHASH_MIN_SIZE 8
+
+/* The linkage of the kh_*_name functions KHASH_DECLARE and KHASH_DEFINE
+   make. A table is local to the file that defines it, so they are static
+   and the compiler drops those the file never calls; a program sharing one
+   table among files defines KH_FUNC_SCOPE as empty before including this. */
+#ifndef KH_FUNC_SCOPE
+# if defined(__GNUC__) || defined(__clang__)
+#  define KH_FUNC_SCOPE static __attribute__((unused))
+# else
+#  define KH_FUNC_SCOPE static
+# endif
+#endif
 #define KHASH_SMALL_LIMIT 4
 
 #define KH_UPPER_BOUND(x) ((x) - ((x)>>3))   /* 87.5% load factor */
@@ -105,18 +117,18 @@ static const uint8_t __m_either[] = {0x03, 0x0c, 0x30, 0xc0};
     return (uint8_t*)(h)->data + sizeof(khkey_t) * (h)->n_buckets +     \
            (kh_is_map ? sizeof(khval_t) * (h)->n_buckets : 0);          \
   }                                                                     \
-  kh_##name##_t *kh_init_##name##_size(mrb_state *mrb, khint_t size);   \
-  kh_##name##_t *kh_init_##name(mrb_state *mrb);                        \
-  void kh_destroy_##name(mrb_state *mrb, kh_##name##_t *h);             \
-  void kh_clear_##name(mrb_state *mrb, kh_##name##_t *h);               \
-  khint_t kh_get_##name(mrb_state *mrb, kh_##name##_t *h, khkey_t key);           \
-  khint_t kh_put_##name(mrb_state *mrb, kh_##name##_t *h, khkey_t key, int *ret); \
-  void kh_resize_##name(mrb_state *mrb, kh_##name##_t *h, khint_t new_n_buckets); \
-  void kh_del_##name(mrb_state *mrb, kh_##name##_t *h, khint_t x);                \
-  kh_##name##_t *kh_copy_##name(mrb_state *mrb, kh_##name##_t *h);                \
-  void kh_init_data_##name(mrb_state *mrb, kh_##name##_t *h, khint_t size);       \
-  void kh_destroy_data_##name(mrb_state *mrb, kh_##name##_t *h);                  \
-  void kh_replace_##name(mrb_state *mrb, kh_##name##_t *dst, const kh_##name##_t *src);
+  KH_FUNC_SCOPE kh_##name##_t *kh_init_##name##_size(mrb_state *mrb, khint_t size);   \
+  KH_FUNC_SCOPE kh_##name##_t *kh_init_##name(mrb_state *mrb);                        \
+  KH_FUNC_SCOPE void kh_destroy_##name(mrb_state *mrb, kh_##name##_t *h);             \
+  KH_FUNC_SCOPE void kh_clear_##name(mrb_state *mrb, kh_##name##_t *h);               \
+  KH_FUNC_SCOPE khint_t kh_get_##name(mrb_state *mrb, kh_##name##_t *h, khkey_t key);           \
+  KH_FUNC_SCOPE khint_t kh_put_##name(mrb_state *mrb, kh_##name##_t *h, khkey_t key, int *ret); \
+  KH_FUNC_SCOPE void kh_resize_##name(mrb_state *mrb, kh_##name##_t *h, khint_t new_n_buckets); \
+  KH_FUNC_SCOPE void kh_del_##name(mrb_state *mrb, kh_##name##_t *h, khint_t x);                \
+  KH_FUNC_SCOPE kh_##name##_t *kh_copy_##name(mrb_state *mrb, kh_##name##_t *h);                \
+  KH_FUNC_SCOPE void kh_init_data_##name(mrb_state *mrb, kh_##name##_t *h, khint_t size);       \
+  KH_FUNC_SCOPE void kh_destroy_data_##name(mrb_state *mrb, kh_##name##_t *h);                  \
+  KH_FUNC_SCOPE void kh_replace_##name(mrb_state *mrb, kh_##name##_t *dst, const kh_##name##_t *src);
 
 /* define kh_xxx_funcs
 
@@ -236,20 +248,20 @@ static const uint8_t __m_either[] = {0x03, 0x0c, 0x30, 0xc0};
     if (ret) *ret = 1;  /* New key */                                   \
     return h->size - 1;                                                 \
   }                                                                     \
-  kh_##name##_t *kh_init_##name##_size(mrb_state *mrb, khint_t size) {  \
+  KH_FUNC_SCOPE kh_##name##_t *kh_init_##name##_size(mrb_state *mrb, khint_t size) {  \
     kh_##name##_t *h = (kh_##name##_t*)mrb_calloc(mrb, 1, sizeof(kh_##name##_t)); \
     kh_init_data_##name(mrb, h, size);                                  \
     return h;                                                           \
   }                                                                     \
-  kh_##name##_t *kh_init_##name(mrb_state *mrb) {                       \
+  KH_FUNC_SCOPE kh_##name##_t *kh_init_##name(mrb_state *mrb) {                       \
     return kh_init_##name##_size(mrb, KHASH_INITIAL_SIZE);              \
   }                                                                     \
-  void kh_destroy_##name(mrb_state *mrb, kh_##name##_t *h)              \
+  KH_FUNC_SCOPE void kh_destroy_##name(mrb_state *mrb, kh_##name##_t *h)              \
   {                                                                     \
     kh_destroy_data_##name(mrb, h);                                     \
     mrb_free(mrb, h);                                                   \
   }                                                                     \
-  void kh_clear_##name(mrb_state *mrb, kh_##name##_t *h)                \
+  KH_FUNC_SCOPE void kh_clear_##name(mrb_state *mrb, kh_##name##_t *h)                \
   {                                                                     \
     (void)mrb;                                                          \
     if (h && h->data) {                                                 \
@@ -257,7 +269,7 @@ static const uint8_t __m_either[] = {0x03, 0x0c, 0x30, 0xc0};
       h->size = 0;                                                      \
     }                                                                   \
   }                                                                     \
-  khint_t kh_get_##name(mrb_state *mrb, kh_##name##_t *h, khkey_t key)  \
+  KH_FUNC_SCOPE khint_t kh_get_##name(mrb_state *mrb, kh_##name##_t *h, khkey_t key)  \
   {                                                                     \
     if (kh__is_small_##name(h)) {                                       \
       return kh__get_small_##name(mrb, h, key);                         \
@@ -286,14 +298,14 @@ static const uint8_t __m_either[] = {0x03, 0x0c, 0x30, 0xc0};
     }                                                                   \
     return kh_end(h);                                                   \
   }                                                                     \
-  void kh_resize_##name(mrb_state *mrb, kh_##name##_t *h, khint_t new_n_buckets) \
+  KH_FUNC_SCOPE void kh_resize_##name(mrb_state *mrb, kh_##name##_t *h, khint_t new_n_buckets) \
   {                                                                     \
     if (new_n_buckets < KHASH_MIN_SIZE)                                 \
       new_n_buckets = KHASH_MIN_SIZE;                                   \
     khash_power2(new_n_buckets);                                        \
     kh__rebuild_##name(mrb, h, new_n_buckets);                          \
   }                                                                     \
-  khint_t kh_put_##name(mrb_state *mrb, kh_##name##_t *h, khkey_t key, int *ret) \
+  KH_FUNC_SCOPE khint_t kh_put_##name(mrb_state *mrb, kh_##name##_t *h, khkey_t key, int *ret) \
   {                                                                     \
     if (kh__is_small_##name(h)) {                                       \
       return kh__put_small_##name(mrb, h, key, ret);                    \
@@ -352,7 +364,7 @@ static const uint8_t __m_either[] = {0x03, 0x0c, 0x30, 0xc0};
       return k;                                                         \
     }                                                                   \
   }                                                                     \
-  void kh_del_##name(mrb_state *mrb, kh_##name##_t *h, khint_t x)       \
+  KH_FUNC_SCOPE void kh_del_##name(mrb_state *mrb, kh_##name##_t *h, khint_t x)       \
   {                                                                     \
     (void)mrb;                                                          \
     if (kh__is_small_##name(h)) {                                       \
@@ -373,13 +385,13 @@ static const uint8_t __m_either[] = {0x03, 0x0c, 0x30, 0xc0};
       h->size--;                                                        \
     }                                                                   \
   }                                                                     \
-  kh_##name##_t *kh_copy_##name(mrb_state *mrb, kh_##name##_t *h)       \
+  KH_FUNC_SCOPE kh_##name##_t *kh_copy_##name(mrb_state *mrb, kh_##name##_t *h)       \
   {                                                                     \
     kh_##name##_t *h2 = (kh_##name##_t*)mrb_calloc(mrb, 1, sizeof(kh_##name##_t)); \
     kh_replace_##name(mrb, h2, h);                                      \
     return h2;                                                          \
   }                                                                     \
-  void kh_init_data_##name(mrb_state *mrb, kh_##name##_t *h, khint_t size) { \
+  KH_FUNC_SCOPE void kh_init_data_##name(mrb_state *mrb, kh_##name##_t *h, khint_t size) { \
     if (size <= KHASH_SMALL_LIMIT) {                                    \
       /* Start as small table */                                        \
       h->n_buckets = 0;  /* Small table marker */                       \
@@ -395,14 +407,14 @@ static const uint8_t __m_either[] = {0x03, 0x0c, 0x30, 0xc0};
       kh__alloc_##name(mrb, h);                                         \
     }                                                                   \
   }                                                                     \
-  void kh_destroy_data_##name(mrb_state *mrb, kh_##name##_t *h)         \
+  KH_FUNC_SCOPE void kh_destroy_data_##name(mrb_state *mrb, kh_##name##_t *h)         \
   {                                                                     \
     if (h && h->data) {                                                 \
       mrb_free(mrb, h->data);  /* Free only the data allocation */      \
       h->data = NULL;                                                   \
     }                                                                   \
   }                                                                     \
-  void kh_replace_##name(mrb_state *mrb, kh_##name##_t *dst, const kh_##name##_t *src) \
+  KH_FUNC_SCOPE void kh_replace_##name(mrb_state *mrb, kh_##name##_t *dst, const kh_##name##_t *src) \
   {                                                                     \
     if (!src || (src->n_buckets == 0 && src->size == 0)) {              \
       /* Empty source */                                                \
