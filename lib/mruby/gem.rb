@@ -536,7 +536,17 @@ module MRuby
           short = target.name.split('-').last
           pattern = /\Ahal-#{Regexp.escape(short)}-.+\z/
           overriders = select { |g| g != target && g.name =~ pattern }
-          next if overriders.empty?
+          if overriders.empty?
+            # A port that exports headers is one the gem's sources include,
+            # so without one the build would stop on a missing header.
+            if !target.port_dir && !target.port_exported_headers.empty?
+              ports = Dir.glob("#{target.dir}/ports/*/").map { |d| File.basename(d) }.sort
+              fail "'#{target.name}' needs a port, and build '#{target.build.name}' " +
+                   "selects none it ships (#{ports.join(', ')}); " +
+                   "set one with conf.ports, e.g. conf.ports :#{ports.first}"
+            end
+            next
+          end
           if overriders.size > 1
             fail "Multiple HAL providers for '#{target.name}': " +
                  overriders.map(&:name).join(", ")
