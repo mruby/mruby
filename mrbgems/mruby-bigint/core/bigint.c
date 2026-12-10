@@ -444,19 +444,11 @@ mpz_set_int(mpz_ctx_t *ctx, mpz_t *y, mrb_int v)
   }
   else /* if (v < 0) */ {
     y->sn = -1;
-    if (v == MRB_INT_MIN) u = v;
-    else u = -v;
+    u = -(mrb_uint)v;
   }
-#if MRB_INT_BIT > DIG_SIZE
-  if ((u & ~DIG_MASK) != 0) {
-    /* An mrb_int can be wider than two limbs; mpz_set_uint64() counts them.
-       It derives the sign from the magnitude, so keep the one v gave. */
-    short sn = y->sn;
-    mpz_set_uint64(ctx, y, u);
-    y->sn = sn;
-    return;
-  }
-#endif
+  /* every caller sets a small constant or a value that fits a limb (see
+     mpz_sub_int()); a wider one goes through mpz_from_int() */
+  mrb_assert((u & ~(mrb_uint)DIG_MASK) == 0);
   mpz_realloc(ctx, y, 1);
   y->p[0] = (mp_limb)u;
   y->sz = 1;
