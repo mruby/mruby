@@ -6472,8 +6472,10 @@ mpz_fdiv_q_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_uint e)
   }
 }
 
-mrb_value
-mrb_bint_lshift(mrb_state *mrb, mrb_value x, mrb_int width)
+/* x shifted `e` bits to the left, or to the right (rounding toward negative
+   infinity) unless `left` */
+static mrb_value
+bint_shift(mrb_state *mrb, mrb_value x, mrb_bool left, mrb_uint e)
 {
   mpz_t a, z;
   mp_limb abuf[MPZ_INT_LIMBS];
@@ -6482,55 +6484,31 @@ mrb_bint_lshift(mrb_state *mrb, mrb_value x, mrb_int width)
   if (zero_p(&a)) {
     return mrb_fixnum_value(0);
   }
-  if (width < 0) {
-    mrb_uint e = (mrb_uint)0 - (mrb_uint)width;
-    if (e / DIG_SIZE >= a.sz) {
-      return mrb_fixnum_value(a.sn < 0 && !uzero_p(&a) ? -1 : 0);
-    }
-    MPZ_CTX_INIT(mrb, ctx, pool);
-    mpz_init(ctx, &z);
-    mpz_fdiv_q_2exp(ctx, &z, &a, e);
-    return mrb_bint_new_mpz(ctx, &z);
+  if (!left && e / DIG_SIZE >= a.sz) {
+    return mrb_fixnum_value(a.sn < 0 && !uzero_p(&a) ? -1 : 0);
   }
-
+  if (left && e > MRB_BIGINT_BIT_LIMIT) {
+    mrb_raise(mrb, E_RANGE_ERROR, "shift width too large");
+  }
   MPZ_CTX_INIT(mrb, ctx, pool);
   mpz_init(ctx, &z);
-  mpz_mul_2exp(ctx, &z, &a, width);
+  if (left) mpz_mul_2exp(ctx, &z, &a, (mrb_int)e);
+  else mpz_fdiv_q_2exp(ctx, &z, &a, e);
   return mrb_bint_new_mpz(ctx, &z);
+}
+
+mrb_value
+mrb_bint_lshift(mrb_state *mrb, mrb_value x, mrb_int width)
+{
+  if (width < 0) return bint_shift(mrb, x, FALSE, (mrb_uint)0 - (mrb_uint)width);
+  return bint_shift(mrb, x, TRUE, (mrb_uint)width);
 }
 
 mrb_value
 mrb_bint_rshift(mrb_state *mrb, mrb_value x, mrb_int width)
 {
-  mpz_t a, z;
-  mp_limb abuf[MPZ_INT_LIMBS];
-
-  bint_operand(mrb, &x, &a, abuf);
-  if (zero_p(&a)) {
-    return mrb_fixnum_value(0);
-  }
-  if (width >= 0) {
-    mrb_uint e = (mrb_uint)width;
-    if (e / DIG_SIZE >= a.sz) {
-      return mrb_fixnum_value(a.sn < 0 && !uzero_p(&a) ? -1 : 0);
-    }
-    MPZ_CTX_INIT(mrb, ctx, pool);
-    mpz_init(ctx, &z);
-    mpz_fdiv_q_2exp(ctx, &z, &a, e);
-    return mrb_bint_new_mpz(ctx, &z);
-  }
-
-  if (uzero_p(&a)) {
-    return mrb_fixnum_value(0);
-  }
-  mrb_uint u = (mrb_uint)0 - (mrb_uint)width;
-  if (u > MRB_BIGINT_BIT_LIMIT) {
-    mrb_raise(mrb, E_RANGE_ERROR, "shift width too large");
-  }
-  MPZ_CTX_INIT(mrb, ctx, pool);
-  mpz_init(ctx, &z);
-  mpz_mul_2exp(ctx, &z, &a, (mrb_int)u);
-  return mrb_bint_new_mpz(ctx, &z);
+  if (width < 0) return bint_shift(mrb, x, TRUE, (mrb_uint)0 - (mrb_uint)width);
+  return bint_shift(mrb, x, FALSE, (mrb_uint)width);
 }
 
 void
