@@ -5840,20 +5840,11 @@ mrb_bint_mul_n(mrb_state *mrb, mrb_value x, mrb_value y)
 mrb_value
 mrb_bint_div(mrb_state *mrb, mrb_value x, mrb_value y)
 {
-  if (mrb_integer_p(y)) {
-    if (mrb_integer(y) == 0) mrb_int_zerodiv(mrb);
-    if (mrb_integer(y) == 1) {
-      return mrb_bigint_p(x) ? bint_norm_value(mrb, RBIGINT(x))
-                             : mrb_int_value(mrb, mrb_as_int(mrb, x));
-    }
+  /* callers answer a Float `y` themselves */
+  if (mrb_integer_p(y) && mrb_integer(y) == 1) {
+    return mrb_bigint_p(x) ? bint_norm_value(mrb, RBIGINT(x))
+                           : mrb_int_value(mrb, mrb_as_int(mrb, x));
   }
-#ifndef MRB_NO_FLOAT
-  if (mrb_float_p(y)) {
-    mrb_float v1 = mrb_bigint_p(x) ? mrb_bint_as_float(mrb, x) : (mrb_float)mrb_as_int(mrb, x);
-    mrb_float v2 = mrb_float(y);
-    return mrb_float_value(mrb,v1*v2);
-  }
-#endif
   mpz_t a, b, z;
   mp_limb abuf[MPZ_INT_LIMBS], bbuf[MPZ_INT_LIMBS];
 
@@ -5914,16 +5905,7 @@ mrb_bint_mul_ii(mrb_state *mrb, mrb_int x, mrb_int y)
 mrb_value
 mrb_bint_mod(mrb_state *mrb, mrb_value x, mrb_value y)
 {
-#ifndef MRB_NO_FLOAT
-  if (mrb_float_p(y)) {
-    mrb_float v1 = mrb_bint_as_float(mrb, x);
-    mrb_float v2 = mrb_float(y);
-    return mrb_float_value(mrb, fmod(v1, v2));
-  }
-#endif
-  if (mrb_integer_p(y) && mrb_integer(y) == 0) {
-    mrb_int_zerodiv(mrb);
-  }
+  /* callers answer a Float `y` themselves */
   mpz_t a, b, z;
   mp_limb abuf[MPZ_INT_LIMBS], bbuf[MPZ_INT_LIMBS];
   bint_operand(mrb, &x, &a, abuf);
@@ -5943,9 +5925,6 @@ mrb_bint_rem(mrb_state *mrb, mrb_value x, mrb_value y)
 {
   /* called from mrbgems/mruby-numeric-ext/src/numeric_ext.c */
   /* y should not be float */
-  if (mrb_integer_p(y) && mrb_integer(y) == 0) {
-    mrb_int_zerodiv(mrb);
-  }
   mpz_t a, b, z;
   mp_limb abuf[MPZ_INT_LIMBS], bbuf[MPZ_INT_LIMBS];
   bint_operand(mrb, &x, &a, abuf);
@@ -5965,9 +5944,6 @@ mrb_bint_divmod(mrb_state *mrb, mrb_value x, mrb_value y)
 {
   /* called from src/numeric.c */
   /* y should not be float */
-  if (mrb_integer_p(y) && mrb_integer(y) == 0) {
-    mrb_int_zerodiv(mrb);
-  }
   mpz_t a, b, c, d;
   mp_limb abuf[MPZ_INT_LIMBS], bbuf[MPZ_INT_LIMBS];
   bint_operand(mrb, &y, &b, bbuf);
