@@ -2298,3 +2298,26 @@ assert('Bigint bint_operand Fixnum LHS, single-limb gcd, lcm swap, and coprime R
     assert_equal big + 1, r_big_red.denominator
   end
 end
+
+assert('Bigint power-of-2 and all-ones squaring across limb boundaries (#8018)') do
+  # Cover Karatsuba+ sizes across both 16-bit and 32-bit limb boundaries
+  [511, 512, 513, 527, 528, 529, 543, 544, 545, 1023, 1024, 1025, 1055, 1056, 2048].each do |n|
+    p2 = 1 << n
+    assert_equal(1 << (2 * n), p2 * p2, "p2*p2 n=#{n}")
+    assert_equal(1 << (2 * n), (-p2) * (-p2), "(-p2)*(-p2) n=#{n}")
+
+    ones = p2 - 1
+    expected_ones_sq = (1 << (2 * n)) - (1 << (n + 1)) + 1
+    assert_equal expected_ones_sq, ones * ones, "ones*ones n=#{n}"
+    assert_equal expected_ones_sq, (-ones) * (-ones), "(-ones)*(-ones) n=#{n}"
+
+    if Integer.respond_to?(:sqrt)
+      assert_equal p2, Integer.sqrt(1 << (2 * n)), "isqrt 2^(2n) n=#{n}"
+      assert_equal ones, Integer.sqrt((1 << (2 * n)) - 1), "isqrt 2^(2n)-1 n=#{n}"
+      assert_equal ones, Integer.sqrt(expected_ones_sq), "isqrt (2^n-1)^2 n=#{n}"
+    end
+  end
+
+  # Left shift with unnormalized small operand uses exact bit length
+  assert_equal(1 << 200, BigintTest.unnormalized(1) << 200)
+end
