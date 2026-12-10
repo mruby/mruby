@@ -2321,3 +2321,22 @@ assert('Bigint power-of-2 and all-ones squaring across limb boundaries (#8018)')
   # Left shift with unnormalized small operand uses exact bit length
   assert_equal(1 << 200, BigintTest.unnormalized(1) << 200)
 end
+
+assert('Bigint sparse multiplication respects bit limit') do
+  # Use >= 101 limbs (32-bit) / >= 201 limbs (16-bit) so u >= TOOM3_THRESHOLD
+  # and stays positive so mpz_sparse_p selects mpz_mul_sparse for every case.
+  u = (1 << 3200) + (1 << 1024) + 1
+  expected = (1 << 3201) + (1 << 3200) + (1 << 1025) + (1 << 1024) + 3
+  assert_equal expected, u * 3
+  assert_equal expected, 3 * u
+  assert_equal(-expected, u * -3)
+  assert_equal(-expected, (-3) * u)
+  assert_equal 0, u * 0
+  assert_equal 0, 0 * u
+
+  # Also exercise multi-limb dense operand (both positive and negative)
+  d = (1 << 128) + 7
+  expected_big = (d << 3200) + (d << 1024) + d
+  assert_equal expected_big, u * d
+  assert_equal(-expected_big, u * -d)
+end

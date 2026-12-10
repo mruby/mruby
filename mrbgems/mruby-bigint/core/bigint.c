@@ -26,6 +26,11 @@
 #define imin(x,y) (((x)<(y))?(x):(y))
 #define dg(x,i) (((size_t)i < (x)->sz)?(x)->p[i]:0)
 
+/* Maximum bits for bigint operations (128MB of limb data) */
+#ifndef MRB_BIGINT_BIT_LIMIT
+#define MRB_BIGINT_BIT_LIMIT (128 * 1024 * 1024 * (size_t)8)
+#endif
+
 /* Forward declarations */
 static void mpz_mul_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e);
 static void mpz_div_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, size_t e);
@@ -1852,6 +1857,19 @@ mpz_mul_sparse_body(mrb_state *mrb, void *userdata)
 static void
 mpz_mul_sparse(mpz_ctx_t *ctx, mpz_t *w, mpz_t *sparse, mpz_t *dense)
 {
+  if (zero_p(sparse) || uzero_p(sparse) || zero_p(dense) || uzero_p(dense)) {
+    zero(w);
+    return;
+  }
+  /* Validate the largest shift (highest set bit of sparse) before allocating
+     scratch or result limbs, matching mpz_mul_2exp's limit check. */
+  size_t top_shift = mpz_bits(sparse) - 1;
+  size_t dense_bits = mpz_bits(dense);
+  if ((uint64_t)top_shift > MRB_BIGINT_BIT_LIMIT ||
+      (uint64_t)dense_bits > (uint64_t)MRB_BIGINT_BIT_LIMIT - (uint64_t)top_shift) {
+    mrb_state *mrb = MPZ_MRB(ctx);
+    mrb_raise(mrb, E_RANGE_ERROR, "shift width too large");
+  }
   struct mpz_mul_sparse_data d = {ctx, w, sparse, dense, {0,0,0}, {0,0,0}};
   mrb_value exc;
   MRB_ENSURE(MPZ_MRB(ctx), exc, mpz_mul_sparse_body, &d) {
@@ -3959,11 +3977,6 @@ mpz_get_int(mpz_t *y, mrb_int *v)
   }
   return TRUE;
 }
-
-/* Maximum bits for bigint operations (128MB of limb data) */
-#ifndef MRB_BIGINT_BIT_LIMIT
-#define MRB_BIGINT_BIT_LIMIT (128 * 1024 * 1024 * (size_t)8)
-#endif
 
 static void
 mpz_mul_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e)
