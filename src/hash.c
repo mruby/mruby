@@ -2630,8 +2630,10 @@ mrb_hash_rassoc(mrb_state *mrb, mrb_value hash)
 }
 
 /* 15.2.13.4.1 */
+/* Hash#== (eql FALSE) and Hash#eql? (eql TRUE): the same walk, comparing
+   the values by == or by eql? */
 static mrb_value
-mrb_hash_equal(mrb_state *mrb, mrb_value hash)
+hash_equal(mrb_state *mrb, mrb_value hash, mrb_bool eql)
 {
   mrb_value hash2 = mrb_get_arg1(mrb);
 
@@ -2651,7 +2653,7 @@ mrb_hash_equal(mrb_state *mrb, mrb_value hash)
 
   /* A pair already being compared is taken as equal, as in CRuby's
      recursive_equal(), and the other elements decide the outcome. */
-  if (MRB_RECURSIVE_BINARY_FUNC_P(mrb, MRB_OPSYM(eq), hash, hash2)) {
+  if (MRB_RECURSIVE_BINARY_FUNC_P(mrb, eql ? MRB_SYM_Q(eql) : MRB_OPSYM(eq), hash, hash2)) {
     return mrb_true_value();
   }
 
@@ -2672,13 +2674,19 @@ mrb_hash_equal(mrb_state *mrb, mrb_value hash)
     /* the lookup's eql? can vacate this slot of h1 without moving its size */
     entry_check_vacated(mrb, entry, stored);
     H_CHECK_MODIFIED(mrb, h1) {
-      if (!mrb_equal(mrb, entry->val, val2)) {
+      if (!(eql ? mrb_eql(mrb, entry->val, val2) : mrb_equal(mrb, entry->val, val2))) {
         return mrb_false_value();
       }
     }
   }
 
   return mrb_true_value();
+}
+
+static mrb_value
+mrb_hash_equal(mrb_state *mrb, mrb_value hash)
+{
+  return hash_equal(mrb, hash, FALSE);
 }
 
 /*
@@ -2691,52 +2699,7 @@ mrb_hash_equal(mrb_state *mrb, mrb_value hash)
 static mrb_value
 mrb_hash_eql(mrb_state *mrb, mrb_value hash)
 {
-  mrb_value hash2 = mrb_get_arg1(mrb);
-
-  if (mrb_obj_equal(mrb, hash, hash2)) return mrb_true_value();
-  if (!mrb_hash_p(hash2)) {
-    return mrb_false_value();
-  }
-  if (mrb_hash_size(mrb, hash) != mrb_hash_size(mrb, hash2)) {
-    return mrb_false_value();
-  }
-  /* as in CRuby, hashes that tell their keys apart differently are equal
-     only when both are empty */
-  if (mrb_hash_size(mrb, hash) > 0 &&
-      h_identity_p(mrb_hash_ptr(hash)) != h_identity_p(mrb_hash_ptr(hash2))) {
-    return mrb_false_value();
-  }
-
-  /* A pair already being compared is taken as equal, as in CRuby's
-     recursive_equal(), and the other elements decide the outcome. */
-  if (MRB_RECURSIVE_BINARY_FUNC_P(mrb, MRB_SYM_Q(eql), hash, hash2)) {
-    return mrb_true_value();
-  }
-
-  struct RHash *h1 = mrb_hash_ptr(hash);
-  struct RHash *h2 = mrb_hash_ptr(hash2);
-
-  H_EACH(h1, entry) {
-    mrb_value val2;
-    mrb_value stored = entry->key;
-    mrb_bool found;
-
-    H_CHECK_MODIFIED(mrb, h1) {
-      found = h_get(mrb, h2, stored, &val2);
-    }
-    if (!found) {
-      return mrb_false_value();
-    }
-    /* the lookup's eql? can vacate this slot of h1 without moving its size */
-    entry_check_vacated(mrb, entry, stored);
-    H_CHECK_MODIFIED(mrb, h1) {
-      if (!mrb_eql(mrb, entry->val, val2)) {
-        return mrb_false_value();
-      }
-    }
-  }
-
-  return mrb_true_value();
+  return hash_equal(mrb, hash, TRUE);
 }
 
 /* ---------------------------*/
