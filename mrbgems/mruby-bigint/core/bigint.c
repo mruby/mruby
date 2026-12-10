@@ -3976,8 +3976,12 @@ mpz_mul_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e)
   }
   else {
     /* Check shift width before narrowing to size_t or computing result bits */
-    if (e < 0 || (uint64_t)e > MRB_BIGINT_BIT_LIMIT ||
-        mpz_bits(x) > MRB_BIGINT_BIT_LIMIT - (size_t)e) {
+    if (e < 0 ||
+#if MRB_INT_MAX > SIZE_MAX
+        (uint64_t)e > (uint64_t)SIZE_MAX ||
+#endif
+        (uint64_t)e > MRB_BIGINT_BIT_LIMIT ||
+        mpz_bits(x) > (uint64_t)MRB_BIGINT_BIT_LIMIT - (uint64_t)e) {
       mrb_state *mrb = MPZ_MRB(ctx);
       mrb_raise(mrb, E_RANGE_ERROR, "shift width too large");
     }
