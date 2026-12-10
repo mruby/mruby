@@ -117,12 +117,24 @@ static const char*
 skip_to_prefix(const mrb_regexp_pattern *pat, const char *sp, const char *str_end)
 {
   if (pat->prefix_len == 0) return sp;
-  return find_prefix(pat->prefix, pat->prefix_len, sp, str_end);
+  return find_prefix(RE_PAT_PREFIX(pat), pat->prefix_len, sp, str_end);
 }
 
-/* Check if a byte is in the first-byte bitmap */
+/* Check if a byte is in the first-byte bitmap (when first_byte_count == 0) */
 #define FIRST_BYTE_OK(pat, ch) \
   ((pat)->first_bytes[(ch) >> 3] & (1 << ((ch) & 7)))
+
+/* Check if a byte is in the pattern's first-byte set (inline array or bitmap). */
+static inline mrb_bool
+first_byte_ok(const mrb_regexp_pattern *pat, uint8_t ch)
+{
+  int n = pat->first_byte_count;
+  if (n == 0) return FIRST_BYTE_OK(pat, ch) != 0;
+  for (int i = 0; i < n; i++) {
+    if (ch == pat->first_byte[i]) return TRUE;
+  }
+  return FALSE;
+}
 
 /*
  * Skip to the next position a match could start at, per the first-byte set.
@@ -231,7 +243,7 @@ skip_to_candidate(const mrb_regexp_pattern *pat, const char *str,
   for (;;) {
     if (pat->required_len > 0) {
       if (!*req_pos || sp > *req_pos) {
-        *req_pos = find_prefix(pat->required, pat->required_len, sp, str_end);
+        *req_pos = find_prefix(RE_PAT_REQUIRED(pat), pat->required_len, sp, str_end);
         if (!*req_pos) return NULL;
       }
       if (pat->required_max_off != UINT32_MAX &&
@@ -863,31 +875,87 @@ keep_apply(const mrb_regexp_pattern *pat, int *caps)
   caps[k] = attempt;
 }
 
+/* Compute tight thread-list capacity from the pattern's consuming instructions.
+   Only consuming ops (RE_CHAR/RE_BYTE/RE_ANY/RE_ANY_NL/RE_CLASS/RE_NCLASS) ever
+   enqueue into curr/next. At a step sp, curr holds at most ncons * pass_span
+   threads carried from sp-1 (or 2 * ncons * pass_span when multi-byte consumers
+   carry a prior lead byte's deferred threads alongside a continuation byte's
+   new generation), plus up to ncons threads seeded by the new attempt at sp.
+   Always >= 1 so empty-match patterns never allocate a 0-length list. */
+static int
+pike_list_capa(const mrb_regexp_pattern *pat)
+{
+  uint32_t ncons = 0;
+  mrb_bool has_mb = FALSE;
+  for (uint32_t i = 0; i < pat->code_len; i++) {
+    switch (pat->code[i].op) {
+    case RE_CHAR:
+    case RE_BYTE:
+      ncons++;
+      break;
+    case RE_ANY:
+    case RE_ANY_NL:
+    case RE_CLASS:
+    case RE_NCLASS:
+      ncons++;
+      has_mb = TRUE;
+      break;
+    default:
+      break;
+    }
+  }
+  if (ncons == 0) return 1;
+  int max_capa = RE_LIST_CAPA(pat->code_len, pat->loop_depth);
+  uint32_t pass_span = RE_PASS_SPAN(pat->loop_depth);
+  uint32_t mult = (has_mb ? 2 * pass_span : pass_span) + 1;
+  if (ncons > (uint32_t)max_capa / mult) return max_capa;
+  int capa = (int)(ncons * mult);
+  return capa < max_capa ? capa : max_capa;
+}
+
+/* Single-block layout for pike_vm buffers: [t0 (list_capa) | t1 (list_capa) |
+   visited (code_len + 1)]. re_thread contains a uint32_t and pointer, so its
+   size is always a multiple of sizeof(uint32_t) and visited is naturally aligned. */
+mrb_static_assert(sizeof(re_thread) % sizeof(uint32_t) == 0,
+                  "re_thread size must keep trailing uint32_t[] aligned");
+
+static void*
+pike_vm_block_alloc(mrb_state *mrb, uint32_t code_len, int list_capa)
+{
+  size_t vsize = sizeof(uint32_t) * ((size_t)code_len + 1);
+  if ((size_t)list_capa > (SIZE_MAX - vsize) / (2 * sizeof(re_thread))) {
+    return NULL;
+  }
+  size_t tbytes = 2 * sizeof(re_thread) * (size_t)list_capa;
+  void *blk = mrb_malloc_simple(mrb, tbytes + vsize);
+  if (!blk) return NULL;
+  memset((char*)blk + tbytes, 0, vsize);
+  return blk;
+}
+
+static inline void
+pike_vm_block_split(void *blk, int list_capa,
+                    re_thread **t0, re_thread **t1, uint32_t **visited)
+{
+  re_thread *base = (re_thread*)blk;
+  *t0 = base;
+  *t1 = base + list_capa;
+  *visited = (uint32_t*)(base + 2 * (size_t)list_capa);
+}
+
 /* The cached VM state is allocated at the pattern's first pike_vm search
    rather than at compile time. Most compiled Regexp literals are never
    searched, or run on the literal or backtracking paths and never read this
    state; a long alternation's thread lists can otherwise hold megabytes
-   unused. A refusal leaves the cache NULL, and the search falls back to its
-   own per-call buffers as one that finds the cache in use does. */
+   unused. A refusal leaves the cache NULL, and the search stops with RE_NOMEM. */
 static mrb_bool
 cache_alloc(mrb_state *mrb, mrb_regexp_pattern *mpat, int list_capa)
 {
-  size_t vsize = sizeof(uint32_t) * ((size_t)mpat->code_len + 1);
-  uint32_t *visited = (uint32_t*)mrb_malloc_simple(mrb, vsize);
-  void *t0 = mrb_malloc_simple(mrb, sizeof(re_thread) * list_capa);
-  void *t1 = mrb_malloc_simple(mrb, sizeof(re_thread) * list_capa);
-  if (!visited || !t0 || !t1) {
-    mrb_free(mrb, visited);
-    mrb_free(mrb, t0);
-    mrb_free(mrb, t1);
-    return FALSE;
-  }
-  memset(visited, 0, vsize);
+  void *blk = pike_vm_block_alloc(mrb, mpat->code_len, list_capa);
+  if (!blk) return FALSE;
   mpat->cached_gen = 0;
-  mpat->cached_threads[0] = t0;
-  mpat->cached_threads[1] = t1;
   mpat->cached_list_capa = list_capa;
-  mpat->cached_visited = visited;
+  mpat->cached_vm = blk;
   return TRUE;
 }
 
@@ -907,17 +975,16 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
   int nvis = ncap;  /* the slots the caller is answered; a \K's pair is past them */
   if (pat->keep_slot) ncap += 2;
 
-  int list_capa = RE_LIST_CAPA(pat->code_len, pat->loop_depth);
-
-  mrb_bool match_only = (captures == NULL || captures_size == 0);
-  mrb_bool no_pool = match_only || (ncap == 2);
-
   /* Use cached VM state if available (avoids malloc per call). Whether this
      search may have it is decided here, since it decides what there is left
      to allocate; the claim itself is made below, once nothing is left to
      ask for. */
   mrb_regexp_pattern *mpat = (mrb_regexp_pattern*)pat;  /* for cache_in_use flag */
   mrb_bool use_cache = !mpat->cache_in_use;
+  int list_capa = mpat->cached_vm ? mpat->cached_list_capa : pike_list_capa(pat);
+
+  mrb_bool match_only = (captures == NULL || captures_size == 0);
+  mrb_bool no_pool = match_only || (ncap == 2);
 
   pike_state s;
   s.mrb = mrb;
@@ -953,19 +1020,23 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
     s.cap_pool = s.pool_inline;
   }
   else {
+    int inline_capa = RE_POOL_INLINE / ncap;
     s.pool_capa = list_capa * 2;
     /* What the state holds inline is where the pool starts whenever a handful
        of slots fit there, even if the program could ask for more: a search
        holds a slot per live thread, which is a few for most patterns on most
        subjects, and pool_grow() moves the pool to the heap the step it needs
        more. Starting it on the heap at its largest size cost every search an
-       allocation, which a short subject spent more time on than on matching. */
-    if (RE_POOL_INLINE / ncap >= 4 &&
-        (size_t)s.pool_capa * ncap > RE_POOL_INLINE) {
-      s.pool_capa = RE_POOL_INLINE / ncap;
+       allocation, which a short subject spent more time on than on matching.
+       Always give an inline pool its full available RE_POOL_INLINE / ncap
+       capacity so a tighter list_capa does not trigger premature heap growth. */
+    if (inline_capa >= 4 || (size_t)s.pool_capa * ncap <= RE_POOL_INLINE) {
+      s.pool_capa = inline_capa;
+      s.cap_pool = s.pool_inline;
     }
-    if ((size_t)s.pool_capa * ncap <= RE_POOL_INLINE) s.cap_pool = s.pool_inline;
-    else s.cap_pool = (int*)mrb_malloc_simple(mrb, sizeof(int) * s.pool_capa * ncap);
+    else {
+      s.cap_pool = (int*)mrb_malloc_simple(mrb, sizeof(int) * s.pool_capa * ncap);
+    }
   }
   if (!match_only) {
     if (ncap <= RE_RESULT_INLINE) s.result_caps = s.result_inline;
@@ -975,6 +1046,7 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
   else if (s.result_caps) memset(s.result_caps, -1, sizeof(int) * ncap);
 
   re_threadlist curr, next;
+  void *temp_vm = NULL;
   s.visited = NULL;
   curr.threads = next.threads = NULL;
   curr.capa = next.capa = 0;
@@ -984,8 +1056,9 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
   }
   else {
     /* The first search to hold the cache takes it; see cache_alloc(). */
-    if (use_cache && !mpat->cached_visited && !cache_alloc(mrb, mpat, list_capa)) {
+    if (use_cache && !mpat->cached_vm && !cache_alloc(mrb, mpat, list_capa)) {
       use_cache = FALSE;
+      s.nomem = TRUE;
     }
     if (use_cache) {
       /* The marks the searches before this one left are all below the key the
@@ -993,7 +1066,8 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
          as unmarked without clearing them: a short search would otherwise
          spend more on the clearing than on the program. advance_gen() clears
          them once the keys come near the top. */
-      s.visited = mpat->cached_visited;
+      pike_vm_block_split(mpat->cached_vm, mpat->cached_list_capa,
+                          &curr.threads, &next.threads, &s.visited);
       s.gen = mpat->cached_gen;
       /* A search that ends before its first step, every position skipped,
          never runs advance_gen() and still hands its whole key range on, so a
@@ -1005,19 +1079,16 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
         s.gen = 0;
       }
       s.key_max = s.gen + s.pass_span - 1;
-      curr.threads = (re_thread*)mpat->cached_threads[0];
-      next.threads = (re_thread*)mpat->cached_threads[1];
       curr.capa = next.capa = mpat->cached_list_capa;
     }
-    else {
-      s.visited = (uint32_t*)mrb_malloc_simple(mrb, vsize);
-      curr.threads = (re_thread*)mrb_malloc_simple(mrb, sizeof(re_thread) * list_capa);
-      next.threads = (re_thread*)mrb_malloc_simple(mrb, sizeof(re_thread) * list_capa);
-      if (!s.visited || !curr.threads || !next.threads) {
+    else if (!s.nomem) {
+      temp_vm = pike_vm_block_alloc(mrb, pat->code_len, list_capa);
+      if (!temp_vm) {
         s.nomem = TRUE;
       }
       else {
-        memset(s.visited, 0, vsize);
+        pike_vm_block_split(temp_vm, list_capa,
+                            &curr.threads, &next.threads, &s.visited);
         curr.capa = next.capa = list_capa;
       }
     }
@@ -1231,9 +1302,7 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
     mpat->cache_in_use = FALSE;
   }
   else {
-    mrb_free(mrb, curr.threads);
-    mrb_free(mrb, next.threads);
-    mrb_free(mrb, s.visited);
+    mrb_free(mrb, temp_vm);
   }
   if (s.cap_pool != s.pool_inline) mrb_free(mrb, s.cap_pool);
   if (s.result_caps != s.result_inline) mrb_free(mrb, s.result_caps);
@@ -2372,8 +2441,9 @@ literal_exec(const mrb_regexp_pattern *pat,
   mrb_int plen = pat->prefix_len;
   const char *scan_end = (str_end - start_cap > plen) ? start_cap + plen : str_end;
 
+  const uint8_t *prefix = RE_PAT_PREFIX(pat);
   while (sp <= start_cap && scan_end - sp >= plen) {
-    const char *found = find_prefix(pat->prefix, plen, sp, scan_end);
+    const char *found = find_prefix(prefix, plen, sp, scan_end);
     if (!found || found > start_cap) return 0;
     if (!binary && mrb_re_char_interior_p(str, found, str_end)) {
       sp = found + 1;  /* not a char boundary, same rule as the other engines */
@@ -2414,12 +2484,12 @@ exec_range(mrb_state *mrb, const mrb_regexp_pattern *pat,
     const char *str_end = str + len;
     if (pat->prefix_len > 0) {
       if (str_end - sp < pat->prefix_len ||
-          memcmp(sp, pat->prefix, pat->prefix_len) != 0) {
+          memcmp(sp, RE_PAT_PREFIX(pat), pat->prefix_len) != 0) {
         return 0;
       }
     }
     else if (pat->has_first_bytes) {
-      if (sp >= str_end || !FIRST_BYTE_OK(pat, (uint8_t)*sp)) {
+      if (sp >= str_end || !first_byte_ok(pat, (uint8_t)*sp)) {
         return 0;
       }
     }
@@ -2430,7 +2500,7 @@ exec_range(mrb_state *mrb, const mrb_regexp_pattern *pat,
      stays live across the search loop. */
   const char *req_pos = NULL;
   if (pat->required_len > 0 && start >= 0 && start <= len) {
-    req_pos = find_prefix(pat->required, pat->required_len, str + start, str + len);
+    req_pos = find_prefix(RE_PAT_REQUIRED(pat), pat->required_len, str + start, str + len);
     if (!req_pos) return 0;
   }
   if (pat->has_backref || pat->needs_backtrack) {
@@ -2500,7 +2570,7 @@ mrb_re_rexec(mrb_state *mrb, const mrb_regexp_pattern *pat,
   if (pat->is_literal) {
     mrb_int plen = pat->prefix_len;
     if (len < plen) return 0;
-    const uint8_t *prefix = pat->prefix;
+    const uint8_t *prefix = RE_PAT_PREFIX(pat);
     uint8_t first = prefix[0];
     uint8_t last_b = prefix[plen - 1];
     const char *str_end = str + len;
