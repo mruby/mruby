@@ -894,23 +894,29 @@ posix_class_find(const char *name, size_t len)
   return -1;
 }
 
+/* The slot of shorthand `\ch` -- its re_posix_table[] index times two, plus
+   one for the negated uppercase form -- or -1 when `ch` names none. */
+static int
+shorthand_slot(int ch)
+{
+  int idx;
+  switch (ch | 0x20) {
+  case 'd': idx = RE_POSIX_DIGIT; break;
+  case 'w': idx = RE_POSIX_WORD; break;
+  case 's': idx = RE_POSIX_SPACE; break;
+  case 'h': idx = RE_POSIX_XDIGIT; break;
+  default: return -1;
+  }
+  return idx * 2 + (ch < 'a');
+}
+
 static void
 class_add_shorthand(re_charclass *cc, int ch)
 {
-  int idx;
-  mrb_bool neg = FALSE;
-  switch (ch) {
-  case 'd': idx = RE_POSIX_DIGIT; break;
-  case 'D': idx = RE_POSIX_DIGIT; neg = TRUE; break;
-  case 'w': idx = RE_POSIX_WORD; break;
-  case 'W': idx = RE_POSIX_WORD; neg = TRUE; break;
-  case 's': idx = RE_POSIX_SPACE; break;
-  case 'S': idx = RE_POSIX_SPACE; neg = TRUE; break;
-  case 'h': idx = RE_POSIX_XDIGIT; break;
-  case 'H': idx = RE_POSIX_XDIGIT; neg = TRUE; break;
-  default: return;
-  }
-  const uint8_t *bm = re_posix_table[idx].bits;
+  int slot = shorthand_slot(ch);
+  if (slot < 0) return;
+  mrb_bool neg = slot & 1;
+  const uint8_t *bm = re_posix_table[slot >> 1].bits;
   for (int i = 0; i < RE_CLASS_BITMAP_SIZE; i++) {
     cc->bitmap[i] |= neg ? (uint8_t)~bm[i] : bm[i];
   }
@@ -1586,13 +1592,7 @@ static mrb_bool
 at_shorthand_class(const char *src, const char *end)
 {
   if (*src != '\\' || src + 1 >= end) return FALSE;
-  switch (src[1]) {
-  case 'd': case 'D': case 'w': case 'W':
-  case 's': case 'S': case 'h': case 'H':
-    return TRUE;
-  default:
-    return FALSE;
-  }
+  return shorthand_slot((uint8_t)src[1]) >= 0;
 }
 
 /* Put the POSIX type `idx` (from re_posix_table[]) into the operand being read,
@@ -2131,8 +2131,7 @@ parse_class_operand(re_compiler *c, re_class_level *lv)
         reject_set_as_range_start(c);
         continue;
       }
-      if (esc == 'd' || esc == 'D' || esc == 'w' || esc == 'W' ||
-          esc == 's' || esc == 'S' || esc == 'h' || esc == 'H') {
+      if (shorthand_slot(esc) >= 0) {
         next_char(c);  /* '\\' */
         next_char(c);  /* spec  */
         class_add_shorthand((esc == 'w' || esc == 'W') ? ascii_set : cc, esc);
@@ -3984,23 +3983,12 @@ compile_atom(re_compiler *c)
         emit_char(c, (uint8_t)parse_escape(c));
       }
     }
-    else if (ch == 'd' || ch == 'D' || ch == 'w' || ch == 'W' ||
-             ch == 's' || ch == 'S' || ch == 'h' || ch == 'H') {
+    else if (shorthand_slot(ch) >= 0) {
       /* class_add_shorthand already builds the complemented set for the
          uppercase forms (\D, \W, \S, \H include utf8_any), so always emit
          RE_CLASS. Emitting RE_NCLASS here would negate a second time. */
       next_char(c);
-      int slot;
-      switch (ch) {
-      case 'd': slot = 0; break;
-      case 'D': slot = 1; break;
-      case 'w': slot = 2; break;
-      case 'W': slot = 3; break;
-      case 's': slot = 4; break;
-      case 'S': slot = 5; break;
-      case 'h': slot = 6; break;
-      default:  slot = 7; break;
-      }
+      int slot = shorthand_slot(ch);
       uint16_t id;
       if (c->shorthand_id[slot]) {
         id = (uint16_t)(c->shorthand_id[slot] - 1);
