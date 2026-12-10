@@ -6718,32 +6718,47 @@ mrb_bint_2comp(mrb_state *mrb, mrb_value x)
 }
 
 #ifdef MRB_USE_RATIONAL
-void
+/* Reduce the fraction *xp / *yp (Integers or Bigints) to lowest terms
+   with a positive denominator, both halves normalized; FALSE, leaving them
+   as they are, when the denominator is zero. */
+mrb_bool
 mrb_bint_reduce(mrb_state *mrb, mrb_value *xp, mrb_value *yp)
 {
   mpz_t r, x, y, a, b;
+  mp_limb xbuf[MPZ_INT_LIMBS], ybuf[MPZ_INT_LIMBS];
+
+  bint_operand(mrb, xp, &x, xbuf);
+  bint_operand(mrb, yp, &y, ybuf);
+  if (zero_p(&y) || uzero_p(&y)) return FALSE;
+
   MPZ_CTX_INIT(mrb, ctx, pool);
-
   mpz_init(ctx, &r);
-  bint_as_mpz(RBIGINT(*xp), &x);
-  bint_as_mpz(RBIGINT(*yp), &y);
-
   mpz_gcd(ctx, &r, &x, &y);
-  if (r.sz == 1 && r.p[0] == 1) {
+  mrb_bool coprime = (r.sz == 1 && r.p[0] == 1);
+  if (coprime && y.sn > 0) {
+    /* already in lowest terms: only demote what fits */
     mpz_clear(ctx, &r);
-    return;
+    if (mrb_bigint_p(*xp)) *xp = bint_norm_value(mrb, RBIGINT(*xp));
+    if (mrb_bigint_p(*yp)) *yp = bint_norm_value(mrb, RBIGINT(*yp));
+    return TRUE;
   }
-
   mpz_init(ctx, &a); mpz_init(ctx, &b);
-  mpz_mdiv(ctx, &a, &x, &r);
-  mpz_mdiv(ctx, &b, &y, &r);
-
+  if (coprime) {
+    mpz_set(ctx, &a, &x);
+    mpz_set(ctx, &b, &y);
+  }
+  else {
+    mpz_mdiv(ctx, &a, &x, &r);
+    mpz_mdiv(ctx, &b, &y, &r);
+  }
   mpz_clear(ctx, &r);
-
-  struct RBigint *b1 = bint_new(ctx, &a);
-  struct RBigint *b2 = bint_new(ctx, &b);
-  *xp = mrb_obj_value(b1);
-  *yp = mrb_obj_value(b2);
+  if (b.sn < 0) {
+    a.sn = -a.sn;
+    b.sn = -b.sn;
+  }
+  *xp = mrb_bint_new_mpz(ctx, &a);
+  *yp = mrb_bint_new_mpz(ctx, &b);
+  return TRUE;
 }
 #endif
 

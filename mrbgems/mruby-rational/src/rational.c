@@ -13,7 +13,7 @@ mrb_value mrb_complex_sub(mrb_state *mrb, mrb_value, mrb_value);
 mrb_value mrb_complex_mul(mrb_state *mrb, mrb_value, mrb_value);
 mrb_value mrb_complex_div(mrb_state *mrb, mrb_value, mrb_value);
 mrb_value mrb_bint_mul_n(mrb_state *mrb, mrb_value x, mrb_value y);
-void mrb_bint_reduce(mrb_state *mrb, mrb_value *x, mrb_value *y);
+mrb_bool mrb_bint_reduce(mrb_state *mrb, mrb_value *x, mrb_value *y);
 
 #ifdef MRB_USE_BIGINT
 struct mrb_rational {
@@ -271,24 +271,11 @@ i_gcd(mrb_int x, mrb_int y)
 static mrb_value
 rational_new_b(mrb_state *mrb, mrb_value n, mrb_value d)
 {
-  /* bigint check */
-  mrb_assert(mrb_bigint_p(n));
-  d = mrb_as_bint(mrb, d);
-  mrb_int cmp = mrb_bint_cmp(mrb, d, ZERO);
-  if (cmp == 0) {
+  /* lowest terms with a positive denominator, halves that fit mrb_int
+     demoted the way bint_norm() would */
+  if (!mrb_bint_reduce(mrb, &n, &d)) {
     rat_zerodiv(mrb);
   }
-  /* negative */
-  if (cmp < 0) {
-    n = mrb_bint_neg(mrb, n);
-    d = mrb_bint_neg(mrb, d);
-  }
-  /* normalize (n/gcd, d/gcd) */
-  mrb_bint_reduce(mrb, &n, &d);
-  /* demote halves that now fit mrb_int, the same way bint_norm() would;
-     mrb_bint_reduce() itself hands back bigint objects unconditionally */
-  n = mrb_bint_mul(mrb, n, ONE);
-  d = mrb_bint_mul(mrb, d, ONE);
   struct RClass *c = mrb_class_get_id(mrb, MRB_SYM(Rational));
   struct RBasic *rat;
   if (!mrb_bigint_p(n) && !mrb_bigint_p(d)) {
@@ -322,9 +309,7 @@ mrb_rational_new(mrb_state *mrb, mrb_int nume, mrb_int deno)
   }
   if (nume == MRB_INT_MIN || deno == MRB_INT_MIN) {
 #ifdef RAT_BIGINT
-    mrb_value num = mrb_as_bint(mrb, mrb_int_value(mrb, nume));
-    mrb_value den = mrb_as_bint(mrb, mrb_int_value(mrb, deno));
-    return rational_new_b(mrb, num, den);
+    return rational_new_b(mrb, mrb_int_value(mrb, nume), mrb_int_value(mrb, deno));
 #else
     rat_overflow(mrb);
 #endif
@@ -427,7 +412,7 @@ rational_new_f(mrb_state *mrb, mrb_float f)
       rat_overflow(mrb);
 #else
       mrb_value d = mrb_bint_lshift(mrb, mrb_bint_new_int(mrb, deno), neg_exp);
-      return rational_new_b(mrb, mrb_bint_new_int(mrb, nume), d);
+      return rational_new_b(mrb, mrb_int_value(mrb, nume), d);
 #endif
     }
     deno = temp;
@@ -584,7 +569,7 @@ rational_new(mrb_state *mrb, mrb_value a, mrb_value b)
 {
   /* Rational(a, b) is a/b, and with a Rational among exact operands the
      quotient is exact, so a Rational is asked about before anything that
-     would convert it: mrb_as_bint() below reaches a non-Bigint through
+     would convert it: rational_new_b() below reaches a non-Bigint through
      mrb_as_int(), and the integer coercion and the Float arm each lose it
      the same way. */
 #ifdef MRB_NO_FLOAT
@@ -596,7 +581,7 @@ rational_new(mrb_state *mrb, mrb_value a, mrb_value b)
      mrb_ensure_int_type() narrows a Bigint to an mrb_int, which is what
      rational_new_b() exists to avoid. */
   if (mrb_bigint_p(a) || mrb_bigint_p(b)) {
-    return rational_new_b(mrb, mrb_as_bint(mrb, a), b);
+    return rational_new_b(mrb, a, b);
   }
 #endif
   a = mrb_ensure_int_type(mrb, a);
@@ -614,7 +599,7 @@ rational_new(mrb_state *mrb, mrb_value a, mrb_value b)
   }
 #ifdef RAT_BIGINT
   else if (mrb_bigint_p(a) || mrb_bigint_p(b)) {
-    return rational_new_b(mrb, mrb_as_bint(mrb, a), b);
+    return rational_new_b(mrb, a, b);
   }
 #endif
   else {
