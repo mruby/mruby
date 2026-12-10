@@ -1885,43 +1885,26 @@ mpz_mul_all_ones_body(mrb_state *mrb, void *userdata)
   mpz_t *w = d->w;
   size_t n = d->n, m = d->m;
 
-  if (n == m) {
-    /* Squaring: (2^n - 1)^2 = 2^(2n) - 2^(n+1) + 1 */
-    /* Start with 2^(2n) */
-    mpz_init(ctx, &d->a);
-    mpz_set_int(ctx, &d->a, 1);
-    mpz_mul_2exp(ctx, w, &d->a, 2*n);
+  /* General: (2^n - 1) * (2^m - 1) = 2^(n+m) - 2^n - 2^m + 1 */
+  mpz_init(ctx, &d->a);
+  mpz_init(ctx, &d->b);
 
-    /* Subtract 2^(n+1) */
-    mpz_set_int(ctx, &d->a, 1);
-    mpz_mul_2exp(ctx, &d->a, &d->a, n+1);
-    mpz_sub(ctx, w, w, &d->a);
+  /* Start with 2^(n+m) */
+  mpz_set_int(ctx, &d->a, 1);
+  mpz_mul_2exp(ctx, w, &d->a, n+m);
 
-    /* Add 1 */
-    mpz_add_int(ctx, w, 1);
-  }
-  else {
-    /* General: (2^n - 1) * (2^m - 1) = 2^(n+m) - 2^n - 2^m + 1 */
-    mpz_init(ctx, &d->a);
-    mpz_init(ctx, &d->b);
+  /* Subtract 2^n */
+  mpz_set_int(ctx, &d->a, 1);
+  mpz_mul_2exp(ctx, &d->a, &d->a, n);
+  mpz_sub(ctx, w, w, &d->a);
 
-    /* Start with 2^(n+m) */
-    mpz_set_int(ctx, &d->a, 1);
-    mpz_mul_2exp(ctx, w, &d->a, n+m);
+  /* Subtract 2^m */
+  mpz_set_int(ctx, &d->b, 1);
+  mpz_mul_2exp(ctx, &d->b, &d->b, m);
+  mpz_sub(ctx, w, w, &d->b);
 
-    /* Subtract 2^n */
-    mpz_set_int(ctx, &d->a, 1);
-    mpz_mul_2exp(ctx, &d->a, &d->a, n);
-    mpz_sub(ctx, w, w, &d->a);
-
-    /* Subtract 2^m */
-    mpz_set_int(ctx, &d->b, 1);
-    mpz_mul_2exp(ctx, &d->b, &d->b, m);
-    mpz_sub(ctx, w, w, &d->b);
-
-    /* Add 1 */
-    mpz_add_int(ctx, w, 1);
-  }
+  /* Add 1 */
+  mpz_add_int(ctx, w, 1);
 
   return mrb_nil_value();
 }
@@ -1929,6 +1912,35 @@ mpz_mul_all_ones_body(mrb_state *mrb, void *userdata)
 static void
 mpz_mul_all_ones(mpz_ctx_t *ctx, mpz_t *w, size_t n, size_t m)
 {
+  if (n == m && n >= 2 && n <= (SIZE_MAX - DIG_SIZE) / 2) {
+    /* Squaring: (2^n - 1)^2 = 2^(2n) - 2^(n+1) + 1.
+       Bit 0 is 1, bits 1..n are 0, bits (n+1)..(2n-1) are 1.
+       Construct directly so near-limit inputs never allocate 2^(2n). */
+    size_t total_bits = 2 * n;
+    size_t nlimbs = (total_bits + DIG_SIZE - 1) / DIG_SIZE;
+    mpz_t y;
+    mpz_init_heap(ctx, &y, nlimbs);
+    y.p[0] = 1;
+    size_t lo_limb = (n + 1) / DIG_SIZE;
+    size_t lo_bit = (n + 1) % DIG_SIZE;
+    size_t hi_limb = (total_bits - 1) / DIG_SIZE;
+    size_t hi_bit = (total_bits - 1) % DIG_SIZE;
+    mp_limb lo_mask = (mp_limb)(DIG_MASK << lo_bit);
+    mp_limb hi_mask = (mp_limb)(DIG_MASK >> (DIG_SIZE - 1 - hi_bit));
+    if (lo_limb == hi_limb) {
+      y.p[lo_limb] |= lo_mask & hi_mask;
+    }
+    else {
+      y.p[lo_limb] |= lo_mask;
+      for (size_t i = lo_limb + 1; i < hi_limb; i++) {
+        y.p[i] = DIG_MASK;
+      }
+      y.p[hi_limb] = hi_mask;
+    }
+    y.sn = 1;
+    mpz_move(ctx, w, &y);
+    return;
+  }
   struct mpz_mul_all_ones_data d = {ctx, w, n, m, {0,0,0}, {0,0,0}};
   mrb_value exc;
   MRB_ENSURE(MPZ_MRB(ctx), exc, mpz_mul_all_ones_body, &d) {
@@ -1948,14 +1960,19 @@ mpz_sqr(mpz_ctx_t *ctx, mpz_t *ww, mpz_t *u)
   }
 
   if (u->sz >= KARATSUBA_THRESHOLD) {
-    /* Fast path for power of 2: (2^n)^2 = 2^(2n) */
+    /* Fast path for power of 2: (2^n)^2 = 2^(2n).
+       Set the single bit directly so near-limit powers of 2 (such as
+       mpz_sqrt's final check) do not hit mpz_mul_2exp's shift-width limit. */
     size_t u_pow2 = mpz_power_of_2_exp(u);
-    if (u_pow2) {
-      mpz_t one;
-      mpz_init(ctx, &one);
-      mpz_set_int(ctx, &one, 1);
-      mpz_mul_2exp(ctx, ww, &one, 2 * u_pow2);
-      mpz_clear(ctx, &one);
+    if (u_pow2 && u_pow2 <= (SIZE_MAX - DIG_SIZE) / 2) {
+      size_t bit = 2 * u_pow2;
+      size_t digs = bit / DIG_SIZE;
+      size_t bs = bit % DIG_SIZE;
+      mpz_t y;
+      mpz_init_heap(ctx, &y, digs + 1);
+      y.p[digs] = (mp_limb)1 << bs;
+      y.sn = 1;
+      mpz_move(ctx, ww, &y);
       return;
     }
 
@@ -3944,7 +3961,9 @@ mpz_get_int(mpz_t *y, mrb_int *v)
 }
 
 /* Maximum bits for bigint operations (128MB of limb data) */
+#ifndef MRB_BIGINT_BIT_LIMIT
 #define MRB_BIGINT_BIT_LIMIT (128 * 1024 * 1024 * (size_t)8)
+#endif
 
 static void
 mpz_mul_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e)
@@ -3957,18 +3976,23 @@ mpz_mul_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e)
   }
   else {
     /* Check shift width before narrowing to size_t or computing result bits */
-    if (e < 0 || (uint64_t)e > MRB_BIGINT_BIT_LIMIT ||
-        (size_t)x->sz > (MRB_BIGINT_BIT_LIMIT - (size_t)e) / DIG_SIZE) {
+    if (e < 0 ||
+#if MRB_INT_MAX > SIZE_MAX
+        (uint64_t)e > (uint64_t)SIZE_MAX ||
+#endif
+        (uint64_t)e > MRB_BIGINT_BIT_LIMIT ||
+        mpz_bits(x) > (uint64_t)MRB_BIGINT_BIT_LIMIT - (uint64_t)e) {
       mrb_state *mrb = MPZ_MRB(ctx);
       mrb_raise(mrb, E_RANGE_ERROR, "shift width too large");
     }
     short sn = x->sn;
+    size_t xd = digits(x);
     size_t digs = (size_t)e / DIG_SIZE;
     size_t bs = (size_t)e % DIG_SIZE;
-    size_t y_sz = x->sz + digs + (bs ? 1 : 0);
+    size_t y_sz = xd + digs + (bs ? 1 : 0);
     mpz_t y;
 
-    /* Allocate ONE buffer and shift only x->sz limbs (not the low zero limbs). */
+    /* Allocate ONE buffer and shift only xd limbs (not the low zero limbs). */
     y.p = bint_alloc_limbs(ctx, y_sz);
     y.sz = y_sz;
     y.sn = sn;
@@ -3976,10 +4000,10 @@ mpz_mul_2exp(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x, mrb_int e)
       mpn_zero(y.p, digs);
     }
     if (bs) {
-      y.p[digs + x->sz] = mpn_lshift(y.p + digs, x->p, x->sz, (unsigned int)bs);
+      y.p[digs + xd] = mpn_lshift(y.p + digs, x->p, xd, (unsigned int)bs);
     }
     else {
-      mpn_copyi(y.p + digs, x->p, x->sz);
+      mpn_copyi(y.p + digs, x->p, xd);
     }
     trim(&y);
     mpz_move(ctx, z, &y);
