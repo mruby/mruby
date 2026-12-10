@@ -5831,9 +5831,19 @@ mrb_bint_mul(mrb_state *mrb, mrb_value x, mrb_value y)
   return bint_mul(mrb, x, y, TRUE);
 }
 
+/* unnormalize version of mrb_bint_mul; `x` may be an Integer too: the
+   product is the same either way round, so a Bigint `y` takes its place */
 mrb_value
 mrb_bint_mul_n(mrb_state *mrb, mrb_value x, mrb_value y)
 {
+  if (!mrb_bigint_p(x)) {
+    if (mrb_bigint_p(y)) {
+      mrb_value t = x; x = y; y = t;
+    }
+    else {
+      x = mrb_as_bint(mrb, x);
+    }
+  }
   return bint_mul(mrb, x, y, FALSE);
 }
 

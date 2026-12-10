@@ -697,7 +697,7 @@ rational_eq_b(mrb_state *mrb, mrb_value x, mrb_value y)
          num1*den2 == num2*den1, which is exact and needs no Float. Both
          denominators are positive (rational_new_b() moves the sign onto the
          numerator), so the direction of the equality is unaffected. */
-      mrb_value num2 = mrb_as_bint(mrb, rat_numerator(mrb, y));
+      mrb_value num2 = rat_numerator(mrb, y);
       mrb_value den2 = rat_denominator(mrb, y);
       mrb_value a = mrb_bint_mul_n(mrb, mrb_obj_value(p1->b.num), den2);
       mrb_value b = mrb_bint_mul_n(mrb, num2, mrb_obj_value(p1->b.den));
@@ -779,9 +779,9 @@ mrb_rational_eq(mrb_state *mrb, mrb_value x, mrb_value y)
            arm above, and a double can round two unequal Rationals equal
            near its precision limit. */
 #ifdef RAT_BIGINT
-        mrb_value na = mrb_bint_mul_n(mrb, mrb_as_bint(mrb, mrb_int_value(mrb, p1->numerator)),
+        mrb_value na = mrb_bint_mul_n(mrb, mrb_int_value(mrb, p1->numerator),
                                        mrb_int_value(mrb, p2->denominator));
-        mrb_value nb = mrb_bint_mul_n(mrb, mrb_as_bint(mrb, mrb_int_value(mrb, p2->numerator)),
+        mrb_value nb = mrb_bint_mul_n(mrb, mrb_int_value(mrb, p2->numerator),
                                        mrb_int_value(mrb, p1->denominator));
         result = mrb_bint_cmp(mrb, na, nb) == 0;
         break;
@@ -870,10 +870,10 @@ rat_add_b(mrb_state *mrb, mrb_value x, mrb_value y)
     rat_type_error(mrb, y);
   }
 
-  mrb_value a = mrb_bint_mul_n(mrb, mrb_as_bint(mrb, num1), den2);
-  mrb_value b = mrb_bint_mul_n(mrb, mrb_as_bint(mrb, num2), den1);
+  mrb_value a = mrb_bint_mul_n(mrb, num1, den2);
+  mrb_value b = mrb_bint_mul_n(mrb, num2, den1);
   a = mrb_bint_add_n(mrb, a, b);
-  b = mrb_bint_mul_n(mrb, mrb_as_bint(mrb, den1), den2);
+  b = mrb_bint_mul_n(mrb, den1, den2);
   return rational_new_b(mrb, a, b);
 }
 #endif
@@ -982,10 +982,10 @@ rat_sub_b(mrb_state *mrb, mrb_value x, mrb_value y)
     rat_type_error(mrb, y);
   }
 
-  mrb_value a = mrb_bint_mul_n(mrb, mrb_as_bint(mrb, num1), den2);
-  mrb_value b = mrb_bint_mul_n(mrb, mrb_as_bint(mrb, num2), den1);
+  mrb_value a = mrb_bint_mul_n(mrb, num1, den2);
+  mrb_value b = mrb_bint_mul_n(mrb, num2, den1);
   a = mrb_bint_sub_n(mrb, a, b);
-  b = mrb_bint_mul_n(mrb, mrb_as_bint(mrb, den1), den2);
+  b = mrb_bint_mul_n(mrb, den1, den2);
   return rational_new_b(mrb, a, b);
 }
 #endif
@@ -1095,8 +1095,8 @@ rat_mul_b(mrb_state *mrb, mrb_value x, mrb_value y)
     rat_type_error(mrb, y);
   }
 
-  mrb_value a = mrb_bint_mul_n(mrb, mrb_as_bint(mrb, rat_numerator(mrb, x)), num);
-  mrb_value b = mrb_bint_mul_n(mrb, mrb_as_bint(mrb, rat_denominator(mrb, x)), den);
+  mrb_value a = mrb_bint_mul_n(mrb, rat_numerator(mrb, x), num);
+  mrb_value b = mrb_bint_mul_n(mrb, rat_denominator(mrb, x), den);
   return rational_new_b(mrb, a, b);
 }
 #endif
@@ -1203,8 +1203,8 @@ rat_div_b(mrb_state *mrb, mrb_value x, mrb_value y)
     rat_type_error(mrb, y);
   }
 
-  mrb_value a = mrb_bint_mul_n(mrb, mrb_as_bint(mrb, rat_numerator(mrb, x)), den);
-  mrb_value b = mrb_bint_mul_n(mrb, mrb_as_bint(mrb, rat_denominator(mrb, x)), num);
+  mrb_value a = mrb_bint_mul_n(mrb, rat_numerator(mrb, x), den);
+  mrb_value b = mrb_bint_mul_n(mrb, rat_denominator(mrb, x), num);
   return rational_new_b(mrb, a, b);
 }
 #endif
@@ -1446,17 +1446,17 @@ rat_cmp_frac(mrb_int a, mrb_int b, mrb_int c, mrb_int d)
 static mrb_int
 rational_cmp_b(mrb_state *mrb, mrb_value x, mrb_value y)
 {
-  mrb_value n1 = mrb_as_bint(mrb, rat_numerator(mrb, x));
-  mrb_value d1 = mrb_as_bint(mrb, rat_denominator(mrb, x));
+  mrb_value n1 = rat_numerator(mrb, x);
+  mrb_value d1 = rat_denominator(mrb, x);
   mrb_value n2, d2;
 
   if (mrb_type(y) == MRB_TT_RATIONAL) {
-    n2 = mrb_as_bint(mrb, rat_numerator(mrb, y));
-    d2 = mrb_as_bint(mrb, rat_denominator(mrb, y));
+    n2 = rat_numerator(mrb, y);
+    d2 = rat_denominator(mrb, y);
   }
   else {
-    n2 = mrb_as_bint(mrb, y);
-    d2 = mrb_as_bint(mrb, mrb_fixnum_value(1));
+    n2 = y;
+    d2 = mrb_fixnum_value(1);
   }
   /* both denominators are positive, so cross-multiplying keeps the direction */
   return mrb_bint_cmp(mrb, mrb_bint_mul_n(mrb, n1, d2),
