@@ -2321,3 +2321,10 @@ assert('Bigint power-of-2 and all-ones squaring across limb boundaries (#8018)')
   # Left shift with unnormalized small operand uses exact bit length
   assert_equal(1 << 200, BigintTest.unnormalized(1) << 200)
 end
+
+assert('Bigint sparse multiplication respects bit limit') do
+  # Sparse numbers (few bits set) across Karatsuba+ sizes still multiply accurately
+  u = (1 << 2048) + (1 << 1024) + 1
+  assert_equal((1 << 2049) + (1 << 2048) + (1 << 1025) + (1 << 1024) + 3, u * 3)
+  assert_equal(-((1 << 2049) + (1 << 2048) + (1 << 1025) + (1 << 1024) + 3), (-u) * 3)
+end
