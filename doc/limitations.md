@@ -224,11 +224,10 @@ a, b, c = MyAry.new  # => a=1, b=2, c=3   (to_ary called)
 a, b, c = MyAry.new  # a=<MyAry obj>, b=nil, c=nil   (treated as single value)
 ```
 
-Identity versions of `to_int`, `to_str`, `to_sym`, and `to_hash`
-remain defined on the corresponding built-in types so that
-`respond_to?(:to_str)`-style checks work for built-in instances, and
-mruby-array-ext defines `Array#to_ary` the same way. `Float#to_int` is
-intentionally not defined.
+Identity versions of `to_int`, `to_str`, `to_sym`, `to_ary`, and
+`to_hash` remain defined on the corresponding built-in types so that
+`respond_to?(:to_str)`-style checks work for built-in instances.
+`Float#to_int` is intentionally not defined.
 
 Explicit conversion methods (`to_i`, `to_s`, `to_a`) work as in
 CRuby and are called by features such as string interpolation and

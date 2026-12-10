@@ -42,7 +42,6 @@ The `mruby-array-ext` gem adds the following methods to the `Array` class:
 - `bsearch { |x| block }`: Finds a value from the array which meets the given condition using binary search.
 - `bsearch_index { |x| block }`: Finds the index of a value from the array which meets the given condition using binary search.
 - `Array.try_convert(object)`: Returns `object` if it is an Array, `nil` otherwise. Does not call `to_ary`.
-- `to_ary`: Returns `self`, as `String#to_str` and `Hash#to_hash` do, so that code which tells an Array from a single object by `respond_to?(:to_ary)` sees an Array. mruby itself calls `to_ary` on nothing (see doc/limitations.md).
 
 ### Iterators and Combinatorics
 

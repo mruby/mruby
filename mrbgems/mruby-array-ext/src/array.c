@@ -1939,7 +1939,6 @@ static const mrb_mt_entry array_ext_rom_entries[] = {
   MRB_MT_ENTRY(ary_min,                MRB_SYM(__min),              MRB_ARGS_NONE()),
   MRB_MT_ENTRY(ary_include,            MRB_SYM_Q(include),          MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(ary_include,            MRB_SYM_Q(member),           MRB_ARGS_REQ(1)),
-  MRB_MT_ENTRY(mrb_obj_itself,         MRB_SYM(to_ary),             MRB_ARGS_NONE()),
 };
 
 /*
