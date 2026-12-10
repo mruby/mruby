@@ -239,10 +239,13 @@ skip_to_first_byte(const mrb_regexp_pattern *pat, re_fb_scan *fb,
  * remains.
  */
 static const char*
-skip_to_line_start(const char *str, const char *sp, const char *str_end)
+skip_to_line_start(const char *str, const char *sp,
+                   const char *start_cap, const char *str_end)
 {
   if (sp == str || (sp != str_end && sp[-1] == '\n')) return sp;
-  const char *nl = (const char*)memchr(sp, '\n', (size_t)(str_end - sp));
+  /* a line start past start_cap is no candidate: read no further */
+  if (sp >= start_cap) return NULL;
+  const char *nl = (const char*)memchr(sp, '\n', (size_t)(start_cap - sp));
   if (!nl || nl + 1 == str_end) return NULL;
   return nl + 1;
 }
@@ -263,7 +266,7 @@ skip_to_line_start(const char *str, const char *sp, const char *str_end)
  */
 static const char*
 skip_to_end_window(const mrb_regexp_pattern *pat, const char *sp,
-                   const char *str_end, const char **eol)
+                   const char *start_cap, const char *str_end, const char **eol)
 {
   const char *end = str_end;
   size_t reach = pat->end_reach;
@@ -272,13 +275,37 @@ skip_to_end_window(const mrb_regexp_pattern *pat, const char *sp,
   }
   else if (pat->end_anchor == RE_END_EOL) {
     if (!*eol || *eol < sp) {
-      const char *nl = (const char*)memchr(sp, '\n', (size_t)(str_end - sp));
-      *eol = nl ? nl : str_end;
+      /* a line end further than end_reach past start_cap leaves no
+         candidate, so the read stops there rather than at the end */
+      size_t avail = (size_t)(str_end - sp);
+      size_t max_dist = (size_t)(start_cap - sp);
+      if (reach < avail && max_dist < avail - reach - 1) {
+        const char *nl = (const char*)memchr(sp, '\n', max_dist + reach + 1);
+        if (!nl) return start_cap + 1;
+        *eol = nl;
+      }
+      else {
+        const char *nl = (const char*)memchr(sp, '\n', avail);
+        *eol = nl ? nl : str_end;
+      }
     }
     end = *eol;
   }
   if ((size_t)(end - sp) > reach) return end - reach;
   return sp;
+}
+
+/* Where a scan for the required bytes may stop: a match starting at or
+   before start_cap holds them within required_max_off of its start, when
+   that is known. */
+static const char*
+required_end(const mrb_regexp_pattern *pat, const char *start_cap, const char *str_end)
+{
+  if (pat->required_max_off < UINT32_MAX - pat->required_len) {
+    size_t span = (size_t)pat->required_max_off + (size_t)pat->required_len;
+    if ((size_t)(str_end - start_cap) > span) return start_cap + span;
+  }
+  return str_end;
 }
 
 /* Advance `sp` to the next candidate start position satisfying all active
@@ -292,9 +319,13 @@ skip_to_candidate(const mrb_regexp_pattern *pat, const char *str,
                   const char **req_pos, re_fb_scan *fb)
 {
   for (;;) {
-    if (pat->required_len > 0) {
+    /* At the last start left, with no bound on where the required bytes
+       stand, the attempt itself is no dearer than the scan for them. */
+    if (pat->required_len > 0 &&
+        (*req_pos || sp < start_cap || pat->required_max_off != UINT32_MAX)) {
       if (!*req_pos || sp > *req_pos) {
-        *req_pos = find_prefix(RE_PAT_REQUIRED(pat), pat->required_len, sp, str_end);
+        *req_pos = find_prefix(RE_PAT_REQUIRED(pat), pat->required_len, sp,
+                               required_end(pat, start_cap, str_end));
         if (!*req_pos) return NULL;
       }
       if (pat->required_max_off != UINT32_MAX &&
@@ -304,11 +335,11 @@ skip_to_candidate(const mrb_regexp_pattern *pat, const char *str,
       }
     }
     if (pat->end_anchor != RE_END_NONE) {
-      sp = skip_to_end_window(pat, sp, str_end, eol);
+      sp = skip_to_end_window(pat, sp, start_cap, str_end, eol);
       if (sp > start_cap) return NULL;
     }
     if (pat->anchor != RE_ANCHOR_NONE) {
-      sp = skip_to_line_start(str, sp, str_end);
+      sp = skip_to_line_start(str, sp, start_cap, str_end);
       if (!sp || sp > start_cap) return NULL;
     }
     if (pat->prefix_len > 0) {
@@ -323,7 +354,7 @@ skip_to_candidate(const mrb_regexp_pattern *pat, const char *str,
       if (!sp) return NULL;
     }
     if (sp > start_cap) return NULL;
-    if (pat->required_len == 0 || sp <= *req_pos) return sp;
+    if (!*req_pos || sp <= *req_pos) return sp;
   }
 }
 
@@ -2561,8 +2592,10 @@ exec_range(mrb_state *mrb, const mrb_regexp_pattern *pat,
      before any attempt is made. Pass the first hit into the engine so it
      stays live across the search loop. */
   const char *req_pos = NULL;
-  if (pat->required_len > 0 && start >= 0 && start <= len) {
-    req_pos = find_prefix(RE_PAT_REQUIRED(pat), pat->required_len, str + start, str + len);
+  if (pat->required_len > 0 && start >= 0 && start <= len &&
+      (start < start_limit || pat->required_max_off != UINT32_MAX)) {
+    req_pos = find_prefix(RE_PAT_REQUIRED(pat), pat->required_len, str + start,
+                          required_end(pat, str + start_limit, str + len));
     if (!req_pos) return 0;
   }
   if (pat->has_backref || pat->needs_backtrack) {
