@@ -83,7 +83,7 @@ MRuby::Build.new('glib_hal_test') do |conf|
   conf.enable_debug
   conf.enable_bintest
   conf.enable_test
-  conf.ports :glib
+  conf.ports :glib, :posix
   conf.cc.defines << 'MRB_TASK_BUILD_DEMO'
   # this build loads no gembox, and a build that is not named 'host' cannot
   # borrow mrbc from a 'host' target that is not being built

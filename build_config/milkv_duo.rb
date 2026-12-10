@@ -13,6 +13,7 @@ MRuby::CrossBuild.new("milkv_duo") do |conf|
   SYSROOT = "#{SDK_BASE}/rootfs"
 
   toolchain :gcc
+  conf.ports :posix
 
   # C compiler settings
   conf.cc do |cc|

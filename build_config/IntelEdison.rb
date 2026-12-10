@@ -5,6 +5,7 @@
 # Define cross build settings
 MRuby::CrossBuild.new('core2-32-poky-linux') do |conf|
   toolchain :gcc
+  conf.ports :posix
 
   # Mac OS X
   #

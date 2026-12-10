@@ -5,6 +5,7 @@
 #   build/emscripten-cxx/host-bin/mruby-config --ldflags --libs
 MRuby::CrossBuild.new('emscripten-cxx') do |conf|
   conf.toolchain :emscripten
+  conf.ports :posix
 
   conf.gembox 'default'
 

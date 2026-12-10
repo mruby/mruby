@@ -5,6 +5,7 @@
 
 MRuby::CrossBuild.new("i586-pc-msdosdjgpp") do |conf|
   toolchain :gcc
+  conf.ports :posix
 
   # If DJGPP is not in the PATH, set this to the bin directory
   DJGPP_PATH = nil

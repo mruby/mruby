@@ -1,6 +1,7 @@
 # Define cross build settings
 MRuby::CrossBuild.new('no-float') do |conf|
   conf.toolchain
+  conf.ports :posix
 
   # Add configuration
   conf.compilers.each do |c|
