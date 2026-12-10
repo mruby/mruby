@@ -725,7 +725,15 @@ int mrb_re_exec_at(mrb_state *mrb, const mrb_regexp_pattern *pat,
                    const char *str, mrb_int len, mrb_int start,
                    int *captures, int captures_size, mrb_bool binary);
 
-/* Execute a match backward: the last match that starts at or before `limit`.
+/* Execute a match whose attempt begins between `start` and `start_limit`,
+   with \G asserting at `gpos` rather than at `start`; the match itself may
+   read through the end of `str`. Answers as mrb_re_exec(). */
+int mrb_re_exec_range(mrb_state *mrb, const mrb_regexp_pattern *pat,
+                      const char *str, mrb_int len, mrb_int start, mrb_int start_limit,
+                      mrb_int gpos, int *captures, int captures_size, mrb_bool binary);
+
+/* Execute a match backward: the last match that starts at or before `limit`,
+   which is also where \G asserts, as for CRuby's rindex.
    Answers as mrb_re_exec() does, and clears the capture buffer itself before
    each of the searches it makes, having to make more than one. */
 int mrb_re_rexec(mrb_state *mrb, const mrb_regexp_pattern *pat,

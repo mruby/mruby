@@ -3872,6 +3872,17 @@ assert("Regexp - \\G anchors where the search started") do
   assert_equal 1, "ab" =~ /(?<=\Ga)b/
 end
 
+assert("Regexp - \\G anchors where a backward search starts") do
+  assert_nil "abcabc".rindex(/\Gabc/)
+  assert_equal 3, "abcabc".rindex(/\Gabc/, 3)
+  assert_nil "abcabc".rindex(/\Gabc/, 4)
+  assert_equal 0, "abcabc".rindex(/\Gabc/, 0)
+  assert_equal 6, "abcabc".rindex(/\G/)
+  assert_equal ["", "", "abcabc"], "abcabc".rpartition(/\Gabc/)
+  assert_equal 3, "abcabc".byterindex(/\Gabc/, 3) if "".respond_to?(:byterindex)
+  assert_nil "abcabc".byterindex(/\Gabc/) if "".respond_to?(:byterindex)
+end
+
 assert("Regexp - \\G in empty loops, subexpression calls, and literal prefix") do
   # epsilon_path treats RE_GPOS as zero-width so loops around \G terminate
   assert_equal ["", ""], /(\G)*/.match("a").to_a

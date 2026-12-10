@@ -2339,7 +2339,7 @@ bt_match(bt_state *m, const char *sp, uint32_t pc)
 
 static int
 backtrack_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
-               const char *str, mrb_int len, mrb_int start, mrb_int start_limit,
+               const char *str, mrb_int len, mrb_int start, mrb_int start_limit, mrb_int gpos,
                int *captures, int captures_size, mrb_bool binary, const char *req_pos)
 {
   const char *start_cap = str + start_limit;
@@ -2386,7 +2386,7 @@ backtrack_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
   m.pass = 0;
   m.pass_seq = 0;
   m.binary = binary;
-  m.gpos = str + start;   /* \G */
+  m.gpos = str + gpos;   /* \G */
   m.cp = m.cp_inline;
   m.cp_top = 0;
   m.cp_capa = RE_BT_INLINE < MRB_REGEXP_STACK_LIMIT ? RE_BT_INLINE : MRB_REGEXP_STACK_LIMIT;
@@ -2533,7 +2533,7 @@ literal_exec(const mrb_regexp_pattern *pat,
    would be lost. */
 static int
 exec_range(mrb_state *mrb, const mrb_regexp_pattern *pat,
-           const char *str, mrb_int len, mrb_int start, mrb_int start_limit,
+           const char *str, mrb_int len, mrb_int start, mrb_int start_limit, mrb_int gpos,
            int *captures, int captures_size, mrb_bool binary)
 {
   if (pat->is_literal) {
@@ -2566,7 +2566,7 @@ exec_range(mrb_state *mrb, const mrb_regexp_pattern *pat,
     if (!req_pos) return 0;
   }
   if (pat->has_backref || pat->needs_backtrack) {
-    return backtrack_exec(mrb, pat, str, len, start, start_limit,
+    return backtrack_exec(mrb, pat, str, len, start, start_limit, gpos,
                           captures, captures_size, binary, req_pos);
   }
   return pike_vm(mrb, pat, str, len, start, start_limit,
@@ -2581,7 +2581,7 @@ mrb_re_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
 {
   /* The end of the subject is the last position anything can start at, so
      the forward search is the unbounded case of the above. */
-  return exec_range(mrb, pat, str, len, start, len, captures, captures_size, binary);
+  return exec_range(mrb, pat, str, len, start, len, start, captures, captures_size, binary);
 }
 
 int
@@ -2589,8 +2589,17 @@ mrb_re_exec_at(mrb_state *mrb, const mrb_regexp_pattern *pat,
                const char *str, mrb_int len, mrb_int start,
                int *captures, int captures_size, mrb_bool binary)
 {
-  if (start < 0 || start > len) return 0;
-  return exec_range(mrb, pat, str, len, start, start, captures, captures_size, binary);
+  return mrb_re_exec_range(mrb, pat, str, len, start, start, start,
+                           captures, captures_size, binary);
+}
+
+int
+mrb_re_exec_range(mrb_state *mrb, const mrb_regexp_pattern *pat,
+                  const char *str, mrb_int len, mrb_int start, mrb_int start_limit,
+                  mrb_int gpos, int *captures, int captures_size, mrb_bool binary)
+{
+  if (start < 0 || start > start_limit || start_limit > len) return 0;
+  return exec_range(mrb, pat, str, len, start, start_limit, gpos, captures, captures_size, binary);
 }
 
 /* How far the backward probe below may read before it stops being the cheap
@@ -2695,7 +2704,7 @@ mrb_re_rexec(mrb_state *mrb, const mrb_regexp_pattern *pat,
      and forward walk completely. */
   if (pat->anchor == RE_ANCHOR_BOT) {
     memset(captures, -1, sizeof(int) * captures_size);
-    int n = exec_range(mrb, pat, str, len, 0, 0, captures, captures_size, binary);
+    int n = exec_range(mrb, pat, str, len, 0, 0, limit, captures, captures_size, binary);
     if (n > 0 && captures != user) {
       memcpy(user, captures, sizeof(int) * user_size);
     }
@@ -2710,7 +2719,7 @@ mrb_re_rexec(mrb_state *mrb, const mrb_regexp_pattern *pat,
     if (lo < 0) lo = 0;
     if (len - lo > RE_RSEARCH_PROBE_SPAN) break;
     memset(captures, -1, sizeof(int) * captures_size);
-    last_n = exec_range(mrb, pat, str, len, lo, limit, captures, captures_size, binary);
+    last_n = exec_range(mrb, pat, str, len, lo, limit, limit, captures, captures_size, binary);
     /* A match or an execution error ends the probe. A limit, or an
        allocation the engine was refused, is the answer to the whole question
        and not to this window's: a window that gave up is not one with no
@@ -2724,7 +2733,7 @@ mrb_re_rexec(mrb_state *mrb, const mrb_regexp_pattern *pat,
 
   if (last_n == 0) {
     memset(captures, -1, sizeof(int) * captures_size);
-    last_n = exec_range(mrb, pat, str, len, 0, limit, captures, captures_size, binary);
+    last_n = exec_range(mrb, pat, str, len, 0, limit, limit, captures, captures_size, binary);
     if (last_n == 0) return 0;
   }
   if (last_n < 0) return last_n;
@@ -2740,7 +2749,7 @@ mrb_re_rexec(mrb_state *mrb, const mrb_regexp_pattern *pat,
   mrb_int pos = captures[at] + 1;
   while (pos <= limit) {
     memset(captures, -1, sizeof(int) * captures_size);
-    int n = exec_range(mrb, pat, str, len, pos, limit, captures, captures_size, binary);
+    int n = exec_range(mrb, pat, str, len, pos, limit, limit, captures, captures_size, binary);
     if (n == 0) break;
     if (n < 0) return n;
     last_n = n;
