@@ -1341,3 +1341,12 @@ assert('Array.try_convert') do
   def obj.to_ary; raise "not to be called"; end
   assert_nil Array.try_convert(obj)
 end
+
+assert('Array#to_ary') do
+  a = [1, 2]
+  assert_same a, a.to_ary
+  sub = Class.new(Array).new
+  assert_same sub, sub.to_ary
+  assert_true [].respond_to?(:to_ary)
+  assert_false Object.new.respond_to?(:to_ary)
+end
