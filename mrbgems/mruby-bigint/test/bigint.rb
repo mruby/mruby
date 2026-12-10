@@ -2201,3 +2201,100 @@ assert('Bigint pool-backed embedded temporaries and normalize-before-allocate') 
     assert_equal [1, 3], [q2, r2]
   end
 end
+
+assert('Bigint bint_operand Fixnum LHS, single-limb gcd, lcm swap, and coprime Rational') do
+  big = (1 << 120) + 123456789
+  huge = (1 << 2000) + 123456789
+
+  # Fixnum LHS with Bigint RHS (no caller-side RBigint promotion)
+  [0, 1, -1, 42, -42, 0xff, -0xff, (1 << 30) - 1, -(1 << 30)].each do |f|
+    assert_equal(-(big - f), f - big)
+    assert_equal big + f, f - (-big)
+    assert_equal big & f, f & big
+    assert_equal big | f, f | big
+    assert_equal big ^ f, f ^ big
+    assert_equal((-big) & f, f & (-big))
+    assert_equal((-big) | f, f | (-big))
+    assert_equal((-big) ^ f, f ^ (-big))
+
+    q, r = f.divmod(big)
+    assert_equal f / big, q
+    assert_equal f % big, r
+    assert_equal f, q * big + r
+    assert_equal f.div(big), q
+    assert_equal f, f.remainder(big)
+
+    q2, r2 = f.divmod(-big)
+    assert_equal f / (-big), q2
+    assert_equal f % (-big), r2
+    assert_equal f, q2 * (-big) + r2
+    assert_equal f, f.remainder(-big)
+  end
+
+  # Fixnum shift / pow / powm overflowing or targeting Bigint
+  assert_equal(1 << 100, 2 ** 100)
+  assert_equal(-(1 << 100), -(1 << 100))
+  assert_equal(-(1 << 100), (-1) << 100)
+  assert_equal(1 << 100, 1 >> (-100))
+  assert_equal(-(1 << 100), (-1) >> (-100))
+  p127 = (1 << 127) - 1
+  assert_equal((2 ** 17) % p127, 2.pow(17, p127))
+  assert_equal(((-3) ** 5) % p127, (-3).pow(5, p127))
+  assert_equal(((-3) ** 5) % (-p127), (-3).pow(5, -p127))
+  assert_equal 0, 0.pow(10, p127)
+  assert_equal 1, 0.pow(0, p127)
+  assert_raise(ArgumentError) { 2.pow(-1, p127) }
+  assert_raise(ZeroDivisionError) { 2.pow(1 << 80, 0) }
+
+  # Single-limb GCD fast path (both orders, negative, unnormalized zero)
+  [1, 2, 12, 97, 123456, 0x7fffffff].each do |s|
+    m = huge * s
+    assert_equal s, m.gcd(s)
+    assert_equal s, s.gcd(m)
+    assert_equal s, (-m).gcd(s)
+    assert_equal s, m.gcd(-s)
+    assert_equal s, (-s).gcd(-m)
+    assert_equal((huge + 1).gcd(s), s.gcd(huge + 1))
+  end
+  assert_equal huge, huge.gcd(0)
+  assert_equal huge, 0.gcd(huge)
+  assert_equal huge, huge.gcd(BigintTest.unnormalized(0))
+  assert_equal huge, BigintTest.unnormalized(0).gcd(huge)
+  assert_equal 12, BigintTest.unnormalized(12).gcd(BigintTest.unnormalized(0))
+  assert_equal 0, BigintTest.unnormalized(0).gcd(BigintTest.unnormalized(0))
+
+  # MRB_INT_MIN / MRB_FIXNUM_MIN boundaries for gcd and lcm
+  [-(1 << 30), -(1 << 31), -(1 << 62), -(1 << 63)].each do |int_min|
+    assert_equal(-int_min, int_min.gcd(int_min))
+    assert_equal(-int_min, int_min.gcd(0))
+    assert_equal(-int_min, 0.gcd(int_min))
+    assert_equal((-int_min) * 3, int_min.lcm(3))
+  end
+
+  # LCM with small & large operands in both orders (smaller-operand division)
+  [1, 6, 12, 100, 123456].each do |s|
+    l1 = huge.lcm(s)
+    l2 = s.lcm(huge)
+    assert_equal l1, l2
+    assert_equal 0, l1 % huge
+    assert_equal 0, l1 % s
+    assert_equal huge * s, l1 * huge.gcd(s)
+  end
+  assert_equal 0, huge.lcm(0)
+  assert_equal 0, 0.lcm(huge)
+
+  # Rational reduction: coprime fast path (gcd == 1) and reducible path (gcd > 1)
+  if Object.const_defined?(:Rational)
+    r_coprime = Rational(big, big + 1)
+    assert_equal big, r_coprime.numerator
+    assert_equal big + 1, r_coprime.denominator
+
+    r_reducible = Rational(big * 6, big * 9)
+    assert_equal 2, r_reducible.numerator
+    assert_equal 3, r_reducible.denominator
+
+    r_big_red = Rational(big * 2, (big + 1) * 2)
+    assert_equal big, r_big_red.numerator
+    assert_equal big + 1, r_big_red.denominator
+  end
+end

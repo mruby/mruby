@@ -68,7 +68,7 @@ int_remainder(mrb_state *mrb, mrb_value x)
 #endif
   }
   if (mrb_bigint_p(y)) {
-    return mrb_bint_rem(mrb, mrb_as_bint(mrb, x), y);
+    return mrb_bint_rem(mrb, x, y);
   }
 #endif
   a = mrb_integer(x);
@@ -123,8 +123,6 @@ int_gcd(mrb_state *mrb, mrb_value x)
     if (!mrb_integer_p(y) && !mrb_bigint_p(y)) {
       mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %Y into Integer", y);
     }
-    if (!mrb_bigint_p(x)) x = mrb_bint_new_int(mrb, mrb_integer(x));
-    if (!mrb_bigint_p(y)) y = mrb_bint_new_int(mrb, mrb_integer(y));
     return mrb_bint_gcd(mrb, x, y);
   }
 #endif
@@ -133,14 +131,11 @@ int_gcd(mrb_state *mrb, mrb_value x)
     mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %Y into Integer", y);
   }
   mrb_int g = mrb_int_gcd(mrb_integer(x), mrb_integer(y));
-  /* g < 0 only when the mathematical result is 2^63 (= |MRB_INT_MIN|),
-     which does not fit in mrb_int. That is the gcd spilling out of the type,
-     a bigint and not an error, so take the same bigint path the branch above
-     takes for a bigint operand. */
+  /* g < 0 only when the mathematical result is |MRB_INT_MIN|, which does not
+     fit in mrb_int; promote directly via uint64 without allocating inputs. */
   if (g < 0) {
 #ifdef MRB_USE_BIGINT
-    return mrb_bint_gcd(mrb, mrb_bint_new_int(mrb, mrb_integer(x)),
-                        mrb_bint_new_int(mrb, mrb_integer(y)));
+    return mrb_bint_new_uint64(mrb, (uint64_t)(mrb_uint)g);
 #else
     mrb_int_overflow(mrb, "gcd");
 #endif
@@ -166,8 +161,6 @@ int_lcm(mrb_state *mrb, mrb_value x)
     if (!mrb_integer_p(y) && !mrb_bigint_p(y)) {
       mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %Y into Integer", y);
     }
-    if (!mrb_bigint_p(x)) x = mrb_bint_new_int(mrb, mrb_integer(x));
-    if (!mrb_bigint_p(y)) y = mrb_bint_new_int(mrb, mrb_integer(y));
     return mrb_bint_lcm(mrb, x, y);
   }
 #endif
@@ -196,8 +189,7 @@ int_lcm(mrb_state *mrb, mrb_value x)
   }
 
 #ifdef MRB_USE_BIGINT
-  return mrb_bint_lcm(mrb, mrb_bint_new_int(mrb, mrb_integer(x)),
-                      mrb_bint_new_int(mrb, mrb_integer(y)));
+  return mrb_bint_lcm(mrb, x, y);
 #else
   mrb_int_overflow(mrb, "lcm");
 #endif
@@ -228,11 +220,8 @@ int_powm(mrb_state *mrb, mrb_value x)
     mrb_raise(mrb, E_TYPE_ERROR, "int.pow(n,m): 2nd argument not allowed unless 1st argument is an integer");
   }
 #ifdef MRB_USE_BIGINT
-  if (mrb_bigint_p(x)) {
+  if (mrb_bigint_p(x) || mrb_bigint_p(e) || mrb_bigint_p(m)) {
     return mrb_bint_powm(mrb, x, e, m);
-  }
-  if (mrb_bigint_p(e) || mrb_bigint_p(m)) {
-    return mrb_bint_powm(mrb, mrb_bint_new_int(mrb, mrb_integer(x)), e, m);
   }
 #endif
   exp = mrb_integer(e);
@@ -243,7 +232,7 @@ int_powm(mrb_state *mrb, mrb_value x)
   if (mod == MRB_INT_MIN) {
     /* -mod does not fit in mrb_int */
 #ifdef MRB_USE_BIGINT
-    return mrb_bint_powm(mrb, mrb_bint_new_int(mrb, mrb_integer(x)), e, m);
+    return mrb_bint_powm(mrb, x, e, m);
 #else
     mrb_int_overflow(mrb, "pow");
 #endif
@@ -267,7 +256,7 @@ int_powm(mrb_state *mrb, mrb_value x)
         result %= mod; base %= mod;
         if (mrb_int_mul_overflow(result, base, &tmp)) {
 #ifdef MRB_USE_BIGINT
-          return mrb_bint_powm(mrb, mrb_bint_new_int(mrb, mrb_integer(x)), e, m);
+          return mrb_bint_powm(mrb, x, e, m);
 #else
           mrb_int_overflow(mrb, "pow");
 #endif
@@ -281,7 +270,7 @@ int_powm(mrb_state *mrb, mrb_value x)
       base %= mod;
       if (mrb_int_mul_overflow(base, base, &tmp)) {
 #ifdef MRB_USE_BIGINT
-        return mrb_bint_powm(mrb, mrb_bint_new_int(mrb, mrb_integer(x)), e, m);
+        return mrb_bint_powm(mrb, x, e, m);
 #else
         mrb_int_overflow(mrb, "pow");
 #endif
