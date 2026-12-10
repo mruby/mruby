@@ -2440,14 +2440,68 @@ literal_exec(const mrb_regexp_pattern *pat,
   const char *str_end = str + len;
   mrb_int plen = pat->prefix_len;
   const char *scan_end = (str_end - start_cap > plen) ? start_cap + plen : str_end;
+  if (sp > start_cap || scan_end - sp < plen) return 0;
+
+  /* Retain per-byte candidate positions across retries inside progressively
+     doubling chunks: avoids O(N^2) suffix re-scans both on repeated mismatch
+     retries ("Ax"*N =~ /ab/i) and across repeated scan()/gsub() calls where
+     one folded variant is absent (("xA"*N).scan(/a/i)). */
+  const char *cand[3] = { NULL, NULL, NULL };
+  const char *cand_end = scan_end - plen + 1;
+  const char *chunk_end = sp;
+  size_t step = 64;
 
   const uint8_t *prefix = RE_PAT_PREFIX(pat);
   while (sp <= start_cap && scan_end - sp >= plen) {
-    const char *found = find_prefix(prefix, plen, sp, scan_end);
+    const char *found;
+    if (pat->is_literal == 2) {
+      found = NULL;
+      uint8_t b0 = (uint8_t)*sp;
+      for (uint8_t i = 0; i < pat->first_byte_count; i++) {
+        if (b0 == pat->first_byte[i]) {
+          found = sp;
+          break;
+        }
+      }
+      if (!found) {
+        for (;;) {
+          if (sp >= chunk_end) {
+            size_t rem = (size_t)(cand_end - sp);
+            chunk_end = (rem > step) ? sp + step : cand_end;
+            if (step < (size_t)65536) step <<= 1;
+            cand[0] = cand[1] = cand[2] = NULL;
+          }
+          for (uint8_t i = 0; i < pat->first_byte_count; i++) {
+            if (!cand[i] || cand[i] < sp) {
+              const char *p = (const char*)memchr(sp, pat->first_byte[i],
+                                                  (size_t)(chunk_end - sp));
+              cand[i] = p ? p : chunk_end;
+            }
+            if (cand[i] < chunk_end && (!found || cand[i] < found)) {
+              found = cand[i];
+            }
+          }
+          if (found || chunk_end == cand_end) break;
+          sp = chunk_end;
+        }
+      }
+    }
+    else {
+      found = find_prefix(prefix, plen, sp, scan_end);
+    }
     if (!found || found > start_cap) return 0;
     if (!binary && mrb_re_char_interior_p(str, found, str_end)) {
       sp = found + 1;  /* not a char boundary, same rule as the other engines */
       continue;
+    }
+    int matched = (int)plen;
+    if (pat->is_literal == 2) {
+      matched = memcmp_ci(found, str_end, (const char*)prefix,
+                          (const char*)prefix + plen, binary);
+      if (matched < 0) {
+        sp = found + 1;
+        continue;
+      }
     }
     /* No test that the end is a character boundary: a byte that spells no
        character is RE_BYTE, which this path never holds (the prefix is
@@ -2455,7 +2509,7 @@ literal_exec(const mrb_regexp_pattern *pat,
        that matched fixed the length of the one it starts. */
     if (captures && captures_size >= 2) {
       captures[0] = (int)(found - str);
-      captures[1] = (int)(found - str) + plen;
+      captures[1] = (int)(found - str) + matched;
     }
     return 2;  /* group 0 start/end */
   }
@@ -2567,7 +2621,7 @@ mrb_re_rexec(mrb_state *mrb, const mrb_regexp_pattern *pat,
      Scan chunks from the back using find_prefix() so misses and distant
      matches run at memchr speed, then reverse-scan within a hit chunk when
      multiple matches exist so dense matches settle from the right. */
-  if (pat->is_literal) {
+  if (pat->is_literal == 1) {
     mrb_int plen = pat->prefix_len;
     if (len < plen) return 0;
     const uint8_t *prefix = RE_PAT_PREFIX(pat);
