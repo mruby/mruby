@@ -1744,17 +1744,13 @@ matchdata_named_captures(mrb_state *mrb, mrb_value self)
      on last. Duplicates re-resolve to the same group and overwrite with the
      same value, and the first entry of each name fixes its key's position. */
   mrb_value result = mrb_hash_new_capa(mrb, pat->num_named);
+  int ai = mrb_gc_arena_save(mrb);
   for (uint16_t i = 0; i < pat->num_named; i++) {
     mrb_value name = mrb_str_new(mrb, pat->named_captures[i].name, pat->named_captures[i].name_len);
     int group = re_name_to_group(md->captures, md->num_captures, pat,
                                  pat->named_captures[i].name, pat->named_captures[i].name_len);
-    mrb_value val = mrb_nil_value();
-    if (group >= 0 && group < md->num_captures) {
-      int s = md->captures[group * 2];
-      int e = md->captures[group * 2 + 1];
-      if (s >= 0) val = re_byte_substr(mrb, md->source, s, e - s);
-    }
-    mrb_hash_set(mrb, result, name, val);
+    mrb_hash_set(mrb, result, name, md_nth(mrb, md, group));
+    mrb_gc_arena_restore(mrb, ai);
   }
   return result;
 }
