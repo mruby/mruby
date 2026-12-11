@@ -83,13 +83,39 @@ i2c_build_buf(mrb_state *mrb, mrb_value *args, mrb_int argc,
   return buf;
 }
 
+#if MRB_INT_MAX < UINT32_MAX
+# define I2C_FREQ_MAX MRB_INT_MAX
+#else
+# define I2C_FREQ_MAX ((mrb_int)UINT32_MAX)
+#endif
+
+/* the HAL takes types narrower than mrb_int */
 static mrb_int
+i2c_in_range(mrb_state *mrb, mrb_int n, mrb_int min, mrb_int max,
+             const char *name)
+{
+  if (n < min || max < n) {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "%s out of range (%i)", name, n);
+  }
+  return n;
+}
+
+/* in microseconds, which must fit in uint32_t */
+static uint32_t
 get_timeout(mrb_state *mrb, mrb_value self, mrb_value kw)
 {
   if (mrb_undef_p(kw)) {
-    return mrb_integer(mrb_iv_get(mrb, self, MRB_IVSYM(timeout)));
+    kw = mrb_iv_get(mrb, self, MRB_IVSYM(timeout));
   }
-  return mrb_integer(kw);
+  mrb_int ms = i2c_in_range(mrb, mrb_as_int(mrb, kw), 0, UINT32_MAX / 1000, "timeout");
+  return (uint32_t)ms * 1000;
+}
+
+static int
+get_unit(mrb_state *mrb, mrb_value self)
+{
+  mrb_int unit = mrb_as_int(mrb, mrb_iv_get(mrb, self, MRB_IVSYM(unit_num)));
+  return (int)i2c_in_range(mrb, unit, 0, INT8_MAX, "unit");
 }
 
 static mrb_value
@@ -103,16 +129,16 @@ mrb_i2c_m_write(mrb_state *mrb, mrb_value self)
 
   mrb_get_args(mrb, "i*:", &addr, &args, &argc, &kwargs);
 
-  mrb_int timeout_ms = get_timeout(mrb, self, kw_values[0]);
-  mrb_int unit = mrb_integer(mrb_iv_get(mrb, self, MRB_IVSYM(unit_num)));
+  i2c_in_range(mrb, addr, 0, 0x7f, "address");  /* 7-bit addressing */
+  uint32_t timeout_us = get_timeout(mrb, self, kw_values[0]);
+  int unit = get_unit(mrb, self);
 
   uint8_t sbuf[STACK_BUF_SIZE];
   size_t wlen;
   mrb_bool need_free;
   uint8_t *buf = i2c_build_buf(mrb, args, argc, &wlen, sbuf, &need_free);
 
-  int ret = mrb_i2c_write((int)unit, (uint8_t)addr, buf, wlen,
-                           (uint32_t)timeout_ms * 1000);
+  int ret = mrb_i2c_write(unit, (uint8_t)addr, buf, wlen, timeout_us);
   if (need_free) mrb_free(mrb, buf);
   if (ret < 0) {
     mrb_raise(mrb, E_IO_ERROR, "I2C write failed");
@@ -135,9 +161,9 @@ mrb_i2c_m_read(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_ARGUMENT_ERROR, "read length must be positive");
   }
 
-  mrb_int timeout_ms = get_timeout(mrb, self, kw_values[0]);
-  mrb_int unit = mrb_integer(mrb_iv_get(mrb, self, MRB_IVSYM(unit_num)));
-  uint32_t timeout_us = (uint32_t)timeout_ms * 1000;
+  i2c_in_range(mrb, addr, 0, 0x7f, "address");  /* 7-bit addressing */
+  uint32_t timeout_us = get_timeout(mrb, self, kw_values[0]);
+  int unit = get_unit(mrb, self);
 
   uint8_t *rxbuf = (uint8_t*)mrb_malloc(mrb, len);
   int ret;
@@ -149,12 +175,12 @@ mrb_i2c_m_read(mrb_state *mrb, mrb_value self)
     mrb_bool need_free;
     uint8_t *wbuf = i2c_build_buf(mrb, args, argc, &wlen, sbuf, &need_free);
 
-    ret = mrb_i2c_write_read((int)unit, (uint8_t)addr,
+    ret = mrb_i2c_write_read(unit, (uint8_t)addr,
                               wbuf, wlen, rxbuf, (size_t)len, timeout_us);
     if (need_free) mrb_free(mrb, wbuf);
   }
   else {
-    ret = mrb_i2c_read((int)unit, (uint8_t)addr, rxbuf, (size_t)len, timeout_us);
+    ret = mrb_i2c_read(unit, (uint8_t)addr, rxbuf, (size_t)len, timeout_us);
   }
 
   if (ret < 0) {
@@ -178,6 +204,10 @@ mrb_i2c_m_init(mrb_state *mrb, mrb_value self)
   if (num < 0) {
     mrb_raisef(mrb, E_ARGUMENT_ERROR, "unknown I2C unit: %s", unit);
   }
+  /* a pin of -1 leaves the choice to the port */
+  i2c_in_range(mrb, freq, 1, I2C_FREQ_MAX, "frequency");
+  i2c_in_range(mrb, sda, -1, INT8_MAX, "sda_pin");
+  i2c_in_range(mrb, scl, -1, INT8_MAX, "scl_pin");
   mrb_i2c_status st = mrb_i2c_init(num, (uint32_t)freq, (int8_t)sda, (int8_t)scl);
   if (st != MRB_I2C_OK) {
     mrb_raise(mrb, E_IO_ERROR, "I2C init failed");
