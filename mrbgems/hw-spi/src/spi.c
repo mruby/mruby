@@ -94,19 +94,22 @@ mrb_spi_s_new(mrb_state *mrb, mrb_value klass)
   mrb_kwargs kwargs = { 8, 1, kw_names, kw_values, NULL };
   mrb_get_args(mrb, ":", &kwargs);
 
-  unit_name = mrb_str_to_cstr(mrb, mrb_sym_str(mrb, mrb_symbol(kw_values[0])));
+  if (!mrb_symbol_p(kw_values[0])) {
+    mrb_raise(mrb, E_TYPE_ERROR, "unit: must be a Symbol");
+  }
+  unit_name = mrb_sym_name(mrb, mrb_symbol(kw_values[0]));
 
-  if (!mrb_undef_p(kw_values[1])) freq = mrb_integer(kw_values[1]);
-  if (!mrb_undef_p(kw_values[2])) sck = mrb_integer(kw_values[2]);
-  if (!mrb_undef_p(kw_values[3])) cipo = mrb_integer(kw_values[3]);
-  if (!mrb_undef_p(kw_values[4])) copi = mrb_integer(kw_values[4]);
-  if (!mrb_undef_p(kw_values[5])) cs = mrb_integer(kw_values[5]);
-  if (!mrb_undef_p(kw_values[6])) mode = mrb_integer(kw_values[6]);
-  if (!mrb_undef_p(kw_values[7])) first_bit = mrb_integer(kw_values[7]);
+  if (!mrb_undef_p(kw_values[1])) freq = mrb_as_int(mrb, kw_values[1]);
+  if (!mrb_undef_p(kw_values[2])) sck = mrb_as_int(mrb, kw_values[2]);
+  if (!mrb_undef_p(kw_values[3])) cipo = mrb_as_int(mrb, kw_values[3]);
+  if (!mrb_undef_p(kw_values[4])) copi = mrb_as_int(mrb, kw_values[4]);
+  if (!mrb_undef_p(kw_values[5])) cs = mrb_as_int(mrb, kw_values[5]);
+  if (!mrb_undef_p(kw_values[6])) mode = mrb_as_int(mrb, kw_values[6]);
+  if (!mrb_undef_p(kw_values[7])) first_bit = mrb_as_int(mrb, kw_values[7]);
 
   int num = mrb_spi_unit_name_to_num(unit_name);
   if (num < 0) {
-    mrb_raisef(mrb, E_ARGUMENT_ERROR, "unknown SPI unit: %s", unit_name);
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "unknown SPI unit: %n", mrb_symbol(kw_values[0]));
   }
 
   mrb_spi_info *info = (mrb_spi_info*)mrb_malloc(mrb, sizeof(mrb_spi_info));
