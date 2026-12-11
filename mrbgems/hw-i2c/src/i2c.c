@@ -10,7 +10,7 @@
 #define E_IO_ERROR mrb_exc_get_id(mrb, MRB_SYM(IOError))
 
 static size_t
-i2c_fill_buf(mrb_state *mrb, uint8_t *buf, mrb_value *args, mrb_int argc)
+i2c_fill_buf(uint8_t *buf, mrb_value *args, mrb_int argc)
 {
   size_t pos = 0;
   for (mrb_int i = 0; i < argc; i++) {
@@ -19,9 +19,6 @@ i2c_fill_buf(mrb_state *mrb, uint8_t *buf, mrb_value *args, mrb_int argc)
       mrb_int alen = RARRAY_LEN(args[i]);
       const mrb_value *aptr = RARRAY_PTR(args[i]);
       for (mrb_int j = 0; j < alen; j++) {
-        if (!mrb_integer_p(aptr[j])) {
-          mrb_raise(mrb, E_TYPE_ERROR, "array element must be Integer");
-        }
         buf[pos++] = (uint8_t)mrb_integer(aptr[j]);
       }
       break;
@@ -46,9 +43,18 @@ i2c_calc_size(mrb_state *mrb, mrb_value *args, mrb_int argc)
   size_t total = 0;
   for (mrb_int i = 0; i < argc; i++) {
     switch (mrb_type(args[i])) {
-    case MRB_TT_ARRAY:
-      total += RARRAY_LEN(args[i]);
+    case MRB_TT_ARRAY: {
+      /* check elements here, before a buffer that a raise would leak */
+      mrb_int alen = RARRAY_LEN(args[i]);
+      const mrb_value *aptr = RARRAY_PTR(args[i]);
+      for (mrb_int j = 0; j < alen; j++) {
+        if (!mrb_integer_p(aptr[j])) {
+          mrb_raise(mrb, E_TYPE_ERROR, "array element must be Integer");
+        }
+      }
+      total += alen;
       break;
+    }
     case MRB_TT_INTEGER:
       total += 1;
       break;
@@ -78,7 +84,7 @@ i2c_build_buf(mrb_state *mrb, mrb_value *args, mrb_int argc,
     buf = (uint8_t*)mrb_malloc(mrb, total);
     *need_free = TRUE;
   }
-  i2c_fill_buf(mrb, buf, args, argc);
+  i2c_fill_buf(buf, args, argc);
   *out_len = total;
   return buf;
 }
@@ -165,7 +171,10 @@ mrb_i2c_m_read(mrb_state *mrb, mrb_value self)
   uint32_t timeout_us = get_timeout(mrb, self, kw_values[0]);
   int unit = get_unit(mrb, self);
 
-  uint8_t *rxbuf = (uint8_t*)mrb_malloc(mrb, len);
+  /* receive into the result string itself: the GC owns it, so nothing
+     leaks if building the write buffer below raises */
+  mrb_value str = mrb_str_new(mrb, NULL, len);
+  uint8_t *rxbuf = (uint8_t*)RSTRING_PTR(str);
   int ret;
 
   if (argc > 0) {
@@ -184,12 +193,9 @@ mrb_i2c_m_read(mrb_state *mrb, mrb_value self)
   }
 
   if (ret < 0) {
-    mrb_free(mrb, rxbuf);
     mrb_raise(mrb, E_IO_ERROR, "I2C read failed");
   }
-  mrb_value str = mrb_str_new(mrb, (const char*)rxbuf, ret);
-  mrb_free(mrb, rxbuf);
-  return str;
+  return mrb_str_resize(mrb, str, ret);
 }
 
 static mrb_value
