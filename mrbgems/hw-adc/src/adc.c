@@ -3,6 +3,16 @@
 #include <mruby/variable.h>
 #include <mruby/adc.h>
 
+static uint8_t
+adc_input(mrb_state *mrb, mrb_value self)
+{
+  mrb_int input = mrb_as_int(mrb, mrb_iv_get(mrb, self, MRB_IVSYM(input)));
+  if (input < 0 || UINT8_MAX < input) {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "ADC input out of range (%i)", input);
+  }
+  return (uint8_t)input;
+}
+
 /* ADC#__init(pin) */
 static mrb_value
 mrb_adc_m_init(mrb_state *mrb, mrb_value self)
@@ -23,16 +33,14 @@ mrb_adc_m_init(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_adc_m_read_raw(mrb_state *mrb, mrb_value self)
 {
-  mrb_int input = mrb_integer(mrb_iv_get(mrb, self, MRB_IVSYM(input)));
-  return mrb_fixnum_value(mrb_adc_read_raw((uint8_t)input));
+  return mrb_fixnum_value(mrb_adc_read_raw(adc_input(mrb, self)));
 }
 
 /* ADC#read_voltage (also aliased as read) */
 static mrb_value
 mrb_adc_m_read_voltage(mrb_state *mrb, mrb_value self)
 {
-  mrb_int input = mrb_integer(mrb_iv_get(mrb, self, MRB_IVSYM(input)));
-  return mrb_float_value(mrb, (mrb_float)mrb_adc_read_voltage((uint8_t)input));
+  return mrb_float_value(mrb, (mrb_float)mrb_adc_read_voltage(adc_input(mrb, self)));
 }
 
 void
