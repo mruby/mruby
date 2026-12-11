@@ -290,3 +290,43 @@ assert('diagnostics past the first few are placed by line and column too') do
     assert_include placed, ['b.rb', 2, 7]
   end
 end
+
+assert('the default output name replaces the extension of the file name only') do
+  # Without -o the output is the input with its extension replaced by .mrb.
+  # A file name with no dot has no extension to replace: the name was used
+  # as it stood, so the bytecode was written over the source. A dot in a
+  # directory name was taken for the extension too, and a leading dot
+  # (".profile") is the start of a hidden name, not of an extension.
+  {
+    'prog' => 'prog.mrb',
+    'prog.rb' => 'prog.mrb',
+    '.profile' => '.profile.mrb',
+    'a.d/prog' => 'a.d/prog.mrb',
+    'a.d/prog.rb' => 'a.d/prog.mrb',
+  }.each do |input, output|
+    Dir.mktmpdir do |dir|
+      Dir.mkdir(File.join(dir, 'a.d'))
+      source = File.join(dir, input)
+      File.write(source, "puts 'ok'\n")
+
+      result, status = Open3.capture2e(*(cmd_list('mrbc') + [source]))
+      assert_equal 0, status.exitstatus, input
+      assert_equal '', result.chomp, input
+      assert_equal "puts 'ok'\n", File.read(source), input
+
+      compiled = File.join(dir, output)
+      assert_true File.exist?(compiled), "#{input}: no #{output}"
+      ran, status = Open3.capture2e(*(cmd_list('mruby') + ['-b', compiled]))
+      assert_equal 0, status.exitstatus, input
+      assert_equal "ok\n", ran, input
+    end
+  end
+end
+
+assert('a program read from the standard input is written to the standard output') do
+  # "-" names the standard input. It gets no extension: without -o its output
+  # name stays "-", which is the standard output.
+  compiled, status = Open3.capture2(*(cmd_list('mrbc') + ['-']), stdin_data: "puts 'ok'\n", binmode: true)
+  assert_equal 0, status.exitstatus
+  assert_equal 'RITE', compiled[0, 4]
+end
