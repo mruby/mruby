@@ -191,10 +191,22 @@ mrb_spi_m_transfer(mrb_state *mrb, mrb_value self)
   mrb_kwargs kwargs = { 1, 0, kw_names, kw_values, NULL };
   mrb_get_args(mrb, "*:", &args, &argc, &kwargs);
 
-  if (!mrb_undef_p(kw_values[0])) extra = mrb_integer(kw_values[0]);
+  if (!mrb_undef_p(kw_values[0])) {
+    if (!mrb_integer_p(kw_values[0])) {
+      mrb_raise(mrb, E_TYPE_ERROR, "additional_read_bytes must be an Integer");
+    }
+    extra = mrb_integer(kw_values[0]);
+  }
 
   mrb_spi_info *info = SPI_INFO(self);
-  size_t total = spi_calc_size(mrb, args, argc) + (size_t)extra;
+  size_t data = spi_calc_size(mrb, args, argc);
+  /* `extra` sizes the buffers below, so a negative one wraps `total` back
+     under STACK_BUF_SIZE while spi_fill_buf() still pads with (size_t)extra,
+     and one near MRB_INT_MAX wraps `total * 2` below what the fill writes. */
+  if (extra < 0 || (mrb_uint)extra > SIZE_MAX / 2 - data) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "additional_read_bytes out of range");
+  }
+  size_t total = data + (size_t)extra;
   if (total == 0) return mrb_str_new(mrb, "", 0);
 
   uint8_t sbuf_tx[STACK_BUF_SIZE], sbuf_rx[STACK_BUF_SIZE];
