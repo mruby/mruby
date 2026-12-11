@@ -5,9 +5,15 @@
 #define APB_CLK_FREQ 125000000
 #define CLK_DIV      100.0f
 
+/* The pico-sdk gpio functions index the bank registers by pin unchecked
+   in release builds.  The HAL has no way to report a bad pin, so one past
+   the bank is ignored. */
+#define PIN_CHECK(pin) if ((pin) >= NUM_BANK0_GPIOS) return
+
 void
 mrb_pwm_init(uint32_t pin)
 {
+  PIN_CHECK(pin);
   gpio_set_function(pin, GPIO_FUNC_PWM);
   uint slice = pwm_gpio_to_slice_num(pin);
   pwm_set_clkdiv(slice, CLK_DIV);
@@ -16,11 +22,19 @@ mrb_pwm_init(uint32_t pin)
 void
 mrb_pwm_set_freq_duty(uint32_t pin, float frequency, float duty)
 {
+  PIN_CHECK(pin);
+  if (!(frequency > 0.0f)) return;
   uint slice = pwm_gpio_to_slice_num(pin);
   uint channel = pwm_gpio_to_channel(pin);
-  float period = 1.0f / frequency;
-  uint16_t wrap = (uint16_t)(period * APB_CLK_FREQ / CLK_DIV);
+  /* a float out of the range of uint16_t converts to undefined values,
+     so clamp the counter top to what the 16-bit counter can hold */
+  float top = APB_CLK_FREQ / CLK_DIV / frequency;
+  if (top < 1.0f) top = 1.0f;
+  if (top > 65535.0f) top = 65535.0f;
+  uint16_t wrap = (uint16_t)top;
   pwm_set_wrap(slice, wrap);
+  if (duty < 0.0f) duty = 0.0f;
+  if (duty > 100.0f) duty = 100.0f;
   uint16_t level = (uint16_t)(wrap * duty / 100.0f);
   pwm_set_chan_level(slice, channel, level);
 }
@@ -28,6 +42,7 @@ mrb_pwm_set_freq_duty(uint32_t pin, float frequency, float duty)
 void
 mrb_pwm_set_enabled(uint32_t pin, bool enabled)
 {
+  PIN_CHECK(pin);
   uint slice = pwm_gpio_to_slice_num(pin);
   pwm_set_enabled(slice, enabled);
 }
