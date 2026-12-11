@@ -23,18 +23,21 @@ mrb_spi_status
 mrb_spi_init(mrb_spi_info *info)
 {
   UNIT_SELECT(info);
-  spi_init(inst, info->frequency);
+
+  /* the hardware shifts MSB first only */
+  if (info->first_bit != MRB_SPI_MSB_FIRST) {
+    return MRB_SPI_ERROR_FIRST_BIT;
+  }
 
   if (info->sck_pin < 0)  info->sck_pin  = PICO_DEFAULT_SPI_SCK_PIN;
   if (info->cipo_pin < 0) info->cipo_pin = PICO_DEFAULT_SPI_RX_PIN;
   if (info->copi_pin < 0) info->copi_pin = PICO_DEFAULT_SPI_TX_PIN;
 
-  gpio_set_function(info->sck_pin, GPIO_FUNC_SPI);
-  gpio_set_function(info->cipo_pin, GPIO_FUNC_SPI);
-  gpio_set_function(info->copi_pin, GPIO_FUNC_SPI);
-
-  if (info->first_bit != MRB_SPI_MSB_FIRST) {
-    return MRB_SPI_ERROR_FIRST_BIT;
+  /* gpio_set_function() indexes the bank registers by pin unchecked */
+  if ((unsigned)info->sck_pin >= NUM_BANK0_GPIOS ||
+      (unsigned)info->cipo_pin >= NUM_BANK0_GPIOS ||
+      (unsigned)info->copi_pin >= NUM_BANK0_GPIOS) {
+    return MRB_SPI_ERROR_INIT;
   }
 
   spi_cpol_t cpol;
@@ -46,6 +49,11 @@ mrb_spi_init(mrb_spi_info *info)
   case 3: cpol = 1; cpha = 1; break;
   default: return MRB_SPI_ERROR_MODE;
   }
+
+  spi_init(inst, info->frequency);
+  gpio_set_function(info->sck_pin, GPIO_FUNC_SPI);
+  gpio_set_function(info->cipo_pin, GPIO_FUNC_SPI);
+  gpio_set_function(info->copi_pin, GPIO_FUNC_SPI);
   spi_set_format(inst, 8, cpol, cpha, info->first_bit);
 
   return MRB_SPI_OK;
