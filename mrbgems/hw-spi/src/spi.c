@@ -91,13 +91,9 @@ mrb_spi_s_new(mrb_state *mrb, mrb_value klass)
     MRB_SYM(mode), MRB_SYM(first_bit)
   };
   mrb_value kw_values[8];
-  mrb_kwargs kwargs = { 8, 7, kw_names, kw_values, NULL };
+  mrb_kwargs kwargs = { 8, 1, kw_names, kw_values, NULL };
   mrb_get_args(mrb, ":", &kwargs);
 
-  /* unit is required */
-  if (mrb_undef_p(kw_values[0])) {
-    mrb_raise(mrb, E_ARGUMENT_ERROR, "unit: is required");
-  }
   unit_name = mrb_str_to_cstr(mrb, mrb_sym_str(mrb, mrb_symbol(kw_values[0])));
 
   if (!mrb_undef_p(kw_values[1])) freq = mrb_integer(kw_values[1]);
