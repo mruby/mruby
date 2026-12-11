@@ -2,15 +2,22 @@
 #include "hardware/gpio.h"
 #include <mruby/gpio.h>
 
+/* The pico-sdk gpio functions index the bank registers by pin unchecked
+   in release builds.  The HAL has no way to report a bad pin, so one past
+   the bank is ignored and reads as low. */
+#define PIN_CHECK(pin) if ((pin) >= NUM_BANK0_GPIOS) return
+
 void
 mrb_gpio_init(uint8_t pin)
 {
+  PIN_CHECK(pin);
   gpio_init(pin);
 }
 
 void
 mrb_gpio_set_dir(uint8_t pin, uint8_t flags)
 {
+  PIN_CHECK(pin);
   if (flags & MRB_GPIO_IN) {
     gpio_set_dir(pin, false);
   }
@@ -23,12 +30,14 @@ mrb_gpio_set_dir(uint8_t pin, uint8_t flags)
 void
 mrb_gpio_pull_up(uint8_t pin)
 {
+  PIN_CHECK(pin);
   gpio_pull_up(pin);
 }
 
 void
 mrb_gpio_pull_down(uint8_t pin)
 {
+  PIN_CHECK(pin);
   gpio_pull_down(pin);
 }
 
@@ -41,11 +50,13 @@ mrb_gpio_open_drain(uint8_t pin)
 int
 mrb_gpio_read(uint8_t pin)
 {
+  PIN_CHECK(pin) 0;
   return gpio_get(pin);
 }
 
 void
 mrb_gpio_write(uint8_t pin, uint8_t val)
 {
+  PIN_CHECK(pin);
   gpio_put(pin, val == 1);
 }
