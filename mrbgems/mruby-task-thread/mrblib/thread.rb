@@ -121,12 +121,13 @@ class Thread
     end
 
     # Kernel#sleep: the seconds slept, rounded. Where the thread cannot give
-    # the CPU away the sleep is mruby-task's own, which blocks.
+    # the CPU away the sleep is mruby-task's own, which blocks. Its alias is
+    # a private method of Kernel, which Thread has: call it with no receiver.
     def __kernel_sleep(args)
       if args.size > 1
         raise ArgumentError, "wrong number of arguments (given #{args.size}, expected 0..1)"
       end
-      return Kernel.__task_sleep(*args) unless __parkable?
+      return __task_sleep(*args) unless __parkable?
       start = Task.tick
       __sleep(args[0])
       __seconds_since(start)

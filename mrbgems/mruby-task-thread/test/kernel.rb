@@ -42,3 +42,17 @@ assert("sleep arguments") do
   assert_raise(TypeError) { sleep("1") }
   assert_equal 0, Kernel.sleep(0)
 end
+
+assert("sleep on a task inside a block called from C") do
+  run_in_task do
+    # A Hash's default proc is called from C: the thread cannot give the
+    # CPU away there, and the sleep is mruby-task's own, which blocks
+    parkable = nil
+    h = Hash.new do |_, k|
+      parkable = Thread.__parkable?
+      sleep(0.01)
+    end
+    assert_equal 0, h[1]
+    assert_false parkable
+  end
+end
