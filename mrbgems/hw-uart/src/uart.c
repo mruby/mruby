@@ -18,6 +18,30 @@ rxbuf_free(mrb_state *mrb, void *ptr)
 
 static const struct mrb_data_type rxbuf_type = { "UART", rxbuf_free };
 
+#if MRB_INT_MAX < UINT32_MAX
+# define U32_MAX MRB_INT_MAX
+#else
+# define U32_MAX ((mrb_int)UINT32_MAX)
+#endif
+
+/* the HAL takes types narrower than mrb_int */
+static mrb_int
+uart_in_range(mrb_state *mrb, mrb_int n, mrb_int min, mrb_int max,
+              const char *name)
+{
+  if (n < min || max < n) {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "%s out of range (%i)", name, n);
+  }
+  return n;
+}
+
+static int
+uart_unit(mrb_state *mrb, mrb_value self)
+{
+  mrb_int unit = mrb_as_int(mrb, mrb_iv_get(mrb, self, MRB_IVSYM(unit_num)));
+  return (int)uart_in_range(mrb, unit, 0, INT8_MAX, "unit");
+}
+
 /* UART#__open_rx_buffer(size) */
 static mrb_value
 mrb_uart_m_open_rxbuf(mrb_state *mrb, mrb_value self)
@@ -25,13 +49,13 @@ mrb_uart_m_open_rxbuf(mrb_state *mrb, mrb_value self)
   mrb_int size;
   mrb_get_args(mrb, "i", &size);
   if (size <= 0) size = DEFAULT_RX_BUF_SIZE;
+  if (size > INT32_MAX / 2 || (size & (size - 1)) != 0) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "rx_buffer_size must be a power of two");
+  }
 
   mrb_uart_ringbuf *rb = (mrb_uart_ringbuf*)mrb_malloc(mrb,
       sizeof(mrb_uart_ringbuf) + sizeof(uint8_t) * size);
-  if (!mrb_uart_ringbuf_init(rb, (int)size)) {
-    mrb_free(mrb, rb);
-    mrb_raise(mrb, E_ARGUMENT_ERROR, "rx_buffer_size must be a power of two");
-  }
+  mrb_uart_ringbuf_init(rb, (int)size);
   DATA_PTR(self) = rb;
   DATA_TYPE(self) = &rxbuf_type;
   return mrb_nil_value();
@@ -49,6 +73,9 @@ mrb_uart_m_open_conn(mrb_state *mrb, mrb_value self)
   if (num < 0) {
     mrb_raisef(mrb, E_ARGUMENT_ERROR, "unknown UART unit: %s", name);
   }
+  /* -1, as UINT32_MAX, leaves the choice to the port */
+  uart_in_range(mrb, tx_pin, -1, INT8_MAX, "tx_pin");
+  uart_in_range(mrb, rx_pin, -1, INT8_MAX, "rx_pin");
 
   mrb_uart_ringbuf *rb = (mrb_uart_ringbuf*)mrb_data_get_ptr(mrb, self, &rxbuf_type);
   mrb_uart_status st = mrb_uart_init(num, (uint32_t)tx_pin, (uint32_t)rx_pin, rb);
@@ -64,8 +91,8 @@ mrb_uart_m_set_baudrate(mrb_state *mrb, mrb_value self)
 {
   mrb_int baud;
   mrb_get_args(mrb, "i", &baud);
-  mrb_int unit = mrb_integer(mrb_iv_get(mrb, self, MRB_IVSYM(unit_num)));
-  uint32_t actual = mrb_uart_set_baudrate((int)unit, (uint32_t)baud);
+  uart_in_range(mrb, baud, 1, U32_MAX, "baudrate");
+  uint32_t actual = mrb_uart_set_baudrate(uart_unit(mrb, self), (uint32_t)baud);
   return mrb_fixnum_value(actual);
 }
 
@@ -75,8 +102,10 @@ mrb_uart_m_set_format(mrb_state *mrb, mrb_value self)
 {
   mrb_int data_bits, stop_bits, parity;
   mrb_get_args(mrb, "iii", &data_bits, &stop_bits, &parity);
-  mrb_int unit = mrb_integer(mrb_iv_get(mrb, self, MRB_IVSYM(unit_num)));
-  mrb_uart_set_format((int)unit, (uint32_t)data_bits, (uint32_t)stop_bits, (uint8_t)parity);
+  uart_in_range(mrb, data_bits, 5, 8, "data_bits");
+  uart_in_range(mrb, stop_bits, 1, 2, "stop_bits");
+  uart_in_range(mrb, parity, MRB_UART_PARITY_NONE, MRB_UART_PARITY_ODD, "parity");
+  mrb_uart_set_format(uart_unit(mrb, self), (uint32_t)data_bits, (uint32_t)stop_bits, (uint8_t)parity);
   return mrb_nil_value();
 }
 
@@ -86,8 +115,7 @@ mrb_uart_m_set_flow(mrb_state *mrb, mrb_value self)
 {
   mrb_bool cts, rts;
   mrb_get_args(mrb, "bb", &cts, &rts);
-  mrb_int unit = mrb_integer(mrb_iv_get(mrb, self, MRB_IVSYM(unit_num)));
-  mrb_uart_set_flow_control((int)unit, cts, rts);
+  mrb_uart_set_flow_control(uart_unit(mrb, self), cts, rts);
   return mrb_nil_value();
 }
 
@@ -97,9 +125,9 @@ mrb_uart_m_write(mrb_state *mrb, mrb_value self)
 {
   mrb_value str;
   mrb_get_args(mrb, "S", &str);
-  mrb_int unit = mrb_integer(mrb_iv_get(mrb, self, MRB_IVSYM(unit_num)));
+  int unit = uart_unit(mrb, self);
   size_t len = RSTRING_LEN(str);
-  mrb_uart_write((int)unit, (const uint8_t*)RSTRING_PTR(str), len);
+  mrb_uart_write(unit, (const uint8_t*)RSTRING_PTR(str), len);
   return mrb_fixnum_value(len);
 }
 
@@ -132,6 +160,7 @@ mrb_uart_m_readpartial(mrb_state *mrb, mrb_value self)
 {
   mrb_int maxlen;
   mrb_get_args(mrb, "i", &maxlen);
+  if (maxlen < 0) mrb_raisef(mrb, E_ARGUMENT_ERROR, "negative length (%i)", maxlen);
 
   mrb_uart_ringbuf *rb = (mrb_uart_ringbuf*)mrb_data_get_ptr(mrb, self, &rxbuf_type);
   int avail = mrb_uart_ringbuf_available(rb);
@@ -172,8 +201,7 @@ mrb_uart_m_gets(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_uart_m_flush(mrb_state *mrb, mrb_value self)
 {
-  mrb_int unit = mrb_integer(mrb_iv_get(mrb, self, MRB_IVSYM(unit_num)));
-  mrb_uart_flush((int)unit);
+  mrb_uart_flush(uart_unit(mrb, self));
   return self;
 }
 
@@ -181,8 +209,7 @@ mrb_uart_m_flush(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_uart_m_clear_tx(mrb_state *mrb, mrb_value self)
 {
-  mrb_int unit = mrb_integer(mrb_iv_get(mrb, self, MRB_IVSYM(unit_num)));
-  mrb_uart_clear_tx((int)unit);
+  mrb_uart_clear_tx(uart_unit(mrb, self));
   return self;
 }
 
@@ -191,9 +218,9 @@ static mrb_value
 mrb_uart_m_clear_rx(mrb_state *mrb, mrb_value self)
 {
   mrb_uart_ringbuf *rb = (mrb_uart_ringbuf*)mrb_data_get_ptr(mrb, self, &rxbuf_type);
+  int unit = uart_unit(mrb, self);
   mrb_uart_ringbuf_clear(rb);
-  mrb_int unit = mrb_integer(mrb_iv_get(mrb, self, MRB_IVSYM(unit_num)));
-  mrb_uart_clear_rx((int)unit);
+  mrb_uart_clear_rx(unit);
   return self;
 }
 
@@ -203,8 +230,8 @@ mrb_uart_m_send_break(mrb_state *mrb, mrb_value self)
 {
   mrb_int ms = 100;
   mrb_get_args(mrb, "|i", &ms);
-  mrb_int unit = mrb_integer(mrb_iv_get(mrb, self, MRB_IVSYM(unit_num)));
-  mrb_uart_send_break((int)unit, (uint32_t)ms);
+  uart_in_range(mrb, ms, 0, U32_MAX, "duration_ms");
+  mrb_uart_send_break(uart_unit(mrb, self), (uint32_t)ms);
   return self;
 }
 
