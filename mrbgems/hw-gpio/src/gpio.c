@@ -3,12 +3,28 @@
 #include <mruby/variable.h>
 #include <mruby/gpio.h>
 
+/* the HAL takes the pin as uint8_t */
+static uint8_t
+gpio_pin(mrb_state *mrb, mrb_int pin)
+{
+  if (pin < 0 || UINT8_MAX < pin) {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "pin out of range (%i)", pin);
+  }
+  return (uint8_t)pin;
+}
+
+static uint8_t
+gpio_ivar_pin(mrb_state *mrb, mrb_value self)
+{
+  return gpio_pin(mrb, mrb_as_int(mrb, mrb_iv_get(mrb, self, MRB_IVSYM(pin))));
+}
+
 static mrb_value
 mrb_gpio_m_init(mrb_state *mrb, mrb_value self)
 {
   mrb_int pin;
   mrb_get_args(mrb, "i", &pin);
-  mrb_gpio_init((uint8_t)pin);
+  mrb_gpio_init(gpio_pin(mrb, pin));
   return mrb_nil_value();
 }
 
@@ -18,7 +34,7 @@ mrb_gpio_s_set_dir_at(mrb_state *mrb, mrb_value klass)
 {
   mrb_int pin, flags;
   mrb_get_args(mrb, "ii", &pin, &flags);
-  mrb_gpio_set_dir((uint8_t)pin, (uint8_t)flags);
+  mrb_gpio_set_dir(gpio_pin(mrb, pin), (uint8_t)flags);
   return mrb_nil_value();
 }
 
@@ -28,7 +44,7 @@ mrb_gpio_s_pull_up_at(mrb_state *mrb, mrb_value klass)
 {
   mrb_int pin;
   mrb_get_args(mrb, "i", &pin);
-  mrb_gpio_pull_up((uint8_t)pin);
+  mrb_gpio_pull_up(gpio_pin(mrb, pin));
   return mrb_nil_value();
 }
 
@@ -38,7 +54,7 @@ mrb_gpio_s_pull_down_at(mrb_state *mrb, mrb_value klass)
 {
   mrb_int pin;
   mrb_get_args(mrb, "i", &pin);
-  mrb_gpio_pull_down((uint8_t)pin);
+  mrb_gpio_pull_down(gpio_pin(mrb, pin));
   return mrb_nil_value();
 }
 
@@ -48,7 +64,7 @@ mrb_gpio_s_open_drain_at(mrb_state *mrb, mrb_value klass)
 {
   mrb_int pin;
   mrb_get_args(mrb, "i", &pin);
-  mrb_gpio_open_drain((uint8_t)pin);
+  mrb_gpio_open_drain(gpio_pin(mrb, pin));
   return mrb_nil_value();
 }
 
@@ -58,7 +74,7 @@ mrb_gpio_s_read_at(mrb_state *mrb, mrb_value klass)
 {
   mrb_int pin;
   mrb_get_args(mrb, "i", &pin);
-  return mrb_fixnum_value(mrb_gpio_read((uint8_t)pin));
+  return mrb_fixnum_value(mrb_gpio_read(gpio_pin(mrb, pin)));
 }
 
 /* GPIO.write_at(pin, val) */
@@ -70,7 +86,7 @@ mrb_gpio_s_write_at(mrb_state *mrb, mrb_value klass)
   if (val != 0 && val != 1) {
     mrb_raise(mrb, E_ARGUMENT_ERROR, "value must be 0 or 1");
   }
-  mrb_gpio_write((uint8_t)pin, (uint8_t)val);
+  mrb_gpio_write(gpio_pin(mrb, pin), (uint8_t)val);
   return mrb_nil_value();
 }
 
@@ -78,8 +94,7 @@ mrb_gpio_s_write_at(mrb_state *mrb, mrb_value klass)
 static mrb_value
 mrb_gpio_m_read(mrb_state *mrb, mrb_value self)
 {
-  mrb_int pin = mrb_integer(mrb_iv_get(mrb, self, MRB_IVSYM(pin)));
-  return mrb_fixnum_value(mrb_gpio_read((uint8_t)pin));
+  return mrb_fixnum_value(mrb_gpio_read(gpio_ivar_pin(mrb, self)));
 }
 
 /* GPIO#write(val) */
@@ -91,8 +106,7 @@ mrb_gpio_m_write(mrb_state *mrb, mrb_value self)
   if (val != 0 && val != 1) {
     mrb_raise(mrb, E_ARGUMENT_ERROR, "value must be 0 or 1");
   }
-  mrb_int pin = mrb_integer(mrb_iv_get(mrb, self, MRB_IVSYM(pin)));
-  mrb_gpio_write((uint8_t)pin, (uint8_t)val);
+  mrb_gpio_write(gpio_ivar_pin(mrb, self), (uint8_t)val);
   return mrb_nil_value();
 }
 
