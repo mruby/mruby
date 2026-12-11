@@ -28,9 +28,18 @@ spi_calc_size(mrb_state *mrb, mrb_value *args, mrb_int argc)
   size_t total = 0;
   for (mrb_int i = 0; i < argc; i++) {
     switch (mrb_type(args[i])) {
-    case MRB_TT_ARRAY:
-      total += RARRAY_LEN(args[i]);
+    case MRB_TT_ARRAY: {
+      /* check elements here, before a buffer that a raise would leak */
+      mrb_int alen = RARRAY_LEN(args[i]);
+      const mrb_value *aptr = RARRAY_PTR(args[i]);
+      for (mrb_int j = 0; j < alen; j++) {
+        if (!mrb_integer_p(aptr[j])) {
+          mrb_raise(mrb, E_TYPE_ERROR, "array element must be Integer");
+        }
+      }
+      total += alen;
       break;
+    }
     case MRB_TT_INTEGER:
       total += 1;
       break;
@@ -45,8 +54,7 @@ spi_calc_size(mrb_state *mrb, mrb_value *args, mrb_int argc)
 }
 
 static void
-spi_fill_buf(mrb_state *mrb, uint8_t *buf, mrb_value *args, mrb_int argc,
-             size_t pad)
+spi_fill_buf(uint8_t *buf, mrb_value *args, mrb_int argc, size_t pad)
 {
   size_t pos = 0;
   for (mrb_int i = 0; i < argc; i++) {
@@ -55,9 +63,6 @@ spi_fill_buf(mrb_state *mrb, uint8_t *buf, mrb_value *args, mrb_int argc,
       mrb_int alen = RARRAY_LEN(args[i]);
       const mrb_value *aptr = RARRAY_PTR(args[i]);
       for (mrb_int j = 0; j < alen; j++) {
-        if (!mrb_integer_p(aptr[j])) {
-          mrb_raise(mrb, E_TYPE_ERROR, "array element must be Integer");
-        }
         buf[pos++] = (uint8_t)mrb_integer(aptr[j]);
       }
       break;
@@ -151,7 +156,7 @@ mrb_spi_m_write(mrb_state *mrb, mrb_value self)
     buf = (uint8_t*)mrb_malloc(mrb, total);
     need_free = TRUE;
   }
-  spi_fill_buf(mrb, buf, args, argc, 0);
+  spi_fill_buf(buf, args, argc, 0);
 
   int ret = mrb_spi_write(info, buf, total);
   if (need_free) mrb_free(mrb, buf);
@@ -216,7 +221,7 @@ mrb_spi_m_transfer(mrb_state *mrb, mrb_value self)
     rx = tx + total;
     need_free = TRUE;
   }
-  spi_fill_buf(mrb, tx, args, argc, (size_t)extra);
+  spi_fill_buf(tx, args, argc, (size_t)extra);
 
   int ret = mrb_spi_transfer(info, tx, rx, total);
   if (ret < 0) {
