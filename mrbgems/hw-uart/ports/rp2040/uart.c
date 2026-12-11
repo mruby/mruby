@@ -53,8 +53,16 @@ mrb_uart_init(int unit, uint32_t tx_pin, uint32_t rx_pin,
               mrb_uart_ringbuf *rxbuf)
 {
   UNIT_SELECT(unit);
-  uart_init(inst, 9600);
 
+  /* -1 arrives as UINT32_MAX */
+  if (tx_pin == UINT32_MAX) tx_pin = PICO_DEFAULT_UART_TX_PIN;
+  if (rx_pin == UINT32_MAX) rx_pin = PICO_DEFAULT_UART_RX_PIN;
+  /* gpio_set_function() indexes the bank registers by pin unchecked */
+  if (tx_pin >= NUM_BANK0_GPIOS || rx_pin >= NUM_BANK0_GPIOS) {
+    return MRB_UART_ERROR_UNIT;
+  }
+
+  uart_init(inst, 9600);
   gpio_set_function(tx_pin, GPIO_FUNC_UART);
   gpio_set_function(rx_pin, GPIO_FUNC_UART);
 
