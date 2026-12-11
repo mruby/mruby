@@ -152,18 +152,33 @@ usage(const char *name)
     printf("  %s\n", *p++);
 }
 
+#if defined(_WIN32)
+  #define DIRSEP_P(ch) ((ch) == '/' || (ch) == '\\')
+#else
+  #define DIRSEP_P(ch) ((ch) == '/')
+#endif
+
 static char *
 get_outfilename(mrc_ccontext *c, char *infile, const char *ext)
 {
   size_t ilen, flen, elen;
   char *outfile;
-  char *p = NULL;
+  const char *base = infile;
+  const char *p, *s;
 
   ilen = strlen(infile);
   flen = ilen;
+  /* "-" is the standard input; its output name stays "-", the standard output */
+  if (infile[0] == '-' && infile[1] == '\0') ext = "";
   if (*ext) {
     elen = strlen(ext);
-    if ((p = strrchr(infile, '.'))) {
+    /* replace the extension of the file name, not of a directory name;
+       the dot of ".profile" starts no extension */
+    for (s = infile; *s; s++) {
+      if (DIRSEP_P(*s)) base = s + 1;
+    }
+    p = strrchr(base, '.');
+    if (p && p > base) {
       ilen = p - infile;
     }
     flen = ilen + elen;
@@ -174,7 +189,7 @@ get_outfilename(mrc_ccontext *c, char *infile, const char *ext)
   outfile = (char*)mrc_malloc(c, flen+1);
   memcpy(outfile, infile, ilen);
   outfile[ilen] = '\0';
-  if (p) {
+  if (*ext) {
     memcpy(outfile+ilen, ext, elen);
     outfile[ilen + elen] = '\0';
   }
