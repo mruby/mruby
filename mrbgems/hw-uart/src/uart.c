@@ -42,6 +42,15 @@ uart_unit(mrb_state *mrb, mrb_value self)
   return (int)uart_in_range(mrb, unit, 0, INT8_MAX, "unit");
 }
 
+/* pop up to len bytes into a new string */
+static mrb_value
+uart_pop_str(mrb_state *mrb, mrb_uart_ringbuf *rb, int len)
+{
+  mrb_value str = mrb_str_new(mrb, NULL, len);
+  int n = mrb_uart_ringbuf_pop(rb, (uint8_t*)RSTRING_PTR(str), len);
+  return mrb_str_resize(mrb, str, n);
+}
+
 /* UART#__open_rx_buffer(size) */
 static mrb_value
 mrb_uart_m_open_rxbuf(mrb_state *mrb, mrb_value self)
@@ -49,6 +58,8 @@ mrb_uart_m_open_rxbuf(mrb_state *mrb, mrb_value self)
   mrb_int size;
   mrb_get_args(mrb, "i", &size);
   if (size <= 0) size = DEFAULT_RX_BUF_SIZE;
+  /* the port may still hold a buffer already given to it */
+  if (DATA_PTR(self)) mrb_raise(mrb, E_IO_ERROR, "UART already opened");
   if (size > INT32_MAX / 2 || (size & (size - 1)) != 0) {
     mrb_raise(mrb, E_ARGUMENT_ERROR, "rx_buffer_size must be a power of two");
   }
@@ -146,12 +157,7 @@ mrb_uart_m_read(mrb_state *mrb, mrb_value self)
     if (avail < len) return mrb_nil_value();
     avail = (int)len;
   }
-
-  uint8_t *buf = (uint8_t*)mrb_malloc(mrb, avail);
-  int n = mrb_uart_ringbuf_pop(rb, buf, avail);
-  mrb_value str = mrb_str_new(mrb, (const char*)buf, n);
-  mrb_free(mrb, buf);
-  return str;
+  return uart_pop_str(mrb, rb, avail);
 }
 
 /* UART#readpartial(maxlen) */
@@ -166,12 +172,7 @@ mrb_uart_m_readpartial(mrb_state *mrb, mrb_value self)
   int avail = mrb_uart_ringbuf_available(rb);
   if (avail == 0) return mrb_nil_value();
   if (avail > maxlen) avail = (int)maxlen;
-
-  uint8_t *buf = (uint8_t*)mrb_malloc(mrb, avail);
-  int n = mrb_uart_ringbuf_pop(rb, buf, avail);
-  mrb_value str = mrb_str_new(mrb, (const char*)buf, n);
-  mrb_free(mrb, buf);
-  return str;
+  return uart_pop_str(mrb, rb, avail);
 }
 
 /* UART#bytes_available */
@@ -189,12 +190,7 @@ mrb_uart_m_gets(mrb_state *mrb, mrb_value self)
   mrb_uart_ringbuf *rb = (mrb_uart_ringbuf*)mrb_data_get_ptr(mrb, self, &rxbuf_type);
   int pos = mrb_uart_ringbuf_search(rb, (uint8_t)'\n');
   if (pos < 0) return mrb_nil_value();
-  int len = pos + 1;
-  uint8_t *buf = (uint8_t*)mrb_malloc(mrb, len);
-  mrb_uart_ringbuf_pop(rb, buf, len);
-  mrb_value str = mrb_str_new(mrb, (const char*)buf, len);
-  mrb_free(mrb, buf);
-  return str;
+  return uart_pop_str(mrb, rb, pos + 1);
 }
 
 /* UART#flush */
