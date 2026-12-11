@@ -81,14 +81,32 @@ spi_fill_buf(uint8_t *buf, mrb_value *args, mrb_int argc, size_t pad)
   memset(&buf[pos], 0, pad);
 }
 
+#if MRB_INT_MAX < UINT32_MAX
+# define SPI_FREQ_MAX MRB_INT_MAX
+#else
+# define SPI_FREQ_MAX ((mrb_int)UINT32_MAX)
+#endif
+
+/* read an optional Integer keyword that must lie in min..max, since the
+   field it goes to is narrower than mrb_int */
+static mrb_int
+spi_kw_int(mrb_state *mrb, mrb_value v, mrb_int def, mrb_int min, mrb_int max,
+           const char *name)
+{
+  if (mrb_undef_p(v)) return def;
+  mrb_int n = mrb_as_int(mrb, v);
+  if (n < min || max < n) {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "%s: out of range (%i)", name, n);
+  }
+  return n;
+}
+
 /* SPI.new(unit:, frequency:, sck_pin:, cipo_pin:, copi_pin:,
            cs_pin:, mode:, first_bit:) */
 static mrb_value
 mrb_spi_s_new(mrb_state *mrb, mrb_value klass)
 {
   const char *unit_name;
-  mrb_int freq = 100000, sck = -1, cipo = -1, copi = -1, cs = -1;
-  mrb_int mode = 0, first_bit = MRB_SPI_MSB_FIRST;
 
   const mrb_sym kw_names[] = {
     MRB_SYM(unit), MRB_SYM(frequency), MRB_SYM(sck_pin),
@@ -104,13 +122,15 @@ mrb_spi_s_new(mrb_state *mrb, mrb_value klass)
   }
   unit_name = mrb_sym_name(mrb, mrb_symbol(kw_values[0]));
 
-  if (!mrb_undef_p(kw_values[1])) freq = mrb_as_int(mrb, kw_values[1]);
-  if (!mrb_undef_p(kw_values[2])) sck = mrb_as_int(mrb, kw_values[2]);
-  if (!mrb_undef_p(kw_values[3])) cipo = mrb_as_int(mrb, kw_values[3]);
-  if (!mrb_undef_p(kw_values[4])) copi = mrb_as_int(mrb, kw_values[4]);
-  if (!mrb_undef_p(kw_values[5])) cs = mrb_as_int(mrb, kw_values[5]);
-  if (!mrb_undef_p(kw_values[6])) mode = mrb_as_int(mrb, kw_values[6]);
-  if (!mrb_undef_p(kw_values[7])) first_bit = mrb_as_int(mrb, kw_values[7]);
+  /* a pin of -1 leaves the choice to the port */
+  mrb_int freq = spi_kw_int(mrb, kw_values[1], 100000, 1, SPI_FREQ_MAX, "frequency");
+  mrb_int sck  = spi_kw_int(mrb, kw_values[2], -1, -1, INT8_MAX, "sck_pin");
+  mrb_int cipo = spi_kw_int(mrb, kw_values[3], -1, -1, INT8_MAX, "cipo_pin");
+  mrb_int copi = spi_kw_int(mrb, kw_values[4], -1, -1, INT8_MAX, "copi_pin");
+  mrb_int cs   = spi_kw_int(mrb, kw_values[5], -1, -1, INT8_MAX, "cs_pin");
+  mrb_int mode = spi_kw_int(mrb, kw_values[6], 0, 0, 3, "mode");
+  mrb_int first_bit = spi_kw_int(mrb, kw_values[7], MRB_SPI_MSB_FIRST,
+                                 MRB_SPI_LSB_FIRST, MRB_SPI_MSB_FIRST, "first_bit");
 
   int num = mrb_spi_unit_name_to_num(unit_name);
   if (num < 0) {
