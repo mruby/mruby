@@ -789,6 +789,7 @@ add_thread(pike_state *s, re_threadlist *list,
            uint32_t pc, int cap_slot, const char *sp, uint32_t key)
 {
   s->pend_top = 0;
+  uint32_t seen = 0;  /* the mark the walk found on the pc it is at */
 
   for (;;) {
     for (;;) {
@@ -797,7 +798,8 @@ add_thread(pike_state *s, re_threadlist *list,
          refused allocation is the search stopping (see pool_alloc()). */
       if (s->cut || s->nomem) goto leave;
       if (pc >= s->pat->code_len) goto next;
-      if (s->visited[pc] >= key) goto next;
+      seen = s->visited[pc];
+      if (seen >= key) goto next;
       s->visited[pc] = key;
       if (s->heads && s->heads[pc].slot != RE_NOT_HEAD) {
         /* A loop head: keep what the iteration starts from. */
@@ -964,7 +966,12 @@ add_thread(pike_state *s, re_threadlist *list,
       break;
     }
 
-    if (list->count < list->capa) {
+    /* An instruction that consumes holds one thread a step, the first to
+       reach it: a later pass arriving there is a path of lower priority,
+       which has nothing to add to what the thread already there goes on to
+       find. What a further pass is walked for is the instructions no pass
+       has reached yet. */
+    if (seen < s->gen && list->count < list->capa) {
       re_thread *t = &list->threads[list->count++];
       t->pc = pc;
       t->cap_slot = cap_slot;
@@ -1020,10 +1027,12 @@ keep_apply(const mrb_regexp_pattern *pat, int *caps)
 
 /* Compute tight thread-list capacity from the pattern's consuming instructions.
    Only consuming ops (RE_CHAR/RE_BYTE/RE_ANY/RE_ANY_NL/RE_CLASS/RE_NCLASS) ever
-   enqueue into curr/next. At a step sp, curr holds at most ncons * pass_span
-   threads carried from sp-1 (or 2 * ncons * pass_span when multi-byte consumers
-   carry a prior lead byte's deferred threads alongside a continuation byte's
-   new generation), plus up to ncons threads seeded by the new attempt at sp.
+   enqueue into curr/next, and a step's closures leave one thread at each
+   however many passes they walk (see add_thread). At a step sp, curr holds
+   at most ncons threads carried from sp-1 (or 2 * ncons when multi-byte
+   consumers carry a prior lead byte's deferred threads alongside a
+   continuation byte's new generation), plus up to ncons threads seeded by
+   the new attempt at sp.
    Always >= 1 so empty-match patterns never allocate a 0-length list. */
 static int
 pike_list_capa(const mrb_regexp_pattern *pat)
@@ -1049,8 +1058,7 @@ pike_list_capa(const mrb_regexp_pattern *pat)
   }
   if (ncons == 0) return 1;
   int max_capa = RE_LIST_CAPA(pat->code_len, RE_PASS_DEPTH(pat));
-  uint32_t pass_span = RE_PASS_SPAN(RE_PASS_DEPTH(pat));
-  uint32_t mult = (has_mb ? 2 * pass_span : pass_span) + 1;
+  uint32_t mult = has_mb ? 3 : 2;
   if (ncons > (uint32_t)max_capa / mult) return max_capa;
   int capa = (int)(ncons * mult);
   return capa < max_capa ? capa : max_capa;
