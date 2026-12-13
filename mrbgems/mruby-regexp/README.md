@@ -341,6 +341,14 @@ Every entry is a place this engine answers a pattern differently from CRuby.
   repeat here. Onigmo's capture-tracking empty check answers a few
   differently, among them `/((?<g1>|){2}b){2}\g<g1>{0}/` and
   `/(?<g1>)b\g<g1>{1,3}?/`.
+- **A counted repeat is its copies**: `X{2}` is `XX` and `X{1,2}` is
+  `X(?:X)?`, whatever `X` is. Onigmo lays a larger body out as a counted loop
+  that an empty iteration leaves at once, so where `X` can match empty CRuby's
+  answer follows the size of `X`: `/(|a){2}b/` leaves `"a"` in the group
+  against `"ab"` in both, and with an unused sixty character alternative added
+  to the group CRuby leaves `""`. `/(?:(?:|a)*?b*){1,2}b/` matches `"ab"` of
+  `"abab"` here, as CRuby's `/(?:(?:|a)*?b*)(?:(?:|a)*?b*)?b/` does, where
+  CRuby matches all four.
 - **An absent repeater's body captures nothing**: a group inside `(?~...)` is
   left as the match found it. CRuby keeps what the body wrote where Onigmo has
   no restore for the group, so `(a)` in `/(?~(a)(b))/` holds `"a"` there
