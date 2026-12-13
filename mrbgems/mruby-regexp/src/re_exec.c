@@ -512,6 +512,17 @@ typedef struct {
 #define RE_CAP_SHARED (1 << 30)
 #define CAP_IDX(slot) ((slot) & ~RE_CAP_SHARED)
 
+/* What a loop head held when the closure last walked it: the capture slot
+   the walk carried there, frozen by RE_CAP_SHARED so the body's writes copy
+   it, and the key of that walk. RE_NOT_HEAD marks a pc no repetition loops
+   back to. See re_iter_counts(). */
+typedef struct {
+  int slot;
+  uint32_t key;
+} re_head_rec;
+
+#define RE_NOT_HEAD (-2)
+
 /* All Pike VM state */
 typedef struct {
   mrb_state *mrb;
@@ -521,6 +532,8 @@ typedef struct {
   int pool_next;          /* next free slot */
   int pool_capa;          /* total slots allocated */
   uint32_t *visited;      /* generation-based */
+  re_head_rec *heads;     /* per pc, or NULL where no iteration can be told
+                             by its captures (see re_iter_counts()) */
   uint32_t gen;           /* visited key this step's first epsilon pass uses */
   uint32_t key_max;       /* highest key a further pass may reach this step */
   uint32_t pass_span;     /* keys one step reserves: key_max - gen + 1 */
@@ -665,6 +678,37 @@ loop_head_seen(pike_state *s, uint32_t pc)
   return s->visited[pc] >= s->gen;
 }
 
+/* Whether two capture sets differ in some group's state: unset, empty, or
+   holding text. The backtracker's bt_caps_sig() reads the same three. */
+static mrb_bool
+caps_state_differs(const int *a, const int *b, int ncap)
+{
+  for (int i = 2; i + 1 < ncap; i += 2) {
+    int sa = (a[i] < 0 || a[i + 1] < 0) ? 0 : (a[i] == a[i + 1] ? 2 : 1);
+    int sb = (b[i] < 0 || b[i + 1] < 0) ? 0 : (b[i] == b[i + 1] ? 2 : 1);
+    if (sa != sb) return TRUE;
+  }
+  return FALSE;
+}
+
+/* Whether an iteration that consumed nothing still counts, which is
+   Onigmo's NULL_CHECK_MEMST and the backtracker's ITER_EMPTY: it does when
+   it changed the state of a capture, and the repetition goes round once
+   more, where an iteration that leaves every state as it found it stops
+   it. The state it is told against is what the walk carried into the head,
+   and a record a later walk of the head has written over (a higher key) is
+   not this iteration's: that iteration stops as it did before. So does one
+   with no key left to go round in, since the walk would die on the marks
+   of its own pass rather than leave the loop. */
+static mrb_bool
+re_iter_counts(pike_state *s, uint32_t head, int cap_slot, uint32_t key)
+{
+  if (!s->heads || key >= s->key_max) return FALSE;
+  const re_head_rec *rec = &s->heads[head];
+  if (rec->slot < 0 || rec->key > key) return FALSE;
+  return caps_state_differs(CAP(s, rec->slot), CAP(s, CAP_IDX(cap_slot)), s->ncap);
+}
+
 /* A fork also closes e+: the body is laid out before it, so its jump target
    is the body start and pc+1 is the loop's exit. Returns the key the jump
    target's branch walks under, or RE_LOOP_STOP when the body matched empty
@@ -675,10 +719,12 @@ loop_head_seen(pike_state *s, uint32_t pc)
 #define RE_LOOP_STOP UINT32_MAX
 
 static uint32_t
-re_loop_back(pike_state *s, re_inst inst, uint32_t pc, uint32_t key)
+re_loop_back(pike_state *s, re_inst inst, uint32_t pc, int cap_slot, uint32_t key)
 {
   if (inst.offset > pc || !inst.a) return key;
-  if (loop_head_seen(s, inst.offset)) return RE_LOOP_STOP;
+  if (loop_head_seen(s, inst.offset)) {
+    return re_iter_counts(s, inst.offset, cap_slot, key) ? key + 1 : RE_LOOP_STOP;
+  }
   return key < s->key_max ? key + 1 : key;
 }
 
@@ -753,6 +799,12 @@ add_thread(pike_state *s, re_threadlist *list,
       if (pc >= s->pat->code_len) goto next;
       if (s->visited[pc] >= key) goto next;
       s->visited[pc] = key;
+      if (s->heads && s->heads[pc].slot != RE_NOT_HEAD) {
+        /* A loop head: keep what the iteration starts from. */
+        s->heads[pc].slot = CAP_IDX(cap_slot);
+        s->heads[pc].key = key;
+        cap_slot |= RE_CAP_SHARED;
+      }
 
       re_inst inst = s->pat->code[pc];
       switch (inst.op) {
@@ -769,7 +821,13 @@ add_thread(pike_state *s, re_threadlist *list,
                iteration and keeps what that iteration captured, so leave the
                loop from here rather than dying on the head's mark: this path
                outranks the exit the head itself queued before the body ran, and
-               claims the exit pc first. */
+               claims the exit pc first. An iteration that changed a capture's
+               state goes round once more instead, in a pass of its own. */
+            if (re_iter_counts(s, head, cap_slot, key)) {
+              key++;
+              pc = head;
+              continue;
+            }
             pc = s->pat->code[head].offset;
             continue;
           }
@@ -791,7 +849,7 @@ add_thread(pike_state *s, re_threadlist *list,
            for both branches instead of copying eagerly; RE_SAVE copies on
            write if either branch mutates it. */
         {
-          uint32_t back = re_loop_back(s, inst, pc, key);
+          uint32_t back = re_loop_back(s, inst, pc, cap_slot, key);
           if (back == RE_LOOP_STOP) { pc++; continue; }
           if (inst.offset < s->pat->code_len && s->visited[inst.offset] < back) {
             if (!s->no_pool) cap_slot |= RE_CAP_SHARED;
@@ -804,7 +862,7 @@ add_thread(pike_state *s, re_threadlist *list,
       case RE_SPLITNG:
         /* Non-greedy fork: the jump target outranks the fall-through. */
         {
-          uint32_t back = re_loop_back(s, inst, pc, key);
+          uint32_t back = re_loop_back(s, inst, pc, cap_slot, key);
           if (back == RE_LOOP_STOP) { pc++; continue; }
           if (pc + 1 < s->pat->code_len && s->visited[pc + 1] < key) {
             if (!s->no_pool) cap_slot |= RE_CAP_SHARED;
@@ -949,6 +1007,17 @@ keep_apply(const mrb_regexp_pattern *pat, int *caps)
   caps[k] = attempt;
 }
 
+/* Whether the closure keeps loop-head records (see re_iter_counts()): only
+   a pattern with a group and a repetition whose body can match empty has an
+   iteration that consumes nothing and changes a capture. Such an iteration
+   goes round once more in a pass of its own, so every nesting level asks
+   for two passes where it asked for one, and a pattern nested deeper than
+   RE_MAX_PASS leaves room for keeps the stop it had: a pass taken there
+   would be one an enclosing loop needs. */
+#define RE_HAS_HEADS(pat) ((pat)->num_captures > 0 && (pat)->loop_depth > 0 && \
+                           2 * (pat)->loop_depth <= RE_MAX_PASS)
+#define RE_PASS_DEPTH(pat) (RE_HAS_HEADS(pat) ? 2 * (pat)->loop_depth : (pat)->loop_depth)
+
 /* Compute tight thread-list capacity from the pattern's consuming instructions.
    Only consuming ops (RE_CHAR/RE_BYTE/RE_ANY/RE_ANY_NL/RE_CLASS/RE_NCLASS) ever
    enqueue into curr/next. At a step sp, curr holds at most ncons * pass_span
@@ -979,8 +1048,8 @@ pike_list_capa(const mrb_regexp_pattern *pat)
     }
   }
   if (ncons == 0) return 1;
-  int max_capa = RE_LIST_CAPA(pat->code_len, pat->loop_depth);
-  uint32_t pass_span = RE_PASS_SPAN(pat->loop_depth);
+  int max_capa = RE_LIST_CAPA(pat->code_len, RE_PASS_DEPTH(pat));
+  uint32_t pass_span = RE_PASS_SPAN(RE_PASS_DEPTH(pat));
   uint32_t mult = (has_mb ? 2 * pass_span : pass_span) + 1;
   if (ncons > (uint32_t)max_capa / mult) return max_capa;
   int capa = (int)(ncons * mult);
@@ -993,28 +1062,48 @@ pike_list_capa(const mrb_regexp_pattern *pat)
 mrb_static_assert(sizeof(re_thread) % sizeof(uint32_t) == 0,
                   "re_thread size must keep trailing uint32_t[] aligned");
 
+
 static void*
-pike_vm_block_alloc(mrb_state *mrb, uint32_t code_len, int list_capa)
+pike_vm_block_alloc(mrb_state *mrb, const mrb_regexp_pattern *pat, int list_capa)
 {
+  uint32_t code_len = pat->code_len;
   size_t vsize = sizeof(uint32_t) * ((size_t)code_len + 1);
-  if ((size_t)list_capa > (SIZE_MAX - vsize) / (2 * sizeof(re_thread))) {
+  size_t hsize = RE_HAS_HEADS(pat) ? sizeof(re_head_rec) * (size_t)code_len : 0;
+  if ((size_t)list_capa > (SIZE_MAX - vsize - hsize) / (2 * sizeof(re_thread))) {
     return NULL;
   }
   size_t tbytes = 2 * sizeof(re_thread) * (size_t)list_capa;
-  void *blk = mrb_malloc_simple(mrb, tbytes + vsize);
+  void *blk = mrb_malloc_simple(mrb, tbytes + vsize + hsize);
   if (!blk) return NULL;
   memset((char*)blk + tbytes, 0, vsize);
+  if (hsize) {
+    /* A head is a pc a repetition whose body can match empty loops back
+       to: the e* fork a closing jump names, or the body start the fork
+       closing e+ names. */
+    re_head_rec *heads = (re_head_rec*)((char*)blk + tbytes + vsize);
+    for (uint32_t i = 0; i < code_len; i++) heads[i].slot = RE_NOT_HEAD;
+    for (uint32_t i = 0; i < code_len; i++) {
+      re_inst inst = pat->code[i];
+      if ((inst.op == RE_JMP || inst.op == RE_SPLIT || inst.op == RE_SPLITNG) &&
+          inst.a && inst.offset <= i) {
+        heads[inst.offset].slot = -1;
+        heads[inst.offset].key = 0;
+      }
+    }
+  }
   return blk;
 }
 
 static inline void
-pike_vm_block_split(void *blk, int list_capa,
-                    re_thread **t0, re_thread **t1, uint32_t **visited)
+pike_vm_block_split(void *blk, const mrb_regexp_pattern *pat, int list_capa,
+                    re_thread **t0, re_thread **t1, uint32_t **visited,
+                    re_head_rec **heads)
 {
   re_thread *base = (re_thread*)blk;
   *t0 = base;
   *t1 = base + list_capa;
   *visited = (uint32_t*)(base + 2 * (size_t)list_capa);
+  *heads = RE_HAS_HEADS(pat) ? (re_head_rec*)(*visited + pat->code_len + 1) : NULL;
 }
 
 /* The cached VM state is allocated at the pattern's first pike_vm search
@@ -1025,7 +1114,7 @@ pike_vm_block_split(void *blk, int list_capa,
 static mrb_bool
 cache_alloc(mrb_state *mrb, mrb_regexp_pattern *mpat, int list_capa)
 {
-  void *blk = pike_vm_block_alloc(mrb, mpat->code_len, list_capa);
+  void *blk = pike_vm_block_alloc(mrb, mpat, list_capa);
   if (!blk) return FALSE;
   mpat->cached_gen = 0;
   mpat->cached_list_capa = list_capa;
@@ -1072,7 +1161,7 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
   s.binary = binary;
   s.cut = FALSE;
   s.nomem = FALSE;
-  s.pass_span = RE_PASS_SPAN(pat->loop_depth);
+  s.pass_span = RE_PASS_SPAN(RE_PASS_DEPTH(pat));
   s.gen = 0;
   s.key_max = s.pass_span - 1;
   s.pend = s.pend_inline;
@@ -1122,6 +1211,7 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
   re_threadlist curr, next;
   void *temp_vm = NULL;
   s.visited = NULL;
+  s.heads = NULL;
   curr.threads = next.threads = NULL;
   curr.capa = next.capa = 0;
   curr.count = next.count = 0;
@@ -1140,8 +1230,8 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
          as unmarked without clearing them: a short search would otherwise
          spend more on the clearing than on the program. advance_gen() clears
          them once the keys come near the top. */
-      pike_vm_block_split(mpat->cached_vm, mpat->cached_list_capa,
-                          &curr.threads, &next.threads, &s.visited);
+      pike_vm_block_split(mpat->cached_vm, pat, mpat->cached_list_capa,
+                          &curr.threads, &next.threads, &s.visited, &s.heads);
       s.gen = mpat->cached_gen;
       /* A search that ends before its first step, every position skipped,
          never runs advance_gen() and still hands its whole key range on, so a
@@ -1156,13 +1246,13 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
       curr.capa = next.capa = mpat->cached_list_capa;
     }
     else if (!s.nomem) {
-      temp_vm = pike_vm_block_alloc(mrb, pat->code_len, list_capa);
+      temp_vm = pike_vm_block_alloc(mrb, pat, list_capa);
       if (!temp_vm) {
         s.nomem = TRUE;
       }
       else {
-        pike_vm_block_split(temp_vm, list_capa,
-                            &curr.threads, &next.threads, &s.visited);
+        pike_vm_block_split(temp_vm, pat, list_capa,
+                            &curr.threads, &next.threads, &s.visited, &s.heads);
         curr.capa = next.capa = list_capa;
       }
     }
@@ -1176,6 +1266,8 @@ pike_vm(mrb_state *mrb, const mrb_regexp_pattern *pat,
      is not the one to release it either. */
   if (s.nomem) use_cache = FALSE;
   else if (use_cache) mpat->cache_in_use = TRUE;
+  /* Without captures to tell an iteration by, no record is read. */
+  if (no_pool) s.heads = NULL;
 
   const char *eol = NULL;  /* see skip_to_end_window() */
   re_fb_scan fb;  /* see fb_scan_next() */
@@ -2629,10 +2721,10 @@ exec_range(mrb_state *mrb, const mrb_regexp_pattern *pat,
   /* A pattern the Pike VM can run is tried with the backtracker first. On
      the text most searches meet it answers in a few steps per byte, where
      the Pike VM pays for adding and advancing every thread it holds. Both
-     answer the same leftmost-first match, so the trial only decides which
-     engine pays; where they part is the captures of a repetition's last
-     iteration having matched empty, which the backtracker keeps as CRuby
-     does and the Pike VM drops. What the trial may cost is bounded by
+     answer the same leftmost-first match with the same captures, so the
+     trial only decides which engine pays. (A repetition nested deeper than
+     RE_HAS_HEADS() allows is where the Pike VM may still drop what an
+     empty iteration captured.) What the trial may cost is bounded by
      a budget proportional to what the Pike VM would spend on the same
      text, so a pattern that makes the backtracker blow up costs a bounded
      wasted attempt and then the linear run, never a raise: the limits are

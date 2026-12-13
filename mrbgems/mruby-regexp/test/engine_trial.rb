@@ -45,3 +45,23 @@ assert('Regexp trial does not raise on a nested quantifier') do
   assert_equal 41, (/(x|x)*y/ =~ "x" * 40 + "zy")
   assert_equal 41, (/(x+x+)+y/ =~ "x" * 40 + "zxxy")
 end
+
+assert('Regexp empty iteration that sets a capture goes round again in both engines') do
+  # Onigmo counts an iteration that consumed nothing as one when it changed
+  # the state of a capture; the answers are CRuby's.
+  pad = "-" * (2 * Regexp::STACK_LIMIT) + "?!"
+  [
+    ['(?:^()|..)+$', "ab", ["ab", ""]],
+    ['(^()|..)+$', "ab", ["ab", "ab", ""]],
+    ['(?:(^|^\b)?|b)*$', "b", ["b", ""]],
+    ['(b(b?)+|b?)*$', "bb", ["bb", "", ""]],
+    ['(b(b?)+)*$', "bb", ["bb", "bb", ""]],
+    ['(b()+)*$', "bb", ["bb", "b", ""]],
+  ].each do |src, s, expected|
+    whole = "#{src}|(?:-|=)*!"
+    piked = Regexp.new(whole)
+    piked.match(pad)
+    assert_equal expected, piked.match(s).to_a, "Pike VM: #{src} =~ #{s.inspect}"
+    assert_equal expected, Regexp.new(whole).match(s).to_a, "backtracker: #{src} =~ #{s.inspect}"
+  end
+end
