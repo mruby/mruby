@@ -1,0 +1,47 @@
+# A pattern the Pike VM can run is tried with the backtracker first, within a
+# step budget, and searched again with the Pike VM when the trial runs out.
+# The limits the trial reaches are never the search's answer.
+
+assert('Regexp trial falls back on a long subject instead of raising') do
+  n = 2 * Regexp::STACK_LIMIT
+  # (a|b)* over n a's holds a choice point per byte, past the stack limit
+  re = /(a|b)*c/
+  m = re.match("a" * n + "c")
+  assert_equal 0, m.begin(0)
+  assert_equal "a", m[1]
+  m = re.match("a" * n + "xc")
+  assert_equal n + 1, m.begin(0)
+  assert_nil m[1]
+  # the same pattern still answers a short subject after the fallback
+  assert_equal ["abc", "b"], re.match("xabc").to_a
+end
+
+assert('Regexp trial and Pike VM answer the same captures') do
+  pad = "-" * (2 * Regexp::STACK_LIMIT) + "?!"
+  [
+    ['(x|xy)(z|yzw)(w*)', ["xyzw", "xyzwww", "xzw"]],
+    ['(\w+)\s+(\w+)?', ["xy zz", "x  ", "z x y"]],
+    ['((x)|y)+', ["xyxy", "yx", "yyy"]],
+    ['(x+)(y*)(x*)', ["xxyyxx", "yx", "zx"]],
+    ['(?:(x)|(y)|(z))+', ["xyz", "zyx", "zz"]],
+    ['(x{1,3})(x{0,2})y', ["xxxxxy", "xy", "xxxy"]],
+    ['^(\w+)$|(z)', ["xy\nz", "zz", "x y"]],
+  ].each do |src, subjects|
+    # The second alternative makes the trial run out on `pad`, which leaves
+    # `piked` with the Pike VM alone; `tried` has not met it.
+    whole = "#{src}|(?:-|=)*!"
+    piked = Regexp.new(whole)
+    assert_equal 2 * Regexp::STACK_LIMIT + 1, piked.match(pad).begin(0)
+    subjects.each do |s|
+      tried = Regexp.new(whole)
+      assert_equal piked.match(s)&.to_a, tried.match(s)&.to_a, "#{src} =~ #{s.inspect}"
+    end
+  end
+end
+
+assert('Regexp trial does not raise on a nested quantifier') do
+  # exponential for a backtracker, linear for the Pike VM
+  assert_nil(/(x+x+)+y/ =~ "x" * 40 + "zy")
+  assert_equal 41, (/(x|x)*y/ =~ "x" * 40 + "zy")
+  assert_equal 41, (/(x+x+)+y/ =~ "x" * 40 + "zxxy")
+end

@@ -316,6 +316,9 @@ typedef struct mrb_regexp_pattern {
   mrb_bool has_first_bytes; /* true if first_byte[] or first_bytes is usable */
   uint8_t is_literal;      /* 0 = none, 1 = exact literal, 2 = case-insensitive ASCII literal */
   mrb_bool cache_in_use;   /* re-entrancy guard */
+  mrb_bool no_trial;       /* a backtracking trial ran out of its budget once:
+                              the Pike VM runs this pattern's searches alone
+                              from then on (see exec_range()) */
 } mrb_regexp_pattern;
 
 /* mrb_regexp_pattern::anchor. Ordered by how much each restricts where a

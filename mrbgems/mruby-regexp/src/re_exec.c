@@ -1548,6 +1548,7 @@ typedef struct {
   int *captures;
   int ncap;
   int steps;
+  int step_limit;  /* see backtrack_exec() */
   /* Per pc, the offset the loop that pc keys was entered at, or -1 while
      none is running; what a record means is what its pc is. For the edge of
      a repetition whose body can match empty it is where the running
@@ -1810,7 +1811,7 @@ bt_match(bt_state *m, const char *sp, uint32_t pc)
 
   for (;;) {
     if (pc >= pat->code_len) goto fail;
-    if (++m->steps > MRB_REGEXP_STEP_LIMIT) return BT_LIMIT;
+    if (++m->steps > m->step_limit) return BT_LIMIT;
 
     inst = pat->code[pc];
     switch (inst.op) {
@@ -2368,10 +2369,27 @@ bt_match(bt_state *m, const char *sp, uint32_t pc)
   }
 }
 
+/* What backtrack_exec() answers when a trial (see exec_range()) ran out of
+   its budget: not an answer about the text, and never seen past
+   exec_range(). */
+#define RE_TRIAL_OVER (-4)
+
+/* Backtracking steps a trial may take per instruction of the pattern and
+   byte of the subject: the Pike VM's own cost is up to one thread per
+   instruction at every byte. */
+#ifndef RE_TRIAL_FACTOR
+#define RE_TRIAL_FACTOR 4
+#endif
+
+/* `trial` is 0 for a search only this engine can make, whose limits are the
+   build's and answer the caller. Otherwise it is a step budget for the whole
+   search rather than for one start position, and a limit reached is
+   RE_TRIAL_OVER, for the caller to make the search again with the Pike VM. */
 static int
 backtrack_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
                const char *str, mrb_int len, mrb_int start, mrb_int start_limit, mrb_int gpos,
-               int *captures, int captures_size, mrb_bool binary, const char *req_pos)
+               int *captures, int captures_size, mrb_bool binary, const char *req_pos,
+               int trial)
 {
   const char *start_cap = str + start_limit;
   const char *str_end = str + len;
@@ -2411,6 +2429,8 @@ backtrack_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
   m.str_end = str_end;
   m.captures = caps;
   m.ncap = ncap;
+  m.steps = 0;
+  m.step_limit = trial ? trial : MRB_REGEXP_STEP_LIMIT;
   m.entered_at = caps + ncap;
   m.entered_in = m.entered_at + pat->code_len;
   m.entered_sig = m.entered_in + pat->code_len;
@@ -2447,7 +2467,7 @@ backtrack_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
       continue;
     }
     memset(caps, -1, sizeof(int) * ncap);
-    m.steps = 0;
+    if (!trial) m.steps = 0;
     /* The state of the attempt before, which failed and left nothing to
        resume, is not this attempt's: the stacks start empty, and the writes
        still logged are taken back so that the records the arrays hold are
@@ -2481,6 +2501,10 @@ backtrack_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
       ret = RE_NOMEM;
       break;
     }
+    if (r == BT_LIMIT && trial) {
+      ret = RE_TRIAL_OVER;
+      break;
+    }
     if (r == BT_LIMIT) {
       /* The search ends here, not this start position's attempt: the
          positions after it answer where the first match is only once this
@@ -2488,7 +2512,7 @@ backtrack_exec(mrb_state *mrb, const mrb_regexp_pattern *pat,
          is read off the step count: nothing but the step check moves it, so
          it is over the step limit exactly when that check is what gave
          up. */
-      ret = m.steps > MRB_REGEXP_STEP_LIMIT ? RE_OVER_STEP_LIMIT : RE_OVER_STACK_LIMIT;
+      ret = m.steps > m.step_limit ? RE_OVER_STEP_LIMIT : RE_OVER_STACK_LIMIT;
       break;
     }
   }
@@ -2600,7 +2624,30 @@ exec_range(mrb_state *mrb, const mrb_regexp_pattern *pat,
   }
   if (pat->has_backref || pat->needs_backtrack) {
     return backtrack_exec(mrb, pat, str, len, start, start_limit, gpos,
-                          captures, captures_size, binary, req_pos);
+                          captures, captures_size, binary, req_pos, 0);
+  }
+  /* A pattern the Pike VM can run is tried with the backtracker first. On
+     the text most searches meet it answers in a few steps per byte, where
+     the Pike VM pays for adding and advancing every thread it holds. Both
+     answer the same leftmost-first match, so the trial only decides which
+     engine pays; where they part is the captures of a repetition's last
+     iteration having matched empty, which the backtracker keeps as CRuby
+     does and the Pike VM drops. What the trial may cost is bounded by
+     a budget proportional to what the Pike VM would spend on the same
+     text, so a pattern that makes the backtracker blow up costs a bounded
+     wasted attempt and then the linear run, never a raise: the limits are
+     not this search's answer, since the Pike VM has none to reach.
+     A pattern whose trial ran out once is one whose shape makes the
+     backtracker blow up, and it is not tried again: a search repeated in a
+     loop pays the wasted attempt once, not every time. */
+  if (!pat->no_trial) {
+    mrb_int span = start < len ? len - start + 1 : 1;
+    uint64_t budget = (uint64_t)RE_TRIAL_FACTOR * pat->code_len * (uint64_t)span;
+    int ret = backtrack_exec(mrb, pat, str, len, start, start_limit, gpos,
+                             captures, captures_size, binary, req_pos,
+                             budget < MRB_REGEXP_STEP_LIMIT ? (int)budget : MRB_REGEXP_STEP_LIMIT);
+    if (ret != RE_TRIAL_OVER) return ret;
+    ((mrb_regexp_pattern*)pat)->no_trial = TRUE;
   }
   return pike_vm(mrb, pat, str, len, start, start_limit,
                  captures, captures_size, binary, req_pos);
