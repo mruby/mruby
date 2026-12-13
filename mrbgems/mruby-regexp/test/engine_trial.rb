@@ -65,3 +65,27 @@ assert('Regexp empty iteration that sets a capture goes round again in both engi
     assert_equal expected, Regexp.new(whole).match(s).to_a, "backtracker: #{src} =~ #{s.inspect}"
   end
 end
+
+assert('Regexp nested empty iterations answer the captures of CRuby 4.0') do
+  # CRuby 3.2 reported group 1 as the text here; 4.0 reports the empty
+  # iteration that ended the outer repetition, and so do both engines.
+  pad = "-" * (2 * Regexp::STACK_LIMIT) + "?!"
+  a = '((?:(?:){1,1}|ab(?:))(^|^^\b)+|a*)+((?:){1,2}b|b)*$'
+  b = '((a^|.?^)+(?:)(?:)|(b{1,1}|^)*.*$)+$'
+  [
+    [a, "a", ["a", "", "", nil]],
+    [a, "ab", ["ab", "", "", "b"]],
+    [a, "aab", ["aab", "", "", "b"]],
+    [a, "abb", ["abb", "", "", "b"]],
+    [a, "aaaa", ["aaaa", "", "", nil]],
+    [b, "b", ["b", "", "", "b"]],
+    [b, "bab\na", ["bab", "", "", "b"]],
+  ].each do |src, s, expected|
+    whole = "#{src}|(?:-|=)*!"
+    piked = Regexp.new(whole)
+    piked.match(pad)
+    assert_equal expected, piked.match(s).to_a, "Pike VM: #{src} =~ #{s.inspect}"
+    assert_equal expected, Regexp.new(whole).match(s).to_a, "backtracker: #{src} =~ #{s.inspect}"
+    assert_equal expected, Regexp.new(src).match(s).to_a, "plain: #{src} =~ #{s.inspect}"
+  end
+end
