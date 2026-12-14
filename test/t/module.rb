@@ -2121,3 +2121,16 @@ assert('Module#private_constant on a frozen module') do
   assert_raise(FrozenError) { c.__send__(:deprecate_constant, :X) }
   assert_equal 1, c::X
 end
+
+assert('Module#to_s of a class nested two levels in a module named later') do
+  n = Module.new
+  n::A = Module.new
+  n::A::B = Class.new
+  n::A::B::C = Class.new
+  assert_equal "#<Module:", n::A::B.to_s[0, 9]
+  assert_equal "::A::B::C", n::A::B::C.to_s[-9, 9]
+  ModuleNamedLater = n
+  assert_equal "ModuleNamedLater::A", n::A.to_s
+  assert_equal "ModuleNamedLater::A::B", n::A::B.to_s
+  assert_equal "ModuleNamedLater::A::B::C", n::A::B::C.to_s
+end

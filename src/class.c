@@ -316,7 +316,9 @@ mrb_class_name_class(mrb_state *mrb, struct RClass *outer, struct RClass *c, mrb
   }
   else {
     name = mrb_class_path(mrb, outer);
-    if (mrb_nil_p(name)) {      /* unnamed outer class */
+    /* unnamed outer class, or one whose own outer is: its path is a
+       temporary one until that class is named */
+    if (mrb_nil_p(name) || RSTRING_PTR(name)[0] == '#') {
       if (outer != mrb->object_class && outer != c) {
         mrb_obj_iv_set_force(mrb, (struct RObject*)c, MRB_SYM(__outer__),
                              mrb_obj_value(outer));
