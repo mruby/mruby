@@ -4495,7 +4495,12 @@ RETRY_TRY_BLOCK:
 
       const struct REnv *env = ci->u.env;
       const struct RProc *dst = top_proc(mrb, ci->proc, &env);
-      if (!MRB_PROC_ENV_P(dst) || dst->e.env->cxt == mrb->c) {
+      /* A lambda or a block installed by `define_method` is where the
+         return lands, and the frame it runs in is the one that holds `env`.
+         The env such a proc carries is the scope it was written in, which
+         may be long gone. */
+      if (!MRB_PROC_ENV_P(dst) || MRB_PROC_SCOPE_P(dst) || MRB_PROC_STRICT_P(dst) ||
+          dst->e.env->cxt == mrb->c) {
         /* check jump destination */
         for (ptrdiff_t i = ci - mrb->c->cibase; i >= 0; i--, ci--) {
           if (ci->u.env == env) {
