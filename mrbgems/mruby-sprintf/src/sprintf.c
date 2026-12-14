@@ -599,27 +599,25 @@ retry:
             if (mrb_nil_p(tmp)) {
               mrb_raise(mrb, E_ARGUMENT_ERROR, "invalid character");
             }
-            /* one character, which under MRB_UTF8_STRING can be more than
-               one byte */
-            if (mrb_str_char_len(mrb, tmp) != 1) {
-              mrb_raise(mrb, E_ARGUMENT_ERROR, "%c requires a character");
-            }
+            /* The first character, as in CRuby: under MRB_UTF8_STRING it
+               can be more than one byte, and an empty string has none */
             mark_written_bytes(&enc, tmp);
             c = RSTRING_PTR(tmp);
-            clen = (int)RSTRING_LEN(tmp);
+            clen = RSTRING_LEN(tmp) > 0 ? (int)mrb_str_char_to_byte(mrb, tmp, 0, 1) : 0;
           }
 
           /* Format and output the character with width/alignment */
           n = clen;
+          if (clen > 0) width--;
           if (!(flags & FWIDTH)) {
             PUSH(c, n);
           }
           else if ((flags & FMINUS)) {
             PUSH(c, n);
-            if (width>0) FILL(' ', width-1);
+            if (width>0) FILL(' ', width);
           }
           else {
-            if (width>0) FILL(' ', width-1);
+            if (width>0) FILL(' ', width);
             PUSH(c, n);
           }
         }

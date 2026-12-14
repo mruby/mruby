@@ -338,6 +338,23 @@ assert('sprintf("%c") takes a character of more than one byte') do
   assert_equal "あ    |", sprintf("%-5c|", "あ")
 end
 
+assert('sprintf("%c") takes the first character of a string') do
+  # As CRuby does; an empty string has none, and the width is all padding
+  assert_equal "a|", sprintf("%c|", "abc")
+  assert_equal "  a|", sprintf("%3c|", "abc")
+  assert_equal "a  |", sprintf("%-3c|", "abc")
+  assert_equal "|", sprintf("%c|", "")
+  assert_equal "   |", sprintf("%3c|", "")
+  assert_equal "   |", sprintf("%-3c|", "")
+  assert_equal "ab", sprintf("%c%c", "ax", "by")
+  assert_raise(ArgumentError) { sprintf("%c", nil) }
+  if __ENCODING__ == "UTF-8"
+    assert_equal "é|", sprintf("%c|", "éa")
+    assert_equal "  あ|", sprintf("%3c|", "あい")
+    assert_equal [0xC3, 0x7C], sprintf("%c|", "\xC3a").bytes
+  end
+end
+
 assert('what the string sprintf builds claims') do
   # The bytes go through: a byte-read argument lands in the result whole, and
   # a byte-read format string lays its own bytes down as they are. The reading
