@@ -304,6 +304,8 @@ typedef struct mrb_regexp_pattern {
                               engines scan only positions it can pass: line
                               starts under RE_ANCHOR_BOL, the string start
                               alone under RE_ANCHOR_BOT */
+  mrb_bool gpos_anchored;  /* every branch passes \G before consuming input,
+                              so a match can begin at the \G position only */
   uint8_t loop_depth;      /* deepest nesting of repetitions whose body can
                               match empty (see RE_MAX_PASS) */
   uint8_t end_anchor;      /* the end assertion every path reaches within

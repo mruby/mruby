@@ -2694,6 +2694,12 @@ exec_range(mrb_state *mrb, const mrb_regexp_pattern *pat,
   if (pat->is_literal) {
     return literal_exec(pat, str, len, start, start_limit, captures, captures_size, binary);
   }
+  /* \G before anything else on every path: the one start position a match
+     can have is the \G position, so no later one is tried */
+  if (pat->gpos_anchored) {
+    if (gpos < start || gpos > start_limit || gpos > len) return 0;
+    start = start_limit = gpos;
+  }
   /* When anchored to a single start offset, test prefix or first-byte at
      that offset in O(1) before scanning the whole subject for `required`. */
   if (start == start_limit && start >= 0 && start <= len) {

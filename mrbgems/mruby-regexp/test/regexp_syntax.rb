@@ -3872,6 +3872,32 @@ assert("Regexp - \\G anchors where the search started") do
   assert_equal 1, "ab" =~ /(?<=\Ga)b/
 end
 
+assert("Regexp - a pattern every path of which begins with \\G tries one position") do
+  s = "ab cd  ef"
+  assert_equal " ", s.match(/\G\s/, 2)[0]
+  assert_nil s.match(/\G\s/, 3)
+  assert_equal "  ", s.match(/\G\s+/, 5)[0]
+  assert_true s.match?(/\G\s/, 2)
+  assert_false s.match?(/\G\s/, 3)
+  assert_equal "cd", s.match(/\Gcd|\Gab/, 3)[0]
+  assert_equal "c", s.match(/(?=c)\Gc/, 3)[0]
+  assert_equal "a", s.match(/\A\G\w/, 0)[0]
+  assert_nil s.match(/\A\G\w/, 3)
+  assert_nil s.match(/^\G\w/, 3)
+  assert_equal 5, s.match(/\G\s/, -4).begin(0)
+  # an alternative without \G still searches on
+  assert_equal "ef", s.match(/\Gcd|ef/, 0)[0]
+  assert_equal "ef", s.match(/(?:\Gx|ef)/, 0)[0]
+  assert_equal 2, s.match(/(?<=b)\G\s/, 2).begin(0)
+  assert_equal 3, s.index(/\Gcd/, 3)
+  assert_nil s.index(/\Gcd/, 2)
+  assert_equal 3, s.rindex(/\Gcd/, 3)
+  assert_nil s.rindex(/\Gcd/, 5)
+  assert_equal ["a", "b", "a", "b"], "abab".scan(/\G(?:a|b)/)
+  assert_equal [], "xaa".scan(/\Ga/)
+  assert_equal "xxxb", "aaab".gsub(/\Ga/, "x")
+end
+
 assert("Regexp - \\G anchors where a backward search starts") do
   assert_nil "abcabc".rindex(/\Gabc/)
   assert_equal 3, "abcabc".rindex(/\Gabc/, 3)

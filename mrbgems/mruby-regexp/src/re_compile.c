@@ -5339,7 +5339,7 @@ first_set_walk(const re_inst *code, uint32_t code_len,
  */
 static uint8_t
 anchor_walk(const re_inst *code, uint32_t code_len, uint32_t pc, uint8_t *seen,
-            uint32_t *stack)
+            uint32_t *stack, mrb_bool gpos_mode)
 {
   uint8_t best = RE_ANCHOR_BOT;  /* the neutral value for the min */
   uint32_t top = 0;
@@ -5351,13 +5351,19 @@ anchor_walk(const re_inst *code, uint32_t code_len, uint32_t pc, uint8_t *seen,
       seen[pc] = 1;
       switch (code[pc].op) {
       case RE_BOT:
+        if (gpos_mode) { pc++; continue; }
         here = RE_ANCHOR_BOT;
         goto joined;
       case RE_BOL:
+        if (gpos_mode) { pc++; continue; }
         here = RE_ANCHOR_BOL;
         goto joined;
+      case RE_GPOS:
+        if (gpos_mode) { here = RE_ANCHOR_BOT; goto joined; }
+        pc++;
+        continue;
       case RE_SAVE:
-      case RE_EOL: case RE_EOT: case RE_EOTNL: case RE_GPOS:
+      case RE_EOL: case RE_EOT: case RE_EOTNL:
       case RE_WBOUND: case RE_NWBOUND:
       case RE_ATOMIC: case RE_ATOMIC_END:
         pc++;
@@ -5394,9 +5400,12 @@ anchor_walk(const re_inst *code, uint32_t code_len, uint32_t pc, uint8_t *seen,
   }
 }
 
-/* The anchor of the program, with the room anchor_walk() needs. */
+/* The anchor of the program, with the room anchor_walk() needs. Under
+   gpos_mode the walk asks for \G instead, stepping over the other
+   anchors as the zero-width assertions they are: an answer of
+   RE_ANCHOR_BOT then says every path passes \G before consuming. */
 static uint8_t
-compute_anchor(mrb_state *mrb, const re_inst *code, uint32_t code_len)
+compute_anchor(mrb_state *mrb, const re_inst *code, uint32_t code_len, mrb_bool gpos_mode)
 {
   uint32_t n = code_len + 1;
   uint32_t pcs[RE_WALK_INLINE];
@@ -5411,7 +5420,7 @@ compute_anchor(mrb_state *mrb, const re_inst *code, uint32_t code_len)
     seen = (uint8_t*)(heap + n);
   }
   memset(seen, 0, n);
-  uint8_t anchor = anchor_walk(code, code_len, 0, seen, stack);
+  uint8_t anchor = anchor_walk(code, code_len, 0, seen, stack, gpos_mode);
   if (heap) mrb_free(mrb, heap);
   return anchor;
 }
@@ -6451,7 +6460,8 @@ mrb_re_compile(mrb_state *mrb, mrb_regexp_pattern *pat,
      skip_to_line_start(). Under \A the string is never scanned at all, which
      is why a pattern carrying it leaves the prefix and the first-byte set
      below unbuilt: they exist to move a scan along, and there is none. */
-  pat->anchor = compute_anchor(mrb, pat->code, code_len);
+  pat->anchor = compute_anchor(mrb, pat->code, code_len, FALSE);
+  pat->gpos_anchored = compute_anchor(mrb, pat->code, code_len, TRUE) == RE_ANCHOR_BOT;
 
   /* Extract literal prefix for fast search skip.
      Walk bytecode from the start, skipping zero-width instructions,
