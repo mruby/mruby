@@ -61,6 +61,26 @@ str_encoding(mrb_state *mrb, mrb_value self)
  *   str.force_encoding("ASCII-8BIT")  #=> "hello"
  *   str.encoding                      #=> "ASCII-8BIT"
  */
+/* The Encoding constant an encoding name (matched without regard to case)
+ * stands for: UTF_8, ASCII_8BIT or US_ASCII, or 0 for a name mruby does
+ * not know. */
+static mrb_sym
+enc_name_to_sym(mrb_value name)
+{
+  if (MRB_STR_CASECMP_P(name, ENC_UTF8)) {
+    return MRB_SYM(UTF_8);
+  }
+  if (MRB_STR_CASECMP_P(name, ENC_ASCII_8BIT) ||
+      MRB_STR_CASECMP_P(name, ENC_BINARY)) {
+    return MRB_SYM(ASCII_8BIT);
+  }
+  if (MRB_STR_CASECMP_P(name, "US-ASCII") ||
+      MRB_STR_CASECMP_P(name, "ASCII")) {
+    return MRB_SYM(US_ASCII);
+  }
+  return 0;
+}
+
 static mrb_value
 str_force_encoding(mrb_state *mrb, mrb_value self)
 {
@@ -69,19 +89,57 @@ str_force_encoding(mrb_state *mrb, mrb_value self)
   mrb_get_args(mrb, "S", &enc);
 
   struct RString *s = mrb_str_ptr(self);
-  if (MRB_STR_CASECMP_P(enc, ENC_ASCII_8BIT) ||
-      MRB_STR_CASECMP_P(enc, ENC_BINARY) ||
-      MRB_STR_CASECMP_P(enc, "US-ASCII") ||
-      MRB_STR_CASECMP_P(enc, "ASCII")) {
-    RSTR_ENCODING_SET(s, MRB_STR_ENCODING_BINARY);
-  }
-  else if (MRB_STR_CASECMP_P(enc, ENC_UTF8)) {
+  switch (enc_name_to_sym(enc)) {
+  case MRB_SYM(UTF_8):
     RSTR_ENCODING_SET(s, MRB_STR_ENCODING_UTF8);
-  }
-  else {
+    break;
+  case MRB_SYM(ASCII_8BIT):
+  case MRB_SYM(US_ASCII):
+    RSTR_ENCODING_SET(s, MRB_STR_ENCODING_BINARY);
+    break;
+  default:
     mrb_raisef(mrb, E_ARGUMENT_ERROR, "unknown encoding name - %v", enc);
   }
   return self;
+}
+
+/*
+ * call-seq:
+ *   Encoding.find(name) -> encoding or nil
+ *
+ * Returns the encoding named +name+, matched without regard to case:
+ * Encoding::UTF_8, Encoding::ASCII_8BIT (also as "BINARY") or
+ * Encoding::US_ASCII (also as "ASCII"). An encoding, being its name here,
+ * finds itself. The names CRuby gives its default encodings answer the
+ * one encoding mruby has: "locale", "filesystem" and "external" are
+ * Encoding::UTF_8, and "internal" is nil. Any other name raises
+ * ArgumentError.
+ *
+ *   Encoding.find("utf-8")       #=> "UTF-8"
+ *   Encoding.find("binary")      #=> "ASCII-8BIT"
+ *   Encoding.find("filesystem")  #=> "UTF-8"
+ *   Encoding.find("internal")    #=> nil
+ */
+static mrb_value
+enc_s_find(mrb_state *mrb, mrb_value self)
+{
+  mrb_value name;
+
+  mrb_get_args(mrb, "S", &name);
+
+  if (MRB_STR_CASECMP_P(name, "locale") ||
+      MRB_STR_CASECMP_P(name, "filesystem") ||
+      MRB_STR_CASECMP_P(name, "external")) {
+    return get_encoding(mrb, MRB_SYM(UTF_8));
+  }
+  if (MRB_STR_CASECMP_P(name, "internal")) {
+    return mrb_nil_value();
+  }
+  mrb_sym sym = enc_name_to_sym(name);
+  if (sym == 0) {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "unknown encoding name - %v", name);
+  }
+  return get_encoding(mrb, sym);
 }
 
 /*
@@ -135,6 +193,7 @@ mrb_mruby_encoding_gem_init(mrb_state* mrb)
   mrb_value ascii = mrb_str_new_lit_frozen(mrb, "US-ASCII");
   mrb_define_const_id(mrb, e, MRB_SYM(US_ASCII), ascii);
   mrb_define_const_id(mrb, e, MRB_SYM(ASCII), ascii);
+  mrb_define_module_function_id(mrb, e, MRB_SYM(find), enc_s_find, MRB_ARGS_REQ(1));
 
   mrb_define_method_id(mrb, mrb->symbol_class, MRB_SYM(encoding), sym_encoding, MRB_ARGS_NONE());
 }
