@@ -67,6 +67,7 @@ inspect_i(mrb_state *mrb, mrb_sym sym, mrb_value v, void *p)
     mrb_str_cat_str(mrb, a->str, mrb_ptr_to_str(mrb, mrb_obj_ptr(a->obj)));
 
     if (MRB_RECURSIVE_UNARY_P(mrb, MRB_SYM(inspect), a->obj)) {
+      RSTRING_PTR(a->str)[0] = '#';
       mrb_str_cat_lit(mrb, a->str, " ...");
       return 1;
     }

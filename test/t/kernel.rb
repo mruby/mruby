@@ -240,6 +240,15 @@ assert('Kernel#inspect', '15.3.1.3.17') do
   assert_equal "main", s
 end
 
+assert('Kernel#inspect of an object that holds itself') do
+  o = Object.new
+  o.instance_variable_set(:@me, o)
+  s = o.inspect
+  assert_equal "#<Object:", s[0, 9]
+  assert_include s, " @me=#<Object:"
+  assert_equal " ...>>", s[-6, 6]
+end
+
 assert('Kernel#inspect leaves out an ivar Ruby cannot name') do
   # C extensions keep private state in ivars whose names have no '@'
   # (mrb_iv_set with a bare symbol); instance_variables already leaves them
