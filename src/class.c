@@ -4890,6 +4890,8 @@ mrb_mod_remove_const(mrb_state *mrb, mrb_value mod)
   }
   /* a constant set again under the name starts with no marks */
   mrb_const_flags_set(mrb, mrb_class_ptr(mod), id, MRB_CONST_PRIVATE|MRB_CONST_DEPRECATED, FALSE);
+  /* a site that read the constant must not go on answering it */
+  mrb_const_cache_clear(mrb);
   /* a pending autoload goes with nothing to show for it */
   if (mrb_autoload_p(val)) return mrb_nil_value();
   return val;

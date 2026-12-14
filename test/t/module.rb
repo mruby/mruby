@@ -388,6 +388,18 @@ assert('Module#const_set', '15.2.2.4.23') do
   end
 end
 
+assert('Module#remove_const takes the constant from a site that has read it') do
+  module Test4RemoveConstCache
+    Cached = 1
+    def self.get; Cached; end
+  end
+  assert_equal 1, Test4RemoveConstCache.get
+  Test4RemoveConstCache.__send__(:remove_const, :Cached)
+  assert_raise(NameError) { Test4RemoveConstCache.get }
+  Test4RemoveConstCache.const_set(:Cached, 2)
+  assert_equal 2, Test4RemoveConstCache.get
+end
+
 assert('Module#remove_const', '15.2.2.4.40') do
   module Test4RemoveConst
     ExistingConst = 23
