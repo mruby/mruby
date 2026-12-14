@@ -23,6 +23,10 @@ A module (not a class, unlike standard Ruby) that holds encoding constants.
 - `Encoding::BINARY`: An alias for `Encoding::ASCII_8BIT`.
 - `Encoding::US_ASCII`: Names US-ASCII, which every string of ASCII bytes also is; strings are never tagged with it.
 - `Encoding::ASCII`: An alias for `Encoding::US_ASCII`.
+- `Encoding.find(name) -> EncodingConstant or nil`
+  - Returns the constant named by `name`, matched without regard to case: `Encoding::UTF_8`, `Encoding::ASCII_8BIT` (also as "BINARY") or `Encoding::US_ASCII` (also as "ASCII"). An encoding constant finds itself.
+  - The names CRuby gives its default encodings answer the one encoding mruby has: "locale", "filesystem" and "external" return `Encoding::UTF_8`, and "internal" returns `nil`.
+  - Raises an `ArgumentError` for any other name.
 
 ### `String` Methods
 
