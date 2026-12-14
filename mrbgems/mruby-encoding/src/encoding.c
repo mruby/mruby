@@ -47,20 +47,6 @@ str_encoding(mrb_state *mrb, mrb_value self)
   return get_encoding(mrb, MRB_SYM(UTF_8));
 }
 
-/*
- * call-seq:
- *   string.force_encoding(encoding) -> string
- *
- * Changes the encoding of the string to the specified encoding.
- * This method modifies the string in place and returns self.
- * In mruby, only "UTF-8", "ASCII-8BIT", and "BINARY" are supported, and
- * "US-ASCII" (or "ASCII"), which is read a byte at a time as CRuby reads
- * it and so is taken as ASCII-8BIT.
- *
- *   str = "hello"
- *   str.force_encoding("ASCII-8BIT")  #=> "hello"
- *   str.encoding                      #=> "ASCII-8BIT"
- */
 /* The Encoding constant an encoding name (matched without regard to case)
  * stands for: UTF_8, ASCII_8BIT or US_ASCII, or 0 for a name mruby does
  * not know. */
@@ -81,6 +67,20 @@ enc_name_to_sym(mrb_value name)
   return 0;
 }
 
+/*
+ * call-seq:
+ *   string.force_encoding(encoding) -> string
+ *
+ * Changes the encoding of the string to the specified encoding.
+ * This method modifies the string in place and returns self.
+ * In mruby, only "UTF-8", "ASCII-8BIT", and "BINARY" are supported, and
+ * "US-ASCII" (or "ASCII"), which is read a byte at a time as CRuby reads
+ * it and so is taken as ASCII-8BIT.
+ *
+ *   str = "hello"
+ *   str.force_encoding("ASCII-8BIT")  #=> "hello"
+ *   str.encoding                      #=> "ASCII-8BIT"
+ */
 static mrb_value
 str_force_encoding(mrb_state *mrb, mrb_value self)
 {
