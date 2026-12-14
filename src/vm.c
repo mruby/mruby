@@ -434,11 +434,12 @@ mrb_vm_ci_env_clear(mrb_state *mrb, mrb_callinfo *ci)
  * written in, the way its locals do (MRB_PROC_LVAR_BOUNDARY_P() in
  * mruby/proc.h, the same condition read for the other walk). CRuby resolves
  * the same way: the block's ep is unchanged by the install, so its svar is
- * still its lep's. */
+ * still its lep's. A body that a bare `private` gave its own frame's env
+ * is still a scope of its own, which that condition also answers. */
 static mrb_bool
 svar_own_scope_p(const struct RProc *p)
 {
-  return MRB_PROC_SCOPE_P(p) && !MRB_PROC_ENV_P(p);
+  return MRB_PROC_LVAR_BOUNDARY_P(p);
 }
 
 /* The local scope of a block or lambda: following p->upper toward the

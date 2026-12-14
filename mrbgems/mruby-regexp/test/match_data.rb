@@ -754,3 +754,27 @@ assert("MatchData#initialize_copy refuses a MatchData that holds a match") do
     end
   end
 end
+
+class SvarAfterBareVisibility
+  private
+  "ab" =~ /b/
+  R1 = $~ && $~[0]
+  R2 = [1].map { $~ && $~[0] }
+  public
+  "cd" =~ /c/
+  R3 = $~ && $~[0]
+end
+module SvarAfterBareModuleFunction
+  module_function
+  "ef" =~ /f/
+  R4 = $~ && $~[0]
+end
+
+assert('$~ in a class body that wrote a bare visibility') do
+  # The body is given its own frame's env to keep the visibility in, and is
+  # still the scope its special variables belong to.
+  assert_equal "b", SvarAfterBareVisibility::R1
+  assert_equal ["b"], SvarAfterBareVisibility::R2
+  assert_equal "c", SvarAfterBareVisibility::R3
+  assert_equal "f", SvarAfterBareModuleFunction::R4
+end

@@ -37,7 +37,9 @@ struct RProc {
 #define MRC_PROC_SCOPE 2048
 #define MRC_PROC_SCOPE_P(p) (((p)->flags & MRC_PROC_SCOPE) != 0)
 /* MRB_PROC_LVAR_BOUNDARY_P() in mruby/proc.h */
-#define MRC_PROC_LVAR_BOUNDARY_P(p) (MRC_PROC_SCOPE_P(p) && !MRC_PROC_ENV_P(p))
+#define MRC_PROC_CREF 16384
+#define MRC_PROC_LVAR_BOUNDARY_P(p) \
+  (MRC_PROC_SCOPE_P(p) && (!MRC_PROC_ENV_P(p) || ((p)->flags & MRC_PROC_CREF) != 0))
 
 MRC_END_DECL
 

@@ -965,3 +965,18 @@ assert('eval with a filename too long for a symbol') do
   assert_raise_with_message(ArgumentError, "filename too long") { eval("1", binding, file) }
   assert_equal 1, eval("1", binding, "f" * 0xfffe)
 end
+
+eval_lvar_outside_the_body = 1
+class EvalAfterBareVisibility
+  inner = 2
+  private
+  R1 = eval("inner")
+  R2 = (eval("eval_lvar_outside_the_body") rescue :none)
+end
+
+assert('eval in a class body that wrote a bare visibility sees the body\'s locals only') do
+  # The body is given its own frame's env to keep the visibility in, and is
+  # still where a walk for local variables ends.
+  assert_equal 2, EvalAfterBareVisibility::R1
+  assert_equal :none, EvalAfterBareVisibility::R2
+end
