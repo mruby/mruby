@@ -546,18 +546,13 @@ int mrb_hal_io_waitpid(mrb_state *mrb, int pid, int *status, int options);
 /**
  * Allocate file descriptor set
  *
- * @param mrb mruby state
- * @return Pointer to fdset or NULL on error
- */
-mrb_io_fdset* mrb_hal_io_fdset_alloc(mrb_state *mrb);
-
-/**
- * Free file descriptor set
+ * The set belongs to the GC, which releases it with the rest of the garbage;
+ * the caller has nothing to free.
  *
  * @param mrb mruby state
- * @param fdset File descriptor set to free
+ * @return Pointer to fdset
  */
-void mrb_hal_io_fdset_free(mrb_state *mrb, mrb_io_fdset *fdset);
+mrb_io_fdset* mrb_hal_io_fdset_alloc(mrb_state *mrb);
 
 /**
  * Clear file descriptor set

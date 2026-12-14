@@ -1957,14 +1957,15 @@ io_s_select(mrb_state *mrb, mrb_value klass)
     tp = &timerec;
   }
 
+  /* The sets are the GC's to release, which is what this method needs: the
+     argument checks, io_get_open_fptr() and mrb_hal_io_fdset_set() all raise,
+     and there is nowhere between here and the return to free them. */
   mrb_io_fdset *pset = mrb_hal_io_fdset_alloc(mrb);
-  mrb_io_fdset *rset = NULL;
   mrb_io_fdset *rp = NULL;
   mrb_hal_io_fdset_zero(mrb, pset);
   if (!mrb_nil_p(read)) {
     mrb_check_type(mrb, read, MRB_TT_ARRAY);
-    rset = mrb_hal_io_fdset_alloc(mrb);
-    rp = rset;
+    rp = mrb_hal_io_fdset_alloc(mrb);
     mrb_hal_io_fdset_zero(mrb, rp);
     /* Hoist pointer retrieval outside loop */
     mrb_value *read_ptr = RARRAY_PTR(read);
@@ -1985,12 +1986,10 @@ io_s_select(mrb_state *mrb, mrb_value klass)
     }
   }
 
-  mrb_io_fdset *wset = NULL;
   mrb_io_fdset *wp = NULL;
   if (!mrb_nil_p(write)) {
     mrb_check_type(mrb, write, MRB_TT_ARRAY);
-    wset = mrb_hal_io_fdset_alloc(mrb);
-    wp = wset;
+    wp = mrb_hal_io_fdset_alloc(mrb);
     mrb_hal_io_fdset_zero(mrb, wp);
     /* Hoist pointer retrieval outside loop */
     mrb_value *write_ptr = RARRAY_PTR(write);
@@ -2007,12 +2006,10 @@ io_s_select(mrb_state *mrb, mrb_value klass)
     }
   }
 
-  mrb_io_fdset *eset = NULL;
   mrb_io_fdset *ep = NULL;
   if (!mrb_nil_p(except)) {
     mrb_check_type(mrb, except, MRB_TT_ARRAY);
-    eset = mrb_hal_io_fdset_alloc(mrb);
-    ep = eset;
+    ep = mrb_hal_io_fdset_alloc(mrb);
     mrb_hal_io_fdset_zero(mrb, ep);
     /* Hoist pointer retrieval outside loop */
     mrb_value *except_ptr = RARRAY_PTR(except);
@@ -2036,10 +2033,6 @@ retry:
   n = mrb_hal_io_select(mrb, max, rp, wp, ep, tp);
   if (n < 0) {
     if (errno != EINTR) {
-      mrb_hal_io_fdset_free(mrb, pset);
-      mrb_hal_io_fdset_free(mrb, rset);
-      mrb_hal_io_fdset_free(mrb, wset);
-      mrb_hal_io_fdset_free(mrb, eset);
       mrb_sys_fail(mrb, "select failed");
     }
     if (tp == NULL)
@@ -2048,10 +2041,6 @@ retry:
   }
 
   if (!pending && n == 0) {
-    mrb_hal_io_fdset_free(mrb, pset);
-    mrb_hal_io_fdset_free(mrb, rset);
-    mrb_hal_io_fdset_free(mrb, wset);
-    mrb_hal_io_fdset_free(mrb, eset);
     return mrb_nil_value();
   }
 
@@ -2107,11 +2096,6 @@ retry:
       }
     }
   }
-
-  mrb_hal_io_fdset_free(mrb, pset);
-  mrb_hal_io_fdset_free(mrb, rset);
-  mrb_hal_io_fdset_free(mrb, wset);
-  mrb_hal_io_fdset_free(mrb, eset);
 
   return result;
 }

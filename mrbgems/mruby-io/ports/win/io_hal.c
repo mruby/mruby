@@ -773,17 +773,9 @@ struct mrb_io_fdset {
 mrb_io_fdset*
 mrb_hal_io_fdset_alloc(mrb_state *mrb)
 {
-  mrb_io_fdset *fdset = (mrb_io_fdset*)mrb_malloc(mrb, sizeof(mrb_io_fdset));
+  mrb_io_fdset *fdset = (mrb_io_fdset*)mrb_temp_alloc(mrb, sizeof(mrb_io_fdset));
   FD_ZERO(&fdset->fds);
   return fdset;
-}
-
-void
-mrb_hal_io_fdset_free(mrb_state *mrb, mrb_io_fdset *fdset)
-{
-  if (fdset) {
-    mrb_free(mrb, fdset);
-  }
 }
 
 void
