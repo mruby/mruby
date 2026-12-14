@@ -306,6 +306,38 @@ assert('sprintf("%c") with a UTF-16 surrogate') do
   assert_equal "\xEE\x80\x80", sprintf("%c", 0xE000)
 end
 
+assert('sprintf("%s") counts its precision and width in characters') do
+  skip unless __ENCODING__ == "UTF-8"
+  # As CRuby does. A precision counted in bytes cut a character in two, and a
+  # width counted in bytes padded less than asked for.
+  assert_equal "hé|", sprintf("%.2s|", "héllo")
+  assert_equal "あ|", sprintf("%.1s|", "あい")
+  assert_equal "😀x|", sprintf("%.2s|", "😀x")
+  assert_equal "|", sprintf("%.0s|", "é")
+  assert_equal "été|", sprintf("%.5s|", "été")
+  assert_equal "    é|", sprintf("%5s|", "é")
+  assert_equal "é    |", sprintf("%-5s|", "é")
+  assert_equal "    あ|", sprintf("%5.1s|", "あい")
+  assert_equal "ét  |", sprintf("%-4.2s|", "été")
+  assert_equal "あいうえ|", sprintf("%3s|", "あいうえ")
+  # %p does the same with what inspect returns
+  assert_equal "\"ét|", sprintf("%.3p|", "été")
+  assert_equal "   \"é\"|", sprintf("%6p|", "é")
+  # a string read as bytes is still counted in bytes
+  if "".respond_to?(:force_encoding)
+    bin = "\xC3\xA9a".force_encoding(Encoding::BINARY)
+    assert_equal [0xC3, 0x7C], sprintf("%.1s|", bin).bytes
+    assert_equal [0x20, 0x20, 0xC3, 0xA9, 0x61, 0x7C], sprintf("%5s|", bin).bytes
+  end
+end
+
+assert('sprintf("%c") takes a character of more than one byte') do
+  skip unless __ENCODING__ == "UTF-8"
+  assert_equal "é|", sprintf("%c|", "é")
+  assert_equal "  é|", sprintf("%3c|", "é")
+  assert_equal "あ    |", sprintf("%-5c|", "あ")
+end
+
 assert('what the string sprintf builds claims') do
   # The bytes go through: a byte-read argument lands in the result whole, and
   # a byte-read format string lays its own bytes down as they are. The reading

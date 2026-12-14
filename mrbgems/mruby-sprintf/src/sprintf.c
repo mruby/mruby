@@ -599,7 +599,9 @@ retry:
             if (mrb_nil_p(tmp)) {
               mrb_raise(mrb, E_ARGUMENT_ERROR, "invalid character");
             }
-            if (RSTRING_LEN(tmp) != 1) {
+            /* one character, which under MRB_UTF8_STRING can be more than
+               one byte */
+            if (mrb_str_char_len(mrb, tmp) != 1) {
               mrb_raise(mrb, E_ARGUMENT_ERROR, "%c requires a character");
             }
             mark_written_bytes(&enc, tmp);
@@ -640,16 +642,17 @@ retry:
           mark_written_bytes(&enc, str);
           len = RSTRING_LEN(str);
 
-          /* Handle precision and width formatting */
+          /* Handle precision and width formatting. Both count characters,
+             as CRuby does: under MRB_UTF8_STRING a character can be more
+             than one byte, unless the string is read as bytes. */
           if (flags&(FPREC|FWIDTH)) {
-            slen = RSTRING_LEN(str);
+            slen = mrb_str_char_len(mrb, str);
             if (slen < 0) {
               mrb_raise(mrb, E_ARGUMENT_ERROR, "invalid mbstring sequence");
             }
             if ((flags&FPREC) && (prec < slen)) {
-              char *p = RSTRING_PTR(str) + prec;
               slen = prec;
-              len = (mrb_int)(p - RSTRING_PTR(str));
+              len = mrb_str_char_to_byte(mrb, str, 0, prec);
             }
             /* Apply width formatting with padding */
             if ((flags&FWIDTH) && (width > slen)) {
