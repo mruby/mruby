@@ -1094,19 +1094,21 @@ ary_fill_parse_arg(mrb_state *mrb, mrb_value self)
     if (start < 0) start += ary_len;
     if (start < 0) start = 0;
 
+    /* A length below 0, given or left by a start past the end, is passed
+       on: it fills nothing, as in CRuby */
     if (n == 1 || mrb_nil_p(second)) {
       length = ary_len - start;
     }
     else {
       length = mrb_int(mrb, second);
-      if (length < 0) length = 0;
     }
   }
 
-  /* Return [start, length] array */
+  /* Return [start, length] array; mrb_int_value(), since a start or a
+     length outside the fixnum range of a boxed build is given in full */
   mrb_value result = mrb_ary_new_capa(mrb, 2);
-  mrb_ary_push(mrb, result, mrb_fixnum_value(start));
-  mrb_ary_push(mrb, result, mrb_fixnum_value(length));
+  mrb_ary_push(mrb, result, mrb_int_value(mrb, start));
+  mrb_ary_push(mrb, result, mrb_int_value(mrb, length));
   return result;
 }
 
@@ -1128,7 +1130,10 @@ ary_fill_exec(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_ARGUMENT_ERROR, "negative start index");
   }
   if (length < 0) {
-    mrb_raise(mrb, E_ARGUMENT_ERROR, "negative length");
+    /* Nothing to fill, and the array is not extended, as in CRuby; a frozen
+       receiver is still turned away */
+    mrb_check_frozen(mrb, mrb_ary_ptr(self));
+    return self;
   }
 
   struct RArray *ary = mrb_ary_ptr(self);

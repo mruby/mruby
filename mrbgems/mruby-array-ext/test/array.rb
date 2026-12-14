@@ -517,6 +517,15 @@ assert("Array#fill") do
   assert_raise(FrozenError) { [1, 2].freeze.fill(nil) }
   assert_raise(FrozenError) { [1, 2].freeze.fill(nil, nil, 0) }
 
+  # A negative length, or a start past the end with no length, fills nothing
+  assert_equal [1, 2, 3], [1, 2, 3].fill(0, 5)
+  assert_equal [1, 2, 3], [1, 2, 3].fill(nil, 5)
+  assert_equal [1, 2, 3], [1, 2, 3].fill(0, 5, -1)
+  assert_equal [1, 2, 3], [1, 2, 3].fill(nil, 5, -1)
+  assert_equal [1, 2, 3, nil, nil], [1, 2, 3].fill(0, 5, 0)
+  assert_equal [1, 2, 3], [1, 2, 3].fill(5) { |i| i }
+  assert_raise(FrozenError) { [1, 2].freeze.fill(0, 5) }
+
   # start + length must not overflow mrb_int
   # (shift width via a variable; the folded literal is unrepresentable on MRB_INT32)
   bits = 63
