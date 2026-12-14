@@ -503,6 +503,20 @@ assert("Array#fill") do
   assert_raise(RangeError) { [1, 2, 3].fill(0, -5..1) }
   assert_raise(RangeError) { [1, 2, 3].fill(-5..1) { |i| i } }
 
+  # A nil that is passed is not an argument that is missing
+  assert_equal [nil, nil, nil], [1, 2, 3].fill(nil)
+  assert_equal [1, nil, nil], [1, 2, 3].fill(nil, 1)
+  assert_equal [1, nil, nil], [1, 2, 3].fill(nil, -2)
+  assert_equal [0, 0, 3], [1, 2, 3].fill(0, nil, 2)
+  assert_equal [0, 0, 0], [1, 2, 3].fill(0, nil, nil)
+  assert_equal [1, 0, 0], [1, 2, 3].fill(0, 1, nil)
+  assert_equal [nil, nil, 3], [1, 2, 3].fill(nil, nil, 2)
+  assert_equal [0, 10, 3], [1, 2, 3].fill(nil, 2) { |i| i * 10 }
+  assert_equal [1, 9, 9], [1, 2, 3].fill(1, nil) { 9 }
+  assert_raise(ArgumentError) { [1, 2, 3].fill(1, 2, 3, 4) }
+  assert_raise(FrozenError) { [1, 2].freeze.fill(nil) }
+  assert_raise(FrozenError) { [1, 2].freeze.fill(nil, nil, 0) }
+
   # start + length must not overflow mrb_int
   # (shift width via a variable; the folded literal is unrepresentable on MRB_INT32)
   bits = 63

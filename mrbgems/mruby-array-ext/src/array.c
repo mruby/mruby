@@ -1069,60 +1069,37 @@ ary_fill_parse_arg(mrb_state *mrb, mrb_value self)
   mrb_int ary_len = ARY_LEN(ary);
   mrb_int start = 0, length = 0;
 
-  if (!mrb_nil_p(block)) {
-    if (argc == 0 || (argc >= 1 && mrb_nil_p(arg0))) {
-      /* fill { |index| block } */
-      start = 0;
-      length = ary_len;
-    }
-    else if (argc >= 1 && mrb_range_p(arg0)) {
-      /* fill(range) { |index| block } */
-      if (mrb_range_beg_len(mrb, arg0, &start, &length, ary_len, FALSE) != MRB_RANGE_OK) {
-        mrb_raisef(mrb, E_RANGE_ERROR, "%v out of range", arg0);
-      }
-    }
-    else if (argc >= 1 && !mrb_nil_p(arg0)) {
-      /* fill(start [, length]) { |index| block } */
-      start = mrb_int(mrb, arg0);
-      if (start < 0) start += ary_len;
-      if (start < 0) start = 0;
+  /* The value to fill with comes first, unless a block makes it. What
+     follows it is the range, or the start and the length. A nil there is
+     a nil that was given: it is the start 0 or the length to the end, as in
+     CRuby, and not a missing argument, which only argc tells. */
+  mrb_int n = (argc > 0 && mrb_nil_p(block)) ? argc - 1 : argc;
+  mrb_value first = mrb_nil_p(block) ? arg1 : arg0;
+  mrb_value second = mrb_nil_p(block) ? arg2 : arg1;
 
-      if (argc == 1 || mrb_nil_p(arg1)) {
-        length = ary_len - start;
-      }
-      else {
-        length = mrb_int(mrb, arg1);
-        if (length < 0) length = 0;
-      }
+  if (n == 0) {
+    /* fill(obj) or fill { |index| block } */
+    start = 0;
+    length = ary_len;
+  }
+  else if (mrb_range_p(first)) {
+    /* fill(obj, range) or fill(range) { |index| block } */
+    if (mrb_range_beg_len(mrb, first, &start, &length, ary_len, FALSE) != MRB_RANGE_OK) {
+      mrb_raisef(mrb, E_RANGE_ERROR, "%v out of range", first);
     }
   }
   else {
-    if (argc >= 1 && !mrb_nil_p(arg0)) {
-      if (argc == 1 || (argc >= 2 && mrb_nil_p(arg1) && mrb_nil_p(arg2))) {
-        /* fill(obj) */
-        start = 0;
-        length = ary_len;
-      }
-      else if (argc >= 2 && mrb_range_p(arg1)) {
-        /* fill(obj, range) */
-        if (mrb_range_beg_len(mrb, arg1, &start, &length, ary_len, FALSE) != MRB_RANGE_OK) {
-          mrb_raisef(mrb, E_RANGE_ERROR, "%v out of range", arg1);
-        }
-      }
-      else if (argc >= 2 && !mrb_nil_p(arg1)) {
-        /* fill(obj, start [, length]) */
-        start = mrb_int(mrb, arg1);
-        if (start < 0) start += ary_len;
-        if (start < 0) start = 0;
+    /* fill(obj, start [, length]) or fill(start [, length]) { |index| block } */
+    start = mrb_nil_p(first) ? 0 : mrb_int(mrb, first);
+    if (start < 0) start += ary_len;
+    if (start < 0) start = 0;
 
-        if (argc == 2 || mrb_nil_p(arg2)) {
-          length = ary_len - start;
-        }
-        else {
-          length = mrb_int(mrb, arg2);
-          if (length < 0) length = 0;
-        }
-      }
+    if (n == 1 || mrb_nil_p(second)) {
+      length = ary_len - start;
+    }
+    else {
+      length = mrb_int(mrb, second);
+      if (length < 0) length = 0;
     }
   }
 

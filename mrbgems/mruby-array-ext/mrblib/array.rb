@@ -150,13 +150,14 @@ class Array
   #     a.fill(0..1) { |i| i+1 } #=> [1, 2, 3, 27]
   #
 
-  def fill(arg0=nil, arg1=nil, arg2=nil, &block)
-    if arg0.nil? && arg1.nil? && arg2.nil? && !block
+  def fill(*args, &block)
+    if args.empty? && !block
       raise ArgumentError, "wrong number of arguments (given 0, expected 1..3)"
     end
 
-    # Use shared C argument parser for all cases
-    start, length = __fill_parse_arg(arg0, arg1, arg2, &block)
+    # Use shared C argument parser for all cases. It is given the arguments
+    # as they came, since a nil it gets is a nil that was passed.
+    start, length = __fill_parse_arg(*args, &block)
 
     if block
       # A run of zero elements assigns nothing below, so nothing on this path
@@ -172,7 +173,7 @@ class Array
       end
     else
       # Use fast C implementation for value filling
-      __fill_exec(start, length, arg0)
+      __fill_exec(start, length, args[0])
     end
 
     self
