@@ -241,11 +241,13 @@ assert('Kernel#inspect', '15.3.1.3.17') do
 end
 
 assert('Kernel#inspect of an object that holds itself') do
-  o = Object.new
-  o.instance_variable_set(:@me, o)
-  s = o.inspect
-  assert_equal "#<Object:", s[0, 9]
-  assert_include s, " @me=#<Object:"
+  c = Class.new do
+    def initialize; @me = self; end
+  end
+  s = c.new.inspect
+  assert_equal "#<", s[0, 2]
+  assert_include s, " @me=#<"
+  assert_not_include s, "-<"
   assert_equal " ...>>", s[-6, 6]
 end
 
