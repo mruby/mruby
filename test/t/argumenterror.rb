@@ -35,3 +35,20 @@ assert('Call to MRB_ARGS_NONE method') do
   assert_raise(ArgumentError) { nil.__id__ 1 }
   assert_raise(ArgumentError) { nil.__id__ opts: 1 }
 end
+
+assert("'wrong number of arguments' names the range a Ruby method takes") do
+  o = Object.new
+  def o.req(a) end
+  def o.opt(a, b, c = 1) end
+  def o.opt0(a = 1) end
+  def o.rest(a, *r) end
+  def o.post(a, *r, b) end
+  assert_argnum_error(0, 1){o.req}
+  assert_argnum_error(2, 1){o.req(1, 2)}
+  assert_argnum_error(0, 2..3){o.opt}
+  assert_argnum_error(4, 2..3){o.opt(1, 2, 3, 4)}
+  assert_argnum_error(2, 0..1){o.opt0(1, 2)}
+  assert_argnum_error(0, "1+"){o.rest}
+  assert_argnum_error(1, "2+"){o.post(1)}
+  assert_argnum_error(0, 1..2){lambda{|a, b = 1|}.call}
+end

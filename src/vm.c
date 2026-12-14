@@ -2485,8 +2485,10 @@ catch_handler_find(const mrb_irep *irep, const mrb_code *pc, uint32_t filter)
 #define MRB_FLATTEN
 #endif
 
+/* The count a method takes is `min` where max == min, `min`..`max` where it
+   has optional parameters, and `min`+ where max < 0 (a rest parameter). */
 static void
-argnum_error(mrb_state *mrb, mrb_int num)
+argnum_error(mrb_state *mrb, mrb_int min, mrb_int max)
 {
   mrb_int argc = mrb->c->ci->n;
 
@@ -2499,7 +2501,16 @@ argnum_error(mrb_state *mrb, mrb_int num)
   if (argc == 0 && mrb->c->ci->kw && !mrb_hash_empty_p(mrb, mrb->c->ci->stack[1])) {
     argc++;
   }
-  mrb_value str = mrb_format(mrb, "wrong number of arguments (given %i, expected %i)", argc, num);
+  mrb_value str = mrb_format(mrb, "wrong number of arguments (given %i, expected %i", argc, min);
+  if (max < 0) {
+    mrb_str_cat_lit(mrb, str, "+)");
+  }
+  else if (max > min) {
+    mrb_str_cat_str(mrb, str, mrb_format(mrb, "..%i)", max));
+  }
+  else {
+    mrb_str_cat_lit(mrb, str, ")");
+  }
   mrb_value exc = mrb_exc_new_str(mrb, E_ARGUMENT_ERROR, str);
   mrb_exc_set(mrb, exc);
 }
@@ -2976,7 +2987,7 @@ vm_op_enter(mrb_state *mrb, uint32_t a)
   /* no other args */
   if ((a & ~0x7c0001) == 0 && argc < 15 && MRB_PROC_STRICT_P(ci->proc)) {
     if (mrb_unlikely(argc+ci->kw != m1)) { /* count kdict too */
-      argnum_error(mrb, m1);
+      argnum_error(mrb, m1, m1);
       return VM_RAISE;
     }
     /* clear local (but non-argument) variables */
@@ -3047,7 +3058,7 @@ vm_op_enter(mrb_state *mrb, uint32_t a)
   /* strict argument check */
   if (ci->proc && MRB_PROC_STRICT_P(ci->proc)) {
     if (mrb_unlikely(argc < m1 + m2 || (r == 0 && argc > len))) {
-      argnum_error(mrb, m1+m2);
+      argnum_error(mrb, m1+m2, r ? -1 : m1+m2+o);
       return VM_RAISE;
     }
   }
