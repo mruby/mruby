@@ -53,6 +53,7 @@ from, the second the `Struct` `Process::Tms` is one of.
 | Process::Status#inspect           | o             |                                         |
 | Process::Status#==                | o             | the raw status decides, not the pid     |
 | Process.spawn                     |               | separate change                         |
+| Process.detach                    |               | see mruby-task-thread, a Thread waits   |
 | Process.exit, .exit!              |               | see mruby-exit                          |
 | Process.getpgrp, ...              |               | separate change                         |
 
