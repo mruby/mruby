@@ -22,12 +22,12 @@ Add the line below to your build configuration.
 
 It is in no gembox: a build that wants it names it. `mruby-enumerator` comes
 with it, for the enumerators `each_line`, `each_byte` and `each_char` answer
-without a block. `mruby-io` is not needed; where it is absent this gem
+without a block, and `mruby-sprintf`, for `printf`. `mruby-io` is not needed; where it is absent this gem
 defines `IO::SEEK_SET`, `IO::SEEK_CUR` and `IO::SEEK_END` for `seek`.
 
 ## Implemented methods
 
-- `StringIO.new(string = "", mode = nil)`, `StringIO.open(...) { |io| }`
+- `StringIO.new(string = "", mode = nil)` (modes as `File.open`'s: `r`, `w`, `a`, `+`, `b`, `t`, and an `:encoding` suffix, which a String has no use for), `StringIO.open(...) { |io| }`
 - `string`, `string=`, `reopen`
 - `read`, `read_nonblock`, `sysread`, `readbyte`, `readchar`, `readline`,
   `readlines`, `gets`, `getc`, `getbyte`, `ungetc`, `ungetbyte`

@@ -64,6 +64,12 @@ stringio_free(mrb_state *mrb, void *p) {
 
 static const struct mrb_data_type mrb_stringio_type = { "StringIO", stringio_free };
 
+/* seek's whence, as IO::SEEK_SET, SEEK_CUR and SEEK_END: the gem's own
+ * values, so that a build without stdio.h has them too */
+#define STRIO_SEEK_SET 0
+#define STRIO_SEEK_CUR 1
+#define STRIO_SEEK_END 2
+
 static struct StringIO *
 get_strio(mrb_state *mrb, mrb_value self)
 {
@@ -154,6 +160,13 @@ modestr_fmode(mrb_state *mrb, const char *modestr)
       case '+':
         fmode |= FMODE_READWRITE;
         break;
+      case 'b':
+        fmode |= FMODE_BINMODE;
+        break;
+      case 't':             /* text mode: what a String is anyway */
+        break;
+      case ':':             /* an encoding follows; a String has its own */
+        return fmode;
       default:
         goto error;
     }
@@ -220,6 +233,9 @@ strio_init(mrb_state *mrb, mrb_value self, mrb_int argc, mrb_value *argv)
   if (mrb_nil_p(string)) {
     string = mrb_str_new(mrb, 0, 0);
   }
+  else {
+    string = mrb_string_type(mrb, string);
+  }
   if (mrb_nil_p(mode)) {
     flags = MRB_FROZEN_P(mrb_str_ptr(string)) ? FMODE_READABLE : FMODE_READWRITE;
   } else {
@@ -272,21 +288,22 @@ stringio_copy(mrb_state *mrb, mrb_value copy, mrb_value orig)
   mrb_value flags;
   mrb_value string;
 
+  /* a frozen receiver raises before anything of it changes, as CRuby's does */
+  mrb_check_frozen(mrb, mrb_basic_ptr(copy));
   orig = mrb_convert_type(mrb, orig, MRB_TT_DATA, "StringIO", "to_strio");
-  if (&copy == &orig) return copy;
+  if (mrb_obj_equal(mrb, copy, orig)) return copy;
   ptr = StringIO(orig);
+  string = mrb_iv_get(mrb, orig, MRB_IVSYM(string));
+  flags = mrb_iv_get(mrb, orig, MRB_IVSYM(flags));
+  /* the new reference is taken before the old state goes, so that a raise
+     in between cannot leave the state shared and uncounted */
+  ++ptr->count;
   if (mrb_data_check_get_ptr(mrb, copy, &mrb_stringio_type)) {
     stringio_free(mrb, DATA_PTR(copy));
   }
   mrb_data_init(copy, ptr, &mrb_stringio_type);
-
-  string = mrb_iv_get(mrb, orig, MRB_IVSYM(string));
   mrb_iv_set(mrb, copy, MRB_IVSYM(string), string);
-
-  flags = mrb_iv_get(mrb, orig, MRB_IVSYM(flags));
   mrb_iv_set(mrb, copy, MRB_IVSYM(flags), flags);
-
-  ++ptr->count;
   return copy;
 }
 
@@ -303,7 +320,7 @@ static mrb_value
 stringio_get_lineno(mrb_state *mrb, mrb_value self)
 {
   struct StringIO *ptr = StringIO(self);
-  return mrb_fixnum_value(ptr->lineno);
+  return mrb_int_value(mrb, ptr->lineno);
 }
 
 static mrb_value
@@ -313,14 +330,14 @@ stringio_set_lineno(mrb_state *mrb, mrb_value self)
   mrb_int lineno = 0;
   mrb_get_args(mrb, "i", &lineno);
   ptr->lineno = lineno;
-  return mrb_fixnum_value(lineno);
+  return mrb_int_value(mrb, lineno);
 }
 
 static mrb_value
 stringio_get_pos(mrb_state *mrb, mrb_value self)
 {
   struct StringIO *ptr = StringIO(self);
-  return mrb_fixnum_value(ptr->pos);
+  return mrb_int_value(mrb, ptr->pos);
 }
 
 static mrb_value
@@ -334,7 +351,7 @@ stringio_set_pos(mrb_state *mrb, mrb_value self)
     mrb_syserr_fail(mrb, EINVAL, 0);
   }
   ptr->pos = pos;
-  return mrb_fixnum_value(pos);
+  return mrb_int_value(mrb, pos);
 }
 
 static mrb_value
@@ -483,19 +500,23 @@ stringio_putc(mrb_state *mrb, mrb_value self)
 static mrb_value
 stringio_write(mrb_state *mrb, mrb_value self)
 {
-  struct StringIO *ptr = StringIO(self);
+  struct StringIO *ptr;
   mrb_int len, olen;
   mrb_value str = mrb_nil_value();
-  mrb_value string = stringio_iv_get(string);
-  mrb_int flags = mrb_fixnum(stringio_iv_get(flags));
+  mrb_value string;
+  mrb_int flags;
+
+  mrb_get_args(mrb, "o", &str);
+  /* the argument's to_s runs Ruby, which may reopen this very stream: the
+     stream is read only after it */
+  if (!mrb_string_p(str))
+    str = mrb_obj_as_string(mrb, str);
+  ptr = StringIO(self);
+  string = stringio_iv_get(string);
+  flags = mrb_fixnum(stringio_iv_get(flags));
 
   if ((flags & FMODE_WRITABLE) != FMODE_WRITABLE)
     mrb_raise(mrb, E_IOERROR, "not opened for writing");
-
-  mrb_get_args(mrb, "o", &str);
-
-  if (!mrb_string_p(str))
-    str = mrb_obj_as_string(mrb, str);
 
   len = RSTRING_LEN(str);
   if (len == 0)
@@ -512,7 +533,7 @@ stringio_write(mrb_state *mrb, mrb_value self)
     memmove(RSTRING_PTR(string) + ptr->pos, RSTRING_PTR(str), len);
   }
   ptr->pos += len;
-  return mrb_fixnum_value(len);
+  return mrb_int_value(mrb, len);
 }
 
 /* The bytes of the UTF-8 character at p, as CRuby reads it: a byte that
@@ -552,7 +573,8 @@ stringio_getc(mrb_state *mrb, mrb_value self)
 
   {
     const char *p = RSTRING_PTR(string) + ptr->pos;
-    mrb_int len = utf8_char_len(p, RSTRING_PTR(string) + RSTRING_LEN(string));
+    /* a binary stream reads a byte at a time, as CRuby's does */
+    mrb_int len = (flags & FMODE_BINMODE) ? 1 : utf8_char_len(p, RSTRING_PTR(string) + RSTRING_LEN(string));
     ret = mrb_str_new(mrb, p, len);
     ptr->pos += len;
   }
@@ -580,6 +602,39 @@ stringio_getbyte(mrb_state *mrb, mrb_value self)
 /* Pushes back a byte (an Integer) or the bytes of a String, which the
    next read reads first: the bytes before the position are overwritten,
    and the string grows at its start when there are fewer of them. */
+/* StringIO#__chr(code): the bytes ungetc pushes back for an Integer, the
+ * character's UTF-8, or its one byte on a binary stream, as CRuby encodes
+ * for the stream */
+static mrb_value
+stringio_chr(mrb_state *mrb, mrb_value self)
+{
+  mrb_int code;
+  mrb_int flags = mrb_fixnum(stringio_iv_get(flags));
+  char buf[4];
+  mrb_int len;
+
+  mrb_get_args(mrb, "i", &code);
+  if (flags & FMODE_BINMODE) {
+    if (code < 0 || 0xff < code) mrb_raisef(mrb, E_RANGE_ERROR, "%i out of char range", code);
+    buf[0] = (char)code;
+    return mrb_str_new(mrb, buf, 1);
+  }
+  if (code < 0 || 0x10ffff < code) mrb_raisef(mrb, E_RANGE_ERROR, "invalid codepoint %i", code);
+  if (code < 0x80) {
+    buf[0] = (char)code; len = 1;
+  }
+  else if (code < 0x800) {
+    buf[0] = (char)(0xc0 | (code >> 6)); buf[1] = (char)(0x80 | (code & 0x3f)); len = 2;
+  }
+  else if (code < 0x10000) {
+    buf[0] = (char)(0xe0 | (code >> 12)); buf[1] = (char)(0x80 | ((code >> 6) & 0x3f)); buf[2] = (char)(0x80 | (code & 0x3f)); len = 3;
+  }
+  else {
+    buf[0] = (char)(0xf0 | (code >> 18)); buf[1] = (char)(0x80 | ((code >> 12) & 0x3f)); buf[2] = (char)(0x80 | ((code >> 6) & 0x3f)); buf[3] = (char)(0x80 | (code & 0x3f)); len = 4;
+  }
+  return mrb_str_new(mrb, buf, len);
+}
+
 static mrb_value
 stringio_ungetbyte(mrb_state *mrb, mrb_value self)
 {
@@ -602,15 +657,22 @@ stringio_ungetbyte(mrb_state *mrb, mrb_value self)
   }
   else {
     obj = mrb_string_type(mrb, obj);
-    buf = RSTRING_PTR(obj);
     len = RSTRING_LEN(obj);
+    buf = NULL;
   }
   if (len == 0) return mrb_nil_value();
   string = stringio_iv_get(string);
-  slen = RSTRING_LEN(string);
+  /* the bytes may be the backing string's own (ungetbyte(io.string)), which
+     the extension below can move: a copy is pushed back then */
+  if (buf == NULL && mrb_obj_equal(mrb, obj, string)) {
+    obj = mrb_str_dup(mrb, obj);
+  }
   pos = ptr->pos;
-  if (pos > slen) pos = slen;
+  /* a position past the end: the string grows to it, NUL-filled, as CRuby's */
+  strio_extend(mrb, self, pos, 0);
+  slen = RSTRING_LEN(string);
   mrb_str_modify(mrb, mrb_str_ptr(string));
+  if (buf == NULL) buf = RSTRING_PTR(obj);
   if (len <= pos) {
     memcpy(RSTRING_PTR(string) + pos - len, buf, len);
     ptr->pos = pos - len;
@@ -623,6 +685,19 @@ stringio_ungetbyte(mrb_state *mrb, mrb_value self)
     ptr->pos = 0;
   }
   return mrb_nil_value();
+}
+
+/* The limit argument of gets: an Integer, a Float cut to one, else TypeError
+ * as CRuby's "no implicit conversion of X into Integer" */
+static mrb_int
+strio_limit(mrb_state *mrb, mrb_value v)
+{
+  if (mrb_integer_p(v)) return mrb_integer(v);
+  /* a Float, or a big integer where mruby-bigint is in: RangeError beyond
+     what an mrb_int holds, as CRuby raises */
+  if (mrb_float_p(v) || mrb_bigint_p(v)) return mrb_as_int(mrb, v);
+  mrb_raisef(mrb, E_TYPE_ERROR, "no implicit conversion of %C into Integer", mrb_obj_class(mrb, v));
+  return 0;
 }
 
 static mrb_value
@@ -652,7 +727,7 @@ stringio_gets(mrb_state *mrb, mrb_value self)
       if (!mrb_nil_p(str) && !mrb_string_p(str)) {
         mrb_value tmp = mrb_check_string_type(mrb, str);
         if (mrb_nil_p(tmp)) {
-          limit = mrb_fixnum(str);
+          limit = strio_limit(mrb, str);
           if (limit == 0) return mrb_str_new(mrb, 0, 0);
           str = mrb_rs;
         } else {
@@ -664,7 +739,7 @@ stringio_gets(mrb_state *mrb, mrb_value self)
       str = argv[0];
       lim = argv[1];
       if (!mrb_nil_p(str)) str = mrb_string_type(mrb, str);
-      if (!mrb_nil_p(lim)) limit = mrb_fixnum(lim);
+      if (!mrb_nil_p(lim)) limit = strio_limit(mrb, lim);
       break;
   }
 
@@ -748,12 +823,12 @@ stringio_seek(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_TYPE_ERROR, "whence must be an Integer");
   }
   switch (mrb_nil_p(whence) ? 0 : mrb_fixnum(whence)) {
-    case SEEK_SET:
+    case STRIO_SEEK_SET:
       break;
-    case SEEK_CUR:
+    case STRIO_SEEK_CUR:
       base = ptr->pos;
       break;
-    case SEEK_END:
+    case STRIO_SEEK_END:
       base = RSTRING_LEN(string);
       break;
     default:
@@ -777,7 +852,7 @@ stringio_size(mrb_state *mrb, mrb_value self)
   if (mrb_nil_p(string)) {
     mrb_raise(mrb, E_IOERROR, "not opened");
   }
-  return mrb_fixnum_value(RSTRING_LEN(string));
+  return mrb_int_value(mrb, RSTRING_LEN(string));
 }
 
 static mrb_value
@@ -831,14 +906,15 @@ mrb_mruby_stringio_gem_init(mrb_state* mrb)
   mrb_define_method(mrb, stringio, "putc", stringio_putc, MRB_ARGS_REQ(1));
   mrb_define_method(mrb, stringio, "getbyte", stringio_getbyte, MRB_ARGS_NONE());
   mrb_define_method(mrb, stringio, "ungetbyte", stringio_ungetbyte, MRB_ARGS_REQ(1));
+  mrb_define_method(mrb, stringio, "__chr", stringio_chr, MRB_ARGS_REQ(1));
 
   struct RClass *io = mrb_define_class(mrb, "IO", mrb->object_class);
   /* Set I/O position from the beginning */
-  mrb_define_const(mrb, io, "SEEK_SET", mrb_fixnum_value(SEEK_SET));
+  mrb_define_const(mrb, io, "SEEK_SET", mrb_fixnum_value(STRIO_SEEK_SET));
   /* Set I/O position from the current position */
-  mrb_define_const(mrb, io, "SEEK_CUR", mrb_fixnum_value(SEEK_CUR));
+  mrb_define_const(mrb, io, "SEEK_CUR", mrb_fixnum_value(STRIO_SEEK_CUR));
   /* Set I/O position from the end */
-  mrb_define_const(mrb, io, "SEEK_END", mrb_fixnum_value(SEEK_END));
+  mrb_define_const(mrb, io, "SEEK_END", mrb_fixnum_value(STRIO_SEEK_END));
 
   struct RClass *io_error = mrb_define_class(mrb, "IOError", mrb->eStandardError_class);
   mrb_define_class(mrb, "EOFError", io_error);
