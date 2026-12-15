@@ -1474,6 +1474,7 @@ unpack_qenc(mrb_state *mrb, const void *src, mrb_int slen, mrb_value ary)
   const char *s = (const char*)src;
   const char *send = s + slen;
   char *ptr = RSTRING_PTR(buf);
+  const char *ss;  /* the '=' being decoded */
   int c1, c2;
 
   while (s < send) {
@@ -1485,7 +1486,8 @@ unpack_qenc(mrb_state *mrb, const void *src, mrb_int slen, mrb_value ary)
     }
 
     /* Handle =XX encoded sequences */
-    if (++s == send) break;
+    ss = s;
+    if (++s == send) goto rest;
 
     /* Handle soft line breaks: =\r\n or =\n */
     if (s + 1 < send && *s == '\r' && *(s + 1) == '\n') {
@@ -1498,12 +1500,21 @@ unpack_qenc(mrb_state *mrb, const void *src, mrb_int slen, mrb_value ary)
     }
 
     /* Decode =XX hex sequence */
-    if ((c1 = hex2int(*s)) == -1) break;
-    if (++s == send) break;
-    if ((c2 = hex2int(*s)) == -1) break;
+    if ((c1 = hex2int(*s)) == -1) goto rest;
+    if (++s == send) goto rest;
+    if ((c2 = hex2int(*s)) == -1) goto rest;
     *ptr++ = (char)(c1 << 4 | c2);
     s++;
   }
+  goto done;
+
+ rest:
+  /* As CRuby: decoding stops at an '=' that starts no escape, and the
+     input from that '=' on is kept as it is rather than dropped */
+  memcpy(ptr, ss, send - ss);
+  ptr += send - ss;
+
+ done:
 
   buf = mrb_str_resize(mrb, buf, (mrb_int)(ptr - RSTRING_PTR(buf)));
   mrb_ary_push(mrb, ary, buf);
