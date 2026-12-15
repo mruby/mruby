@@ -484,6 +484,26 @@ assert('Kernel#raise', '15.3.1.3.40') do
   end
 end
 
+assert('Kernel#raise with a backtrace') do
+  # the third argument is the backtrace, an Array of Strings
+  e = assert_raise(ArgumentError) { raise ArgumentError, "msg", ["a.rb:1:in m", "b.rb:2"] }
+  assert_equal "msg", e.message
+  assert_equal ["a.rb:1:in m", "b.rb:2"], e.backtrace
+
+  # nil leaves the backtrace of the raise itself
+  e = assert_raise(ArgumentError) { raise ArgumentError, "msg", nil }
+  assert_false (e.backtrace || []).include?("a.rb:1:in m")
+
+  assert_raise(TypeError) { raise ArgumentError, "msg", "a.rb:1" }
+  assert_raise(TypeError) { raise ArgumentError, "msg", [1] }
+
+  # cause: beside it
+  cause = RuntimeError.new("first")
+  e = assert_raise(ArgumentError) { raise ArgumentError, "msg", ["x:1"], cause: cause }
+  assert_equal ["x:1"], e.backtrace
+  assert_equal cause, e.cause
+end
+
 assert('instance variables on objects of a type without an iv slot') do
   # A String, Array, Range, Proc, ... holds instance variables in a side
   # table; nothing of that exists until one is set.
