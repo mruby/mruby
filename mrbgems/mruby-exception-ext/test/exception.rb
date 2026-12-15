@@ -116,3 +116,27 @@ assert('Exception#full_message arguments') do
   assert_raise(ArgumentError) { e.full_message(order: :middle) }
   assert_raise(ArgumentError) { e.full_message(highlight: "x") }
 end
+
+assert('FrozenError#receiver') do
+  # raised by a C function
+  c = [1].freeze
+  e = assert_raise(FrozenError) { c << 2 }
+  assert_same c, e.receiver
+  # raised by a method written in Ruby
+  a = [].freeze
+  e = assert_raise(FrozenError) { a.collect! { |x| x } }
+  assert_same a, e.receiver
+  h = {}.freeze
+  e = assert_raise(FrozenError) { h.reject! { true } }
+  assert_same h, e.receiver
+  assert_equal "can't modify frozen Hash", e.message
+end
+
+assert('FrozenError.new with receiver:') do
+  e = FrozenError.new("m", receiver: 3)
+  assert_equal "m", e.message
+  assert_equal 3, e.receiver
+  assert_nil FrozenError.new("m", receiver: nil).receiver
+  assert_raise(ArgumentError) { FrozenError.new("m").receiver }
+  assert_raise(ArgumentError) { FrozenError.new("m", foo: 1) }
+end

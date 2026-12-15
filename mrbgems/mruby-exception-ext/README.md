@@ -2,6 +2,7 @@
 
 `Exception#detailed_message` and `Exception#full_message`, as CRuby's: the
 message of an exception the way the interpreter prints an uncaught one.
+Also `FrozenError#receiver`.
 
 ```ruby
 e = ArgumentError.new("bad\nsecond line")
@@ -26,6 +27,21 @@ Other keywords pass through, for a subclass that takes them.
 backtrace with the detailed message, then a `\tfrom` line per frame;
 `order: :bottom` lists the frames in reverse under a "Traceback" line and
 puts the message last.
+
+## FrozenError#receiver
+
+`FrozenError#receiver` returns the frozen object the error was raised for,
+and `FrozenError.new(message, receiver: obj)` makes an error that has one.
+The core records the object on every `FrozenError` it raises; this gem adds
+the reader and the keyword.
+
+```ruby
+begin
+  "a".freeze << "b"
+rescue FrozenError => e
+  e.receiver   # => "a"
+end
+```
 
 ## Differences from CRuby
 

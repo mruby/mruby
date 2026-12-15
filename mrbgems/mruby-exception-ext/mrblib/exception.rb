@@ -81,3 +81,22 @@ class Exception
     end
   end
 end
+
+class FrozenError
+  def initialize(message = nil, **opts)
+    unless opts.empty?
+      opts.each_key do |k|
+        raise ArgumentError, "unknown keyword: #{k.inspect}" unless k == :receiver
+      end
+      @receiver = opts[:receiver]
+    end
+    super(message)
+  end
+
+  # The frozen object the error was raised for. Raises ArgumentError for
+  # an error that was given none.
+  def receiver
+    raise ArgumentError, "no receiver is available" unless defined?(@receiver)
+    @receiver
+  end
+end
