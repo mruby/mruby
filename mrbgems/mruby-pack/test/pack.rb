@@ -79,16 +79,16 @@ end
 # pack & unpack 'u' (UU-encode)
 assert('pack("u")') do
   # Basic string test with known good values
-  assert_pack "u", "-2&5L;&\\L(%=O<FQD(0``\n`\n", ["Hello, World!"]
+  assert_pack "u", "-2&5L;&\\L(%=O<FQD(0``\n", ["Hello, World!"]
 
   # Empty string test
   assert_pack "u", "", [""]
 
   # Binary data test with known good values
-  assert_pack "u", "%``$\"`_\\`\n`\n", ["\x00\x01\x02\x03\xFF"]
+  assert_pack "u", "%``$\"`_\\`\n", ["\x00\x01\x02\x03\xFF"]
 
   # Single character test with corrected value
-  assert_pack "u", "!00``\n`\n", ["A"]
+  assert_pack "u", "!00``\n", ["A"]
 
   # Test with different line lengths
   short_data = "ABCD"
@@ -123,10 +123,13 @@ assert('pack("u")') do
     assert_equal [data], [data].pack("u#{n}").unpack("u"), "round trip failed for u#{n}"
   end
 
-  # Test that packed data ends with zero-length line for non-empty input
-  packed = ["test"].pack("u")
-  # Check if last two characters are backtick and newline
-  assert_equal "`\n", packed[-2, 2], "UU-encoded data should end with zero-length line"
+  # Encoding a single string must not append a spurious zero-length line;
+  # the result is a plain sequence of data lines, matching Ruby's Array#pack.
+  assert_equal "$=&5S=```\n", ["test"].pack("u")
+
+  # Multiple 'u' directives must not interleave terminator lines between
+  # elements, so the combined stream stays a clean list of data lines.
+  assert_equal "\"86(`\n\"8V0`\n", ["ab", "cd"].pack("uu")
 end
 
 # pack & unpack 'B'/'b'

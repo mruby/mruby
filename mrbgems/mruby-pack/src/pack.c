@@ -1515,7 +1515,6 @@ pack_uu(mrb_state *mrb, mrb_value src, mrb_value dst, mrb_int didx, int count)
 {
   char *s = RSTRING_PTR(src);
   mrb_int slen = RSTRING_LEN(src);
-  mrb_int lines_written = 0;
   mrb_int dlen = 0;
 
   /* The leading length character holds `count` in six bits, so a line can
@@ -1538,8 +1537,8 @@ pack_uu(mrb_state *mrb, mrb_value src, mrb_value dst, mrb_int didx, int count)
     temp_slen -= line_len;
   }
 
-  /* Total buffer = encoded data + (length char + newline) per line + terminating line */
-  mrb_int buffer_size = total_encoded + num_lines * 2 + 2;
+  /* Total buffer = encoded data + (length char + newline) per line */
+  mrb_int buffer_size = total_encoded + num_lines * 2;
   str_len_ensure(mrb, dst, didx + buffer_size);
   char *dptr = RSTRING_PTR(dst) + didx;
 
@@ -1579,14 +1578,6 @@ pack_uu(mrb_state *mrb, mrb_value src, mrb_value dst, mrb_int didx, int count)
 
     s += line_len;
     slen -= line_len;
-    lines_written++;
-  }
-
-  /* Add terminating line if data was processed */
-  if (lines_written > 0) {
-    *dptr++ = uu_encode_table[0]; /* length 0 */
-    *dptr++ = '\n';
-    dlen += 2;
   }
 
   return dlen;
