@@ -73,3 +73,22 @@ if Object.const_defined?(:Process) && Process.respond_to?(:waitpid)
     end
   end
 end
+
+# Process.fork as a thread takes it, where mruby-process is in the build:
+# in the child only the forking thread lives on, as CRuby's fork leaves
+# only the calling thread. The other threads' tasks were copied with the
+# process and never run here; each ends at once, without its ensure
+# clauses, so a join of one returns, and alive? and status say it is
+# gone. The forking thread is the child's main thread. Process.fork and
+# Kernel#fork both reach __fork, the call itself.
+if Object.const_defined?(:Process) && Process.respond_to?(:__fork)
+  class << Process
+    alias __task_fork __fork
+
+    def __fork
+      pid = __task_fork
+      Thread.__after_fork_child if pid == 0
+      pid
+    end
+  end
+end

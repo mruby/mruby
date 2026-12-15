@@ -300,6 +300,28 @@ class Thread
       end
     end
 
+    # After fork(2), in the child: only the forking thread lives on, as in
+    # CRuby. The other threads' tasks are the parent's, copied with the
+    # process, and never run here: each ends now, without its ensure
+    # clauses (the parent's thread runs those), and reads as killed. The
+    # forking thread is the child's main thread.
+    def __after_fork_child
+      me = current
+      threads = @by_task.values
+      i = 0
+      n = threads.size
+      while i < n
+        th = threads[i]
+        th.__end_in_child unless th.equal?(me)
+        i += 1
+      end
+      unless me.equal?(@main)
+        __set_main(me)
+        @main_on_task = __on_task?
+      end
+      nil
+    end
+
     # End the threads a main program made
     def __kill_all(program)
       threads = @by_task.values
@@ -689,6 +711,18 @@ class Thread
   end
   alias terminate kill
   alias exit kill
+
+  # In a forked child: this thread's task is the parent's copy and never
+  # runs here, so it ends at once, without its ensure clauses, and the
+  # thread reads as killed; a join returns
+  def __end_in_child
+    return if __done?
+    @killed = true
+    task = @task
+    task.terminate if task
+    __done?
+    nil
+  end
 
   # set by Thread.__sleep around a root-context sleep, which has no task status
   def __sleeping=(flag)
