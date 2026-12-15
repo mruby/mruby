@@ -57,7 +57,7 @@ class Array
     return to_enum(:collect!) unless block
     # An empty array assigns no element below, so nothing else on this path
     # asks whether the receiver may be written to.
-    raise FrozenError, "can't modify frozen #{self.class}" if frozen?
+    __check_frozen
 
     idx = 0
     len = size

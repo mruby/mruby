@@ -18,7 +18,7 @@ class Array
   def uniq!(&block)
     # The block form below answers nil without touching the array when it
     # holds no duplicate, and __uniq! returns early for one element or none.
-    raise FrozenError, "can't modify frozen #{self.class}" if frozen?
+    __check_frozen
 
     if block
       hash = {}
@@ -163,7 +163,7 @@ class Array
       # A run of zero elements assigns nothing below, so nothing on this path
       # asks whether the receiver may be written to. __fill_exec answers for
       # the value form. Asked before the block runs, as CRuby does.
-      raise FrozenError, "can't modify frozen #{self.class}" if frozen?
+      __check_frozen
 
       # Block-based filling in Ruby
       i = start
@@ -230,7 +230,7 @@ class Array
     return to_enum(:reject!) unless block
     # Rejecting nothing skips the `replace` below, which is what would
     # otherwise refuse a frozen receiver.
-    raise FrozenError, "can't modify frozen #{self.class}" if frozen?
+    __check_frozen
 
     result = []
     idx = 0
@@ -405,7 +405,7 @@ class Array
     return to_enum(:select!) unless block
     # Keeping every element skips the `replace` below, which is what would
     # otherwise refuse a frozen receiver.
-    raise FrozenError, "can't modify frozen #{self.class}" if frozen?
+    __check_frozen
 
     result = []
     idx = 0

@@ -85,7 +85,7 @@ class String
   #
   # ISO 15.2.10.5.19
   def gsub!(*args, &block)
-    raise FrozenError, "can't modify frozen String" if frozen?
+    __check_frozen
     return to_enum(:gsub!, *args) if args.length == 1 && !block
     str = self.gsub(*args, &block)
     return nil unless self.index(args[0])
@@ -140,7 +140,7 @@ class String
   #
   # ISO 15.2.10.5.37
   def sub!(*args, &block)
-    raise FrozenError, "can't modify frozen String" if frozen?
+    __check_frozen
     str = self.sub(*args, &block)
     return nil unless self.index(args[0])
     self.replace(str)
