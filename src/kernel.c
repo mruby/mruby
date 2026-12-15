@@ -542,9 +542,10 @@ mrb_false(mrb_state *mrb, mrb_value self)
  *  the first parameter should be the name of an `Exception`
  *  class (or an object that returns an `Exception` object when sent
  *  an `exception` message). The optional second parameter sets the
- *  message associated with the exception, and the third parameter is an
- *  array of callback information. Exceptions are caught by the
- *  `rescue` clause of `begin...end` blocks.
+ *  message associated with the exception, and the third parameter is
+ *  its backtrace, an Array of Strings (nil for the backtrace of this
+ *  raise). Exceptions are caught by the `rescue` clause of `begin...end`
+ *  blocks.
  *
  *     raise "Failed to create socket"
  *     raise ArgumentError, "No parameters", caller
@@ -557,20 +558,21 @@ mrb_false(mrb_state *mrb, mrb_value self)
 mrb_value
 mrb_f_raise(mrb_state *mrb, mrb_value self)
 {
-  mrb_value exc, mesg;
+  mrb_value exc, mesg, bt = mrb_nil_value();
   mrb_sym kw_names[] = { MRB_SYM(cause) };
   mrb_value cause = mrb_undef_value(), opts = mrb_nil_value();
   mrb_kwargs kw = { 1, 0, kw_names, &cause, &opts };
   /* the keyword form allocates a Hash for the rest even when there are none */
-  mrb_int argc = mrb->c->ci->kw ? mrb_get_args(mrb, "|oo:", &exc, &mesg, &kw)
-                                : mrb_get_args(mrb, "|oo", &exc, &mesg);
+  mrb_int argc = mrb->c->ci->kw ? mrb_get_args(mrb, "|ooo:", &exc, &mesg, &bt, &kw)
+                                : mrb_get_args(mrb, "|ooo", &exc, &mesg, &bt);
 
   /* keywords other than cause: are a Hash argument, as in CRuby */
   if (mrb_hash_p(opts) && !mrb_hash_empty_p(mrb, opts)) {
     switch (argc) {
     case 0: exc = opts; break;
     case 1: mesg = opts; break;
-    default: mrb_argnum_error(mrb, argc + 1, 0, 2);
+    case 2: bt = opts; break;
+    default: mrb_argnum_error(mrb, argc + 1, 0, 3);
     }
     argc++;
   }
@@ -602,6 +604,11 @@ mrb_f_raise(mrb_state *mrb, mrb_value self)
     /* fall through */
   default:
     exc = mrb_make_exception(mrb, exc, mesg);
+    /* the third argument is the backtrace, an Array of Strings; nil leaves
+       the one the raise records */
+    if (argc > 2 && !mrb_nil_p(bt)) {
+      mrb_funcall_argv(mrb, exc, MRB_SYM(set_backtrace), 1, &bt);
+    }
     mrb_exc_raise_with_cause(mrb, exc, cause);
     break;
   }
@@ -1044,7 +1051,7 @@ static const mrb_mt_entry kernel_rom_entries[] = {
   MRB_MT_ENTRY(mrb_obj_is_kind_of_m,             MRB_SYM_Q(kind_of),      MRB_ARGS_REQ(1)),  /* 15.3.1.3.26 */
   MRB_MT_ENTRY(mrb_false,                        MRB_SYM_Q(nil),                     MRB_ARGS_NONE()),  /* 15.3.1.3.32 */
   MRB_MT_ENTRY(mrb_obj_id_m,                     MRB_SYM(object_id),                 MRB_ARGS_NONE()),  /* 15.3.1.3.33 */
-  MRB_MT_ENTRY(mrb_f_raise,              MRB_SYM(raise),                       MRB_ARGS_OPT(2) | MRB_ARGS_KEY(1,1) | MRB_MT_PRIVATE),  /* 15.3.1.3.40 */
+  MRB_MT_ENTRY(mrb_f_raise,              MRB_SYM(raise),                       MRB_ARGS_OPT(3) | MRB_ARGS_KEY(1,1) | MRB_MT_PRIVATE),  /* 15.3.1.3.40 */
   MRB_MT_ENTRY(mrb_obj_remove_instance_variable, MRB_SYM(remove_instance_variable), MRB_ARGS_REQ(1)),  /* 15.3.1.3.41 */
   MRB_MT_ENTRY(obj_respond_to,                   MRB_SYM_Q(respond_to), MRB_ARGS_ARG(1,1)),  /* 15.3.1.3.43 */
   MRB_MT_ENTRY(mrb_any_to_s,                     MRB_SYM(to_s),                      MRB_ARGS_NONE()),  /* 15.3.1.3.46 */
@@ -1064,7 +1071,7 @@ static const mrb_mt_entry kernel_rom_entries[] = {
 static const mrb_mt_entry kernel_module_function_entries[] = {
   MRB_MT_ENTRY(mrb_f_block_given_p_m, MRB_SYM_Q(block_given), MRB_ARGS_NONE()),  /* 15.3.1.2.2  */
   MRB_MT_ENTRY(mrb_f_block_given_p_m, MRB_SYM_Q(iterator),    MRB_ARGS_NONE()),  /* 15.3.1.2.5  */
-  MRB_MT_ENTRY(mrb_f_raise,           MRB_SYM(raise),      MRB_ARGS_OPT(2) | MRB_ARGS_KEY(1,1)),  /* 15.3.1.2.12 */
+  MRB_MT_ENTRY(mrb_f_raise,           MRB_SYM(raise),      MRB_ARGS_OPT(3) | MRB_ARGS_KEY(1,1)),  /* 15.3.1.2.12 */
 #ifndef HAVE_MRUBY_IO_GEM
   MRB_MT_ENTRY(mrb_p_m,               MRB_SYM(p),          MRB_ARGS_ANY()),
   MRB_MT_ENTRY(mrb_print_m,           MRB_SYM(print),      MRB_ARGS_ANY()),
