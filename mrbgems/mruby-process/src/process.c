@@ -499,6 +499,33 @@ process_waitpid2(mrb_state *mrb, mrb_value self)
 # define process_waitpid2 mrb_notimplement_m
 #endif
 
+#ifdef MRB_HAL_PROCESS_HAS_SETPROCTITLE
+/*
+ * call-seq:
+ *   Process.setproctitle(string) -> string
+ *
+ * Gives the process the title the system shows for it, as far as the
+ * platform lets a program do that from inside: the whole title on the BSDs,
+ * the thread name on Linux and macOS (see the README).  Returns +string+.
+ * <code>$0</code> is not changed, as in CRuby.
+ *
+ *   Process.setproctitle("worker 3 - idle")
+ */
+static mrb_value
+process_setproctitle(mrb_state *mrb, mrb_value self)
+{
+  mrb_value title;
+
+  mrb_get_args(mrb, "S", &title);
+  if (mrb_hal_process_setproctitle(mrb, RSTRING_CSTR(mrb, title)) != 0) {
+    mrb_sys_fail(mrb, "setproctitle");
+  }
+  return title;
+}
+#else
+# define process_setproctitle mrb_notimplement_m
+#endif
+
 void
 mrb_mruby_process_gem_init(mrb_state *mrb)
 {
@@ -529,6 +556,7 @@ mrb_mruby_process_gem_init(mrb_state *mrb)
   mrb_define_module_function_id(mrb, process, MRB_SYM(wait),     process_waitpid,  MRB_ARGS_OPT(2));
   mrb_define_module_function_id(mrb, process, MRB_SYM(waitpid2), process_waitpid2, MRB_ARGS_OPT(2));
   mrb_define_module_function_id(mrb, process, MRB_SYM(wait2),    process_waitpid2, MRB_ARGS_OPT(2));
+  mrb_define_module_function_id(mrb, process, MRB_SYM(setproctitle), process_setproctitle, MRB_ARGS_REQ(1));
 
   mrb_process_clock_init(mrb, process);
   mrb_process_status_init(mrb, process);

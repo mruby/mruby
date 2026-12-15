@@ -39,6 +39,7 @@ from, the second the `Struct` `Process::Tms` is one of.
 | Process.exec, Kernel#exec         | o             | a command line or argv; no env, options |
 | Process.fork, Kernel#fork         | o             | NotImplementedError on Windows          |
 | Process.uid, .euid, .gid, .egid   | o             | 0 on Windows, as in CRuby               |
+| Process.setproctitle              | o             | if the port declares it; see below      |
 | Process::Status#pid               | o             |                                         |
 | Process::Status#to_i              | o             | no `#to_int`; mruby converts nothing    |
 | Process::Status#exited?           | o             |                                         |
@@ -69,9 +70,10 @@ and mruby-io mark theirs: `respond_to?` answers false for it and a call raises
 `NotImplementedError`. A port that declares a capability it does not implement
 fails to link.
 
-| macro                      | methods                                           | posix | win |
-| -------------------------- | ------------------------------------------------- | ----- | --- |
-| `MRB_HAL_PROCESS_HAS_WAIT` | `Process.wait`, `.waitpid`, `.wait2`, `.waitpid2` | o     |     |
+| macro                              | methods                                           | posix | win |
+| ---------------------------------- | ------------------------------------------------- | ----- | --- |
+| `MRB_HAL_PROCESS_HAS_WAIT`         | `Process.wait`, `.waitpid`, `.wait2`, `.waitpid2` | o     |     |
+| `MRB_HAL_PROCESS_HAS_SETPROCTITLE` | `Process.setproctitle`                            | o     |     |
 
 `Process::WNOHANG` and `Process::WUNTRACED` are the shape of the call and are
 defined whether or not the port waits. What a port has but cannot do for the
@@ -193,6 +195,15 @@ constrains; this list is a map.
 
 ## Deviations from CRuby
 
+- `Process.setproctitle` sets what the platform lets a program retitle from
+  inside: the whole title on the BSDs (`setproctitle(3)`, what `ps` shows),
+  the thread name on Linux (`prctl(PR_SET_NAME)`, the first 15 bytes, the
+  `comm` column of `ps` and `top`) and on macOS (`pthread_setname_np`, the
+  first 63 bytes, what Instruments and `sample` show). CRuby rewrites the
+  argv area it was started with, so `ps` shows its title everywhere; a
+  library has no hold of that memory. The POSIX port declares the method on
+  those platforms only; elsewhere it is not implemented. The method returns
+  its argument and leaves `$0` alone, as CRuby does.
 - `Process.kill` does not name a process group through the signal yet: a
   negative signal number, or a name written with a leading `-`, raises
   `ArgumentError` rather than quietly signalling the process. The `pid`

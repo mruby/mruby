@@ -17,4 +17,13 @@
    `Process.waitpid2`. */
 #define MRB_HAL_PROCESS_HAS_WAIT
 
+/* `Process.setproctitle`: setproctitle(3) on the BSDs, the thread name on
+   Linux and macOS; see the README.  A POSIX host with neither declares
+   nothing, and the method is marked not implemented there. */
+#if defined(__linux__) || defined(__APPLE__) || \
+    defined(__FreeBSD__) || defined(__DragonFly__) || \
+    defined(__NetBSD__) || defined(__OpenBSD__)
+#define MRB_HAL_PROCESS_HAS_SETPROCTITLE
+#endif
+
 #endif /* MRUBY_PROCESS_HAL_FEATURES_H */
