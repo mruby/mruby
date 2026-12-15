@@ -373,6 +373,38 @@ class Enumerator
 
     #
     # call-seq:
+    #   lazy.with_index(offset = 0) {|(*args), idx| block } -> lazy_enumerator
+    #   lazy.with_index(offset = 0) -> lazy_enumerator
+    #
+    # Like Enumerator#with_index, but chains operation to be lazy-evaluated.
+    # Without a block, the value and its index are yielded as a pair.
+    #
+    #   (1..Float::INFINITY).lazy.with_index.map {|x, i| x * i }.first(3)
+    #   #=> [0, 2, 6]
+    #
+    def with_index(offset=0, &block)
+      offset = offset.nil? ? 0 : Integer.__ensure(offset)
+      lz = self
+      Lazy.new(Enumerator.new {|y|
+        n = offset
+        lz.each {|val|
+          if block
+            block.call(val, n)
+            y << val
+          else
+            y << [val, n]
+          end
+          n += 1
+        }
+      })
+    end
+
+    def each_with_index(&block)
+      with_index(0, &block)
+    end
+
+    #
+    # call-seq:
     #   lazy.force -> array
     #
     # Forces lazy evaluation and returns an array containing the values

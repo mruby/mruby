@@ -90,3 +90,17 @@ assert("Enumerator::Lazy#zip with cycle") do
   e2 = [:a, :b].cycle
   assert_equal [[1,:a],[2,:b],[3,:a]], e1.lazy.zip(e2).first(3)
 end
+
+assert("Enumerator::Lazy#with_index") do
+  lz = [1, 2, 3].lazy.with_index(1)
+  assert_kind_of Enumerator::Lazy, lz
+  assert_equal [[1, 1], [2, 2], [3, 3]], lz.map {|x, i| [x, i] }.to_a
+  assert_equal [[1, 1], [2, 2], [3, 3]], lz.map {|x, i| [x, i] }.to_a
+  assert_equal [0, 2, 6], [1, 2, 3].lazy.with_index.map {|x, i| x * i }.to_a
+  assert_equal [0, 2, 6], [1, 2, 3].lazy.each_with_index.map {|x, i| x * i }.to_a
+  assert_equal [0, 2], (1..Float::INFINITY).lazy.with_index.map {|x, i| x * i }.first(2)
+
+  seen = []
+  assert_equal [1, 2], [1, 2, 3].lazy.with_index {|x, i| seen << i }.first(2)
+  assert_equal [0, 1], seen
+end
