@@ -7,6 +7,7 @@
 #include "../include/mrc_opcode.h"
 #include "../include/mrc_presym.h"
 #include "../include/mrc_diagnostic.h"
+#include "../include/mrc_compile.h"
 
 #if defined(MRC_TARGET_MRUBY)
 #include "../include/mrc_proc.h"
@@ -489,13 +490,31 @@ mrc_parse_string_cxt(mrc_ccontext *c, const uint8_t **source, size_t length)
   return mrc_pm_parse(c);
 }
 
+/* As mrc_load_string_cxt(), with `hook` called between the parse and the
+   code generation, so an embedder that reads the tree parses only once.
+   The hook is not called for a source with syntax errors: those are
+   reported as without a hook.  The tree is read-only and lives in c's arena
+   until the next parse on c, so it is valid only during the call.  A hook
+   that answers FALSE stops the load, which then answers NULL. */
+MRC_API mrc_irep *
+mrc_load_string_cxt_hook(mrc_ccontext *c, const uint8_t **source, size_t length,
+                         mrc_ast_hook_f hook, void *user_data)
+{
+  mrc_node *root = mrc_parse_string_cxt(c, source, length);
+  mrc_irep *irep = NULL;
+
+  if (hook == NULL || root == NULL || 0 < pm_parser_errors_size(c->p) ||
+      hook(c, root, user_data)) {
+    irep = mrc_load_exec(c, root);
+  }
+  mrc_prism_release_tree(c, root);
+  return irep;
+}
+
 MRC_API mrc_irep *
 mrc_load_string_cxt(mrc_ccontext *c, const uint8_t **source, size_t length)
 {
-  mrc_node *root = mrc_parse_string_cxt(c, source, length);
-  mrc_irep *irep = mrc_load_exec(c, root);
-  mrc_prism_release_tree(c, root);
-  return irep;
+  return mrc_load_string_cxt_hook(c, source, length, NULL, NULL);
 }
 
 #if defined(MRC_TARGET_MRUBY)

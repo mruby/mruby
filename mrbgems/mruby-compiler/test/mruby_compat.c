@@ -311,6 +311,56 @@ ccontext_locals_after_symbol_gc(mrb_state *mrb, mrb_value self)
 #endif
 }
 
+#if defined(MRC_TARGET_MRUBY)
+#include "mrc_ccontext.h"
+#include "mrc_compile.h"
+#include "mrc_irep.h"
+
+struct ast_hook_seen {
+  int calls;
+  mrc_bool program;
+  mrc_bool answer;
+};
+
+static mrc_bool
+ast_hook(mrc_ccontext *c, const mrc_node *root, void *user_data)
+{
+  struct ast_hook_seen *seen = (struct ast_hook_seen *)user_data;
+  (void)c;
+  seen->calls++;
+  seen->program = PM_NODE_TYPE_P(root, PM_PROGRAM_NODE);
+  return seen->answer;
+}
+
+/*
+ * Loads `src` through mrc_load_string_cxt_hook() with a hook that answers
+ * `answer`.  Answers [times the hook was called, whether it saw the
+ * program node, whether an irep came back].
+ */
+static mrb_value
+load_with_ast_hook(mrb_state *mrb, mrb_value self)
+{
+  const char *src;
+  mrb_bool answer;
+  mrb_get_args(mrb, "zb", &src, &answer);
+
+  struct ast_hook_seen seen = { 0, FALSE, answer };
+  mrc_ccontext *c = mrc_ccontext_new(mrb);
+  c->quiet_errors = TRUE;
+  const uint8_t *source = (const uint8_t *)src;
+  mrc_irep *irep = mrc_load_string_cxt_hook(c, &source, strlen(src), ast_hook, &seen);
+  mrb_bool loaded = irep != NULL;
+  if (irep) mrc_irep_free(c, irep);
+  mrc_ccontext_free(c);
+
+  mrb_value result = mrb_ary_new_capa(mrb, 3);
+  mrb_ary_push(mrb, result, mrb_fixnum_value(seen.calls));
+  mrb_ary_push(mrb, result, mrb_bool_value(seen.program));
+  mrb_ary_push(mrb, result, mrb_bool_value(loaded));
+  return result;
+}
+#endif
+
 void
 mrb_mruby_compiler_gem_test(mrb_state *mrb)
 {
@@ -323,4 +373,7 @@ mrb_mruby_compiler_gem_test(mrb_state *mrb)
   mrb_define_method(mrb, mrb->object_class, "__insn_walk", insn_walk, MRB_ARGS_REQ(1));
   mrb_define_method(mrb, mrb->object_class, "__lv_at_symbol_limit", lv_at_symbol_limit, MRB_ARGS_REQ(2));
   mrb_define_method(mrb, mrb->object_class, "__ccontext_locals_after_symbol_gc", ccontext_locals_after_symbol_gc, MRB_ARGS_REQ(2));
+#if defined(MRC_TARGET_MRUBY)
+  mrb_define_method(mrb, mrb->object_class, "__load_with_ast_hook", load_with_ast_hook, MRB_ARGS_REQ(2));
+#endif
 }

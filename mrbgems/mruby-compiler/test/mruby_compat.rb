@@ -101,3 +101,12 @@ assert('a compile context keeps its local variable names past a symbol GC') do
   skip 'no symbol GC in this build' if r == :nogc
   assert_equal "local-variable", r
 end
+
+assert('mrc_load_string_cxt_hook calls the hook once, between parse and code generation') do
+  skip "this build has no mrc_load_string_cxt_hook test helper" unless respond_to?(:__load_with_ast_hook, true)
+  assert_equal [1, true, true], __load_with_ast_hook("a = 1; a + 2", true)
+  # a hook that answers false stops the load
+  assert_equal [1, true, false], __load_with_ast_hook("a = 1; a + 2", false)
+  # a source with a syntax error is reported without calling the hook
+  assert_equal [0, false, false], __load_with_ast_hook("def (", true)
+end
