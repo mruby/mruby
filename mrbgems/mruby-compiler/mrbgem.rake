@@ -36,7 +36,13 @@ MRuby::Gem::Specification.new('mruby-compiler') do |spec|
   # which raises on failure and would throw through Prism's frames.
   cc.defines << 'MRC_PRISM_LIBC' if build.cxx_abi_enabled?
   cc.defines << 'MRC_DEBUG' if cc.has_define?('MRB_DEBUG')
-  cc.defines << 'PRISM_BUILD_MINIMAL' unless cc.defines.include?('MRC_DEBUG')
+  unless cc.defines.include?('MRC_DEBUG')
+    cc.defines << 'PRISM_BUILD_MINIMAL'
+    # Prism's encoding.c does not include prism/excludes.h, so
+    # PRISM_BUILD_MINIMAL alone leaves every encoding table in. The empty
+    # value matches the definition in excludes.h.
+    cc.defines << 'PRISM_ENCODING_EXCLUDE_FULL='
+  end
   # PRISM_BUILD_MINIMAL stubs out pm_prettyprint(), so `mruby -v` can only dump
   # the AST where it is compiled in
   cc.defines << 'MRC_DUMP_PRETTY' if cc.defines.include?('MRC_DEBUG')
