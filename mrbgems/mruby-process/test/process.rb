@@ -173,10 +173,11 @@ assert('Process.setproctitle sets the command line ps shows') do
   stat = "/proc/self/stat"
   if File.exist?(stat)
     # Linux: the port takes the argv strings from fields 48 and 49, which an
-    # emulator that answers for /proc leaves 0
+    # emulator that answers for /proc leaves 0 or leaves out. The field is
+    # an address and is compared as text: it need not fit an Integer.
     line = File.read(stat)
-    fields = line[(line.rindex(")") + 2)..-1].split(" ")
-    skip "this system does not say where the argv strings are" if fields[45].to_i == 0
+    field = line[(line.rindex(")") + 2)..-1].split(" ")[45]
+    skip "this system does not say where the argv strings are" if field.nil? || field == "0"
   end
   # short enough for the room any command line has
   Process.setproctitle("mrbt:1")
