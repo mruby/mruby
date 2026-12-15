@@ -76,8 +76,11 @@ struct mrc_insn_data {
   uint32_t a;
   uint16_t b;
   uint16_t cc;
-  const mrc_code *addr;
+  const mrc_code *addr;         /* the decoded instruction */
+  const mrc_code *next;         /* the instruction after it */
 };
+
+struct mrc_insn_data mrc_decode_insn(const mrc_code *pc);
 
 #define mrc_irep_catch_handler_pack(n, v)   mrc_uint32_to_bin(n, v)
 #define mrc_irep_catch_handler_unpack(v)    mrc_bin_to_uint32(v)

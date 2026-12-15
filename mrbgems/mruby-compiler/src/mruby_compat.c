@@ -757,52 +757,15 @@ mrb_parser_foreach_top_variable(mrb_state *mrb, struct mrb_parser_state *p, mrb_
 struct mrb_insn_data
 mrb_decode_insn(const mrb_code *pc)
 {
-  struct mrb_insn_data data = { 0 };
-  if (pc == 0) return data;
-  data.addr = pc;
-  mrb_code insn = READ_B();
-  uint32_t a = 0;
-  uint16_t b = 0;
-  uint16_t c = 0;
+  struct mrc_insn_data d = mrc_decode_insn(pc);
+  struct mrb_insn_data data;
 
-  switch (insn) {
-#define OPCODE(i,x) case OP_ ## i: FETCH_ ## x (); break;
-#include <mruby/ops.h>
-#undef OPCODE
-  }
-  switch (insn) {
-  case OP_EXT1:
-    insn = READ_B();
-    switch (insn) {
-#define OPCODE(i,x) case OP_ ## i: FETCH_ ## x ## _1 (); break;
-#include <mruby/ops.h>
-#undef OPCODE
-    }
-    break;
-  case OP_EXT2:
-    insn = READ_B();
-    switch (insn) {
-#define OPCODE(i,x) case OP_ ## i: FETCH_ ## x ## _2 (); break;
-#include <mruby/ops.h>
-#undef OPCODE
-    }
-    break;
-  case OP_EXT3:
-    insn = READ_B();
-    switch (insn) {
-#define OPCODE(i,x) case OP_ ## i: FETCH_ ## x ## _3 (); break;
-#include <mruby/ops.h>
-#undef OPCODE
-    }
-    break;
-  default:
-    break;
-  }
-  data.insn = insn;
-  data.a = a;
-  data.b = b;
-  data.c = c;
-  data.next = pc;
+  data.insn = d.insn;
+  data.a = d.a;
+  data.b = d.b;
+  data.c = d.cc;
+  data.addr = d.addr;
+  data.next = d.next;
   return data;
 }
 

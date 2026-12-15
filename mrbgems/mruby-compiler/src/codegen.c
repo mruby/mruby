@@ -634,55 +634,60 @@ no_optimize(mrc_codegen_scope *s)
   return FALSE;
 }
 
+/* The operand format of each instruction, for mrc_decode_insn() */
+enum { FMT_Z, FMT_B, FMT_BB, FMT_BBB, FMT_BS, FMT_BSS, FMT_S, FMT_W };
+static const uint8_t mrc_insn_fmt[] = {
+#define OPCODE(_,x) FMT_ ## x,
+#include "mrc_ops.h"
+#undef OPCODE
+};
+
+/* Decode one instruction, with its OP_EXT1..3 prefix if any.  EXT1 widens
+   the 1st operand (a) to 16 bits, EXT2 a 2nd operand (b) of 8 bits, and
+   EXT3 both, except that it leaves the lone operand of a B instruction. */
 struct mrc_insn_data
 mrc_decode_insn(const mrc_code *pc)
 {
   struct mrc_insn_data data = { 0 };
   if (pc == 0) return data;
   data.addr = pc;
-  mrc_code insn = READ_B();
-  uint32_t a = 0;
-  uint16_t b = 0;
-  uint16_t cc = 0;
-
-  switch (insn) {
-#define FETCH_Z() /* empty */
-#define OPCODE(i,x) case OP_ ## i: FETCH_ ## x (); break;
-#include "mrc_ops.h"
-#undef OPCODE
+  uint8_t insn = READ_B();
+  int ext = 0;
+  if (OP_EXT1 <= insn && insn <= OP_EXT3) {
+    ext = insn - OP_EXT1 + 1;
+    insn = READ_B();
   }
-  switch (insn) {
-  case OP_EXT1:
-    insn = READ_B();
-    switch (insn) {
-#define OPCODE(i,x) case OP_ ## i: FETCH_ ## x ## _1 (); break;
-#include "mrc_ops.h"
-#undef OPCODE
-    }
+  uint8_t fmt = insn < sizeof(mrc_insn_fmt) ? mrc_insn_fmt[insn] : FMT_Z;
+  mrc_bool wide_a = (ext & 1) && !(fmt == FMT_B && ext == 3);
+  mrc_bool wide_b = (ext & 2) != 0;
+
+  switch (fmt) {
+  case FMT_B:
+    data.a = wide_a ? READ_S() : READ_B();
     break;
-  case OP_EXT2:
-    insn = READ_B();
-    switch (insn) {
-#define OPCODE(i,x) case OP_ ## i: FETCH_ ## x ## _2 (); break;
-#include "mrc_ops.h"
-#undef OPCODE
-    }
+  case FMT_BB:
+  case FMT_BBB:
+    data.a = wide_a ? READ_S() : READ_B();
+    data.b = wide_b ? READ_S() : READ_B();
+    if (fmt == FMT_BBB) data.cc = READ_B();
     break;
-  case OP_EXT3:
-    insn = READ_B();
-    switch (insn) {
-#define OPCODE(i,x) case OP_ ## i: FETCH_ ## x ## _3 (); break;
-#include "mrc_ops.h"
-#undef OPCODE
-    }
+  case FMT_BS:
+  case FMT_BSS:
+    data.a = wide_a ? READ_S() : READ_B();
+    data.b = READ_S();
+    if (fmt == FMT_BSS) data.cc = READ_S();
+    break;
+  case FMT_S:
+    data.a = READ_S();
+    break;
+  case FMT_W:
+    data.a = READ_W();
     break;
   default:
     break;
   }
   data.insn = insn;
-  data.a = a;
-  data.b = b;
-  data.cc = cc;
+  data.next = pc;
   return data;
 }
 
@@ -780,7 +785,7 @@ static struct mrc_insn_data
 mrc_last_insn(mrc_codegen_scope *s)
 {
   if (s->pc == 0) {
-    struct mrc_insn_data data = { OP_NOP, 0, 0, 0, NULL };
+    struct mrc_insn_data data = { OP_NOP, 0, 0, 0, NULL, NULL };
     return data;
   }
   return mrc_decode_insn(&s->iseq[s->lastpc]);
