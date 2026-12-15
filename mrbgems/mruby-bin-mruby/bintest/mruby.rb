@@ -456,3 +456,30 @@ assert('the loader refuses instructions that reach outside their irep') do
   forge.(0, 0xff)   # no such opcode
   forge.(8, 14)     # SSEND with 14 arguments in a frame of 5 registers
 end
+
+assert('a forward jump compiles after 32KB of bytecode') do
+  # A jump whose destination is not known yet starts a chain of jumps that
+  # codegen patches once it reaches the destination. The start of a chain was
+  # written as a jump to address 0, so every chain begun past the first 32KB
+  # of a method failed with "too big jump offset", however short the jump.
+  script = Tempfile.new('test.rb')
+  src = +"x = 1; y = nil; n = 0\n"
+  src << "n += 1\n" * 20000
+  src << <<~'RUBY'
+    r = []
+    r << :if if x
+    r << (x && :and)
+    r << (y || :or)
+    r << (raise('e') rescue :rescue)
+    r << (case x; in 0 | 1 then :alt; else :none; end)
+    i = 0
+    while true
+      i += 1
+      break if i > 2
+    end
+    r << i
+    p n, r
+  RUBY
+  File.write script.path, src
+  assert_mruby("20000\n[:if, :and, :or, :rescue, :alt, 3]\n", "", true, [script.path])
+end
