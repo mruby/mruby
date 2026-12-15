@@ -95,7 +95,7 @@ assert("Enumerator::Lazy#zip with arrays and ranges") do
   lz = [1, 2, 3].lazy.zip([4, 5, 6], 7..8)
   assert_equal [[1, 4, 7], [2, 5, 8], [3, 6, nil]], lz.to_a
   assert_equal [[1, 4, 7], [2, 5, 8], [3, 6, nil]], lz.to_a
-  assert_equal [[1, 1], [2, 2]], (1..Float::INFINITY).lazy.zip(1..Float::INFINITY).first(2)
+  assert_equal [[1, 1], [2, 2]], (1..).lazy.zip(1..).first(2)
   assert_raise(TypeError) { [1].lazy.zip(1) }
 end
 
@@ -106,7 +106,7 @@ assert("Enumerator::Lazy#with_index") do
   assert_equal [[1, 1], [2, 2], [3, 3]], lz.map {|x, i| [x, i] }.to_a
   assert_equal [0, 2, 6], [1, 2, 3].lazy.with_index.map {|x, i| x * i }.to_a
   assert_equal [0, 2, 6], [1, 2, 3].lazy.each_with_index.map {|x, i| x * i }.to_a
-  assert_equal [0, 2], (1..Float::INFINITY).lazy.with_index.map {|x, i| x * i }.first(2)
+  assert_equal [0, 2], (1..).lazy.with_index.map {|x, i| x * i }.first(2)
 
   seen = []
   assert_equal [1, 2], [1, 2, 3].lazy.with_index {|x, i| seen << i }.first(2)
