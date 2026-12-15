@@ -26,7 +26,7 @@ class Mutex
   # be, and record the owner. A raise that reaches the wait leaves the token
   # where it was.
   def __acquire(me)
-    unless __take
+    unless __take || (__reclaim && __take)
       # another fiber of this thread holds it, and only this thread could
       # resume that fiber
       if @owner_thread.equal?(Thread.current)
@@ -40,6 +40,21 @@ class Mutex
     end
     @owner = me
     @owner_thread = Thread.current
+  end
+
+  # A thread that ended holding the lock left it locked: its ensure clauses
+  # did not run, as those of a thread a fork left behind in the child do not.
+  # The lock is nobody's then, as in CRuby.
+  def __orphaned?
+    t = @owner_thread
+    !t.nil? && !t.alive?
+  end
+
+  # with raises held: give back the token of an owner that is gone
+  def __reclaim
+    return false unless __orphaned?
+    __release
+    true
   end
 
   # the token now, or not at all
@@ -58,9 +73,10 @@ class Mutex
   end
 
   def try_lock
-    return false if @owner
+    return false if @owner && !__orphaned?
     mode = Thread.__hold
     begin
+      __reclaim
       return false unless __take
       @owner = Fiber.current
       @owner_thread = Thread.current
@@ -105,7 +121,7 @@ class Mutex
   end
 
   def locked?
-    !@owner.nil?
+    !@owner.nil? && !__orphaned?
   end
 
   def owned?

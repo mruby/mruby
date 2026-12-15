@@ -62,4 +62,20 @@ if Object.const_defined?(:Process) && Process.respond_to?(:fork) &&
     assert_equal "[1, false]", out
     other.kill
   end
+
+  assert("Process.fork leaves a lock of a thread it left behind free in the child") do
+    skip "no fork on Windows" if windows
+    run_in_task do
+      m = Mutex.new
+      holder = Thread.new { m.synchronize { sleep } }
+      Thread.pass
+      assert_true m.locked?
+      out = fork_answer { [m.locked?, m.try_lock, m.owned?, m.unlock.equal?(m), m.synchronize { 1 }] }
+      assert_equal "[false, true, true, true, 1]", out
+      # the parent's lock is untouched
+      assert_true m.locked?
+      assert_false m.try_lock
+      holder.kill
+    end
+  end
 end
