@@ -133,6 +133,20 @@ mrb_sym_end_with(mrb_state *mrb, mrb_value self)
                           MRB_SYM_Q(end_with), argc, argv);
 }
 
+/*
+ *  call-seq:
+ *     sym.id2name   -> string
+ *
+ *  Returns the name of the symbol as a new String, as `to_s` does.
+ *
+ *     :fred.id2name   #=> "fred"
+ */
+static mrb_value
+mrb_sym_id2name(mrb_state *mrb, mrb_value self)
+{
+  return mrb_sym_str(mrb, mrb_symbol(self));
+}
+
 static const mrb_mt_entry symbol_ext_rom_entries[] = {
   MRB_MT_ENTRY(mrb_sym_length, MRB_SYM(length), MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_sym_length, MRB_SYM(size), MRB_ARGS_NONE()),
@@ -140,6 +154,7 @@ static const mrb_mt_entry symbol_ext_rom_entries[] = {
   MRB_MT_ENTRY(mrb_sym_slice,  MRB_OPSYM(aref), MRB_ARGS_ANY()),
   MRB_MT_ENTRY(mrb_sym_start_with, MRB_SYM_Q(start_with), MRB_ARGS_ANY()),
   MRB_MT_ENTRY(mrb_sym_end_with, MRB_SYM_Q(end_with), MRB_ARGS_ANY()),
+  MRB_MT_ENTRY(mrb_sym_id2name, MRB_SYM(id2name), MRB_ARGS_NONE()),
 };
 
 void

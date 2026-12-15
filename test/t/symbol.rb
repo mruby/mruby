@@ -53,12 +53,6 @@ assert('Symbol#to_s', '15.2.11.3.3') do
   assert_equal  'abc', :abc.to_s
 end
 
-assert('Symbol#id2name') do
-  assert_equal 'abc', :abc.id2name
-  assert_equal 'with space', :'with space'.id2name
-  assert_false :abc.id2name.frozen?
-end
-
 assert('Symbol#to_sym', '15.2.11.3.4') do
   assert_equal :abc, :abc.to_sym
 end

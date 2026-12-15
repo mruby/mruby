@@ -158,3 +158,9 @@ assert('Symbol#end_with?') do
   assert_false :hello.end_with?
   assert_raise(TypeError) { :hello.end_with?(:lo) }
 end
+
+assert('Symbol#id2name') do
+  assert_equal 'abc', :abc.id2name
+  assert_equal 'with space', :'with space'.id2name
+  assert_false :abc.id2name.frozen?
+end
