@@ -38,4 +38,38 @@ if Object.const_defined?(:Process) && Process.respond_to?(:waitpid)
     end
     alias wait2 waitpid2
   end
+
+  # Process.detach(pid): a thread that waits for the child, so the program
+  # need not, and whose value is the child's Process::Status once it has
+  # ended. CRuby answers a Process::Waiter, a Thread that knows its pid; so
+  # does this. The wait is waitpid2 as a thread takes it, above, so the other
+  # threads run while the child does. A pid that names no child, one already
+  # reaped or never a child of this process, answers nil as CRuby's waiter
+  # does; that case is known by its errno, so it needs mruby-errno, and a
+  # build without it sees the wait's own error from the thread.
+  class Process::Waiter < Thread
+    attr_reader :pid
+
+    def initialize(pid)
+      @pid = pid
+      super() do
+        begin
+          Process.waitpid2(pid)[1]
+        rescue StandardError => e
+          # Kernel.raise: a bare raise here is Thread#raise, self being the waiter
+          Kernel.raise e unless Object.const_defined?(:Errno) && Errno.const_defined?(:ECHILD) && e.is_a?(Errno::ECHILD)
+          nil
+        end
+      end
+    end
+  end
+
+  class << Process
+    def detach(pid)
+      unless pid.is_a?(Integer)
+        raise TypeError, "no implicit conversion of #{pid.class} into Integer"
+      end
+      Process::Waiter.new(pid)
+    end
+  end
 end

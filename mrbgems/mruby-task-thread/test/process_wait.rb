@@ -98,4 +98,65 @@ if Object.const_defined?(:Process) && Process.respond_to?(:waitpid) &&
       assert_raise(TypeError) { Process.waitpid(-1, "0") }
     end
   end
+  assert("Process.detach reaps the child in a thread and answers its status") do
+    skip "no child process on Windows" if windows
+    run_in_task do
+      pid = Process.spawn("exit 3")
+      waiter = Process.detach(pid)
+      assert_true waiter.is_a?(Thread)
+      assert_equal pid, waiter.pid
+      assert_equal 3, waiter.value.exitstatus
+    end
+  end
+
+  assert("Process.detach lets the other threads run while the child runs") do
+    skip "no child process on Windows" if windows
+    skip "no IO.pipe" unless has_pipe
+    run_in_task do
+      IO.pipe do |r, w|
+        pid = Process.spawn("sh", "-c", "read x", in: r)
+        waiter = Process.detach(pid)
+        ticks = []
+        t = Thread.new do
+          3.times { ticks << 1; Thread.pass }
+          w.write("x\n")
+        end
+        assert_true waiter.value.success?
+        t.join
+        assert_equal 3, ticks.size
+      end
+    end
+  end
+
+  assert("Process.detach of a pid that is no child answers nil") do
+    skip "no child process on Windows" if windows
+    skip "no Errno" unless Object.const_defined?(:Errno)
+    run_in_task do
+      pid = Process.spawn("exit 0")
+      Process.waitpid(pid)
+      assert_nil Process.detach(pid).value
+    end
+  end
+
+  assert("Process.detach keeps the wait's own error") do
+    # a pid wider than pid_t: an Integer only where mrb_int or bigint can
+    # hold it (a 32-bit build without bigint answers a Float or raises)
+    big = begin
+      1 << 62
+    rescue RangeError
+      nil
+    end
+    skip "needs an Integer wider than pid_t" unless big.is_a?(Integer) && 0 < big
+    reporting = Thread.report_on_exception
+    Thread.report_on_exception = false
+    begin
+      assert_raise(RangeError) { Process.detach(big).value }
+    ensure
+      Thread.report_on_exception = reporting
+    end
+  end
+
+  assert("Process.detach takes an Integer") do
+    assert_raise(TypeError) { Process.detach("1") }
+  end
 end

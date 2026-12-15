@@ -77,6 +77,11 @@ waits through them too. Each ask sets `$?`, so `$?` is nil until the child
 has ended. A wait with `Process::WNOHANG`, or inside a block called from C,
 is mruby-process's own.
 
+`Process.detach(pid)` is defined with them: a `Process::Waiter`, a `Thread`
+that waits for the child through that `waitpid2` and whose value is its
+`Process::Status`, so the child is reaped while the program goes on. A pid
+that names no child answers nil where mruby-errno names `ECHILD`.
+
 A `Mutex` is one token in a `Task::Queue`: `lock` takes it and `unlock`
 gives it back, so a contended lock waits in the scheduler. A
 `ConditionVariable` parks each waiter on a queue of its own. `Queue` wraps a
