@@ -315,15 +315,30 @@ class Enumerator
     #   #=> [[1, "a"], [2, "b"], [3, "c"]]
     #
     def zip(*args, &block)
-      enums = [self] + args
-      Lazy.new(self){|yielder, val|
-        ary = enums.map {|e| e.next}
-        if block
-          yielder << block.call(ary)
-        else
-          yielder << ary
+      args.each {|a|
+        unless a.respond_to?(:each)
+          raise TypeError, "wrong argument type #{a.class} (must respond to :each)"
         end
       }
+      lz = self
+      Lazy.new(Enumerator.new {|y|
+        enums = args.map {|a| a.to_enum}
+        lz.each {|val|
+          ary = [val]
+          enums.each {|e|
+            begin
+              ary << e.next
+            rescue StopIteration
+              ary << nil
+            end
+          }
+          if block
+            y << block.call(ary)
+          else
+            y << ary
+          end
+        }
+      })
     end
 
     #

@@ -90,3 +90,11 @@ assert("Enumerator::Lazy#zip with cycle") do
   e2 = [:a, :b].cycle
   assert_equal [[1,:a],[2,:b],[3,:a]], e1.lazy.zip(e2).first(3)
 end
+
+assert("Enumerator::Lazy#zip with arrays and ranges") do
+  lz = [1, 2, 3].lazy.zip([4, 5, 6], 7..8)
+  assert_equal [[1, 4, 7], [2, 5, 8], [3, 6, nil]], lz.to_a
+  assert_equal [[1, 4, 7], [2, 5, 8], [3, 6, nil]], lz.to_a
+  assert_equal [[1, 1], [2, 2]], (1..Float::INFINITY).lazy.zip(1..Float::INFINITY).first(2)
+  assert_raise(TypeError) { [1].lazy.zip(1) }
+end
