@@ -195,15 +195,16 @@ constrains; this list is a map.
 
 ## Deviations from CRuby
 
-- `Process.setproctitle` sets what the platform lets a program retitle from
-  inside: the whole title on the BSDs (`setproctitle(3)`, what `ps` shows),
-  the thread name on Linux (`prctl(PR_SET_NAME)`, the first 15 bytes, the
-  `comm` column of `ps` and `top`) and on macOS (`pthread_setname_np`, the
-  first 63 bytes, what Instruments and `sample` show). CRuby rewrites the
-  argv area it was started with, so `ps` shows its title everywhere; a
-  library has no hold of that memory. The POSIX port declares the method on
-  those platforms only; elsewhere it is not implemented. The method returns
-  its argument and leaves `$0` alone, as CRuby does.
+- `Process.setproctitle` sets the command line `ps` shows, as CRuby does:
+  through `setproctitle(3)` on the BSDs, and on Linux and macOS by writing
+  the title over the argv strings the process was started with. The title
+  is cut to the bytes those strings take, where CRuby also uses the room of
+  the environment strings behind them, so a process started with a short
+  command line keeps a short title. A program that embeds mruby loses the
+  strings `main()` was given at the first call. Where the strings are not
+  found (Linux without `/proc`), the call does nothing. The POSIX port
+  declares the method on those platforms only; elsewhere it is not
+  implemented.
 - `Process.kill` does not name a process group through the signal yet: a
   negative signal number, or a name written with a leading `-`, raises
   `ArgumentError` rather than quietly signalling the process. The `pid`

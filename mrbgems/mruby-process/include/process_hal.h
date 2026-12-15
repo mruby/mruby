@@ -206,9 +206,9 @@ int mrb_hal_process_exec(mrb_state *mrb, const char *cmd, char *const argv[]);
 
 #ifdef MRB_HAL_PROCESS_HAS_SETPROCTITLE
 /*
- * Give the process the title the system shows for it, as far as the
- * platform lets a program do that from inside (the README says what each
- * one shows).  Declared in the port's process_hal_features.h.
+ * Give the process the title the system shows as its command line (the
+ * README says how far each platform goes).  Declared in the port's
+ * process_hal_features.h.
  *
  * @param title  the title, NUL-terminated
  * @return 0 on success, -1 on error (sets errno)

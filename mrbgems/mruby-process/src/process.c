@@ -504,9 +504,8 @@ process_waitpid2(mrb_state *mrb, mrb_value self)
  * call-seq:
  *   Process.setproctitle(string) -> string
  *
- * Gives the process the title the system shows for it, as far as the
- * platform lets a program do that from inside: the whole title on the BSDs,
- * the thread name on Linux and macOS (see the README).  Returns +string+.
+ * Gives the process the title the system shows as its command line, cut
+ * to the room the platform has for it (see the README).  Returns +string+.
  * <code>$0</code> is not changed, as in CRuby.
  *
  *   Process.setproctitle("worker 3 - idle")

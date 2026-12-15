@@ -166,6 +166,30 @@ assert('Process.setproctitle is what the port declares') do
   end
 end
 
+assert('Process.setproctitle sets the command line ps shows') do
+  skip "this port declares no setproctitle" unless Process.respond_to?(:setproctitle)
+  skip "IO.popen is not available" unless ProcessTestUtil.popen?
+  skip "no ps to ask on Windows" if ProcessTestUtil.windows?
+  stat = "/proc/self/stat"
+  if File.exist?(stat)
+    # Linux: the port takes the argv strings from fields 48 and 49, which an
+    # emulator that answers for /proc leaves 0
+    line = File.read(stat)
+    fields = line[(line.rindex(")") + 2)..-1].split(" ")
+    skip "this system does not say where the argv strings are" if fields[45].to_i == 0
+  end
+  # short enough for the room any command line has
+  Process.setproctitle("mrbt:1")
+  shown = IO.popen("ps -o args= -p #{Process.pid}") { |io| io.read }.to_s
+  skip "ps does not answer here" if shown.empty?
+  # the BSDs put the program name before the title
+  assert_true shown.include?("mrbt:1"), shown
+  Process.setproctitle("mrbt:2")
+  shown = IO.popen("ps -o args= -p #{Process.pid}") { |io| io.read }.to_s
+  assert_true shown.include?("mrbt:2"), shown
+  assert_false shown.include?("mrbt:1"), shown
+end
+
 assert('Process.waitpid with a flag it does not define') do
   skip "this port declares no wait" unless ProcessTestUtil.wait?
   # A port answers for the bits it is given and says nothing about the rest,

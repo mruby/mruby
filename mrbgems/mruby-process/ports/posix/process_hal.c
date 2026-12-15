@@ -13,9 +13,11 @@
 
 #ifdef MRB_HAL_PROCESS_HAS_SETPROCTITLE
 #if defined(__linux__)
-#include <sys/prctl.h>
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
 #elif defined(__APPLE__)
-#include <pthread.h>
+#include <crt_externs.h>   /* _NSGetArgc(), _NSGetArgv() */
 #include <string.h>
 #elif defined(__FreeBSD__) || defined(__DragonFly__)
 #include <unistd.h>   /* setproctitle(3) */
@@ -172,35 +174,93 @@ mrb_hal_process_waitpid(mrb_state *mrb, mrb_int pid, unsigned int flags,
  */
 
 #ifdef MRB_HAL_PROCESS_HAS_SETPROCTITLE
-/* What a program can retitle itself from inside differs by platform: the
-   BSDs have setproctitle(3), which rewrites what ps shows; Linux has the
-   thread name, which is the comm column of ps and top, and keeps 15 bytes
-   of what it is given; macOS has only the thread name too, which
-   Instruments and sample show, and refuses one beyond 63 bytes, so the
-   title is cut to that before the call.  CRuby rewrites the argv area it
-   was started with, which a library does not hold, so the title is never
-   put there.  The features header declares this only for these platforms. */
+/* The title is what ps shows as the command line, as CRuby's is.  The BSDs
+   have setproctitle(3) for it.  Linux and macOS have no call: ps reads the
+   argv strings out of the process there, so the title is written over
+   them, as CRuby writes it.  It is cut to the room they take, and the
+   strings main() was given are gone after the first call. */
+#if defined(__linux__) || defined(__APPLE__)
+/* The argv strings in memory: where they start and how many bytes they
+   take, the NUL of the last one included.  FALSE where they are not found. */
+static mrb_bool
+argv_area(char **start, size_t *size)
+{
+#if defined(__linux__)
+  /* The kernel reports the area in /proc/self/stat as arg_start and
+     arg_end, fields 48 and 49.  Field 2 is the command name in parentheses
+     and may hold spaces and parentheses itself, so the count starts at the
+     last ")". */
+  char buf[2048];
+  int fd = open("/proc/self/stat", O_RDONLY);
+  ssize_t n;
+  char *p;
+  unsigned long as, ae;
+
+  if (fd < 0) return FALSE;
+  n = read(fd, buf, sizeof(buf) - 1);
+  close(fd);
+  if (n <= 0) return FALSE;
+  buf[n] = '\0';
+  p = strrchr(buf, ')');
+  if (p == NULL) return FALSE;
+  for (int field = 2; field < 48; field++) {
+    p = strchr(p + 1, ' ');
+    if (p == NULL) return FALSE;
+  }
+  as = strtoul(p + 1, &p, 10);
+  ae = strtoul(p, NULL, 10);
+  if (as == 0 || ae <= as) return FALSE;
+  *start = (char*)as;
+  *size = (size_t)(ae - as);
+  return TRUE;
+#else /* __APPLE__ */
+  /* The strings lie one after another.  The first call measures them and
+     the area is kept: once a title is written over them they no longer say
+     how long they were. */
+  static char *area;
+  static size_t area_size;
+
+  if (area == NULL) {
+    int argc = *_NSGetArgc();
+    char **argv = *_NSGetArgv();
+    char *end;
+
+    if (argc <= 0 || argv == NULL || argv[0] == NULL) return FALSE;
+    end = argv[0] + strlen(argv[0]) + 1;
+    for (int i = 1; i < argc && argv[i] == end; i++) {
+      end += strlen(end) + 1;
+    }
+    area_size = (size_t)(end - argv[0]);
+    area = argv[0];
+  }
+  *start = area;
+  *size = area_size;
+  return TRUE;
+#endif
+}
+#endif
+
 int
 mrb_hal_process_setproctitle(mrb_state *mrb, const char *title)
 {
   (void)mrb;
 #if defined(__FreeBSD__) || defined(__DragonFly__) || defined(__NetBSD__) || defined(__OpenBSD__)
   setproctitle("%s", title);
-  return 0;
-#elif defined(__linux__)
-  return prctl(PR_SET_NAME, (unsigned long)title, 0, 0, 0);
-#else /* __APPLE__ */
-  char name[64];
-  size_t len = strlen(title);
-  if (len > sizeof(name) - 1) len = sizeof(name) - 1;
-  memcpy(name, title, len);
-  name[len] = '\0';
-  if (pthread_setname_np(name) != 0) {
-    errno = EINVAL;
-    return -1;
+#else
+  char *start;
+  size_t size;
+
+  /* a process whose argv strings cannot be found keeps its title, as one
+     does under CRuby where the title cannot be set */
+  if (argv_area(&start, &size)) {
+    size_t len = strlen(title);
+
+    if (len > size - 1) len = size - 1;
+    memcpy(start, title, len);
+    memset(start + len, 0, size - len);
   }
-  return 0;
 #endif
+  return 0;
 }
 #endif
 
