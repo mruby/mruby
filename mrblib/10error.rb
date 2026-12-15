@@ -32,6 +32,25 @@ class NoMethodError < NameError
   end
 end
 
+class FrozenError < RuntimeError
+  def initialize(message=nil, **opts)
+    unless opts.empty?
+      opts.each_key do |k|
+        raise ArgumentError, "unknown keyword: #{k.inspect}" unless k == :receiver
+      end
+      @receiver = opts[:receiver]
+    end
+    super(message)
+  end
+
+  # The frozen object that could not be modified.
+  # Raises ArgumentError for an error that was given none.
+  def receiver
+    raise ArgumentError, "no receiver is available" unless defined?(@receiver)
+    @receiver
+  end
+end
+
 class StopIteration < IndexError
   attr_accessor :result
 end

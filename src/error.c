@@ -809,7 +809,9 @@ mrb_name_error_recv(mrb_state *mrb, mrb_sym id, mrb_value recv, const char *fmt,
 static mrb_noreturn void
 frozen_error(mrb_state *mrb, mrb_value v)
 {
-  mrb_raisef(mrb, E_FROZEN_ERROR, "can't modify frozen %T", v);
+  mrb_value exc = mrb_exc_new_str(mrb, E_FROZEN_ERROR, mrb_format(mrb, "can't modify frozen %T", v));
+  mrb_iv_set(mrb, exc, MRB_IVSYM(receiver), v);
+  mrb_exc_raise(mrb, exc);
 }
 
 /*
