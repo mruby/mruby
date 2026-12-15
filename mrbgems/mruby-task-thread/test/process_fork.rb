@@ -42,12 +42,19 @@ if Object.const_defined?(:Process) && Process.respond_to?(:fork) &&
     end
   end
 
+  # The main thread waits in join here, so the child ends a main thread
+  # that has a watchdog waiting on it; the watchdog must not run and end
+  # the forking thread. The child gives any stray task its chance first.
   assert("Process.fork from a thread makes it the child's main thread") do
     skip "no fork on Windows" if windows
     run_in_task do
       out = nil
       t = Thread.new do
-        out = fork_answer { [Thread.current.equal?(Thread.main), Thread.list.size] }
+        out = fork_answer do
+          Thread.pass
+          sleep 0.02
+          [Thread.current.equal?(Thread.main), Thread.list.size]
+        end
       end
       t.join
       assert_equal "[true, 1]", out
