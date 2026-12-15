@@ -412,7 +412,8 @@ assert 'StringIO#ungetc' do
   s = "1"
   f = StringIO.new(s)
   f.pos = 1
-  assert_raise(RuntimeError) { f.ungetc('aaa') }
+  f.ungetc('aaa')   # more than the position holds: the front grows, as CRuby's
+  assert_equal(["aaa", 0], [f.string, f.pos])
 
   s = StringIO.new("".freeze)
   assert_raise(IOError) {s.ungetc("x")}
@@ -693,4 +694,182 @@ assert 'StringIO#lineno at the largest Integer' do
   assert_equal "a\n", strio.gets
   assert_equal "b\n", strio.gets
   assert_kind_of Integer, strio.lineno
+end
+
+# The cases a review of the gem's import (mruby/mruby#8053) turned up,
+# each checked against CRuby's stringio
+
+assert 'StringIO#readlines and #each_line refuse a limit of 0' do
+  assert_raise(ArgumentError) { StringIO.new("a\nb\n").readlines(0) }
+  assert_raise(ArgumentError) { StringIO.new("a\nb\n").each_line(0) { } }
+  assert_equal "", StringIO.new("a\nb\n").gets(0)
+end
+
+assert 'StringIO#ungetc as CRuby places the characters' do
+  io = StringIO.new("abc")
+  io.read
+  io.ungetc("z")
+  assert_equal ["abz", 2], [io.string, io.pos]
+
+  io = StringIO.new("abc")
+  io.pos = 1
+  io.ungetc("xyz")
+  assert_equal ["xyzbc", 0], [io.string, io.pos]
+
+  io = StringIO.new("abc")
+  io.seek(6)
+  io.ungetc("Z")
+  assert_equal ["abc\0\0Z", 5], [io.string, io.pos]
+
+  io = StringIO.new("abc")
+  io.ungetc("xy")
+  assert_equal ["xyabc", 0], [io.string, io.pos]
+
+  io = StringIO.new("abc")
+  io.pos = 2
+  io.ungetc("")
+  io.ungetc(nil)
+  assert_equal ["abc", 2], [io.string, io.pos]
+  io.ungetc(65)
+  assert_equal ["aAc", 1], [io.string, io.pos]
+  assert_raise(TypeError) { io.ungetc(:a) }
+end
+
+assert 'StringIO#ungetbyte past the end pads with NULs' do
+  io = StringIO.new("abc")
+  io.seek(10)
+  io.ungetbyte(65)
+  assert_equal ["abc" + "\0" * 6 + "A", 9], [io.string, io.pos]
+  io = StringIO.new("abc")
+  io.read
+  io.ungetbyte(65)
+  assert_equal ["abA", 2], [io.string, io.pos]
+end
+
+assert 'StringIO.new takes the b and t mode flags and an encoding' do
+  assert_kind_of StringIO, StringIO.new("", "rb")
+  assert_equal "x", StringIO.new("x", "r+b").read
+  assert_equal 1, StringIO.new("", "wb").write("a")
+  assert_equal "x", StringIO.new("x", "r:UTF-8").read
+  assert_equal "x", StringIO.new("x", "rt").read
+  assert_raise(ArgumentError) { StringIO.new("x", "rx") }
+end
+
+assert 'StringIO#reopen checks its arguments' do
+  assert_raise(TypeError) { StringIO.new("a").reopen(42) }
+  assert_raise(TypeError) { StringIO.new("a").reopen(42, "r") }
+  assert_raise(ArgumentError) { StringIO.new("a").reopen("a", "r", "x") }
+end
+
+assert 'StringIO#gets checks the limit type' do
+  assert_raise(TypeError) { StringIO.new("a").gets(:a) }
+  assert_raise(TypeError) { StringIO.new("a,b").gets(",", :x) }
+  if Object.const_defined?(:Float)
+    assert_equal "a", StringIO.new("abc").gets(1.5)
+    assert_raise(RangeError) { StringIO.new("a").gets(1e100) }
+  end
+  width = 100   # a variable, so that the shift is not folded into a literal
+  big = begin
+    1 << width
+  rescue RangeError
+    nil
+  end
+  # a big integer where mruby-bigint is in: beyond a limit, not the wrong kind
+  assert_raise(RangeError) { StringIO.new("a").gets(big) } if big.is_a?(Integer) && 0 < big && (big >> width) == 1
+end
+
+assert 'StringIO#ungetc works in bytes and takes a character code' do
+  io = StringIO.new("abc")
+  io.pos = 3
+  io.ungetc("\u00e9")
+  assert_equal ["a\u00e9", 1], [io.string, io.pos]
+  io = StringIO.new("abc")
+  io.read
+  io.ungetc(0xE9)
+  assert_equal ["a\u00e9", 1], [io.string, io.pos]
+  io = StringIO.new("ab")
+  io.pos = 5
+  io.ungetc(io.string)
+  assert_equal ["ab\0ab", 3], [io.string, io.pos]
+  io = StringIO.new("abc", "rb")
+  io.read
+  io.ungetc(0xE9)
+  assert_equal ["ab\xE9", 2], [io.string, io.pos]
+  assert_raise(RangeError) { StringIO.new("abc").ungetc(0x110000) }
+end
+
+assert 'StringIO#ungetbyte of the backing string itself past the end' do
+  io = StringIO.new("A" * 64)
+  io.pos = 128
+  io.ungetbyte(io.string)
+  assert_equal [128, 64, "A" * 128], [io.string.size, io.pos, io.string]
+end
+
+assert 'StringIO#readlines and #each_line refuse a Float limit that reads as 0' do
+  if Object.const_defined?(:Float)
+    assert_raise(ArgumentError) { StringIO.new("a\nb").readlines(0.5) }
+    assert_raise(ArgumentError) { StringIO.new("a\nb").each_line(0.5) { } }
+  end
+  assert_raise(ArgumentError) { StringIO.new("a\nb").each_line(0) { } }
+end
+
+assert 'StringIO in binary mode reads a byte at a time' do
+  assert_equal "\xC3", StringIO.new("\u00e9", "rb").getc
+  io = StringIO.new("\u00e9")
+  io.binmode
+  assert_equal "\xC3", io.getc
+  assert_equal "\u00e9", StringIO.new("\u00e9").getc
+end
+
+assert 'StringIO#reopen of a frozen StringIO raises before it changes anything' do
+  a = StringIO.new("x")
+  b = StringIO.new("y").freeze
+  assert_raise(FrozenError) { b.reopen(a) }
+  GC.start
+  assert_equal "x", a.read
+  assert_equal "y", b.string
+end
+
+assert 'StringIO#write converts its argument before it reads the stream' do
+  a = StringIO.new("x")
+  b = StringIO.new("y")
+  o = Object.new
+  def o.to_s
+    $__strio_b.reopen($__strio_a)
+    "z"
+  end
+  $__strio_a = a
+  $__strio_b = b
+  b.write(o)
+  GC.start
+  assert_equal a.string, b.string
+  assert_true b.string.include?("z")
+end
+
+assert 'StringIO#pos and #lineno carry any Integer' do
+  # a value a 32-bit mrb_int has no room for. The shift count is a variable
+  # so that the compiler does not fold the shift into a literal, which a
+  # 32-bit VM would refuse when it loads this file, outside any rescue
+  width = 62
+  big = begin
+    1 << width
+  rescue RangeError
+    nil
+  end
+  skip "the Integer is not that wide" unless big.is_a?(Integer) && 0 < big && (big >> width) == 1
+  io = StringIO.new("abc")
+  begin
+    io.pos = big
+  rescue RangeError
+    # a big integer (mruby-bigint) beyond a 32-bit mrb_int: no position
+    # holds it, as CRuby raises for a position beyond a long
+    skip "the position cannot hold the Integer"
+  end
+  assert_equal big, io.pos
+  io.lineno = big
+  assert_equal big, io.lineno
+end
+
+assert 'IO::SEEK_SET, SEEK_CUR and SEEK_END are 0, 1 and 2' do
+  assert_equal [0, 1, 2], [IO::SEEK_SET, IO::SEEK_CUR, IO::SEEK_END]
 end

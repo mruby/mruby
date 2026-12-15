@@ -153,6 +153,7 @@ class StringIO
 
   def readlines(*args)
     chomp = __chomp_option(args)
+    __check_limit(args, "readlines")
     lines = []
     while line = __line(args, chomp)
       lines << line
@@ -176,24 +177,25 @@ class StringIO
     self
   end
 
+  # Push characters back before the position, as CRuby's does: their
+  # bytes replace what is before it, grow the front when they are more
+  # than the position holds, and a position past the end is first filled
+  # with NULs (ungetbyte does the byte work). An Integer is a character
+  # code, encoded for the stream; nil and "" do nothing.
   def ungetc(str)
     raise FrozenError, "can't modify frozen String" if frozen?
-    raise IOError, "not modifiable string" unless !string.frozen?
+    raise IOError, "not modifiable string" if string.frozen?
     raise IOError, "not opened for reading" unless (@flags & READABLE) == READABLE
-    raise TypeError, "expect String, got #{str.class}" unless str.is_a?(String)
-    raise "Unsupported: Please send PR" unless pos < string.length
-    s = pos - str.length
-    s = 0 if s < 0
-    len = pos
-    len = str.length if str.length < pos
-    self.pos = s
-    string[s, len] = str
-    nil
+    return nil if str.nil?
+    str = __chr(str) if str.is_a?(Integer)
+    raise TypeError, "no implicit conversion of #{str.class} into String" unless str.is_a?(String)
+    ungetbyte(str)
   end
 
   def each(*args, &block)
     return to_enum(:each, *args) unless block
     chomp = __chomp_option(args)
+    __check_limit(args, "each_line")
     while line = __line(args, chomp)
       block.call(line)
     end
@@ -243,7 +245,8 @@ class StringIO
   def external_encoding
     enc = @external_encoding
     return enc if enc
-    Object.const_defined?(:Encoding) ? Encoding::UTF_8 : nil
+    return nil unless Object.const_defined?(:Encoding)
+    (@flags & BINMODE) == 0 ? Encoding::UTF_8 : Encoding::BINARY
   end
 
   def internal_encoding
@@ -256,7 +259,9 @@ class StringIO
     self
   end
 
+  # Binary mode: getc reads a byte at a time, and the encoding is BINARY
   def binmode
+    @flags |= BINMODE
     @external_encoding = Object.const_defined?(:Encoding) ? Encoding::BINARY : nil
     self
   end
@@ -276,6 +281,17 @@ class StringIO
     sep = (args.empty? || args[0].is_a?(Integer)) ? DEFAULT_RS : args[0]
     return line if sep.nil?
     sep == DEFAULT_RS ? line.chomp : line.chomp(sep)
+  end
+
+  # A limit of 0 would read nothing forever: CRuby refuses it for the
+  # iterators (gets(0) alone answers "")
+  def __check_limit(args, name)
+    args.each do |a|
+      # a Float below 1 reads as 0 too (named through Numeric: a build
+      # without Float has no constant of that name)
+      zero = a.is_a?(Integer) ? a == 0 : (a.is_a?(Numeric) && a > -1 && a < 1)
+      raise ArgumentError, "invalid limit: 0 for #{name}" if zero
+    end
   end
 
   # Takes the options Hash off the end of args: its chomp
