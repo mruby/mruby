@@ -11,6 +11,19 @@
 #include <mruby.h>
 #include "process_hal.h"
 
+#ifdef MRB_HAL_PROCESS_HAS_SETPROCTITLE
+#if defined(__linux__)
+#include <sys/prctl.h>
+#elif defined(__APPLE__)
+#include <pthread.h>
+#include <string.h>
+#elif defined(__FreeBSD__) || defined(__DragonFly__)
+#include <unistd.h>   /* setproctitle(3) */
+#elif defined(__NetBSD__) || defined(__OpenBSD__)
+#include <stdlib.h>   /* setproctitle(3) */
+#endif
+#endif
+
 #include <sys/types.h>
 #include <sys/wait.h>
 
@@ -157,6 +170,39 @@ mrb_hal_process_waitpid(mrb_state *mrb, mrb_int pid, unsigned int flags,
 /*
  * Signalling
  */
+
+#ifdef MRB_HAL_PROCESS_HAS_SETPROCTITLE
+/* What a program can retitle itself from inside differs by platform: the
+   BSDs have setproctitle(3), which rewrites what ps shows; Linux has the
+   thread name, which is the comm column of ps and top, and keeps 15 bytes
+   of what it is given; macOS has only the thread name too, which
+   Instruments and sample show, and refuses one beyond 63 bytes, so the
+   title is cut to that before the call.  CRuby rewrites the argv area it
+   was started with, which a library does not hold, so the title is never
+   put there.  The features header declares this only for these platforms. */
+int
+mrb_hal_process_setproctitle(mrb_state *mrb, const char *title)
+{
+  (void)mrb;
+#if defined(__FreeBSD__) || defined(__DragonFly__) || defined(__NetBSD__) || defined(__OpenBSD__)
+  setproctitle("%s", title);
+  return 0;
+#elif defined(__linux__)
+  return prctl(PR_SET_NAME, (unsigned long)title, 0, 0, 0);
+#else /* __APPLE__ */
+  char name[64];
+  size_t len = strlen(title);
+  if (len > sizeof(name) - 1) len = sizeof(name) - 1;
+  memcpy(name, title, len);
+  name[len] = '\0';
+  if (pthread_setname_np(name) != 0) {
+    errno = EINVAL;
+    return -1;
+  }
+  return 0;
+#endif
+}
+#endif
 
 int
 mrb_hal_process_kill(mrb_state *mrb, mrb_int pid, mrb_int signo)

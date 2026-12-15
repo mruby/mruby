@@ -155,6 +155,17 @@ assert('the wait is what the port declares') do
   assert_true Process.const_defined?(:WUNTRACED)
 end
 
+assert('Process.setproctitle is what the port declares') do
+  if Process.respond_to?(:setproctitle)
+    assert_equal "mruby test title", Process.setproctitle("mruby test title")
+    long = "t" * 200
+    assert_equal long, Process.setproctitle(long)   # cut to what the platform keeps
+    assert_raise(TypeError) { Process.setproctitle(1) }
+  else
+    assert_raise(NotImplementedError) { Process.setproctitle("x") }
+  end
+end
+
 assert('Process.waitpid with a flag it does not define') do
   skip "this port declares no wait" unless ProcessTestUtil.wait?
   # A port answers for the bits it is given and says nothing about the rest,
