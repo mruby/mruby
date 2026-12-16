@@ -716,6 +716,64 @@ This configuration defines a cross compile build called 'minimal' which
 is using the GCC and compiles for the host machine. It also disables
 all usages of stdio and doesn't compile any binaries (e.g. `mrbc`).
 
+### Small Binary
+
+For a target with little flash, the largest part to leave out is the
+compiler. Compile the scripts to bytecode with `mrbc` on the build host,
+and run them on the target with `mrb` (`mruby-bin-mrb`), which has no
+compiler, in place of `mruby`:
+
+```ruby
+MRuby::Build.new do |conf|          # the build host: mrbc
+  conf.toolchain :gcc
+  conf.gem core: 'mruby-bin-mrbc'
+end
+
+MRuby::CrossBuild.new('small') do |conf|
+  conf.toolchain :gcc
+  conf.ports :posix                 # the HAL port mruby-io uses
+  conf.gembox 'stdlib'
+  conf.gembox 'stdlib-ext'
+  conf.gembox 'stdlib-io'
+  conf.gembox 'math'
+  conf.gem core: 'mruby-bin-mrb'
+end
+```
+
+```console
+$ mrbc -o app.mrb app.rb    # on the build host
+$ mrb app.mrb               # on the target
+```
+
+The compiler (Prism and the code generator) is about a third of the
+`mruby` binary built from the `default` gembox. Without it, `eval`,
+`Binding` and `mirb` are not available, and no gem that depends on
+`mruby-compiler` can be included.
+
+The compiler flags help as well. The `gcc` and `clang` toolchains compile
+with `-g -O3`, which favors speed:
+
+```ruby
+conf.cc.flags << '-Os'
+conf.cc.flags << %w(-ffunction-sections -fdata-sections)
+conf.linker.flags << '-Wl,--gc-sections'      # -Wl,-dead_strip on macOS
+conf.cc.flags << '-fno-asynchronous-unwind-tables'
+```
+
+- `-Os` optimizes for size; on x86-64 it takes about 30% off the code.
+- `-ffunction-sections -fdata-sections` with `--gc-sections` lets the
+  linker drop functions nothing calls. It saves only a few percent for
+  `mruby` itself, because every method a gem defines is referenced from a
+  method table, but more where an application links `libmruby.a` and uses
+  a part of its C API.
+- `-fno-asynchronous-unwind-tables` leaves out the `.eh_frame` tables that
+  only debuggers, profilers and sanitizers read to walk the stack. Do not
+  use it with `conf.enable_cxx_abi`, which needs them to throw an exception
+  through C frames, or on mingw-w64 targets, where `longjmp` uses them.
+
+Compare sizes with `size`, or after `strip`: the `-g` in the default flags
+makes the file much larger than what is loaded.
+
 ## Test Environment
 
 mruby's build process includes a test environment. In case you start the testing
