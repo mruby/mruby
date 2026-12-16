@@ -1847,6 +1847,32 @@ assert('pattern matching - alternative patterns') do
   assert_equal :matched, result
 end
 
+assert('pattern matching - an alternative nested on the left of another') do
+  # the first choice of the inner alternation matches; the JMPNOT->JMPIF
+  # peephole on the outer `|` used to send that success to the right side
+  m = ->(v) do
+    case v
+    in (2 | 5) | 7 then :paren
+    in [1 | 2] | 7 then :array
+    in {b: 1 | 2} | {age: 3} then :hash
+    in ((8 | 9) | 10) | 11 then :deep
+    else :none
+    end
+  end
+  assert_equal :paren, m.(2)
+  assert_equal :paren, m.(5)
+  assert_equal :paren, m.(7)
+  assert_equal :array, m.([1])
+  assert_equal :array, m.([2])
+  assert_equal :hash, m.({b: 1})
+  assert_equal :hash, m.({age: 3})
+  assert_equal :deep, m.(8)
+  assert_equal :deep, m.(9)
+  assert_equal :deep, m.(11)
+  assert_equal :none, m.(3)
+  assert_equal :none, m.([3])
+end
+
 assert('pattern matching - pin operator') do
   x = 1
   # pin matches exact value
