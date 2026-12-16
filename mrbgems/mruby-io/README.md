@@ -231,6 +231,9 @@ the process owns a file by its user and by its group. `MRB_IO_ACCESS_REAL`
 asks `mrb_hal_io_access()` by the real IDs rather than the effective ones,
 for the `_real?` predicates; a port where the two are one ignores it. The
 methods these two serve, and `FileTest.identical?`, are mruby-io-ftype's.
+`MRB_IO_OWNER_SUPER` in its answer says the effective user is not bound by
+permission bits (root), for `File::Stat#readable?` and the others of
+mruby-io-stat; a port with no such user never sets it.
 
 The `STAT` macros name no port function. They say which file kinds the
 `st_mode` from `mrb_hal_io_stat()` can hold, and the predicate each guards

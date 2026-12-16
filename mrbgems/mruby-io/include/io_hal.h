@@ -225,13 +225,17 @@ int mrb_hal_io_access(mrb_state *mrb, const char *path, int mode);
 #define MRB_IO_OWNER_USER  1  /* the effective user owns the file */
 #define MRB_IO_OWNER_GROUP 2  /* its group is the effective group or one of
                                  the process's supplementary groups */
+#define MRB_IO_OWNER_SUPER 4  /* the effective user bypasses permission bits
+                                 (root); a port that has none leaves it out */
 
 /**
- * Whether the process owns a file, as `File.owned?` and `File.grpowned?` ask
+ * Whether the process owns a file, as `File.owned?` and `File.grpowned?` ask,
+ * and whether its permission bits bind the process at all, as
+ * `File::Stat#readable?` and the others need to know
  *
  * @param mrb mruby state
  * @param st The file's status, from mrb_hal_io_stat()
- * @return MRB_IO_OWNER_USER and MRB_IO_OWNER_GROUP or'ed
+ * @return MRB_IO_OWNER_USER, MRB_IO_OWNER_GROUP and MRB_IO_OWNER_SUPER or'ed
  */
 int mrb_hal_io_owner(mrb_state *mrb, const mrb_io_stat *st);
 #endif

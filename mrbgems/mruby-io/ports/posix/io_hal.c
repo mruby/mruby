@@ -307,9 +307,11 @@ int
 mrb_hal_io_owner(mrb_state *mrb, const mrb_io_stat *st)
 {
   int owner = 0;
+  uid_t euid = geteuid();
 
   (void)mrb;
-  if ((uid_t)st->st_uid == geteuid()) owner |= MRB_IO_OWNER_USER;
+  if (euid == 0) owner |= MRB_IO_OWNER_SUPER;
+  if ((uid_t)st->st_uid == euid) owner |= MRB_IO_OWNER_USER;
   if ((gid_t)st->st_gid == getegid()) {
     owner |= MRB_IO_OWNER_GROUP;
   }
