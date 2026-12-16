@@ -15,6 +15,7 @@
 #include "io_hal.h"
 
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const struct mrb_data_type stat_type = { "File::Stat", mrb_free };
