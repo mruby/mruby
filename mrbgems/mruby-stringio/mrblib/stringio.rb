@@ -280,7 +280,9 @@ class StringIO
     return line unless chomp && line
     sep = (args.empty? || args[0].is_a?(Integer)) ? DEFAULT_RS : args[0]
     return line if sep.nil?
-    sep == DEFAULT_RS ? line.chomp : line.chomp(sep)
+    return line.chomp(sep) unless sep == DEFAULT_RS
+    # as CRuby's: a "\n" or a "\r\n" goes, a "\r" without "\n" stays
+    line[-1] == "\n" ? line.chomp : line
   end
 
   # A limit of 0 would read nothing forever: CRuby refuses it for the

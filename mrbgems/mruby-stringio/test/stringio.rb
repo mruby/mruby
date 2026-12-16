@@ -569,6 +569,16 @@ assert 'StringIO#readlines' do
   assert_equal 2, strio.lineno
 end
 
+assert 'StringIO#gets with chomp leaves a carriage return without a newline' do
+  # chomp takes the "\n" or "\r\n" that ends the line, as CRuby's does,
+  # not a "\r" on its own, which String#chomp would take
+  assert_equal "x\r", StringIO.new("x\r").gets(chomp: true)
+  assert_equal "x\ry\r", StringIO.new("x\ry\r").gets(chomp: true)
+  assert_equal ["a", "b\r"], StringIO.new("a\r\nb\r").readlines(chomp: true)
+  assert_equal ["a\r", "", "b"], StringIO.new("a\r\nb").each_line(2, chomp: true).to_a
+  assert_equal "x", StringIO.new("x\r\n").gets("\n", chomp: true)
+end
+
 assert 'StringIO#readpartial' do
   strio = StringIO.new("abc")
   assert_equal "ab", strio.readpartial(2)
