@@ -182,10 +182,10 @@ fmt_float(char *buf, size_t buf_size, char fmt, int flags, int width, int prec, 
   int zero_pad = 0;
 
   if (flags & FSHARP) fmt |= 0x80;
-  if (flags & FPLUS)  sign = '+';
+  if (flags & FSPACE) sign = ' ';
+  if (flags & FPLUS)  sign = '+';  /* with both, the space is ignored */
   if (flags & FMINUS) left_align = 1;
   if (flags & FZERO)  zero_pad = 1;
-  if (flags & FSPACE) sign = ' ';
 
   int len = mrb_format_float(f, buf, buf_size, fmt, prec, sign);
   int sign_len = 0;

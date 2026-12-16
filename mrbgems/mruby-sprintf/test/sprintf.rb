@@ -29,6 +29,17 @@ assert('String#% with the 0 flag and a sign') do
   assert_equal "-1.500  ", "%-08.3f" % -1.5
 end
 
+assert('String#% of a float with both the + and the space flag') do
+  skip unless Object.const_defined?(:Float)
+  # the space flag is ignored when + is given too, as for integers
+  assert_equal "+1", "%+ g" % 1.0
+  assert_equal "+1", "% +g" % 1.0
+  assert_equal "+1.500000", "% +f" % 1.5
+  assert_equal "+1.000000e+00", "%+ e" % 1.0
+  assert_equal "+0003.14", "%+ 08.2f" % 3.14159
+  assert_equal "-1", "% +g" % -1.0
+end
+
 assert('String#% with the 0 flag and a leading 9') do
   skip unless Object.const_defined?(:Float)
   assert_equal "009.5", "%05.1f" % 9.5
