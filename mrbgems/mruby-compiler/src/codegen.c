@@ -3291,6 +3291,10 @@ codegen_pattern_1(mrc_codegen_scope *s, mrc_node *pattern, int target, uint32_t 
          by chance and had that operand rewritten. */
       struct mrc_insn_data last = mrc_last_insn(s);
       if (nint(pat_alt->left) != PM_ALTERNATION_PATTERN_NODE &&
+          /* nothing may already jump here: an alternation nested in the
+             left pattern sends its successes to this pc, and the rewrite
+             makes this pc the place the left pattern fails to */
+          s->lastlabel != s->pc &&
           left_fail != JMPLINK_START && left_fail + 2 == s->pc &&
           last.insn == OP_JMPNOT && addr_pc(s, last.addr) + 2 == left_fail) {
         /* Extract the previous link from the JMPNOT chain */
