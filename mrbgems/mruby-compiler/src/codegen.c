@@ -851,9 +851,14 @@ no_peephole(mrc_codegen_scope *s)
 static void
 gen_jmpdst(mrc_codegen_scope *s, uint32_t pc)
 {
-
+  /* A jump that starts a link chain has no destination yet. Its operand is
+     the end-of-chain marker 0, which dispatch() reads as such; a link always
+     points back to an earlier operand, so it never encodes as 0. Encoding
+     the marker as a jump to address 0 instead made every new chain fail
+     with "too big jump offset" once the code passed 32KB. */
   if (pc == JMPLINK_START) {
-    pc = 0;
+    gen_S(s, 0);
+    return;
   }
   uint32_t pos2 = s->pc+2;
   int32_t off = pc - pos2;
@@ -3296,7 +3301,7 @@ codegen_pattern_1(mrc_codegen_scope *s, mrc_node *pattern, int target, uint32_t 
         /* Extract the previous link from the JMPNOT chain */
         int16_t prev_offset = (int16_t)PEEK_S(s->iseq + left_fail);
         int32_t next_addr = (int32_t)(left_fail + 2) + prev_offset;
-        uint32_t prev_link = (next_addr == 0) ? JMPLINK_START : (uint32_t)next_addr;
+        uint32_t prev_link = (prev_offset == 0 || next_addr == 0) ? JMPLINK_START : (uint32_t)next_addr;
         /* Convert JMPNOT to JMPIF */
         s->iseq[left_fail - 2] = OP_JMPIF;
         /* Clear offset to mark end of success chain */
