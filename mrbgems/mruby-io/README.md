@@ -86,7 +86,7 @@ Add the line below to your build configuration.
 | IO#rewind                  |          |          |
 | IO#seek                    | o        |          |
 | IO#set_encoding            |          |          |
-| IO#stat                    |          |          |
+| IO#stat                    |          | io-stat  |
 | IO#sync                    | o        |          |
 | IO#sync=                   | o        |          |
 | IO#sysread                 | o        |          |
@@ -134,7 +134,7 @@ Add the line below to your build configuration.
 | File.lchmod                 |          |          |
 | File.lchown                 |          |          |
 | File.link                   |          |          |
-| File.lstat                  |          |          |
+| File.lstat                  |          | io-stat  |
 | File.mtime                  | o        |          |
 | File.new, File.open         | o        |          |
 | File.owned?                 |          | FileTest |
@@ -152,7 +152,7 @@ Add the line below to your build configuration.
 | File.size?                  | o        | FileTest |
 | File.socket?                | o        | FileTest |
 | File.split                  |          |          |
-| File.stat                   |          |          |
+| File.stat                   |          | io-stat  |
 | File.sticky?                |          | FileTest |
 | File.symlink                |          |          |
 | File.symlink?               | o        | FileTest |
@@ -170,7 +170,7 @@ Add the line below to your build configuration.
 | File#chown                  |          |          |
 | File#ctime                  | o        |          |
 | File#flock                  | o        |          |
-| File#lstat                  |          |          |
+| File#lstat                  |          | io-stat  |
 | File#mtime                  | o        |          |
 | File#path                   | o        |          |
 | File#size                   |          |          |
@@ -181,6 +181,9 @@ The `mruby-io-ftype` gem adds `File.ftype`, and these predicates to both
 `executable_real?`, `grpowned?`, `identical?`, `owned?`, `readable_real?`,
 `setgid?`, `setuid?`, `sticky?`, `world_readable?`, `world_writable?` and
 `writable_real?`. A build pays for them only when it asks for that gem.
+
+The `mruby-io-stat` gem adds `File::Stat`, with `File.stat`, `File.lstat`,
+`File#lstat` and `IO#stat`, marked `io-stat` above.
 
 For the `FileTest` predicates backed by `stat`, a trailing slash requires the
 path to name a directory on POSIX-compatible platforms, and a trailing
