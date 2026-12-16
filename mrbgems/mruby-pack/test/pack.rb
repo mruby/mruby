@@ -76,6 +76,15 @@ assert('pack("M")') do
   assert_equal ["あ"], "=E3=81=82=\n".unpack("M")
 end
 
+assert('unpack("M") keeps the input from an = that starts no escape') do
+  # decoding stops there, as in CRuby, but the rest is not dropped
+  assert_equal ["abcd=zz=41"], "abc=\r\nd=zz=41".unpack("M")
+  assert_equal ["x="], "x=".unpack("M")
+  assert_equal ["a=4"], "a=4".unpack("M")
+  assert_equal ["A=4g"], "=41=4g".unpack("M")
+  assert_equal ["a=\r"], "a=\r".unpack("M")
+end
+
 # pack & unpack 'u' (UU-encode)
 assert('pack("u")') do
   # Basic string test with known good values
