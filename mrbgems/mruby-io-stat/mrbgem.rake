@@ -5,4 +5,6 @@ MRuby::Gem::Specification.new('mruby-io-stat') do |spec|
 
   spec.add_dependency 'mruby-io', core: 'mruby-io'
   spec.add_dependency 'mruby-time', core: 'mruby-time'
+  # ksss/mruby-file-stat defines File::Stat as well, on its own data type
+  spec.add_conflict 'mruby-file-stat'
 end

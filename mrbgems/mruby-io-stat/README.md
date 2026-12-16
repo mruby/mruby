@@ -32,3 +32,7 @@ past the range of `mrb_int` they are a bigint, or a `RangeError` in a build
 without mruby-bigint. The times are whole seconds. `birthtime`,
 `dev_major` and the other `_major`/`_minor` readers, and the `_real?`
 predicates, are left out.
+
+The external `mruby-file-stat` gem (ksss/mruby-file-stat) defines
+`File::Stat` too, so a build takes one or the other: this gem declares the
+conflict, and the build stops when it finds both.
