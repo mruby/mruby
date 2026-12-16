@@ -739,7 +739,10 @@ stringio_gets(mrb_state *mrb, mrb_value self)
       str = argv[0];
       lim = argv[1];
       if (!mrb_nil_p(str)) str = mrb_string_type(mrb, str);
-      if (!mrb_nil_p(lim)) limit = strio_limit(mrb, lim);
+      if (!mrb_nil_p(lim)) {
+        limit = strio_limit(mrb, lim);
+        if (limit == 0) return mrb_str_new(mrb, 0, 0);
+      }
       break;
   }
 

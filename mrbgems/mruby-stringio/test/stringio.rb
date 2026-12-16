@@ -883,3 +883,16 @@ end
 assert 'IO::SEEK_SET, SEEK_CUR and SEEK_END are 0, 1 and 2' do
   assert_equal [0, 1, 2], [IO::SEEK_SET, IO::SEEK_CUR, IO::SEEK_END]
 end
+
+assert 'StringIO#gets reads nothing for a limit of 0 given with a separator' do
+  # a limit of 0 reads nothing, whatever the separator and the position
+  io = StringIO.new("abc")
+  assert_equal "", io.gets("b", 0)
+  assert_equal "", io.gets("", 0)
+  assert_equal "", io.gets(nil, 0)
+  assert_equal 0, io.pos
+  assert_equal 0, io.lineno
+  io.read
+  assert_equal "", io.gets("b", 0)
+  assert_equal "", io.readline("b", 0)
+end
