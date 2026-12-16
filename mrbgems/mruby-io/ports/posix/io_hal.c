@@ -184,14 +184,14 @@ convert_stat(const struct stat *src, mrb_io_stat *dst)
   dst->st_mtime = (mrb_int)mtime_val;
   dst->st_ctime = (mrb_int)ctime_val;
 
-#ifdef HAVE_STRUCT_STAT_ST_BLKSIZE
+  /* POSIX has st_blksize and st_blocks (XSI before 2008); a libc whose
+     struct stat lacks them defines MRB_IO_NO_STAT_BLKSIZE, and gets the
+     usual block size and a count made from the file size instead */
+#ifndef MRB_IO_NO_STAT_BLKSIZE
   dst->st_blksize = (mrb_int)src->st_blksize;
-#else
-  dst->st_blksize = 512;
-#endif
-#ifdef HAVE_STRUCT_STAT_ST_BLOCKS
   dst->st_blocks = (mrb_int)src->st_blocks;
 #else
+  dst->st_blksize = 512;
   dst->st_blocks = (dst->st_size + 511) / 512;
 #endif
 }
