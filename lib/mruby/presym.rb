@@ -172,21 +172,23 @@ module MRuby
       end
     end
 
-    # The tables `symbol.c` reads: the length and the name of every symbol
-    # by its number, the numbers in (length, bytes) order for the binary
-    # search of a name, and how many there are.
+    # The tables `symbol.c` reads: every name, each followed by a NUL, in one
+    # string by number; where each starts in it, with one entry past the last
+    # so that a name's length is the distance to the next one less the NUL;
+    # the numbers in (length, bytes) order for the binary search of a name;
+    # and how many there are. Offsets rather than pointers: half the size or
+    # less, no table of lengths, and nothing for a dynamic loader to relocate.
     def write_table_header(presyms)
       if presyms.size > 0xffff
         raise "too many presyms for the sorted table (#{presyms.size} > 65535)"
       end
       _pp "GEN", table_header_path.relative_path
       File.open(table_header_path, "w:binary") do |f|
-        f.puts "static const uint16_t presym_length_table[] = {"
-        presyms.each{|sym| f.puts "  #{sym.bytesize},\t/* #{sym} */"}
-        f.puts "};"
-        f.puts
-        f.puts "static const char * const presym_name_table[] = {"
+        f.puts TABLE_HEADER_MARK
+        f.puts "static const char presym_names[] ="
+        offsets = [0]
         presyms.each do |sym|
+          offsets << offsets.last + sym.bytesize + 1
           sym = sym.gsub(/([\x01-\x1f\x7f-\xff])|("|\\)/n) {
             case
             when $1
@@ -196,8 +198,14 @@ module MRuby
               "\\#$2"
             end
           }
-          f.puts %|  "#{sym}",|
+          f.puts %|  "#{sym}\\0"|
         end
+        f.puts '  ""' if presyms.empty?
+        f.puts "  ;"
+        f.puts
+        type = offsets.last > 0xffff ? "uint32_t" : "uint16_t"
+        f.puts "static const #{type} presym_offset_table[] = {"
+        offsets.each_slice(12) {|a| f.puts "  #{a.join(', ')},"}
         f.puts "};"
         f.puts
         f.puts "static const uint16_t presym_sorted_table[] = {"
@@ -233,8 +241,18 @@ module MRuby
       @table_header_path ||= "#{header_dir}/table.h".freeze
     end
 
+    # The first line of `table.h`, which names the layout of its tables: a
+    # `table.h` written in another layout by an earlier mruby is written
+    # again, as one that is gone would be, though the symbols are the same.
+    TABLE_HEADER_MARK = "/* presym tables: names and offsets */"
+
+    def table_header_current?
+      File.exist?(table_header_path) &&
+        File.open(table_header_path, "rb") {|f| f.gets&.chomp} == TABLE_HEADER_MARK
+    end
+
     def headers_exist?
-      File.exist?(id_header_path) && File.exist?(table_header_path)
+      File.exist?(id_header_path) && table_header_current?
     end
 
     private

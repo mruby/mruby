@@ -61,18 +61,17 @@ MRuby.each_target do |build|
       # `table.h` does not name the macros and is left alone.
       mkdir_p presym.header_dir
       presym.write_id_header(presyms)
-      presym.write_table_header(presyms) unless File.exist?(presym.table_header_path)
+      presym.write_table_header(presyms) unless presym.table_header_current?
     elsif !presym.headers_exist?
-      # The headers are made from the list, so a header that is gone is
-      # written again from the list as it stands. The list itself is left
-      # alone: its timestamp is what every object depends on, and nothing
-      # about the symbols changed. Only the header that is gone is written,
-      # since a new `id.h` recompiles every object that includes it.
+      # The headers are made from the list, so a header that is gone, or a
+      # `table.h` in an older layout, is written again from the list as it
+      # stands. The list itself is left alone: its timestamp is what every
+      # object depends on, and nothing about the symbols changed. Only that
+      # header is written, since a new `id.h` recompiles every object that
+      # includes it.
       mkdir_p presym.header_dir
-      %w[id table].each do |type|
-        next if File.exist?(presym.send("#{type}_header_path"))
-        presym.send("write_#{type}_header", presyms)
-      end
+      presym.write_id_header(presyms) unless File.exist?(presym.id_header_path)
+      presym.write_table_header(presyms) unless presym.table_header_current?
     end
     presym.write_layers(layers)
     presym.write_names

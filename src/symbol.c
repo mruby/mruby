@@ -28,8 +28,10 @@
 #include <mruby/internal.h>
 
 #ifndef MRB_PRESYM_SCANNING
-/* const uint16_t presym_length_table[]   by number, from 1
-   const char * const presym_name_table[] by number, from 1
+/* const char presym_names[]             every name and a NUL, by number
+   const uintN_t presym_offset_table[]    where each starts in presym_names,
+                                          by number from 1, and one past
+                                          the last
    const uint16_t presym_sorted_table[]   the numbers in (length, bytes) order
    MRB_PRESYM_MAX                         how many
 
@@ -40,18 +42,23 @@
 # include <mruby/presym/table.h>
 #endif
 
+/* the length and the name of the presym numbered `sym`, from 1 */
+#define PRESYM_LEN(sym) \
+  (presym_offset_table[(sym)] - presym_offset_table[(sym)-1] - 1)
+#define PRESYM_NAME(sym) (presym_names + presym_offset_table[(sym)-1])
+
 static mrb_sym
 presym_find(const char *name, size_t len)
 {
-  if (presym_length_table[presym_sorted_table[MRB_PRESYM_MAX-1]-1] < len) return 0;
+  if ((size_t)PRESYM_LEN(presym_sorted_table[MRB_PRESYM_MAX-1]) < len) return 0;
 
   mrb_sym presym_size = MRB_PRESYM_MAX;
   for (mrb_sym start = 0; presym_size != 0; presym_size/=2) {
     mrb_sym idx = start+presym_size/2;
     mrb_sym sym = presym_sorted_table[idx];
-    int cmp = (int)len-(int)presym_length_table[sym-1];
+    int cmp = (int)len-(int)PRESYM_LEN(sym);
     if (cmp == 0) {
-      cmp = memcmp(name, presym_name_table[sym-1], len);
+      cmp = memcmp(name, PRESYM_NAME(sym), len);
       if (cmp == 0) return sym;
     }
     if (0 < cmp) {
@@ -66,8 +73,8 @@ static const char*
 presym_sym2name(mrb_sym sym, mrb_int *lenp)
 {
   if (sym > MRB_PRESYM_MAX) return NULL;
-  if (lenp) *lenp = presym_length_table[sym-1];
-  return presym_name_table[sym-1];
+  if (lenp) *lenp = PRESYM_LEN(sym);
+  return PRESYM_NAME(sym);
 }
 
 /* How many symbols are preallocated, which is also the largest of their
