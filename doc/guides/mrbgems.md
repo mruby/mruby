@@ -317,6 +317,43 @@ For example: when B depends on C and A depends on B, A will get include paths ex
 Exported `include_paths` are automatically appended to GEM local `include_paths` by rake.
 You can use `spec.export_include_paths` accessor if you want more complex build.
 
+### Lazy initialization
+
+Every GEM of a build is initialized inside `mrb_open()`: its C init runs and
+its `mrblib` is loaded, in dependency order. A GEM can be left out of that and
+initialized on demand instead:
+
+```ruby
+# in mrbgem.rake
+spec.lazy_init = true
+
+# or in the build configuration, for a GEM a gembox brought in
+conf.gems["mruby-catch"].lazy_init = true
+```
+
+Such a GEM is initialized from C by name, once per `mrb_state`, after the lazy
+GEMs it depends on:
+
+```c
+mrb_bool lazy = mrb_gem_init_by_name(mrb, "mruby-catch");
+```
+
+The function returns `TRUE` when the name is a lazy GEM of the build, whether it
+was initialized by this call or an earlier one, and `FALSE` when it is not one
+(a GEM with neither C nor Ruby code has nothing to initialize and is not one
+either). It raises what the GEM's own initialization raises; the GEM then counts
+as initialized. A lazy GEM that was initialized is finalized when the state
+closes, in reverse order of initialization and before the GEMs initialized at
+boot. In a build without any GEM, the function is defined too and returns
+`FALSE`.
+
+A GEM initialized at boot cannot depend on a lazy GEM, since the dependency
+would not be there when its init runs; the build fails and says so. Mark the
+dependent GEM lazy too, or make the dependency eager.
+
+`mrbtest` initializes each GEM under test and its dependencies itself, so a lazy
+GEM's tests run as before.
+
 ### Settings for GEM build commands/tasks
 
 When the block argument passed to `MRuby::Gem::Specification.new` is executed,

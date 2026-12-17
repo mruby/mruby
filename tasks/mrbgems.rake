@@ -6,18 +6,41 @@ MRuby.each_target do
 
     # loader all gems
     self.libmruby_objs << objfile("#{build_dir}/mrbgems/gem_init")
-    file "#{build_dir}/mrbgems/gem_init.c" => [active_gems_txt, MRUBY_CONFIG, __FILE__] do |t|
+    # the gems' rakefiles too: `lazy_init` set in one moves the gem between
+    # the two tables the loader is generated from
+    gem_rakefiles = gems.map {|g| "#{g.dir}/mrbgem.rake" }.select {|f| File.exist?(f) }
+    file "#{build_dir}/mrbgems/gem_init.c" => [active_gems_txt, MRUBY_CONFIG, __FILE__, *gem_rakefiles] do |t|
       mkdir_p "#{build_dir}/mrbgems"
       open(t.name, 'w') do |f|
         gem_func_gems = gems.select { |g| g.generate_functions }
+        # gems is in dependency order (gems.check), so both tables are too
+        lazy_gems, eager_gems = gem_func_gems.partition(&:lazy_init)
         gem_func_decls = +''
         gem_funcs = +''
-        gem_func_gems.each do |g|
+        eager_gems.each do |g|
           init = "GENERATED_TMP_mrb_#{g.funcname}_gem_init"
           final = "GENERATED_TMP_mrb_#{g.funcname}_gem_final"
           gem_func_decls << "void #{init}(mrb_state*);\n" \
                             "void #{final}(mrb_state*);\n"
           gem_funcs << "  { #{init}, #{final} },\n"
+        end
+        gem_table = gems.each_with_object({}) { |g, h| h[g.name] = g }
+        lazy_gem_deps = +''
+        lazy_gem_funcs = +''
+        lazy_gems.each_with_index do |g, i|
+          init = "GENERATED_TMP_mrb_#{g.funcname}_gem_init"
+          final = "GENERATED_TMP_mrb_#{g.funcname}_gem_final"
+          gem_func_decls << "void #{init}(mrb_state*);\n" \
+                            "void #{final}(mrb_state*);\n"
+          # every lazy gem it reaches, also through a gem that has no code of
+          # its own and so no entry in the table
+          deps = gems.tsort_dependencies([g.name], gem_table).map { |d| lazy_gems.index(d) }.compact - [i]
+          deps_name = "NULL"
+          unless deps.empty?
+            deps_name = "lazy_gem_deps_#{i}"
+            lazy_gem_deps << "static const int #{deps_name}[] = { #{deps.join(', ')} };\n"
+          end
+          lazy_gem_funcs << "  { \"#{g.name}\", #{init}, #{final}, #{deps_name}, #{deps.size} },\n"
         end
         f.puts %Q[/*]
         f.puts %Q[ * This file contains a list of all]
@@ -31,13 +54,18 @@ MRuby.each_target do
         f.puts %Q[ *   All manual changes will get lost.]
         f.puts %Q[ */]
         f.puts %Q[]
+        f.puts %Q[#include <string.h>]
         f.puts %Q[#include <mruby.h>]
+        f.puts %Q[#include <mruby/array.h>]
         f.puts %Q[#include <mruby/error.h>]
         f.puts %Q[#include <mruby/proc.h>]
+        f.puts %Q[#include <mruby/variable.h>]
         f.puts %Q[]
-        unless gem_funcs.empty?
+        unless gem_func_decls.empty?
           f.write gem_func_decls
           f.puts %Q[]
+        end
+        unless gem_funcs.empty?
           f.puts %Q[static const struct {]
           f.puts %Q[  void (*init)(mrb_state*);]
           f.puts %Q[  void (*final)(mrb_state*);]
@@ -93,6 +121,137 @@ MRuby.each_target do
           f.puts %Q[  /* allocates, so it can raise too: every gem is initialized by then */]
           f.puts %Q[  mrb_state_atexit(mrb, mrb_final_mrbgems);]
           f.puts %Q[  return mrb_nil_value();]
+          f.puts %Q[}]
+          f.puts %Q[]
+        end
+        unless lazy_gem_funcs.empty?
+          f.puts %Q[/* The gems with lazy_init: left out of gem_funcs[] and initialized on]
+          f.puts %Q[   demand by mrb_gem_init_by_name(). The indexes a state has initialized]
+          f.puts %Q[   are kept in order in an Array under a hidden ivar of Object (no `@`,]
+          f.puts %Q[   so Ruby code cannot reach it), and the finals run from it when the]
+          f.puts %Q[   state closes. */]
+          f.write lazy_gem_deps
+          f.puts %Q[] unless lazy_gem_deps.empty?
+          f.puts %Q[static const struct {]
+          f.puts %Q[  const char *name;]
+          f.puts %Q[  void (*init)(mrb_state*);]
+          f.puts %Q[  void (*final)(mrb_state*);]
+          f.puts %Q[  const int *deps;  /* indexes in this table of the lazy gems it depends on */]
+          f.puts %Q[  int ndeps;]
+          f.puts %Q[} lazy_gem_funcs[] = {]
+          f.write lazy_gem_funcs
+          f.puts %Q[};]
+          f.puts %Q[]
+          f.puts %Q[#define NUM_LAZY_GEMS ((int)(sizeof(lazy_gem_funcs) / sizeof(lazy_gem_funcs[0])))]
+          f.puts %Q[]
+          f.puts %Q[static mrb_value]
+          f.puts %Q[lazy_mrbgems_record(mrb_state *mrb) {]
+          f.puts %Q[  return mrb_obj_iv_get(mrb, (struct RObject*)mrb->object_class, mrb_intern_lit(mrb, "__mrbgems_lazy__"));]
+          f.puts %Q[}]
+          f.puts %Q[]
+          f.puts %Q[struct final_lazy_mrbgems {]
+          f.puts %Q[  mrb_value record;]
+          f.puts %Q[  mrb_int i;]
+          f.puts %Q[  int ai;]
+          f.puts %Q[};]
+          f.puts %Q[]
+          f.puts %Q[static mrb_value]
+          f.puts %Q[final_lazy_mrbgems_body(mrb_state *mrb, void *ud) {]
+          f.puts %Q[  struct final_lazy_mrbgems *p = (struct final_lazy_mrbgems*)ud;]
+          f.puts %Q[  for (; p->i >= 0; p->i--) {]
+          f.puts %Q[    lazy_gem_funcs[mrb_integer(mrb_ary_ref(mrb, p->record, p->i))].final(mrb);]
+          f.puts %Q[    mrb_gc_arena_restore(mrb, p->ai);]
+          f.puts %Q[  }]
+          f.puts %Q[  return mrb_nil_value();]
+          f.puts %Q[}]
+          f.puts %Q[]
+          f.puts %Q[/* Registered after mrb_final_mrbgems(), so it runs before it: a lazy gem]
+          f.puts %Q[   may depend on gems of the boot table, never the reverse. */]
+          f.puts %Q[static void]
+          f.puts %Q[mrb_final_lazy_mrbgems(mrb_state *mrb) {]
+          f.puts %Q[  mrb_value record = lazy_mrbgems_record(mrb);]
+          f.puts %Q[  struct final_lazy_mrbgems a;]
+          f.puts %Q[  if (mrb_nil_p(record)) return;]
+          f.puts %Q[  a.record = record;]
+          f.puts %Q[  a.i = RARRAY_LEN(record) - 1;]
+          f.puts %Q[  a.ai = mrb_gc_arena_save(mrb);]
+          f.puts %Q[  for (; a.i >= 0; a.i--) {]
+          f.puts %Q[    mrb_protect_error(mrb, final_lazy_mrbgems_body, &a, NULL);]
+          f.puts %Q[    mrb_gc_arena_restore(mrb, a.ai);]
+          f.puts %Q[  }]
+          f.puts %Q[  /* A registration whose publication of the record then failed is repeated]
+          f.puts %Q[     by the next request; the second run finds nothing to finalize. */]
+          f.puts %Q[  mrb_obj_iv_set(mrb, (struct RObject*)mrb->object_class, mrb_intern_lit(mrb, "__mrbgems_lazy__"), mrb_nil_value());]
+          f.puts %Q[}]
+          f.puts %Q[]
+          f.puts %Q[static mrb_bool]
+          f.puts %Q[lazy_mrbgem_recorded(mrb_state *mrb, mrb_value record, int i) {]
+          f.puts %Q[  mrb_int n = RARRAY_LEN(record), k;]
+          f.puts %Q[  for (k = 0; k < n; k++) {]
+          f.puts %Q[    if (mrb_integer(mrb_ary_ref(mrb, record, k)) == i) return TRUE;]
+          f.puts %Q[  }]
+          f.puts %Q[  return FALSE;]
+          f.puts %Q[}]
+          f.puts %Q[]
+          f.puts %Q[static void]
+          f.puts %Q[lazy_mrbgem_init(mrb_state *mrb, int i) {]
+          f.puts %Q[  mrb_value record = lazy_mrbgems_record(mrb);]
+          f.puts %Q[  int k, ai;]
+          f.puts %Q[]
+          f.puts %Q[  if (mrb_nil_p(record)) {]
+          f.puts %Q[    record = mrb_ary_new(mrb);]
+          f.puts %Q[    /* Registered before the record is published and before the first init]
+          f.puts %Q[       runs: a registration that fails leaves nothing behind, and what a gem]
+          f.puts %Q[       sets up outside the state is finalized whatever happens later. */]
+          f.puts %Q[    mrb_state_atexit(mrb, mrb_final_lazy_mrbgems);]
+          f.puts %Q[    mrb_obj_iv_set(mrb, (struct RObject*)mrb->object_class, mrb_intern_lit(mrb, "__mrbgems_lazy__"), record);]
+          f.puts %Q[  }]
+          f.puts %Q[  if (lazy_mrbgem_recorded(mrb, record, i)) return;]
+          f.puts %Q[  for (k = 0; k < lazy_gem_funcs[i].ndeps; k++) {]
+          f.puts %Q[    lazy_mrbgem_init(mrb, lazy_gem_funcs[i].deps[k]);]
+          f.puts %Q[  }]
+          f.puts %Q[  /* a dependency's init may have asked for this gem by name */]
+          f.puts %Q[  if (lazy_mrbgem_recorded(mrb, record, i)) return;]
+          f.puts %Q[  /* Recorded before the init runs: the push can only fail while nothing has]
+          f.puts %Q[     happened yet, and a request for the gem from inside its own init (its]
+          f.puts %Q[     Ruby code asking for it by name) finds it recorded and does nothing. A]
+          f.puts %Q[     gem whose init raised therefore counts as initialized and is finalized,]
+          f.puts %Q[     as init_mrbgems_body() does with one that returned with mrb->exc set. */]
+          f.puts %Q[  mrb_ary_push(mrb, record, mrb_int_value(mrb, i));]
+          f.puts %Q[  ai = mrb_gc_arena_save(mrb);]
+          f.puts %Q[  lazy_gem_funcs[i].init(mrb);]
+          f.puts %Q[  mrb_gc_arena_restore(mrb, ai);]
+          f.puts %Q[  /* The gem's top-level code leaves its scope on the frame it ran in. At]
+          f.puts %Q[     boot that is the base frame and init_mrbgems_body() clears it; here the]
+          f.puts %Q[     base frame may be a running script's, whose locals have to stay, and]
+          f.puts %Q[     a nested frame is popped with its scope anyway. */]
+          f.puts %Q[  if (mrb->c->ci == mrb->c->cibase) {]
+          f.puts %Q[    mrb_vm_ci_env_clear(mrb, mrb->c->cibase);]
+          f.puts %Q[  }]
+          f.puts %Q[  if (mrb->exc) {]
+          f.puts %Q[    mrb_exc_raise(mrb, mrb_obj_value(mrb->exc));]
+          f.puts %Q[  }]
+          f.puts %Q[}]
+          f.puts %Q[]
+          f.puts %Q[MRB_API mrb_bool]
+          f.puts %Q[mrb_gem_init_by_name(mrb_state *mrb, const char *name) {]
+          f.puts %Q[  int i;]
+          f.puts %Q[  for (i = 0; i < NUM_LAZY_GEMS; i++) {]
+          f.puts %Q[    if (strcmp(lazy_gem_funcs[i].name, name) == 0) {]
+          f.puts %Q[      lazy_mrbgem_init(mrb, i);]
+          f.puts %Q[      return TRUE;]
+          f.puts %Q[    }]
+          f.puts %Q[  }]
+          f.puts %Q[  return FALSE;]
+          f.puts %Q[}]
+          f.puts %Q[]
+        else
+          f.puts %Q[/* No gem of this build has lazy_init. */]
+          f.puts %Q[MRB_API mrb_bool]
+          f.puts %Q[mrb_gem_init_by_name(mrb_state *mrb, const char *name) {]
+          f.puts %Q[  (void)mrb;]
+          f.puts %Q[  (void)name;]
+          f.puts %Q[  return FALSE;]
           f.puts %Q[}]
           f.puts %Q[]
         end
