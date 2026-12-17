@@ -2619,7 +2619,7 @@ io_gets_str(mrb_state *mrb, mrb_value io)
       if (!mrb_nil_p(rs) && !mrb_string_p(rs)) {
         limit = mrb_as_int(mrb, rs);
         limit_given = TRUE;
-        rs = mrb_nil_value();
+        rs_given = FALSE;       /* a limit alone keeps the default separator */
       }
     }
   }
