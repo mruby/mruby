@@ -243,8 +243,9 @@ mrbtest_nofree_cstr(mrb_state *mrb, mrb_value self)
   return mrb_bool_value(valid);
 }
 
-/* Mrbtest.gem_init_by_name(name): mrb_gem_init_by_name() for test/t/mrbgems.rb,
-   which checks a gem the build config marked lazy. */
+/* Mrbtest.gem_init_by_name(name) and Mrbtest.gem_init_by_name_nodeps(name):
+   mrb_gem_init_by_name() and mrb_gem_init_by_name_nodeps() for
+   test/t/mrbgems.rb, which checks gems the build config marked lazy. */
 static mrb_value
 mrbtest_gem_init_by_name(mrb_state *mrb, mrb_value self)
 {
@@ -252,6 +253,15 @@ mrbtest_gem_init_by_name(mrb_state *mrb, mrb_value self)
 
   mrb_get_args(mrb, "z", &name);
   return mrb_bool_value(mrb_gem_init_by_name(mrb, name));
+}
+
+static mrb_value
+mrbtest_gem_init_by_name_nodeps(mrb_state *mrb, mrb_value self)
+{
+  const char *name;
+
+  mrb_get_args(mrb, "z", &name);
+  return mrb_bool_value(mrb_gem_init_by_name_nodeps(mrb, name));
 }
 
 /* Whether the stress tests run (test/assert.rb, `stress`). Every gem's suite
@@ -269,6 +279,7 @@ mrb_init_test_driver(mrb_state *mrb, mrb_bool verbose)
   struct RClass *mrbtest = mrb_define_module(mrb, "Mrbtest");
   mrb_define_module_function(mrb, mrbtest, "nofree_cstr?", mrbtest_nofree_cstr, MRB_ARGS_NONE());
   mrb_define_module_function(mrb, mrbtest, "gem_init_by_name", mrbtest_gem_init_by_name, MRB_ARGS_REQ(1));
+  mrb_define_module_function(mrb, mrbtest, "gem_init_by_name_nodeps", mrbtest_gem_init_by_name_nodeps, MRB_ARGS_REQ(1));
 
 #ifndef MRB_NO_FLOAT
 #ifdef MRB_USE_FLOAT32

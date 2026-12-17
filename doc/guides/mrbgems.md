@@ -351,6 +351,20 @@ A GEM initialized at boot cannot depend on a lazy GEM, since the dependency
 would not be there when its init runs; the build fails and says so. Mark the
 dependent GEM lazy too, or make the dependency eager.
 
+An embedder that resolves dependencies itself can have the GEM alone:
+
+```c
+mrb_bool lazy = mrb_gem_init_by_name_nodeps(mrb, "mruby-task-monitor");
+```
+
+This leaves the GEM's lazy dependencies as they are, whether the caller has
+initialized them by name already or has put something else in their place (a
+loader that lets a file on its load path stand in for a GEM, say, which wants
+nothing initialized behind its back). What the GEM's own initialization needs
+of them is then the caller's to have provided. Everything else is as with
+`mrb_gem_init_by_name()`: the same record, the same answer, the same
+finalization.
+
 `mrbtest` initializes each GEM under test and its dependencies itself, so a lazy
 GEM's tests run as before.
 

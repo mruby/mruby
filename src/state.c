@@ -90,6 +90,14 @@ mrb_gem_init_by_name(mrb_state *mrb, const char *name)
   (void)name;
   return FALSE;
 }
+
+MRB_API mrb_bool
+mrb_gem_init_by_name_nodeps(mrb_state *mrb, const char *name)
+{
+  (void)mrb;
+  (void)name;
+  return FALSE;
+}
 #endif
 
 /* Initializes mruby, including loading gems. */

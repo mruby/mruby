@@ -1935,6 +1935,19 @@ MRB_API void mrb_state_atexit(mrb_state *mrb, mrb_atexit_func func);
  */
 MRB_API mrb_bool mrb_gem_init_by_name(mrb_state *mrb, const char *name);
 
+/**
+ * As mrb_gem_init_by_name(), but the gem alone: its lazy dependencies are
+ * left as they are. For a caller that has initialized them itself, or has
+ * put something else in their place (a loader that lets a file stand in for
+ * a gem), and so wants nothing initialized behind its back. What the gem's
+ * own initialization needs of them is then the caller's to have provided.
+ *
+ * @param mrb The mruby state.
+ * @param name The gem's name, as its mrbgem.rake gives it.
+ * @return As mrb_gem_init_by_name().
+ */
+MRB_API mrb_bool mrb_gem_init_by_name_nodeps(mrb_state *mrb, const char *name);
+
 MRB_API void mrb_show_version(mrb_state *mrb);
 MRB_API void mrb_show_copyright(mrb_state *mrb);
 
