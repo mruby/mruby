@@ -831,6 +831,24 @@ assert('IO#gets(nil) on a file of many lines') do
   io.close
 end
 
+assert('IO#gets(limit) stops at a newline') do
+  fd = IO.sysopen $mrbtest_io_wfname, "w"
+  io = IO.new(fd, "w")
+  io.write "hello\nworld\n"
+  io.close
+
+  io = IO.new(IO.sysopen($mrbtest_io_wfname))
+  assert_equal "hel", io.gets(3)
+  assert_equal "lo\n", io.gets(10)
+  assert_equal "world\n", io.gets(10)
+  assert_equal nil, io.gets(10)
+  io.close
+
+  io = IO.new(IO.sysopen($mrbtest_io_wfname))
+  assert_equal ["hello", "\n", "world", "\n"], io.readlines(5)
+  io.close
+end
+
 assert('IO#gets - paragraph mode') do
   fd = IO.sysopen $mrbtest_io_wfname, "w"
   io = IO.new(fd, "w")
