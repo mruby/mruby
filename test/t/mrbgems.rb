@@ -19,3 +19,28 @@ end
 assert('mrb_gem_init_by_name knows no gem that is not lazy') do
   assert_false Mrbtest.gem_init_by_name("mruby-no-such-gem")
 end
+
+assert('mrb_gem_init_by_name leaves the lazy dependencies to the caller') do
+  # The same build marks mruby-task-monitor, mruby-task-thread and mruby-task
+  # lazy, each depending on the next. Asked for the monitor, the function
+  # initializes the monitor alone: its Ruby code reopens Thread (a bare class
+  # here) and names the thread's methods inside its own only.
+  thread_joins = -> { Object.const_defined?(:Thread) && Thread.method_defined?(:join) }
+  had_monitor = Object.const_defined?(:Monitor)
+  had_thread = thread_joins.call
+  skip "mruby-task-monitor is not a lazy gem in this build" unless Mrbtest.gem_init_by_name("mruby-task-monitor")
+
+  assert_false had_monitor
+  assert_false had_thread
+  assert_true Object.const_defined?(:Monitor)
+  assert_false thread_joins.call
+
+  # the dependencies, initialized by the caller afterwards in their order;
+  # the monitor is recorded and not run again
+  assert_true Mrbtest.gem_init_by_name("mruby-task")
+  assert_true Mrbtest.gem_init_by_name("mruby-task-thread")
+  assert_true thread_joins.call
+  assert_true Mrbtest.gem_init_by_name("mruby-task-monitor")
+  # (not synchronize itself: it wants Fiber, an eager gem this state lacks)
+  assert_true Monitor.method_defined?(:synchronize)
+end

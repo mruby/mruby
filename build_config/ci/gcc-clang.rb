@@ -36,11 +36,17 @@ MRuby::Build.new('full-debug') do |conf|
   conf.gembox 'full-core'
   conf.cc.defines += %w(MRB_GC_STRESS MRB_USE_DEBUG_HOOK MRB_USE_REFINEMENTS MRB_USE_TASK_TRACE)
 
-  # One gem stays out of mrb_open() and is initialized by name instead, so
+  # Some gems stay out of mrb_open() and are initialized by name instead, so
   # that path is built and run somewhere: test/t/mrbgems.rb exercises it.
-  # mruby-catch has no dependencies, nothing depends on it, and this build
-  # has no bintest to miss `catch` in the mruby binary.
-  conf.gems["mruby-catch"].lazy_init = true
+  # mruby-catch has no dependencies and nothing depends on it. mruby-task-monitor
+  # depends on mruby-task-thread, which depends on mruby-task, and nothing
+  # else names any of the three (a test dependency counts too): lazy gems
+  # with lazy dependencies. The whole chain is lazy because the core tests run
+  # in a state with no other gem, where a lazy gem's eager dependency would be
+  # missing. This build has no bintest to miss them in the mruby binary.
+  %w[mruby-catch mruby-task-monitor mruby-task-thread mruby-task].each do |gem|
+    conf.gems[gem].lazy_init = true
+  end
 
   conf.enable_test
 end

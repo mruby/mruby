@@ -24,23 +24,13 @@ MRuby.each_target do
                             "void #{final}(mrb_state*);\n"
           gem_funcs << "  { #{init}, #{final} },\n"
         end
-        gem_table = gems.each_with_object({}) { |g, h| h[g.name] = g }
-        lazy_gem_deps = +''
         lazy_gem_funcs = +''
-        lazy_gems.each_with_index do |g, i|
+        lazy_gems.each do |g|
           init = "GENERATED_TMP_mrb_#{g.funcname}_gem_init"
           final = "GENERATED_TMP_mrb_#{g.funcname}_gem_final"
           gem_func_decls << "void #{init}(mrb_state*);\n" \
                             "void #{final}(mrb_state*);\n"
-          # every lazy gem it reaches, also through a gem that has no code of
-          # its own and so no entry in the table
-          deps = gems.tsort_dependencies([g.name], gem_table).map { |d| lazy_gems.index(d) }.compact - [i]
-          deps_name = "NULL"
-          unless deps.empty?
-            deps_name = "lazy_gem_deps_#{i}"
-            lazy_gem_deps << "static const int #{deps_name}[] = { #{deps.join(', ')} };\n"
-          end
-          lazy_gem_funcs << "  { \"#{g.name}\", #{init}, #{final}, #{deps_name}, #{deps.size} },\n"
+          lazy_gem_funcs << "  { \"#{g.name}\", #{init}, #{final} },\n"
         end
         f.puts %Q[/*]
         f.puts %Q[ * This file contains a list of all]
@@ -129,15 +119,13 @@ MRuby.each_target do
           f.puts %Q[   demand by mrb_gem_init_by_name(). The indexes a state has initialized]
           f.puts %Q[   are kept in order in an Array under a hidden ivar of Object (no `@`,]
           f.puts %Q[   so Ruby code cannot reach it), and the finals run from it when the]
-          f.puts %Q[   state closes. */]
-          f.write lazy_gem_deps
-          f.puts %Q[] unless lazy_gem_deps.empty?
+          f.puts %Q[   state closes. A gem's lazy dependencies are the caller's to have]
+          f.puts %Q[   initialized first (or replaced, by a loader that lets a file stand in]
+          f.puts %Q[   for a gem). */]
           f.puts %Q[static const struct {]
           f.puts %Q[  const char *name;]
           f.puts %Q[  void (*init)(mrb_state*);]
           f.puts %Q[  void (*final)(mrb_state*);]
-          f.puts %Q[  const int *deps;  /* indexes in this table of the lazy gems it depends on */]
-          f.puts %Q[  int ndeps;]
           f.puts %Q[} lazy_gem_funcs[] = {]
           f.write lazy_gem_funcs
           f.puts %Q[};]
@@ -196,7 +184,7 @@ MRuby.each_target do
           f.puts %Q[static void]
           f.puts %Q[lazy_mrbgem_init(mrb_state *mrb, int i) {]
           f.puts %Q[  mrb_value record = lazy_mrbgems_record(mrb);]
-          f.puts %Q[  int k, ai;]
+          f.puts %Q[  int ai;]
           f.puts %Q[]
           f.puts %Q[  if (mrb_nil_p(record)) {]
           f.puts %Q[    record = mrb_ary_new(mrb);]
@@ -206,11 +194,6 @@ MRuby.each_target do
           f.puts %Q[    mrb_state_atexit(mrb, mrb_final_lazy_mrbgems);]
           f.puts %Q[    mrb_obj_iv_set(mrb, (struct RObject*)mrb->object_class, mrb_intern_lit(mrb, "__mrbgems_lazy__"), record);]
           f.puts %Q[  }]
-          f.puts %Q[  if (lazy_mrbgem_recorded(mrb, record, i)) return;]
-          f.puts %Q[  for (k = 0; k < lazy_gem_funcs[i].ndeps; k++) {]
-          f.puts %Q[    lazy_mrbgem_init(mrb, lazy_gem_funcs[i].deps[k]);]
-          f.puts %Q[  }]
-          f.puts %Q[  /* a dependency's init may have asked for this gem by name */]
           f.puts %Q[  if (lazy_mrbgem_recorded(mrb, record, i)) return;]
           f.puts %Q[  /* Recorded before the init runs: the push can only fail while nothing has]
           f.puts %Q[     happened yet, and a request for the gem from inside its own init (its]

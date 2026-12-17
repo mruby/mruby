@@ -331,8 +331,7 @@ spec.lazy_init = true
 conf.gems["mruby-catch"].lazy_init = true
 ```
 
-Such a GEM is initialized from C by name, once per `mrb_state`, after the lazy
-GEMs it depends on:
+Such a GEM is initialized from C by name, once per `mrb_state`:
 
 ```c
 mrb_bool lazy = mrb_gem_init_by_name(mrb, "mruby-catch");
@@ -346,6 +345,14 @@ as initialized. A lazy GEM that was initialized is finalized when the state
 closes, in reverse order of initialization and before the GEMs initialized at
 boot. In a build without any GEM, the function is defined too and returns
 `FALSE`.
+
+Only the named GEM is initialized, not the lazy GEMs it depends on. Those are
+the caller's: a loader that lets a file on its load path stand in for a GEM
+resolves them through its own `require`, and other callers initialize them by
+name first, in dependency order. Do it right the first time: a GEM initialized
+before its lazy dependency fails in its init, or defines its methods on a class
+the dependency has not set up, and since a GEM whose init raised counts as
+initialized, it cannot be asked for again once the dependency is there.
 
 A GEM initialized at boot cannot depend on a lazy GEM, since the dependency
 would not be there when its init runs; the build fails and says so. Mark the

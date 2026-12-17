@@ -1924,8 +1924,9 @@ MRB_API void mrb_state_atexit(mrb_state *mrb, mrb_atexit_func func);
 
 /**
  * Initializes a gem that the build left out of mrb_open() with
- * `spec.lazy_init = true`, after the lazy gems it depends on. Each is
- * initialized once per state and finalized when the state closes.
+ * `spec.lazy_init = true`. Each is initialized once per state and
+ * finalized when the state closes. The gem alone is initialized: its lazy
+ * dependencies are the caller's to have initialized first, or replaced.
  *
  * @param mrb The mruby state.
  * @param name The gem's name, as its mrbgem.rake gives it.
