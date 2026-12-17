@@ -36,6 +36,12 @@ MRuby::Build.new('full-debug') do |conf|
   conf.gembox 'full-core'
   conf.cc.defines += %w(MRB_GC_STRESS MRB_USE_DEBUG_HOOK MRB_USE_REFINEMENTS MRB_USE_TASK_TRACE)
 
+  # One gem stays out of mrb_open() and is initialized by name instead, so
+  # that path is built and run somewhere: test/t/mrbgems.rb exercises it.
+  # mruby-catch has no dependencies, nothing depends on it, and this build
+  # has no bintest to miss `catch` in the mruby binary.
+  conf.gems["mruby-catch"].lazy_init = true
+
   conf.enable_test
 end
 end

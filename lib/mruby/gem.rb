@@ -40,6 +40,8 @@ module MRuby
 
       attr_reader :generate_functions
       attr_writer :skip_test
+      # true: left out of mrb_open(), initialized by mrb_gem_init_by_name()
+      attr_accessor :lazy_init
 
       attr_block MRuby::Build::COMMANDS
 
@@ -50,6 +52,7 @@ module MRuby
         @version = "0.0.0"
         @dependencies = []
         @conflicts = []
+        @lazy_init = false
         MRuby::Gem.current = self
       end
 
@@ -643,6 +646,11 @@ module MRuby
             end
             unless dep_g.version_ok? req_versions
               fail "#{name} version should be #{req_versions.join(' and ')} but was '#{dep_g.version}'"
+            end
+            # A gem initialized in mrb_open() runs its init before any lazy
+            # gem is there: its dependencies have to be in the boot table too.
+            if dep_g.lazy_init && !g.lazy_init
+              fail "The GEM '#{g.name}' is initialized at boot but depends on the GEM '#{name}', which has lazy_init; mark '#{g.name}' lazy too or make '#{name}' eager"
             end
           end
 

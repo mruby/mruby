@@ -80,6 +80,16 @@ init_mrbgems(mrb_state *mrb, void *opaque)
 {
   mrb_init_mrbgems(mrb);
 }
+#else
+/* The loader tasks/mrbgems.rake generates defines this in a build with gems;
+   here there is no gem, so none is lazy. */
+MRB_API mrb_bool
+mrb_gem_init_by_name(mrb_state *mrb, const char *name)
+{
+  (void)mrb;
+  (void)name;
+  return FALSE;
+}
 #endif
 
 /* Initializes mruby, including loading gems. */
