@@ -67,6 +67,20 @@ assert('a parser state freed first leaves a younger one intact') do
   assert_equal 7, __parsers_outlive_each_other('1 + 2', 'x = 3; x + 4')
 end
 
+assert('mrb_load_string from a C method leaves the method its frame') do
+  # The loaded code runs in a frame of its own above the C method that
+  # called the loader. It started at the method's register 0 instead, so the
+  # code's self and locals took the place of the method's receiver and
+  # arguments: the method read them back changed, and the GC no longer saw
+  # the values they had held.
+  recv = Object.new
+  arg = "a" * 3
+  kept = recv.__load_string_keeping_frame('a = 1; b = :b; c = "c"; [a, b, c]', arg, 7, :s)
+  assert_same recv, kept[0]
+  assert_same arg, kept[1]
+  assert_equal ["aaa", 7, :s], kept[1, 3]
+end
+
 ##
 # Instruction decoding
 

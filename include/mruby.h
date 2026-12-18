@@ -1619,10 +1619,10 @@ MRB_API mrb_value mrb_top_self(mrb_state *mrb);
  *      Values on the stack outside this range will be initialized to `nil`.
  *
  * @note
- *      When called from a C function defined as a method, the current stack is destroyed.
- *      If you want to use arguments obtained by `mrb_get_args()` or other methods after `mrb_top_run()`,
- *      you must protect them by `mrb_gc_protect()` or other ways before this function.
- *      Or consider using `mrb_yield()` family functions.
+ *      When called from a C function defined as a method, the proc runs in a frame above that
+ *      method's registers: the receiver and the arguments obtained by `mrb_get_args()` stay as
+ *      they were and are kept from the GC. `stack_keep` then applies to the new frame, not to
+ *      the method's registers.
  */
 MRB_API mrb_value mrb_top_run(mrb_state *mrb, const struct RProc *proc, mrb_value self, mrb_int stack_keep);
 

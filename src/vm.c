@@ -5469,7 +5469,11 @@ mrb_run(mrb_state *mrb, const struct RProc *proc, mrb_value self)
  *
  * It ensures that if there's an existing callinfo stack, the new execution
  * is pushed on top with `CINFO_SKIP`, indicating it's a new, distinct
- * execution context rather than a nested call from within the VM.
+ * execution context rather than a nested call from within the VM. The new
+ * frame starts above the registers of the frame that was running, as a frame
+ * `mrb_funcall()` pushes does, so a C function that called this (directly or
+ * through `mrb_load_string()` and the like) keeps its receiver and arguments
+ * readable and visible to the GC.
  *
  * @param mrb The mruby state.
  * @param proc The RProc object (representing the script or code) to execute.
@@ -5485,7 +5489,7 @@ MRB_API mrb_value
 mrb_top_run(mrb_state *mrb, const struct RProc *proc, mrb_value self, mrb_int stack_keep)
 {
   if (mrb->c->cibase && mrb->c->ci > mrb->c->cibase) {
-    cipush(mrb, 0, CINFO_SKIP, mrb->object_class, NULL, NULL, 0, 0);
+    cipush(mrb, mrb_ci_nregs(mrb->c->ci), CINFO_SKIP, mrb->object_class, NULL, NULL, 0, 0);
   }
   return mrb_vm_run(mrb, proc, self, stack_keep);
 }

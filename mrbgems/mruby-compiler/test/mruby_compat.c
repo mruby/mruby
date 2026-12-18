@@ -212,6 +212,36 @@ parsers_outlive_each_other(mrb_state *mrb, mrb_value self)
 }
 
 /*
+ * Loads `src` with mrb_load_string() from inside this C method, then reads
+ * the method's own frame back: the receiver its register 0 holds and the
+ * arguments through the pointer mrb_get_args() handed out, which point into
+ * the same registers.  Answers [receiver, *args], or raises what the load
+ * left behind.
+ */
+static mrb_value
+load_string_keeping_frame(mrb_state *mrb, mrb_value self)
+{
+  const char *src;
+  const mrb_value *argv;
+  mrb_int argc;
+  mrb_get_args(mrb, "z*", &src, &argv, &argc);
+
+  mrb_load_string(mrb, src);
+  if (mrb->exc) {
+    mrb_value e = mrb_obj_value(mrb->exc);
+    mrb->exc = NULL;
+    mrb_exc_raise(mrb, e);
+  }
+
+  mrb_value result = mrb_ary_new_capa(mrb, argc + 1);
+  mrb_ary_push(mrb, result, mrb->c->ci->stack[0]);
+  for (mrb_int i = 0; i < argc; i++) {
+    mrb_ary_push(mrb, result, argv[i]);
+  }
+  return result;
+}
+
+/*
  * Compiles `src`, dumps it with every "lv_" in the bytes turned into "LV_",
  * so reading it back interns those local variable names anew, fills the
  * symbol table to `room` names short of MRB_SYMBOL_MAX with names nothing
@@ -369,6 +399,7 @@ mrb_mruby_compiler_gem_test(mrb_state *mrb)
 #endif
   mrb_define_method(mrb, mrb->object_class, "__float_pool_roundtrip", float_pool_roundtrip, MRB_ARGS_REQ(1));
   mrb_define_method(mrb, mrb->object_class, "__parsers_outlive_each_other", parsers_outlive_each_other, MRB_ARGS_REQ(2));
+  mrb_define_method(mrb, mrb->object_class, "__load_string_keeping_frame", load_string_keeping_frame, MRB_ARGS_ANY());
   mrb_define_method(mrb, mrb->object_class, "__enter_operand", enter_operand, MRB_ARGS_BLOCK());
   mrb_define_method(mrb, mrb->object_class, "__insn_walk", insn_walk, MRB_ARGS_REQ(1));
   mrb_define_method(mrb, mrb->object_class, "__lv_at_symbol_limit", lv_at_symbol_limit, MRB_ARGS_REQ(2));

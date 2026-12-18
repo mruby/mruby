@@ -6,8 +6,17 @@ assert('mrb_gem_init_by_name initializes a lazy gem on demand') do
   # Where the gem is initialized at boot, or is not in the build at all, the
   # function knows no lazy gem of that name and the test has nothing to check.
   had_catch = respond_to?(:catch, true)
-  skip "mruby-catch is not a lazy gem in this build" unless Mrbtest.gem_init_by_name("mruby-catch")
+  # Asked for from a C method (the helper), as a stub that initializes the
+  # gem and then forwards its own arguments would: the gem's Ruby code runs
+  # above the method's frame, and the method reads its receiver and
+  # arguments back as they were.
+  arg = "a" * 3
+  inited, recv, args = Mrbtest.gem_init_by_name_in_frame("mruby-catch", arg, 7, :s)
+  skip "mruby-catch is not a lazy gem in this build" unless inited
 
+  assert_same Mrbtest, recv
+  assert_same arg, args[0]
+  assert_equal ["aaa", 7, :s], args
   assert_false had_catch
   assert_true respond_to?(:catch, true)
   assert_equal 1, catch(:tag) { throw :tag, 1 }
