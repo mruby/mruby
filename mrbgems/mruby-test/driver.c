@@ -254,6 +254,27 @@ mrbtest_gem_init_by_name(mrb_state *mrb, mrb_value self)
   return mrb_bool_value(mrb_gem_init_by_name(mrb, name));
 }
 
+/* Mrbtest.gem_init_by_name_in_frame(name, *args): the same call made by a C
+   method that reads its own frame afterwards, as a stub that forwards its
+   arguments to the gem it initialized does. Answers [result, receiver, args],
+   the receiver as its register 0 holds it and the arguments through the
+   pointer mrb_get_args() handed out, which point into the same registers. */
+static mrb_value
+mrbtest_gem_init_by_name_in_frame(mrb_state *mrb, mrb_value self)
+{
+  const char *name;
+  const mrb_value *argv;
+  mrb_int argc;
+
+  mrb_get_args(mrb, "z*", &name, &argv, &argc);
+  mrb_bool inited = mrb_gem_init_by_name(mrb, name);
+  mrb_value result = mrb_ary_new_capa(mrb, 3);
+  mrb_ary_push(mrb, result, mrb_bool_value(inited));
+  mrb_ary_push(mrb, result, mrb->c->ci->stack[0]);
+  mrb_ary_push(mrb, result, mrb_ary_new_from_values(mrb, argc, argv));
+  return result;
+}
+
 /* Whether the stress tests run (test/assert.rb, `stress`). Every gem's suite
    runs in a state of its own that reloads assert.rb, so the flag is kept here
    and handed to each state as it is set up. */
@@ -269,6 +290,7 @@ mrb_init_test_driver(mrb_state *mrb, mrb_bool verbose)
   struct RClass *mrbtest = mrb_define_module(mrb, "Mrbtest");
   mrb_define_module_function(mrb, mrbtest, "nofree_cstr?", mrbtest_nofree_cstr, MRB_ARGS_NONE());
   mrb_define_module_function(mrb, mrbtest, "gem_init_by_name", mrbtest_gem_init_by_name, MRB_ARGS_REQ(1));
+  mrb_define_module_function(mrb, mrbtest, "gem_init_by_name_in_frame", mrbtest_gem_init_by_name_in_frame, MRB_ARGS_REQ(1)|MRB_ARGS_REST());
 
 #ifndef MRB_NO_FLOAT
 #ifdef MRB_USE_FLOAT32
