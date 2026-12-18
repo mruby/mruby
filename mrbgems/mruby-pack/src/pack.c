@@ -659,7 +659,9 @@ pack_BER(mrb_state *mrb, mrb_value o, mrb_value str, mrb_int sidx, unsigned int 
   /* original algorithm for larger values */
   int i;
   for (i = 1; i < (int)sizeof(mrb_int) + 1; i++) {
-    mrb_int mask = ~((1L << (7 * i)) - 1);
+    /* the shift has to happen in mrb_int: `long` is 32 bits on LLP64, where
+       `7 * i` reaches 56 and passes the width of the type being shifted */
+    mrb_int mask = ~(((mrb_int)1 << (7 * i)) - 1);
     if ((n & mask) == 0) break;
   }
 
