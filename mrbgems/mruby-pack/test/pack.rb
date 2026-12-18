@@ -541,3 +541,9 @@ assert('pack gives bytes unless only U, m, M and u are used') do
     assert_equal 2, [0x3042, 0x3044].pack("U*").size
   end
 end
+
+assert 'unpack("w") of five bytes' do
+  # 2**28 takes five bytes, where a 32-bit mrb_int still holds it
+  assert_equal [1 << 28], "\x81\x80\x80\x80\x00".unpack("w")
+  assert_equal [0x7fffffff], "\x87\xff\xff\xff\x7f".unpack("w")
+end
