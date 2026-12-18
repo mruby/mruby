@@ -258,6 +258,33 @@ assert 'pack/unpack "w"' do
   end
 end
 
+assert 'pack("w") of a value past 2**28' do
+  # The byte count comes from masking the value with ~((1 << (7 * i)) - 1),
+  # and the shift has to happen in mrb_int: where it happened in a `long`,
+  # an LLP64 build shifted past the width of the type and answered four
+  # bytes of the low 28 bits for everything from 2**28 up.
+  assert_equal [0xff, 0xff, 0xff, 0x7f], [(1 << 28) - 1].pack("w").unpack("C*")
+  assert_equal [0x81, 0x80, 0x80, 0x80, 0x00], [1 << 28].pack("w").unpack("C*")
+  assert_equal [1 << 28], [1 << 28].pack("w").unpack("w")
+  assert_equal [(1 << 28) + 1], [(1 << 28) + 1].pack("w").unpack("w")
+
+  # 2**35 is a plain mrb_int only where mrb_int is 64 bits; it is built at run
+  # time so the literal does not stop this file from compiling on MRB_INT32,
+  # and "w" refuses the big integer it is there.
+  shift = 35
+  big = begin
+    v = 1 << shift
+    [v].pack("w")
+    v
+  rescue RangeError
+    nil
+  end
+  if big
+    assert_equal 6, [big].pack("w").bytesize
+    assert_equal [big], [big].pack("w").unpack("w")
+  end
+end
+
 assert 'pack/unpack "U"' do
   assert_equal [], "".unpack("U")
   assert_equal [], "".unpack("U*")
