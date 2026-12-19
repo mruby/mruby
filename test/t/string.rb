@@ -983,6 +983,31 @@ assert('String#initialize', '15.2.10.5.23') do
   assert_equal 'abcdefghijklmnopqrstuvwxyz', a
 end
 
+assert('String.new with capacity:') do
+  assert_equal "", String.new(capacity: 1024)
+  assert_equal "abc", String.new("abc", capacity: 1)
+  assert_equal "", String.new(capacity: -1)
+  # []= and setbyte, not <<: the core tests have no mruby-string-ext
+  s = String.new("abc", capacity: 1024)
+  s[3, 0] = "d" * 100
+  assert_equal "abc" + "d" * 100, s
+  # the source string is left as it was
+  src = "x" * 40
+  s = String.new(src, capacity: 100)
+  s.setbyte(0, 121) # 121 == "y"
+  s[40, 0] = "y"
+  assert_equal "x" * 40, src
+  assert_equal "y" + "x" * 39 + "y", s
+  assert_raise(TypeError) { String.new(capacity: nil) }
+  assert_raise(TypeError) { String.new(capacity: "1") }
+  assert_raise(ArgumentError) { String.new("abc", foo: 1) }
+end
+
+assert('String.new with encoding: is an unknown keyword without mruby-encoding') do
+  skip "mruby-encoding is in this build" if "".respond_to?(:force_encoding)
+  assert_raise(ArgumentError) { String.new("abc", encoding: "BINARY") }
+end
+
 assert('String#initialize_copy', '15.2.10.5.24') do
   a = ''
   a.__send__(:initialize_copy, 'abc')

@@ -81,14 +81,9 @@ enc_name_to_sym(mrb_value name)
  *   str.force_encoding("ASCII-8BIT")  #=> "hello"
  *   str.encoding                      #=> "ASCII-8BIT"
  */
-static mrb_value
-str_force_encoding(mrb_state *mrb, mrb_value self)
+static void
+str_set_encoding(mrb_state *mrb, struct RString *s, mrb_value enc)
 {
-  mrb_value enc;
-
-  mrb_get_args(mrb, "S", &enc);
-
-  struct RString *s = mrb_str_ptr(self);
   switch (enc_name_to_sym(enc)) {
   case MRB_SYM(UTF_8):
     RSTR_ENCODING_SET(s, MRB_STR_ENCODING_UTF8);
@@ -99,6 +94,49 @@ str_force_encoding(mrb_state *mrb, mrb_value self)
     break;
   default:
     mrb_raisef(mrb, E_ARGUMENT_ERROR, "unknown encoding name - %v", enc);
+  }
+}
+
+static mrb_value
+str_force_encoding(mrb_state *mrb, mrb_value self)
+{
+  mrb_value enc;
+
+  mrb_get_args(mrb, "S", &enc);
+
+  str_set_encoding(mrb, mrb_str_ptr(self), enc);
+  return self;
+}
+
+/*
+ * call-seq:
+ *   String.new(str = "", encoding: enc, capacity: size) -> new_str
+ *
+ * String#initialize of the core with the encoding: keyword: the new
+ * string has the encoding, as String#force_encoding gives it.
+ *
+ *   String.new("abc", encoding: "BINARY").encoding  #=> "ASCII-8BIT"
+ *   String.new(encoding: Encoding::UTF_8).encoding  #=> "UTF-8"
+ */
+static mrb_value
+str_init(mrb_state *mrb, mrb_value self)
+{
+  mrb_value orig = mrb_undef_value();
+  mrb_sym kw_names[] = { MRB_SYM(encoding), MRB_SYM(capacity) };
+  mrb_value kw_values[2] = { mrb_undef_value(), mrb_undef_value() };
+  mrb_kwargs kw = { 2, 0, kw_names, kw_values, NULL };
+
+  /* the keyword form allocates a Hash even when there are no keywords */
+  if (mrb->c->ci->kw) {
+    mrb_get_args(mrb, "|S:", &orig, &kw);
+  }
+  else {
+    mrb_get_args(mrb, "|S", &orig);
+  }
+  mrb_str_initialize(mrb, self, orig, kw_values[1]);
+  if (!mrb_undef_p(kw_values[0])) {
+    mrb_ensure_string_type(mrb, kw_values[0]);
+    str_set_encoding(mrb, mrb_str_ptr(self), kw_values[0]);
   }
   return self;
 }
@@ -175,6 +213,7 @@ mrb_mruby_encoding_gem_init(mrb_state* mrb)
   mrb_define_method_id(mrb, s, MRB_SYM_Q(valid_encoding), str_valid_enc_p,     MRB_ARGS_NONE());
   mrb_define_method_id(mrb, s, MRB_SYM(encoding),         str_encoding,        MRB_ARGS_NONE());
   mrb_define_method_id(mrb, s, MRB_SYM(force_encoding),   str_force_encoding,  MRB_ARGS_REQ(1));
+  mrb_define_private_method_id(mrb, s, MRB_SYM(initialize), str_init, MRB_ARGS_OPT(1) | MRB_ARGS_KEY(2,0));
 
   /* Poorman's Encoding
    *
