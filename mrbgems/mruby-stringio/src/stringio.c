@@ -87,19 +87,12 @@ check_modifiable(mrb_state *mrb, mrb_value self)
   }
 }
 
-static void
-mrb_syserr_fail(mrb_state *mrb, mrb_int no, const char *mesg) {
-  struct RClass *sce;
-  if (mrb_class_defined(mrb, "SystemCallError")) {
-    sce = mrb_class_get(mrb, "SystemCallError");
-    if (mesg) {
-      mrb_funcall(mrb, mrb_obj_value(sce), "_sys_fail", 2, mrb_fixnum_value(no), mrb_str_new_cstr(mrb, mesg));
-    } else {
-      mrb_funcall(mrb, mrb_obj_value(sce), "_sys_fail", 1, mrb_fixnum_value(no));
-    }
-  } else {
-    mrb_raise(mrb, E_RUNTIME_ERROR, mesg);
-  }
+/* Raises the SystemCallError of errno no, as mrb_sys_fail() does */
+static mrb_noreturn void
+strio_syserr_fail(mrb_state *mrb, int no, const char *mesg)
+{
+  errno = no;
+  mrb_sys_fail(mrb, mesg);
 }
 
 /* Boyer-Moore search: copied from https://github.com/ruby/ruby/ext/stringio/stringio.c */
@@ -243,7 +236,7 @@ strio_init(mrb_state *mrb, mrb_value self, mrb_int argc, mrb_value *argv)
   }
 
   if (argc == 2 && (flags & FMODE_WRITABLE) && MRB_FROZEN_P(mrb_str_ptr(string))) {
-    mrb_syserr_fail(mrb, EACCES, 0);
+    strio_syserr_fail(mrb, EACCES, 0);
   }
   if (flags & FMODE_TRUNC) {
     /* "w" empties the string, as it truncates a file */
@@ -348,7 +341,7 @@ stringio_set_pos(mrb_state *mrb, mrb_value self)
 
   mrb_get_args(mrb, "i", &pos);
   if (pos < 0) {
-    mrb_syserr_fail(mrb, EINVAL, 0);
+    strio_syserr_fail(mrb, EINVAL, 0);
   }
   ptr->pos = pos;
   return mrb_int_value(mrb, pos);
@@ -467,7 +460,7 @@ stringio_truncate(mrb_state *mrb, mrb_value self)
   if ((flags & FMODE_WRITABLE) != FMODE_WRITABLE)
     mrb_raise(mrb, E_IOERROR, "not opened for writing");
   if (len < 0) {
-    mrb_syserr_fail(mrb, EINVAL, "negative length");
+    strio_syserr_fail(mrb, EINVAL, "negative length");
   }
   check_modifiable(mrb, self);
   string = stringio_iv_get(string);
@@ -844,14 +837,14 @@ stringio_seek(mrb_state *mrb, mrb_value self)
       base = RSTRING_LEN(string);
       break;
     default:
-      mrb_syserr_fail(mrb, EINVAL, "invalid whence");
+      strio_syserr_fail(mrb, EINVAL, "invalid whence");
   }
   if (offset > MRB_INT_MAX - base) {
-    mrb_syserr_fail(mrb, EINVAL, 0);
+    strio_syserr_fail(mrb, EINVAL, 0);
   }
   offset += base;
   if (offset < 0) {
-    mrb_syserr_fail(mrb, EINVAL, 0);
+    strio_syserr_fail(mrb, EINVAL, 0);
   }
   ptr->pos = offset;
   return mrb_fixnum_value(0);
