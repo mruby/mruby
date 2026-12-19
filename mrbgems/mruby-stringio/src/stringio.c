@@ -97,7 +97,7 @@ strio_syserr_fail(mrb_state *mrb, int no, const char *mesg)
 
 /* Boyer-Moore search: copied from https://github.com/ruby/ruby/ext/stringio/stringio.c */
 static void
-bm_init_skip(long *skip, const char *pat, long m)
+bm_init_skip(mrb_int *skip, const char *pat, mrb_int m)
 {
   int c;
 
@@ -109,10 +109,10 @@ bm_init_skip(long *skip, const char *pat, long m)
   }
 }
 
-static long
-bm_search(const char *little, long llen, const char *big, long blen, const long *skip)
+static mrb_int
+bm_search(const char *little, mrb_int llen, const char *big, mrb_int blen, const mrb_int *skip)
 {
-  long i, j, k;
+  mrb_int i, j, k;
 
   i = llen - 1;
   while (i < blen) {
@@ -172,10 +172,10 @@ error:
 }
 
 static mrb_value
-strio_substr(mrb_state *mrb, mrb_value self, long pos, long len)
+strio_substr(mrb_state *mrb, mrb_value self, mrb_int pos, mrb_int len)
 {
   mrb_value str = stringio_iv_get(string);
-  long rlen = RSTRING_LEN(str) - pos;
+  mrb_int rlen = RSTRING_LEN(str) - pos;
 
   if (len > rlen) len = rlen;
   if (len < 0) len = 0;
@@ -441,7 +441,7 @@ stringio_read(mrb_state *mrb, mrb_value self)
   if (mrb_nil_p(rstr)) {
     rstr = strio_substr(mrb, self, ptr->pos, clen);
   } else {
-    long rest = RSTRING_LEN(string) - ptr->pos;
+    mrb_int rest = RSTRING_LEN(string) - ptr->pos;
     if (clen > rest) clen = rest;
     mrb_str_resize(mrb, rstr, clen);
     memcpy(RSTRING_PTR(rstr), RSTRING_PTR(string) + ptr->pos, sizeof(char) * clen);
@@ -717,7 +717,7 @@ stringio_gets(mrb_state *mrb, mrb_value self)
   mrb_value str = mrb_nil_value();
   mrb_value lim = mrb_nil_value();
   const char *s, *e, *p;
-  long n, limit = 0;
+  mrb_int n, limit = 0;
 
   if ((flags & FMODE_READABLE) != FMODE_READABLE)
     mrb_raise(mrb, E_IOERROR, "not opened for reading");
@@ -798,7 +798,7 @@ stringio_gets(mrb_state *mrb, mrb_value self)
           }
         }
       } else {
-        long skip[1 << CHAR_BIT], pos;
+        mrb_int skip[1 << CHAR_BIT], pos;
         p = RSTRING_PTR(str);
         bm_init_skip(skip, p, n);
         if ((pos = bm_search(p, n, s, e - s, skip)) >= 0) {
