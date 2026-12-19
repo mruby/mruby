@@ -763,6 +763,33 @@ mrb_kernel_singleton_method(mrb_state *mrb, mrb_value self)
 
 /*
  *  call-seq:
+ *     obj.public_method(sym)    -> method
+ *
+ *  Like method, for a public method only: NameError when the method is
+ *  private or protected.
+ *
+ *     1.public_method(:to_s).call   #=> "1"
+ *     public_method(:puts)          #=> NameError
+ */
+static mrb_value
+mrb_kernel_public_method(mrb_state *mrb, mrb_value self)
+{
+  mrb_sym name;
+
+  mrb_get_args(mrb, "n", &name);
+
+  struct RClass *c = mrb_class(mrb, self);
+  struct RClass *found = c;
+  mrb_method_t m = mrb_method_search_vm(mrb, &found, name);
+  if (!MRB_METHOD_UNDEF_P(m) && MRB_METHOD_VISIBILITY(m) != MRB_METHOD_PUBLIC_FL) {
+    mrb_name_error(mrb, name, "method '%n' for class '%C' is %s", name, c,
+                   MRB_METHOD_VISIBILITY(m) == MRB_METHOD_PRIVATE_FL ? "private" : "protected");
+  }
+  return method_alloc(mrb, c, self, name, FALSE, FALSE);
+}
+
+/*
+ *  call-seq:
  *     mod.instance_method(symbol)   -> unbound_method
  *
  *  Returns an UnboundMethod representing the given
@@ -987,6 +1014,7 @@ mrb_mruby_method_gem_init(mrb_state* mrb)
   MRB_MT_INIT_ROM(mrb, method, method_mtd_rom_entries);
   mrb_define_method_id(mrb, mrb->kernel_module, MRB_SYM(method), mrb_kernel_method, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, mrb->kernel_module, MRB_SYM(singleton_method), mrb_kernel_singleton_method, MRB_ARGS_REQ(1));
+  mrb_define_method_id(mrb, mrb->kernel_module, MRB_SYM(public_method), mrb_kernel_public_method, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, mrb->module_class, MRB_SYM(instance_method), mrb_module_instance_method, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, mrb->module_class, MRB_SYM(public_instance_method), mrb_module_public_instance_method, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, mrb->module_class, MRB_SYM(define_method), mrb_module_define_method, MRB_ARGS_ARG(1,1));

@@ -683,6 +683,26 @@ assert('Module#public_instance_method') do
   assert_raise(NameError) { c.public_instance_method(:missing) }
 end
 
+assert('Kernel#public_method') do
+  c = Class.new do
+    def pub; :pub; end
+    def priv; :priv; end
+    private :priv
+    def prot; :prot; end
+    protected :prot
+  end
+  o = c.new
+  def o.sing; :sing; end
+  assert_equal :pub, o.public_method(:pub).call
+  assert_equal :sing, o.public_method(:sing).call
+  assert_equal "1", 1.public_method(:to_s).call
+  e = assert_raise(NameError) { o.public_method(:priv) }
+  assert_equal :priv, e.name
+  assert_raise(NameError) { o.public_method(:prot) }
+  assert_raise(NameError) { o.public_method(:missing) }
+  assert_raise(NameError) { public_method(:puts) }
+end
+
 assert('Module#define_method with a Method or UnboundMethod') do
   a = Class.new do
     def orig(x) x * 2 end
