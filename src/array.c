@@ -933,6 +933,9 @@ mrb_ary_pop_m(mrb_state *mrb, mrb_value self)
   ary_modify_check(mrb, a);
   if (n < 0) mrb_raise(mrb, E_ARGUMENT_ERROR, "negative array size");
   if (n > len) n = len;
+  /* an empty array may have no buffer (MRB_ARY_NO_EMBED): no pointer
+     arithmetic on NULL */
+  if (n == 0) return mrb_ary_new(mrb);
   mrb_value val = mrb_ary_new_from_values(mrb, n, ARY_PTR(a)+len-n);
   ARY_SET_LEN(a, len-n);
   return val;
