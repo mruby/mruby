@@ -942,7 +942,7 @@ assert 'StringIO#putc writes to the stream without calling write' do
       raise "write called"
     end
   end
-  f = c.new(+"")
+  f = c.new(String.new)
   f.putc "a"
   f.putc 0x62
   assert_equal "ab", f.string
