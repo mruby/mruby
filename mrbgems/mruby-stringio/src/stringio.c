@@ -479,6 +479,53 @@ stringio_truncate(mrb_state *mrb, mrb_value self)
   return mrb_fixnum_value(0);
 }
 
+/* Writes the String str at the position of the stream */
+static mrb_int
+strio_write(mrb_state *mrb, mrb_value self, mrb_value str)
+{
+  struct StringIO *ptr;
+  mrb_int len, olen;
+  mrb_value string;
+  mrb_int flags;
+
+  ptr = StringIO(self);
+  string = stringio_iv_get(string);
+  flags = mrb_fixnum(stringio_iv_get(flags));
+
+  if ((flags & FMODE_WRITABLE) != FMODE_WRITABLE)
+    mrb_raise(mrb, E_IOERROR, "not opened for writing");
+
+  len = RSTRING_LEN(str);
+  if (len == 0)
+    return 0;
+  check_modifiable(mrb, self);
+  olen = RSTRING_LEN(string);
+  if (flags & FMODE_APPEND) {
+    ptr->pos = olen;
+  }
+  if (ptr->pos == olen) {
+    mrb_str_append(mrb, string, str);
+  } else {
+    strio_extend(mrb, self, ptr->pos, len);
+    memmove(RSTRING_PTR(string) + ptr->pos, RSTRING_PTR(str), len);
+  }
+  ptr->pos += len;
+  return len;
+}
+
+static mrb_value
+stringio_write(mrb_state *mrb, mrb_value self)
+{
+  mrb_value str;
+
+  mrb_get_args(mrb, "o", &str);
+  /* the argument's to_s runs Ruby, which may reopen this very stream: the
+     stream is read only after it */
+  if (!mrb_string_p(str))
+    str = mrb_obj_as_string(mrb, str);
+  return mrb_int_value(mrb, strio_write(mrb, self, str));
+}
+
 /* An Integer writes its low byte, a String its first character */
 static mrb_value
 stringio_putc(mrb_state *mrb, mrb_value self)
@@ -493,47 +540,9 @@ stringio_putc(mrb_state *mrb, mrb_value self)
     char c = (char)(mrb_int(mrb, obj) & 0xff);
     str = mrb_str_new(mrb, &c, 1);
   }
-  mrb_funcall(mrb, self, "write", 1, str);
+  /* the stream itself, not a write method of a subclass, as in CRuby */
+  strio_write(mrb, self, str);
   return obj;
-}
-
-static mrb_value
-stringio_write(mrb_state *mrb, mrb_value self)
-{
-  struct StringIO *ptr;
-  mrb_int len, olen;
-  mrb_value str = mrb_nil_value();
-  mrb_value string;
-  mrb_int flags;
-
-  mrb_get_args(mrb, "o", &str);
-  /* the argument's to_s runs Ruby, which may reopen this very stream: the
-     stream is read only after it */
-  if (!mrb_string_p(str))
-    str = mrb_obj_as_string(mrb, str);
-  ptr = StringIO(self);
-  string = stringio_iv_get(string);
-  flags = mrb_fixnum(stringio_iv_get(flags));
-
-  if ((flags & FMODE_WRITABLE) != FMODE_WRITABLE)
-    mrb_raise(mrb, E_IOERROR, "not opened for writing");
-
-  len = RSTRING_LEN(str);
-  if (len == 0)
-    return mrb_fixnum_value(0);
-  check_modifiable(mrb, self);
-  olen = RSTRING_LEN(string);
-  if (flags & FMODE_APPEND) {
-    ptr->pos = olen;
-  }
-  if (ptr->pos == olen) {
-    mrb_str_append(mrb, string, str);
-  } else {
-    strio_extend(mrb, self, ptr->pos, len);
-    memmove(RSTRING_PTR(string) + ptr->pos, RSTRING_PTR(str), len);
-  }
-  ptr->pos += len;
-  return mrb_int_value(mrb, len);
 }
 
 /* The bytes of the UTF-8 character at p, as CRuby reads it: a byte that

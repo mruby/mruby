@@ -935,3 +935,15 @@ assert 'StringIO#gets reads nothing for a limit of 0 given with a separator' do
   assert_equal "", io.gets("b", 0)
   assert_equal "", io.readline("b", 0)
 end
+
+assert 'StringIO#putc writes to the stream without calling write' do
+  c = Class.new(StringIO) do
+    def write(*)
+      raise "write called"
+    end
+  end
+  f = c.new(+"")
+  f.putc "a"
+  f.putc 0x62
+  assert_equal "ab", f.string
+end
