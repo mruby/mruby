@@ -202,12 +202,14 @@ encoding decides what a read answers, so `"rb:UTF-8"` reads UTF-8 strings.
 `IO.read`, `IO.write`, `IO.readlines` and `File.foreach` hand these options
 to the open.
 
-`IO#set_encoding` changes the encoding of an open stream in the same way.
-`BINARY` and `ASCII-8BIT` put the stream in binary mode, and `UTF-8` and
-`US-ASCII` take it out of binary mode. `nil` names no encoding again. A name
-that mruby does not read is ignored with a warning, as CRuby ignores a name
-it does not know. mruby converts nothing on read, so the method ignores the
-internal encoding and the keyword options.
+`IO#set_encoding` changes what the reads of an open stream return.
+`BINARY` and `ASCII-8BIT` make them return binary strings, and `UTF-8` and
+`US-ASCII` make them return UTF-8 strings. `nil` names no encoding again. A
+name that mruby does not read is ignored with a warning, as CRuby ignores a
+name it does not know. mruby converts nothing on read, so the method ignores
+the internal encoding and the keyword options. As in CRuby, the method does
+not change the line ending translation of the descriptor (Windows), and
+`BOM|` skips no byte order mark. Only an open does these.
 
 `IO#external_encoding` returns `Encoding::BINARY` for a stream in binary
 mode and `Encoding::UTF_8` for other streams. As in CRuby, it returns `nil`

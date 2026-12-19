@@ -166,6 +166,14 @@ assert('IO#set_encoding') do
     f.set_encoding(nil)
     assert_nil f.external_encoding
   end
+  # as in CRuby, "BOM|" skips no byte order mark here: only an open does
+  File.open($mrbtest_io_wfname, "wb") { |f| f.write "\xEF\xBB\xBFA" }
+  File.open($mrbtest_io_wfname) do |f|
+    f.set_encoding("BOM|UTF-8")
+    assert_equal 4, f.read.bytesize
+  end
+  File.open($mrbtest_io_wfname, "r:BOM|UTF-8") { |f| assert_equal "A", f.read }
+  File.open($mrbtest_io_wfname, "w") {}  # other tests expect it empty
   f = File.open($mrbtest_io_rfname)
   f.close
   assert_raise(IOError) { f.set_encoding("UTF-8") }

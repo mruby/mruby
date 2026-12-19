@@ -2349,12 +2349,15 @@ io_enc_known_p(const char *p, mrb_int len)
  *   ios.set_encoding(ext_enc, int_enc)   -> ios
  *
  * Sets the encoding the stream reads. mruby reads UTF-8 and binary only.
- * ASCII-8BIT and BINARY put the stream in binary mode, as #binmode does.
- * UTF-8 and US-ASCII take it out of binary mode, as the mode "rb:UTF-8"
- * leaves it. nil names no encoding again. A name that mruby does not read
- * is ignored with a warning, as CRuby ignores a name it does not know.
- * mruby converts nothing on read, so the internal encoding and the
- * keyword options are taken and ignored.
+ * ASCII-8BIT and BINARY make reads return binary strings, and UTF-8 and
+ * US-ASCII make them return UTF-8 strings. nil names no encoding again.
+ * A name that mruby does not read is ignored with a warning, as CRuby
+ * ignores a name it does not know. mruby converts nothing on read, so the
+ * internal encoding and the keyword options are taken and ignored.
+ *
+ * As in CRuby, the method leaves the line ending translation of the
+ * descriptor (Windows) as it is, and "BOM|" skips no byte order mark:
+ * only an open does these.
  *
  *   f = File.open("f")
  *   f.set_encoding("BINARY")
@@ -2385,7 +2388,6 @@ io_set_encoding(mrb_state *mrb, mrb_value io)
   io_enc_parse(p, len, &named, &binary, &bom);
   fptr->enc_named = 1;
   fptr->binmode = binary;
-  if (binary) io_fd_binmode(fptr);
   return io;
 }
 
