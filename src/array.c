@@ -905,6 +905,39 @@ mrb_ary_pop(mrb_state *mrb, mrb_value ary)
   return ARY_PTR(a)[len-1];
 }
 
+/*
+ *  call-seq:
+ *     array.pop    -> obj or nil
+ *     array.pop(n) -> new_array
+ *
+ *  Removes and returns the last element of the array, or nil when it is
+ *  empty. With n, removes the last n elements and returns them in a new
+ *  array, in their order; all of them when the array has fewer.
+ *
+ *     a = [1, 2, 3, 4]
+ *     a.pop     #=> 4
+ *     a.pop(2)  #=> [2, 3]
+ *     a         #=> [1]
+ */
+static mrb_value
+mrb_ary_pop_m(mrb_state *mrb, mrb_value self)
+{
+  if (mrb_get_argc(mrb) == 0) {
+    return mrb_ary_pop(mrb, self);
+  }
+
+  mrb_int n = mrb_as_int(mrb, mrb_get_arg1(mrb));
+  struct RArray *a = mrb_ary_ptr(self);
+  mrb_int len = ARY_LEN(a);
+
+  ary_modify_check(mrb, a);
+  if (n < 0) mrb_raise(mrb, E_ARGUMENT_ERROR, "negative array size");
+  if (n > len) n = len;
+  mrb_value val = mrb_ary_new_from_values(mrb, n, ARY_PTR(a)+len-n);
+  ARY_SET_LEN(a, len-n);
+  return val;
+}
+
 #define ARY_SHIFT_SHARED_MIN 10
 
 /**
@@ -2672,7 +2705,7 @@ static const mrb_mt_entry array_rom_entries[] = {
   MRB_MT_ENTRY(mrb_ary_join_m,       MRB_SYM(join),            MRB_ARGS_OPT(1)),                   /* 15.2.12.5.17 */
   MRB_MT_ENTRY(mrb_ary_last,         MRB_SYM(last),            MRB_ARGS_OPT(1)),                   /* 15.2.12.5.18 */
   MRB_MT_ENTRY(mrb_ary_size,         MRB_SYM(length),          MRB_ARGS_NONE()),                   /* 15.2.12.5.19 */
-  MRB_MT_ENTRY(mrb_ary_pop,          MRB_SYM(pop),             MRB_ARGS_NONE()),                   /* 15.2.12.5.21 */
+  MRB_MT_ENTRY(mrb_ary_pop_m,        MRB_SYM(pop),             MRB_ARGS_OPT(1)),                   /* 15.2.12.5.21 */
   MRB_MT_ENTRY(mrb_ary_push_m,       MRB_SYM(push),            MRB_ARGS_ANY()),                    /* 15.2.12.5.22 */
   MRB_MT_ENTRY(mrb_ary_replace_m,    MRB_SYM(replace),         MRB_ARGS_REQ(1)),                   /* 15.2.12.5.23 */
   MRB_MT_ENTRY(mrb_ary_reverse,      MRB_SYM(reverse),         MRB_ARGS_NONE()),                   /* 15.2.12.5.24 */

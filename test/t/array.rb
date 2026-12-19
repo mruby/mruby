@@ -477,6 +477,31 @@ assert('Array#pop', '15.2.12.5.21') do
   assert_equal(3, b)
 
   assert_raise(FrozenError) { [].freeze.pop }
+
+  # Array#pop with argument
+  assert_equal([], [].pop(1))
+
+  a = [1,2,3,4]
+  b = a.pop(2)
+  assert_equal([1,2], a)
+  assert_equal([3,4], b)
+
+  a = [1,2]
+  b = a.pop(5)
+  assert_equal([], a)
+  assert_equal([1,2], b)
+
+  a = [1,2,3]
+  assert_equal([], a.pop(0))
+  assert_equal([1,2,3], a)
+
+  a = [1,2,3,4,5,6,7,8,9,10,11,12]
+  a.shift(2) # a shares its buffer now
+  assert_equal([11,12], a.pop(2))
+  assert_equal([3,4,5,6,7,8,9,10], a)
+
+  assert_raise(ArgumentError) { [1].pop(-1) }
+  assert_raise(FrozenError) { [1].freeze.pop(0) }
 end
 
 assert('Array#push', '15.2.12.5.22') do
