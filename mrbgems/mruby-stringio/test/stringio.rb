@@ -198,6 +198,25 @@ assert 'read_nonblock_no_exceptions' do
   assert_equal("\u3042\u3044", f.read_nonblock(f.size, s))
 end
 
+assert 'StringIO#read_nonblock leaves its options unchanged' do
+  options = {}
+  stream = StringIO.new("a")
+  assert_equal "a", stream.read_nonblock(1, options)
+  assert_equal({}, options)
+
+  stream.rewind
+  assert_equal "a", stream.read_nonblock(1, {}.freeze)
+
+  options = { ignored: false }.freeze
+  stream.rewind
+  assert_equal "a", stream.read_nonblock(1, options)
+  assert_equal "", stream.read_nonblock(0, options)
+  assert_raise(EOFError) { stream.read_nonblock(1, options) }
+  assert_raise(EOFError) { stream.read_nonblock(1, { exception: true }.freeze) }
+  assert_nil stream.read_nonblock(1, { exception: false }.freeze)
+  assert_equal({ ignored: false }, options)
+end
+
 assert 'StringIO#sysread' do
   strio = StringIO.new("test")
   assert_equal "tes", strio.sysread(3)
