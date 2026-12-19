@@ -388,6 +388,7 @@ io_alloc(mrb_state *mrb)
   fptr->is_socket = 0;
   fptr->close_fd = 1;
   fptr->close_fd2 = 1;
+  fptr->binmode = 0;
   return fptr;
 }
 

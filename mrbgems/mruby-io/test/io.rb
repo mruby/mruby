@@ -93,6 +93,14 @@ assert('IO#binmode reads line endings as they are') do
   File.open($mrbtest_io_wfname, "w") {}  # other tests expect it empty
 end
 
+assert('the streams of IO.pipe start out of binary mode') do
+  r, w = IO.pipe
+  assert_false r.binmode?
+  assert_false w.binmode?
+  r.close
+  w.close
+end
+
 assert('IO reads return byte strings in binary mode and by length') do
   skip unless "\u3042".length == 1   # a UTF-8 build tells the two apart
   data = "a\u00e9\nb\u00e9\n"           # each \u00e9 is two bytes
