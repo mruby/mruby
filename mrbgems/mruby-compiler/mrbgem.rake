@@ -37,7 +37,14 @@ MRuby::Gem::Specification.new('mruby-compiler') do |spec|
   cc.defines << 'MRC_PRISM_LIBC' if build.cxx_abi_enabled?
   cc.defines << 'MRC_DEBUG' if cc.has_define?('MRB_DEBUG')
   unless cc.defines.include?('MRC_DEBUG')
-    cc.defines << 'PRISM_BUILD_MINIMAL'
+    if cc.defines.include?('MRC_PRISM_SERIALIZATION')
+      # A build that binds Prism to Ruby keeps the serialization API (the
+      # format of Prism::Serialize) and leaves out the rest, as
+      # PRISM_BUILD_MINIMAL does.
+      cc.defines += %w(PRISM_EXCLUDE_JSON PRISM_EXCLUDE_PRETTYPRINT)
+    else
+      cc.defines << 'PRISM_BUILD_MINIMAL'
+    end
     # Prism's encoding.c does not include prism/excludes.h, so
     # PRISM_BUILD_MINIMAL alone leaves every encoding table in. The empty
     # value matches the definition in excludes.h.
