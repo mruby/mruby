@@ -81,12 +81,10 @@ class StringIO
   end
 
   def read_nonblock(*args)
-    option = { exception: true }
+    exception = true
     if Hash === args.last
-      option = args.pop
-      if !option.key?(:exception)
-        option[:exception] = true
-      end
+      options = args.pop
+      exception = options[:exception] if options.key?(:exception)
     end
 
     if args.length == 0
@@ -95,7 +93,7 @@ class StringIO
 
     str = read(*args)
     if str.nil?
-      if option[:exception]
+      if exception
         raise EOFError, "end of file reached"
       else
         nil
