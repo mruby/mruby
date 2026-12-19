@@ -963,9 +963,9 @@ assert('String.new with capacity:') do
   assert_raise(ArgumentError) { String.new("abc", foo: 1) }
 end
 
-assert('String.new with encoding: needs mruby-encoding') do
+assert('String.new with encoding: is an unknown keyword without mruby-encoding') do
   skip "mruby-encoding is in this build" if "".respond_to?(:force_encoding)
-  assert_raise(NotImplementedError) { String.new("abc", encoding: "BINARY") }
+  assert_raise(ArgumentError) { String.new("abc", encoding: "BINARY") }
 end
 
 assert('String#initialize_copy', '15.2.10.5.24') do

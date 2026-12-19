@@ -3123,50 +3123,51 @@ mrb_str_replace(mrb_state *mrb, mrb_value str)
   return mrb_str_replace_str(mrb, mrb_str_ptr(str), mrb_str_ptr(str2));
 }
 
-/* 15.2.10.5.23 */
-/*
- *  call-seq:
- *     String.new(str="", encoding: enc, capacity: size)   => new_str
- *
- *  Returns a new string object containing a copy of *str*.
- *
- *  With encoding:, the new string has that encoding, as
- *  String#force_encoding gives it; this needs mruby-encoding. With
- *  capacity:, the string reserves room for that many bytes.
- *
- *     String.new("abc", encoding: "BINARY").encoding  #=> "ASCII-8BIT"
- *     String.new(capacity: 1024)                       #=> ""
- */
-static mrb_value
-mrb_str_init(mrb_state *mrb, mrb_value self)
+MRB_API void
+mrb_str_initialize(mrb_state *mrb, mrb_value self, mrb_value orig, mrb_value capacity)
 {
-  mrb_value str2;
-  mrb_sym kw_names[] = { MRB_SYM(encoding), MRB_SYM(capacity) };
-  mrb_value kw_values[2] = { mrb_undef_value(), mrb_undef_value() };
-  mrb_kwargs kw = { 2, 0, kw_names, kw_values, NULL };
-  /* the keyword form allocates a Hash even when there are no keywords */
-  mrb_int argc = mrb->c->ci->kw ? mrb_get_args(mrb, "|S:", &str2, &kw)
-                                : mrb_get_args(mrb, "|S", &str2);
-
-  if (argc == 0) {
-    str2 = mrb_str_new(mrb, 0, 0);
-  }
   struct RString *s = mrb_str_ptr(self);
-  mrb_str_replace_str(mrb, s, mrb_str_ptr(str2));
-  if (!mrb_undef_p(kw_values[1])) {
+  if (mrb_undef_p(orig)) {
+    orig = mrb_str_new(mrb, 0, 0);
+  }
+  mrb_str_replace_str(mrb, s, mrb_str_ptr(orig));
+  if (!mrb_undef_p(capacity)) {
     /* a size at or below the length reserves nothing, as in CRuby */
-    mrb_int capa = mrb_as_int(mrb, kw_values[1]);
+    mrb_int capa = mrb_as_int(mrb, capacity);
     if (capa > RSTR_LEN(s)) {
       mrb_str_modify(mrb, s);
       if (capa > RSTR_CAPA(s)) resize_capa(mrb, s, capa);
     }
   }
-  if (!mrb_undef_p(kw_values[0])) {
-    if (!mrb_respond_to(mrb, self, MRB_SYM(force_encoding))) {
-      mrb_raise(mrb, E_NOTIMP_ERROR, "mruby-encoding required for encoding:");
-    }
-    mrb_funcall_id(mrb, self, MRB_SYM(force_encoding), 1, kw_values[0]);
+}
+
+/* 15.2.10.5.23 */
+/*
+ *  call-seq:
+ *     String.new(str="", capacity: size)   => new_str
+ *
+ *  Returns a new string object containing a copy of *str*.
+ *
+ *  With capacity:, the string reserves room for that many bytes.
+ *  mruby-encoding adds the encoding: keyword.
+ *
+ *     String.new(capacity: 1024)   #=> ""
+ */
+static mrb_value
+mrb_str_init(mrb_state *mrb, mrb_value self)
+{
+  mrb_value orig = mrb_undef_value();
+  mrb_sym kw_names[] = { MRB_SYM(capacity) };
+  mrb_value kw_values[1] = { mrb_undef_value() };
+  mrb_kwargs kw = { 1, 0, kw_names, kw_values, NULL };
+  /* the keyword form allocates a Hash even when there are no keywords */
+  if (mrb->c->ci->kw) {
+    mrb_get_args(mrb, "|S:", &orig, &kw);
   }
+  else {
+    mrb_get_args(mrb, "|S", &orig);
+  }
+  mrb_str_initialize(mrb, self, orig, kw_values[0]);
   return self;
 }
 
@@ -4755,7 +4756,7 @@ static const mrb_mt_entry string_rom_entries[] = {
   MRB_MT_ENTRY(mrb_str_hash_m,          MRB_SYM(hash),            MRB_ARGS_NONE()),                   /* 15.2.10.5.20 */
   MRB_MT_ENTRY(mrb_str_include,         MRB_SYM_Q(include),       MRB_ARGS_REQ(1)),                   /* 15.2.10.5.21 */
   MRB_MT_ENTRY(mrb_str_index_m,         MRB_SYM(index),           MRB_ARGS_ARG(1,1)),                 /* 15.2.10.5.22 */
-  MRB_MT_ENTRY(mrb_str_init,            MRB_SYM(initialize),      MRB_ARGS_OPT(1) | MRB_ARGS_KEY(2,0) | MRB_MT_PRIVATE),  /* 15.2.10.5.23 */
+  MRB_MT_ENTRY(mrb_str_init,            MRB_SYM(initialize),      MRB_ARGS_OPT(1) | MRB_ARGS_KEY(1,0) | MRB_MT_PRIVATE),  /* 15.2.10.5.23 */
   MRB_MT_ENTRY(mrb_str_replace,         MRB_SYM(initialize_copy), MRB_ARGS_REQ(1) | MRB_MT_PRIVATE),  /* 15.2.10.5.24 */
   MRB_MT_ENTRY(mrb_str_intern,          MRB_SYM(intern),          MRB_ARGS_NONE()),                   /* 15.2.10.5.25 */
   MRB_MT_ENTRY(mrb_str_size,            MRB_SYM(length),          MRB_ARGS_NONE()),                   /* 15.2.10.5.26 */

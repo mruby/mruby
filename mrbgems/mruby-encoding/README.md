@@ -30,6 +30,10 @@ A module (not a class, unlike standard Ruby) that holds encoding constants.
 
 ### `String` Methods
 
+- `String.new(string = "", encoding: encoding_name, capacity: size) -> string`
+  - Adds the `encoding:` keyword to `String.new` of the core, which takes `capacity:` only.
+  - The new string has the encoding, as `force_encoding` gives it.
+  - Raises an `ArgumentError` if an unsupported encoding name is provided.
 - `string.valid_encoding? -> true or false`
   - Returns `true` if the string is correctly encoded (particularly useful for UTF-8 strings). For `ASCII-8BIT` strings, it generally returns `true`.
 - `string.encoding -> EncodingConstant`

@@ -660,6 +660,15 @@ assert('String.new with encoding:') do
   assert_equal Encoding::BINARY, s.encoding
   assert_raise(ArgumentError) { String.new("abc", encoding: "nope") }
   assert_raise(TypeError) { String.new("abc", encoding: nil) }
+  assert_raise(ArgumentError) { String.new("abc", encoding: "BINARY", foo: 1) }
+  # capacity: is still taken
+  s = String.new("abc", encoding: Encoding::UTF_8, capacity: 1024)
+  assert_equal "abc", s
+  assert_raise(TypeError) { String.new(capacity: nil, encoding: "BINARY") }
+  # without keywords, as before
+  assert_equal "abc", String.new("abc")
+  assert_equal "", String.new
+  assert_equal Encoding::UTF_8, String.new.encoding
   if UTF8STRING
     # the source string keeps its encoding
     src = "\u3042"

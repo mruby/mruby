@@ -356,6 +356,20 @@ MRB_API mrb_value mrb_obj_as_string(mrb_state *mrb, mrb_value obj);
 MRB_API mrb_value mrb_str_resize(mrb_state *mrb, mrb_value str, mrb_int len);
 
 /**
+ * Initializes a string as String#initialize does.
+ *
+ * For a gem that defines String#initialize with more keywords
+ * (mruby-encoding takes encoding:), and leaves the rest here.
+ *
+ * @param mrb The current mruby state.
+ * @param self The string to initialize.
+ * @param orig The string to copy, or undef for an empty string.
+ * @param capacity The number of bytes to reserve (converted with to_int),
+ *        or undef to reserve nothing more.
+ */
+MRB_API void mrb_str_initialize(mrb_state *mrb, mrb_value self, mrb_value orig, mrb_value capacity);
+
+/**
  * Returns a sub string.
  *
  * Example:
