@@ -683,6 +683,64 @@ assert('Module#public_instance_method') do
   assert_raise(NameError) { c.public_instance_method(:missing) }
 end
 
+assert('Kernel#public_method') do
+  c = Class.new do
+    def pub; :pub; end
+    def priv; :priv; end
+    private :priv
+    def prot; :prot; end
+    protected :prot
+  end
+  o = c.new
+  def o.sing; :sing; end
+  assert_equal :pub, o.public_method(:pub).call
+  assert_equal :sing, o.public_method(:sing).call
+  assert_equal "1", 1.public_method(:to_s).call
+  e = assert_raise(NameError) { o.public_method(:priv) }
+  assert_equal :priv, e.name
+  assert_raise(NameError) { o.public_method(:prot) }
+  e = assert_raise(NameError) { o.public_method(:missing) }
+  assert_equal :missing, e.name
+  e = assert_raise(NameError) { o.method(:missing) }
+  assert_equal :missing, e.name
+  assert_raise(NameError) { public_method(:puts) }
+end
+
+assert('Kernel#public_method with respond_to_missing?') do
+  c = Class.new do
+    def respond_to_missing?(name, include_private)
+      name == :shown || (name == :hidden && include_private)
+    end
+    def method_missing(name, *args)
+      name
+    end
+  end
+  o = c.new
+  assert_equal :shown, o.public_method(:shown).call
+  # a method respond_to_missing? answers for only with include_private
+  e = assert_raise(NameError) { o.public_method(:hidden) }
+  assert_equal :hidden, e.name
+  assert_equal :hidden, o.method(:hidden).call
+
+  # the hook is asked once: false for public_method, true for method
+  c = Class.new do
+    attr_reader :calls
+    def respond_to_missing?(name, include_private)
+      (@calls ||= []) << include_private
+      name == :shown
+    end
+    def method_missing(name, *args)
+      name
+    end
+  end
+  o = c.new
+  o.public_method(:shown)
+  assert_equal [false], o.calls
+  o = c.new
+  o.method(:shown)
+  assert_equal [true], o.calls
+end
+
 assert('Module#define_method with a Method or UnboundMethod') do
   a = Class.new do
     def orig(x) x * 2 end

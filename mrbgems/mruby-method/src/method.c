@@ -632,8 +632,11 @@ method_to_s(mrb_state *mrb, mrb_value self)
   return str;
 }
 
+/* `include_private` is what respond_to_missing? is asked with when no
+   method is defined: true for Kernel#method, false for
+   Kernel#public_method, as in CRuby. The hook is asked once. */
 static mrb_bool
-search_method_owner(mrb_state *mrb, struct RClass *c, mrb_value obj, mrb_sym name, struct RClass **owner, const struct RProc **proc, mrb_bool unbound)
+search_method_owner(mrb_state *mrb, struct RClass *c, mrb_value obj, mrb_sym name, struct RClass **owner, const struct RProc **proc, mrb_bool unbound, mrb_bool include_private)
 {
   *owner = c;
   *proc = method_search_vm(mrb, owner, name);
@@ -644,7 +647,7 @@ search_method_owner(mrb_state *mrb, struct RClass *c, mrb_value obj, mrb_sym nam
     if (!mrb_respond_to(mrb, obj, MRB_SYM_Q(respond_to_missing))) {
       return FALSE;
     }
-    mrb_value ret = mrb_funcall_argv2(mrb, obj, MRB_SYM_Q(respond_to_missing), mrb_symbol_value(name), mrb_true_value());
+    mrb_value ret = mrb_funcall_argv2(mrb, obj, MRB_SYM_Q(respond_to_missing), mrb_symbol_value(name), mrb_bool_value(include_private));
     if (!mrb_test(ret)) {
       return FALSE;
     }
@@ -660,17 +663,17 @@ singleton_method_error(mrb_state *mrb, mrb_sym name, mrb_value obj)
 }
 
 static mrb_value
-method_alloc(mrb_state *mrb, struct RClass *c, mrb_value obj, mrb_sym name, mrb_bool unbound, mrb_bool singleton)
+method_alloc_with(mrb_state *mrb, struct RClass *c, mrb_value obj, mrb_sym name, mrb_bool unbound, mrb_bool singleton, mrb_bool include_private)
 {
   struct RClass *owner;
   const struct RProc *proc;
 
-  if (!search_method_owner(mrb, c, obj, name, &owner, &proc, unbound)) {
+  if (!search_method_owner(mrb, c, obj, name, &owner, &proc, unbound, include_private)) {
     if (singleton) {
       singleton_method_error(mrb, name, obj);
     }
     else {
-      mrb_raisef(mrb, E_NAME_ERROR, "undefined method '%n' for class '%C'", name, c);
+      mrb_name_error(mrb, name, "undefined method '%n' for class '%C'", name, c);
     }
   }
   if (singleton && (owner->tt != MRB_TT_SCLASS && owner->tt != MRB_TT_ICLASS)) {
@@ -687,6 +690,12 @@ method_alloc(mrb_state *mrb, struct RClass *c, mrb_value obj, mrb_sym name, mrb_
   mrb_obj_iv_set(mrb, me, MRB_SYM(_klass), mrb_obj_value(c));
 
   return mrb_obj_value(me);
+}
+
+static mrb_value
+method_alloc(mrb_state *mrb, struct RClass *c, mrb_value obj, mrb_sym name, mrb_bool unbound, mrb_bool singleton)
+{
+  return method_alloc_with(mrb, c, obj, name, unbound, singleton, TRUE);
 }
 
 /*
@@ -759,6 +768,35 @@ mrb_kernel_singleton_method(mrb_state *mrb, mrb_value self)
 
   struct RClass *c = mrb_class(mrb, self);
   return method_alloc(mrb, c, self, name, FALSE, TRUE);
+}
+
+/*
+ *  call-seq:
+ *     obj.public_method(sym)    -> method
+ *
+ *  Like method, for a public method only: NameError when the method is
+ *  private or protected.
+ *
+ *     1.public_method(:to_s).call   #=> "1"
+ *     public_method(:puts)          #=> NameError
+ */
+static mrb_value
+mrb_kernel_public_method(mrb_state *mrb, mrb_value self)
+{
+  mrb_sym name;
+
+  mrb_get_args(mrb, "n", &name);
+
+  struct RClass *c = mrb_class(mrb, self);
+  struct RClass *found = c;
+  mrb_method_t m = mrb_method_search_vm(mrb, &found, name);
+  if (!MRB_METHOD_UNDEF_P(m) && MRB_METHOD_VISIBILITY(m) != MRB_METHOD_PUBLIC_FL) {
+    mrb_name_error(mrb, name, "method '%n' for class '%C' is %s", name, c,
+                   MRB_METHOD_VISIBILITY(m) == MRB_METHOD_PRIVATE_FL ? "private" : "protected");
+  }
+  /* a method respond_to_missing? answers for counts only when it is
+     public: the hook is asked without include_private */
+  return method_alloc_with(mrb, c, self, name, FALSE, FALSE, FALSE);
 }
 
 /*
@@ -987,6 +1025,7 @@ mrb_mruby_method_gem_init(mrb_state* mrb)
   MRB_MT_INIT_ROM(mrb, method, method_mtd_rom_entries);
   mrb_define_method_id(mrb, mrb->kernel_module, MRB_SYM(method), mrb_kernel_method, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, mrb->kernel_module, MRB_SYM(singleton_method), mrb_kernel_singleton_method, MRB_ARGS_REQ(1));
+  mrb_define_method_id(mrb, mrb->kernel_module, MRB_SYM(public_method), mrb_kernel_public_method, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, mrb->module_class, MRB_SYM(instance_method), mrb_module_instance_method, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, mrb->module_class, MRB_SYM(public_instance_method), mrb_module_public_instance_method, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, mrb->module_class, MRB_SYM(define_method), mrb_module_define_method, MRB_ARGS_ARG(1,1));
