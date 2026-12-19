@@ -651,6 +651,28 @@ assert('String#encoding') do
   end
 end
 
+assert('String.new with encoding:') do
+  s = String.new("abc", encoding: Encoding::BINARY)
+  assert_equal "abc", s
+  assert_equal Encoding::BINARY, s.encoding
+  assert_equal Encoding::BINARY, String.new(encoding: "BINARY").encoding
+  s = String.new("abc", encoding: "BINARY", capacity: 100)
+  assert_equal Encoding::BINARY, s.encoding
+  assert_raise(ArgumentError) { String.new("abc", encoding: "nope") }
+  assert_raise(TypeError) { String.new("abc", encoding: nil) }
+  if UTF8STRING
+    # the source string keeps its encoding
+    src = "\u3042"
+    s = String.new(src, encoding: Encoding::BINARY)
+    assert_equal 3, s.size
+    assert_equal Encoding::UTF_8, src.encoding
+    assert_equal 1, src.size
+    s = String.new("\u3042".b, encoding: Encoding::UTF_8)
+    assert_equal Encoding::UTF_8, s.encoding
+    assert_equal 1, s.size
+  end
+end
+
 assert('String#encoding survives a copy') do
   # A copy holds the same bytes, so it is byte-indexed exactly when the string
   # it copies is. The copy used to come back UTF-8, which made `size` and every
