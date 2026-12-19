@@ -364,8 +364,8 @@ MRB_API mrb_value mrb_str_resize(mrb_state *mrb, mrb_value str, mrb_int len);
  * @param mrb The current mruby state.
  * @param self The string to initialize.
  * @param orig The string to copy, or undef for an empty string.
- * @param capacity The number of bytes to reserve (converted with to_int),
- *        or undef to reserve nothing more.
+ * @param capacity The number of bytes to reserve (an Integer, or a Float
+ *        truncated to one; no to_int), or undef to reserve nothing more.
  */
 MRB_API void mrb_str_initialize(mrb_state *mrb, mrb_value self, mrb_value orig, mrb_value capacity);
 
