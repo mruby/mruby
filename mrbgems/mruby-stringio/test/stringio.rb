@@ -375,10 +375,29 @@ assert 'StringIO#reopen' do
 end
 
 assert 'reopen with dup' do
+  # CRuby shares the string between a stream and its dup, so a reopen of
+  # one moves the other too. mruby keeps the string of each stream on its
+  # own and the reopen leaves the other as it was.
   f = StringIO.new("foo\nbar\nbaz\n")
   assert_equal("foo\n", f.gets)
-  f.dup.reopen("qux\nquux\nquuux\n")
-  assert_equal("qux\n", f.gets)
+  d = f.dup
+  d.reopen("qux\nquux\nquuux\n")
+  assert_equal("qux\n", d.gets)
+  assert_equal("bar\n", f.gets)
+end
+
+assert 'StringIO#reopen leaves the old string as it was' do
+  s = "abc"
+  f = StringIO.new(s)
+  f.reopen("xyz")
+  assert_equal "abc", s
+  assert_equal "xyz", f.read
+
+  # the old string may be frozen
+  f = StringIO.new("lit".freeze)
+  f.reopen("x")
+  assert_equal "x", f.string
+  assert_raise(FrozenError) { StringIO.new("y").freeze.reopen("x") }
 end
 
 assert 'StringIO#readchar' do
@@ -787,7 +806,8 @@ end
 assert 'StringIO#reopen checks its arguments' do
   assert_raise(TypeError) { StringIO.new("a").reopen(42) }
   assert_raise(TypeError) { StringIO.new("a").reopen(42, "r") }
-  assert_raise(ArgumentError) { StringIO.new("a").reopen("a", "r", "x") }
+  e = assert_raise(ArgumentError) { StringIO.new("a").reopen("a", "r", "x") }
+  assert_equal "wrong number of arguments (given 3, expected 0..2)", e.message
 end
 
 assert 'StringIO#gets checks the limit type' do

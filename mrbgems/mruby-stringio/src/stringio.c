@@ -227,7 +227,7 @@ strio_init(mrb_state *mrb, mrb_value self, mrb_int argc, mrb_value *argv)
       mode = argv[1];
       break;
     default:
-      mrb_raisef(mrb, E_ARGUMENT_ERROR, "wrong number of arguments (given %S, expected 1..2)", argc);
+      mrb_raisef(mrb, E_ARGUMENT_ERROR, "wrong number of arguments (given %i, expected 0..2)", argc);
       break;
   }
   if (mrb_nil_p(string)) {
@@ -251,19 +251,19 @@ strio_init(mrb_state *mrb, mrb_value self, mrb_int argc, mrb_value *argv)
     flags &= ~FMODE_TRUNC;
   }
 
+  /* a reopen takes the new string in place of the old one, which stays as
+     it was, and leaves a stream that shared its state by dup as it was */
   ptr = (struct StringIO*)DATA_PTR(self);
-  if (ptr) {
-    /* reopen */
-    mrb_funcall(mrb, mrb_iv_get(mrb, self, MRB_IVSYM(string)), "replace", 1, string);
-  } else {
-    /* initialize */
-    ptr = stringio_alloc(mrb);
-    mrb_iv_set(mrb, self, MRB_IVSYM(string), string);
+  if (!ptr || ptr->count > 1) {
+    struct StringIO *nptr = stringio_alloc(mrb);
+    if (ptr) ptr->count--;
+    ptr = nptr;
   }
+  mrb_data_init(self, ptr, &mrb_stringio_type);
+  mrb_iv_set(mrb, self, MRB_IVSYM(string), string);
   ptr->lineno = 0;
   ptr->pos = 0;
   mrb_iv_set(mrb, self, MRB_IVSYM(flags), mrb_fixnum_value(flags));
-  mrb_data_init(self, ptr, &mrb_stringio_type);
 }
 
 static mrb_value
@@ -873,6 +873,8 @@ stringio_reopen(mrb_state *mrb, mrb_value self)
   mrb_value *argv;
 
   mrb_get_args(mrb, "*", &argv, &argc);
+  /* a frozen receiver raises before anything of it changes */
+  mrb_check_frozen(mrb, mrb_basic_ptr(self));
   if (argc == 1 && !(mrb_type(*argv) == MRB_TT_STRING)) {
     return stringio_copy(mrb, self, *argv);
   }
