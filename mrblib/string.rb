@@ -10,9 +10,13 @@ class String
   # Calls the given block for each line
   # and pass the respective line.
   #
-  # With chomp: true, each line is passed without its separator; for the
-  # separator "\n", a CR before it goes too, and in paragraph mode (an
-  # empty separator) all the newlines after the line.
+  # In paragraph mode (an empty separator), a paragraph ends where a line
+  # break ("\n" or "\r\n") follows another one, and the line breaks after
+  # it are skipped, as in CRuby.
+  #
+  # With chomp: true, each line is passed without its separator. For the
+  # separator "\n", a CR before it goes too. In paragraph mode, the two
+  # line breaks that end the paragraph go.
   #
   # ISO 15.2.10.5.15
   def each_line(separator = "\n", chomp: false, &block)
@@ -24,31 +28,54 @@ class String
     end
     raise TypeError unless String === separator
 
-    paragraph_mode = false
-    if separator.empty?
-      paragraph_mode = true
-      separator = "\n\n"
-    end
     start = 0
     string = dup
     self_len = self.bytesize
-    sep_len = separator.bytesize
 
-    crlf = chomp && separator == "\n"
-    while (pointer = string.byteindex(separator, start))
-      line_end = pointer
-      pointer += sep_len
-      # the line ends with its separator: in paragraph mode the newlines
-      # after it are skipped, not passed
-      line_stop = pointer
-      pointer += 1 while paragraph_mode && string.getbyte(pointer) == 10 # 10 == \n
-      if chomp
-        line_end -= 1 if crlf && start < line_end && string.getbyte(line_end - 1) == 13 # 13 == \r
-        yield(string.byteslice(start, line_end - start))
-      else
-        yield(string.byteslice(start, line_stop - start))
+    if separator.empty?
+      # the end of the line break at i, or nil when there is none
+      break_end = lambda do |i|
+        b = string.getbyte(i)
+        if b == 10 # 10 == \n
+          i + 1
+        elsif b == 13 && string.getbyte(i + 1) == 10 # 13 == \r
+          i + 2
+        end
       end
-      start = pointer
+      search = 0
+      while (newline = string.byteindex("\n", search))
+        line_stop = break_end.call(newline + 1)
+        unless line_stop
+          search = newline + 1
+          next
+        end
+        pointer = line_stop
+        while (after = break_end.call(pointer))
+          pointer = after
+        end
+        if chomp
+          line_end = newline
+          line_end -= 1 if start < line_end && string.getbyte(line_end - 1) == 13
+          yield(string.byteslice(start, line_end - start))
+        else
+          yield(string.byteslice(start, line_stop - start))
+        end
+        start = search = pointer
+      end
+    else
+      sep_len = separator.bytesize
+      crlf = chomp && separator == "\n"
+      while (pointer = string.byteindex(separator, start))
+        line_end = pointer
+        pointer += sep_len
+        if chomp
+          line_end -= 1 if crlf && start < line_end && string.getbyte(line_end - 1) == 13 # 13 == \r
+          yield(string.byteslice(start, line_end - start))
+        else
+          yield(string.byteslice(start, pointer - start))
+        end
+        start = pointer
+      end
     end
     return self if start == self_len
 

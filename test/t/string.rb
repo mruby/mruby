@@ -835,6 +835,22 @@ assert('String#each_line', '15.2.10.5.15') do
   n_list.clear
   "a\n\n\nb\n\nc".each_line("") { |line| n_list << line }
   assert_equal ["a\n\n", "b\n\n", "c"], n_list
+
+  # paragraph mode: a line break is "\n" or "\r\n", and a CR alone is not one
+  paragraphs = Proc.new do |str|
+    list = []
+    str.each_line("") { |line| list << line }
+    list
+  end
+  assert_equal ["a\r\n\r\n", "b"], paragraphs.call("a\r\n\r\nb")
+  assert_equal ["a\r\n\n", "b"], paragraphs.call("a\r\n\nb")
+  assert_equal ["a\n\r\n", "b"], paragraphs.call("a\n\r\nb")
+  assert_equal ["a\r\n\r\n", "b\n\n", "c"], paragraphs.call("a\r\n\r\n\r\nb\n\nc")
+  assert_equal ["a\r\n\r\n", "\rb"], paragraphs.call("a\r\n\r\n\rb")
+  assert_equal ["a\n\rb"], paragraphs.call("a\n\rb")
+  assert_equal ["a\r\nb"], paragraphs.call("a\r\nb")
+  assert_equal ["\n\n", "a"], paragraphs.call("\n\na")
+  assert_equal ["\n"], paragraphs.call("\n")
 end
 
 assert('String#each_line with chomp') do
@@ -847,6 +863,9 @@ assert('String#each_line with chomp') do
   assert_equal ["a", "b", "c"], lines.call("a\nb\r\nc\n")
   assert_equal ["a", "b", "c"], lines.call("a,b,c", ",")
   assert_equal ["a", "b", "c"], lines.call("a\n\n\nb\n\nc", "")
+  assert_equal ["a", "b", "c"], lines.call("a\r\n\r\n\r\nb\n\nc", "")
+  assert_equal ["a", "b"], lines.call("a\r\n\nb", "")
+  assert_equal ["", "a"], lines.call("\n\na", "")
   assert_equal ["a\nb"], lines.call("a\nb", nil)
   assert_equal ["a", "b"], lines.call("a\r\nb", "\r\n")
   # a CR alone ends no line

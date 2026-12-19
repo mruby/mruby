@@ -739,6 +739,8 @@ assert('String#lines with a separator and chomp') do
   assert_equal ["a,", "b,", "c"], "a,b,c".lines(",")
   assert_equal ["a", "b", "c"], "a,b,c".lines(",", chomp: true)
   assert_equal ["a\n\n", "b\n\n", "c"], "a\n\n\nb\n\nc".lines("")
+  assert_equal ["a\r\n\r\n", "b"], "a\r\n\r\nb".lines("")
+  assert_equal ["a", "b"], "a\r\n\r\nb".lines("", chomp: true)
   assert_equal ["a\nb"], "a\nb".lines(nil)
   # Reline's form (reline/line_editor.rb)
   assert_equal ["a", "b"], "a\nb\n".lines("\n").map { |l| l.chomp('') }
