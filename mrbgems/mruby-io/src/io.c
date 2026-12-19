@@ -205,9 +205,10 @@ io_enc_parse(const char *p, mrb_int len, mrb_bool *named, mrb_bool *binary, mrb_
    ("r:BINARY", "rb:UTF-8", or the encoding: or external_encoding: option),
    which decides, as in CRuby. `*fd_binary` tells whether the descriptor
    itself is put in binary mode (no newline conversion), which "b" and a
-   binary encoding do, and `*bom` whether a byte order mark is skipped. */
+   binary encoding do, `*bom` whether a byte order mark is skipped, and
+   `*enc_named` whether an encoding is named at all. */
 static mrb_bool
-io_mode_binary_p(mrb_state *mrb, mrb_value mode, mrb_value opt, mrb_bool *fd_binary, mrb_bool *bom)
+io_mode_binary_p(mrb_state *mrb, mrb_value mode, mrb_value opt, mrb_bool *fd_binary, mrb_bool *bom, mrb_bool *enc_named)
 {
   mrb_bool binary = FALSE, named = FALSE, enc_binary = FALSE;
 
@@ -234,6 +235,7 @@ io_mode_binary_p(mrb_state *mrb, mrb_value mode, mrb_value opt, mrb_bool *fd_bin
     }
   }
   *fd_binary = binary || enc_binary;
+  *enc_named = named;
   return named ? enc_binary : binary;
 }
 
@@ -388,6 +390,8 @@ io_alloc(mrb_state *mrb)
   fptr->is_socket = 0;
   fptr->close_fd = 1;
   fptr->close_fd2 = 1;
+  fptr->binmode = 0;
+  fptr->enc_named = 0;
   return fptr;
 }
 
@@ -640,6 +644,7 @@ io_init_copy(mrb_state *mrb, mrb_value copy)
   fptr_copy->sync = fptr_orig->sync;
   fptr_copy->is_socket = fptr_orig->is_socket;
   fptr_copy->binmode = fptr_orig->binmode;
+  fptr_copy->enc_named = fptr_orig->enc_named;
 
   io_init_buf(mrb, fptr_copy);
 
@@ -789,8 +794,8 @@ io_init(mrb_state *mrb, mrb_value io)
   }
   /* the lookups can run a Hash's default proc, which can initialize io
      again: ask them all before the struct below is freed and replaced */
-  mrb_bool fd_binary, bom;
-  mrb_bool binmode = io_mode_binary_p(mrb, mode, opt, &fd_binary, &bom);
+  mrb_bool fd_binary, bom, enc_named;
+  mrb_bool binmode = io_mode_binary_p(mrb, mode, opt, &fd_binary, &bom, &enc_named);
   /* after the lookups: one of them may have closed the descriptor */
   if (fd < 0 || fd > 2) check_file_descriptor(mrb, fd);
 
@@ -817,6 +822,7 @@ io_init(mrb_state *mrb, mrb_value io)
   fptr->close_fd = autoclose;
   fptr->close_fd2 = autoclose;
   fptr->binmode = binmode;
+  fptr->enc_named = enc_named;
   if (fd_binary) io_fd_binmode(fptr);
   io_init_buf(mrb, fptr);
   if (bom && fptr->readable) {
@@ -2272,6 +2278,119 @@ io_binmode_p(mrb_state *mrb, mrb_value io)
   return mrb_bool_value(fptr->binmode);
 }
 
+/* The constant `name` of Encoding, or nil in a build without
+   mruby-encoding */
+static mrb_value
+io_encoding_const(mrb_state *mrb, mrb_sym name)
+{
+  mrb_value object = mrb_obj_value(mrb->object_class);
+  if (!mrb_const_defined(mrb, object, MRB_SYM(Encoding))) return mrb_nil_value();
+  return mrb_const_get(mrb, mrb_const_get(mrb, object, MRB_SYM(Encoding)), name);
+}
+
+/*
+ * call-seq:
+ *   ios.external_encoding -> encoding or nil
+ *
+ * Returns the encoding the stream reads: Encoding::BINARY in binary mode
+ * and Encoding::UTF_8 otherwise. As in CRuby, a stream that can be
+ * written and has no encoding named by its mode, its options or
+ * #set_encoding returns nil, as $stdout does. Without mruby-encoding the
+ * method returns nil.
+ *
+ *   $stdin.external_encoding                    #=> "UTF-8"
+ *   $stdout.external_encoding                   #=> nil
+ *   File.open("f", "rb").external_encoding      #=> "ASCII-8BIT"
+ */
+static mrb_value
+io_external_encoding(mrb_state *mrb, mrb_value io)
+{
+  /* a closed stream answers too, as in CRuby */
+  struct mrb_io *fptr = io_get_fptr(mrb, io);
+  if (fptr->writable && !fptr->enc_named && !fptr->binmode) {
+    return mrb_nil_value();
+  }
+  return io_encoding_const(mrb, fptr->binmode ? MRB_SYM(ASCII_8BIT) : MRB_SYM(UTF_8));
+}
+
+/*
+ * call-seq:
+ *   ios.internal_encoding -> nil
+ *
+ * Returns nil: mruby converts no encoding on read.
+ */
+static mrb_value
+io_internal_encoding(mrb_state *mrb, mrb_value io)
+{
+  io_get_fptr(mrb, io);
+  return mrb_nil_value();
+}
+
+/* Is the encoding a mode or #set_encoding names ("UTF-8", "BOM|UTF-8",
+   "BINARY:UTF-8") one that mruby reads? */
+static mrb_bool
+io_enc_known_p(const char *p, mrb_int len)
+{
+  const char *colon = (const char*)memchr(p, ':', len);
+  if (colon) len = colon - p;
+  if (len >= 4 && io_enc_name_p(p, 4, "BOM|")) {
+    p += 4;
+    len -= 4;
+  }
+  return io_enc_name_p(p, len, "UTF-8") ||
+         io_enc_name_p(p, len, "BINARY") || io_enc_name_p(p, len, "ASCII-8BIT") ||
+         io_enc_name_p(p, len, "US-ASCII") || io_enc_name_p(p, len, "ASCII");
+}
+
+/*
+ * call-seq:
+ *   ios.set_encoding(ext_enc)            -> ios
+ *   ios.set_encoding("ext:int")          -> ios
+ *   ios.set_encoding(ext_enc, int_enc)   -> ios
+ *
+ * Sets the encoding the stream reads. mruby reads UTF-8 and binary only.
+ * ASCII-8BIT and BINARY make reads return binary strings, and UTF-8 and
+ * US-ASCII make them return UTF-8 strings. nil names no encoding again.
+ * A name that mruby does not read is ignored with a warning, as CRuby
+ * ignores a name it does not know. mruby converts nothing on read, so the
+ * internal encoding and the keyword options are taken and ignored.
+ *
+ * As in CRuby, the method leaves the line ending translation of the
+ * descriptor (Windows) as it is, and "BOM|" skips no byte order mark:
+ * only an open does these.
+ *
+ *   f = File.open("f")
+ *   f.set_encoding("BINARY")
+ *   f.read.encoding        #=> "ASCII-8BIT"
+ */
+static mrb_value
+io_set_encoding(mrb_state *mrb, mrb_value io)
+{
+  mrb_value ext, int_enc, opts;
+  mrb_kwargs kw = { 0, 0, NULL, NULL, &opts };
+
+  mrb_get_args(mrb, "o|o:", &ext, &int_enc, &kw);
+  struct mrb_io *fptr = io_get_open_fptr(mrb, io);
+  if (mrb_nil_p(ext)) {
+    fptr->binmode = 0;
+    fptr->enc_named = 0;
+    return io;
+  }
+  mrb_ensure_string_type(mrb, ext);
+  const char *p = RSTRING_PTR(ext);
+  mrb_int len = RSTRING_LEN(ext);
+  if (!io_enc_known_p(p, len)) {
+    mrb_warn(mrb, "Unsupported encoding %v ignored", ext);
+    return io;
+  }
+
+  mrb_bool named = FALSE, binary = FALSE, bom = FALSE;
+  io_enc_parse(p, len, &named, &binary, &bom);
+  fptr->enc_named = 1;
+  fptr->binmode = binary;
+  return io;
+}
+
 #ifndef MRB_USE_IO_PREAD_PWRITE
 # define io_pread   mrb_notimplement_m
 # define io_pwrite  mrb_notimplement_m
@@ -2889,6 +3008,9 @@ static const mrb_mt_entry io_rom_entries[] = {
   MRB_MT_ENTRY(io_readlines,         MRB_SYM(readlines), MRB_ARGS_OPT(2)),  /* 15.2.20.5.17 */
   MRB_MT_ENTRY(io_binmode,           MRB_SYM(binmode),       MRB_ARGS_NONE()),
   MRB_MT_ENTRY(io_binmode_p,         MRB_SYM_Q(binmode),     MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(io_external_encoding, MRB_SYM(external_encoding), MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(io_internal_encoding, MRB_SYM(internal_encoding), MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(io_set_encoding,      MRB_SYM(set_encoding),  MRB_ARGS_ARG(1,1) | MRB_ARGS_KEY(0,1)),
   MRB_MT_ENTRY(io_sync,              MRB_SYM(sync),          MRB_ARGS_NONE()),  /* 15.2.20.5.18 */
   MRB_MT_ENTRY(io_set_sync,          MRB_SYM_E(sync), MRB_ARGS_REQ(1)),  /* 15.2.20.5.19 */
   MRB_MT_ENTRY(io_sysread,           MRB_SYM(sysread), MRB_ARGS_ARG(1,1)),

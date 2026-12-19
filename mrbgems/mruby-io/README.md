@@ -52,7 +52,7 @@ Add the line below to your build configuration.
 | IO#each_codepoint          |          |          |
 | IO#each_line               | o        |          |
 | IO#eof, IO#eof?            | o        |          |
-| IO#external_encoding       |          |          |
+| IO#external_encoding       | o        |          |
 | IO#fcntl                   |          |          |
 | IO#fdatasync               |          |          |
 | IO#fileno, IO#to_i         | o        |          |
@@ -61,7 +61,7 @@ Add the line below to your build configuration.
 | IO#getbyte                 | o        |          |
 | IO#getc                    | o        |          |
 | IO#gets                    | o        |          |
-| IO#internal_encoding       |          |          |
+| IO#internal_encoding       | o        |          |
 | IO#ioctl                   |          |          |
 | IO#isatty, IO#tty?         | o        |          |
 | IO#lineno                  |          |          |
@@ -85,7 +85,7 @@ Add the line below to your build configuration.
 | IO#reopen                  |          |          |
 | IO#rewind                  |          |          |
 | IO#seek                    | o        |          |
-| IO#set_encoding            |          |          |
+| IO#set_encoding            | o        |          |
 | IO#stat                    |          | io-stat  |
 | IO#sync                    | o        |          |
 | IO#sync=                   | o        |          |
@@ -201,6 +201,25 @@ order mark at the start, and any other name reads as UTF-8. A named
 encoding decides what a read answers, so `"rb:UTF-8"` reads UTF-8 strings.
 `IO.read`, `IO.write`, `IO.readlines` and `File.foreach` hand these options
 to the open.
+
+`IO#set_encoding` changes what the reads of an open stream return.
+`BINARY` and `ASCII-8BIT` make them return binary strings, and `UTF-8` and
+`US-ASCII` make them return UTF-8 strings. `nil` names no encoding again. A
+name that mruby does not read is ignored with a warning, as CRuby ignores a
+name it does not know. mruby converts nothing on read, so the method ignores
+the internal encoding and the keyword options. As in CRuby, the method does
+not change the line ending translation of the descriptor (Windows), and
+`BOM|` skips no byte order mark. Only an open does these.
+
+`IO#external_encoding` returns `Encoding::BINARY` for a stream in binary
+mode and `Encoding::UTF_8` for other streams. As in CRuby, it returns `nil`
+for a stream that can be written and has no encoding named, such as
+`$stdout`. `IO#internal_encoding` returns `nil`. Without mruby-encoding,
+both methods return `nil`.
+
+In CRuby, `IO#binmode?` and the external encoding are separate. In mruby,
+binary mode is the encoding, so `IO#set_encoding("BINARY")` makes
+`IO#binmode?` true, and `IO#set_encoding("UTF-8")` makes it false.
 
 ## Porting Note
 

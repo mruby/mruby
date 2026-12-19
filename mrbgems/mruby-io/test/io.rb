@@ -93,6 +93,92 @@ assert('IO#binmode reads line endings as they are') do
   File.open($mrbtest_io_wfname, "w") {}  # other tests expect it empty
 end
 
+assert('the streams of IO.pipe start out of binary mode') do
+  r, w = IO.pipe
+  assert_false r.binmode?
+  assert_false w.binmode?
+  r.close
+  w.close
+end
+
+assert('IO#external_encoding and IO#internal_encoding') do
+  # nil from both without mruby-encoding
+  enc = Object.const_defined?(:Encoding)
+  utf8 = enc ? Encoding::UTF_8 : nil
+  binary = enc ? Encoding::BINARY : nil
+  File.open($mrbtest_io_rfname) do |f|
+    assert_equal utf8, f.external_encoding
+    assert_nil f.internal_encoding
+  end
+  File.open($mrbtest_io_rfname, "rb") { |f| assert_equal binary, f.external_encoding }
+  File.open($mrbtest_io_rfname, "rb:UTF-8") { |f| assert_equal utf8, f.external_encoding }
+  # a stream that can be written and names no encoding: nil, as in CRuby
+  File.open($mrbtest_io_wfname, "w") { |f| assert_nil f.external_encoding }
+  File.open($mrbtest_io_wfname, "r+") { |f| assert_nil f.external_encoding }
+  File.open($mrbtest_io_wfname, "w:UTF-8") { |f| assert_equal utf8, f.external_encoding }
+  File.open($mrbtest_io_wfname, "w") { |f| f.binmode; assert_equal binary, f.external_encoding }
+  r, w = IO.pipe
+  assert_equal utf8, r.external_encoding
+  assert_nil w.external_encoding
+  r.close
+  w.close
+  # a closed stream answers too, as in CRuby
+  f = File.open($mrbtest_io_rfname)
+  f.close
+  assert_equal utf8, f.external_encoding
+  assert_nil f.internal_encoding
+end
+
+assert('IO#set_encoding') do
+  enc = Object.const_defined?(:Encoding)
+  File.open($mrbtest_io_rfname) do |f|
+    assert_same f, f.set_encoding("BINARY")
+    assert_true f.binmode?
+    assert_equal Encoding::BINARY, f.external_encoding if enc
+    # out of binary mode again, as the mode "rb:UTF-8" leaves it
+    f.set_encoding("UTF-8")
+    assert_false f.binmode?
+    # the internal encoding and the options are ignored
+    f.set_encoding("ASCII-8BIT:UTF-8")
+    assert_true f.binmode?
+    assert_nil f.internal_encoding
+    f.set_encoding("utf-8", "UTF-8", invalid: :replace)
+    assert_false f.binmode?
+    f.set_encoding("BOM|UTF-8")
+    assert_false f.binmode?
+    f.set_encoding("US-ASCII")
+    assert_false f.binmode?
+    # a name mruby does not read is ignored, with a warning
+    f.set_encoding("BINARY")
+    f.set_encoding("EUC-JP")
+    assert_true f.binmode?
+    f.set_encoding(nil)
+    assert_false f.binmode?
+    assert_raise(TypeError) { f.set_encoding(1) }
+    f.set_encoding("BINARY")
+    s = f.read
+    assert_equal $mrbtest_io_msg, s
+    assert_equal Encoding::BINARY, s.encoding if enc
+  end
+  File.open($mrbtest_io_wfname, "w") do |f|
+    f.set_encoding("UTF-8")
+    assert_equal Encoding::UTF_8, f.external_encoding if enc
+    f.set_encoding(nil)
+    assert_nil f.external_encoding
+  end
+  # as in CRuby, "BOM|" skips no byte order mark here: only an open does
+  File.open($mrbtest_io_wfname, "wb") { |f| f.write "\xEF\xBB\xBFA" }
+  File.open($mrbtest_io_wfname) do |f|
+    f.set_encoding("BOM|UTF-8")
+    assert_equal 4, f.read.bytesize
+  end
+  File.open($mrbtest_io_wfname, "r:BOM|UTF-8") { |f| assert_equal "A", f.read }
+  File.open($mrbtest_io_wfname, "w") {}  # other tests expect it empty
+  f = File.open($mrbtest_io_rfname)
+  f.close
+  assert_raise(IOError) { f.set_encoding("UTF-8") }
+end
+
 assert('IO reads return byte strings in binary mode and by length') do
   skip unless "\u3042".length == 1   # a UTF-8 build tells the two apart
   data = "a\u00e9\nb\u00e9\n"           # each \u00e9 is two bytes
