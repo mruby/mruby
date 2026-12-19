@@ -699,8 +699,28 @@ assert('Kernel#public_method') do
   e = assert_raise(NameError) { o.public_method(:priv) }
   assert_equal :priv, e.name
   assert_raise(NameError) { o.public_method(:prot) }
-  assert_raise(NameError) { o.public_method(:missing) }
+  e = assert_raise(NameError) { o.public_method(:missing) }
+  assert_equal :missing, e.name
+  e = assert_raise(NameError) { o.method(:missing) }
+  assert_equal :missing, e.name
   assert_raise(NameError) { public_method(:puts) }
+end
+
+assert('Kernel#public_method with respond_to_missing?') do
+  c = Class.new do
+    def respond_to_missing?(name, include_private)
+      name == :shown || (name == :hidden && include_private)
+    end
+    def method_missing(name, *args)
+      name
+    end
+  end
+  o = c.new
+  assert_equal :shown, o.public_method(:shown).call
+  # a method respond_to_missing? answers for only with include_private
+  e = assert_raise(NameError) { o.public_method(:hidden) }
+  assert_equal :hidden, e.name
+  assert_equal :hidden, o.method(:hidden).call
 end
 
 assert('Module#define_method with a Method or UnboundMethod') do

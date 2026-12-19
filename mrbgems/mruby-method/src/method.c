@@ -670,7 +670,7 @@ method_alloc(mrb_state *mrb, struct RClass *c, mrb_value obj, mrb_sym name, mrb_
       singleton_method_error(mrb, name, obj);
     }
     else {
-      mrb_raisef(mrb, E_NAME_ERROR, "undefined method '%n' for class '%C'", name, c);
+      mrb_name_error(mrb, name, "undefined method '%n' for class '%C'", name, c);
     }
   }
   if (singleton && (owner->tt != MRB_TT_SCLASS && owner->tt != MRB_TT_ICLASS)) {
@@ -781,7 +781,15 @@ mrb_kernel_public_method(mrb_state *mrb, mrb_value self)
   struct RClass *c = mrb_class(mrb, self);
   struct RClass *found = c;
   mrb_method_t m = mrb_method_search_vm(mrb, &found, name);
-  if (!MRB_METHOD_UNDEF_P(m) && MRB_METHOD_VISIBILITY(m) != MRB_METHOD_PUBLIC_FL) {
+  if (MRB_METHOD_UNDEF_P(m)) {
+    /* a method respond_to_missing? answers for counts only when it is
+       public, as in CRuby: ask without include_private */
+    if (!mrb_respond_to(mrb, self, MRB_SYM_Q(respond_to_missing)) ||
+        !mrb_test(mrb_funcall_argv2(mrb, self, MRB_SYM_Q(respond_to_missing), mrb_symbol_value(name), mrb_false_value()))) {
+      mrb_name_error(mrb, name, "undefined method '%n' for class '%C'", name, c);
+    }
+  }
+  else if (MRB_METHOD_VISIBILITY(m) != MRB_METHOD_PUBLIC_FL) {
     mrb_name_error(mrb, name, "method '%n' for class '%C' is %s", name, c,
                    MRB_METHOD_VISIBILITY(m) == MRB_METHOD_PRIVATE_FL ? "private" : "protected");
   }
