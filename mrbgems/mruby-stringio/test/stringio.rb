@@ -806,6 +806,12 @@ end
 assert 'StringIO#reopen checks its arguments' do
   assert_raise(TypeError) { StringIO.new("a").reopen(42) }
   assert_raise(TypeError) { StringIO.new("a").reopen(42, "r") }
+  # no implicit conversion: to_strio is not called
+  o = Object.new
+  def o.to_strio; StringIO.new("z"); end
+  assert_raise(TypeError) { StringIO.new("a").reopen(o) }
+  # another Data object is no StringIO
+  assert_raise(TypeError) { StringIO.new("a").reopen(Random.new) } if Object.const_defined?(:Random)
   e = assert_raise(ArgumentError) { StringIO.new("a").reopen("a", "r", "x") }
   assert_equal "wrong number of arguments (given 3, expected 0..2)", e.message
 end

@@ -283,7 +283,10 @@ stringio_copy(mrb_state *mrb, mrb_value copy, mrb_value orig)
 
   /* a frozen receiver raises before anything of it changes, as CRuby's does */
   mrb_check_frozen(mrb, mrb_basic_ptr(copy));
-  orig = mrb_convert_type(mrb, orig, MRB_TT_DATA, "StringIO", "to_strio");
+  /* a StringIO only: no conversion by to_strio */
+  if (!mrb_data_p(orig) || DATA_TYPE(orig) != &mrb_stringio_type) {
+    mrb_raisef(mrb, E_TYPE_ERROR, "%Y cannot be converted to StringIO", orig);
+  }
   if (mrb_obj_equal(mrb, copy, orig)) return copy;
   ptr = StringIO(orig);
   string = mrb_iv_get(mrb, orig, MRB_IVSYM(string));
