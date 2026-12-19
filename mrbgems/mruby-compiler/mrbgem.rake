@@ -37,7 +37,7 @@ MRuby::Gem::Specification.new('mruby-compiler') do |spec|
   cc.defines << 'MRC_PRISM_LIBC' if build.cxx_abi_enabled?
   cc.defines << 'MRC_DEBUG' if cc.has_define?('MRB_DEBUG')
   unless cc.defines.include?('MRC_DEBUG')
-    if cc.defines.include?('MRC_PRISM_SERIALIZATION')
+    if cc.has_define?('MRC_PRISM_SERIALIZATION')
       # A build that binds Prism to Ruby keeps the serialization API (the
       # format of Prism::Serialize) and leaves out the rest, as
       # PRISM_BUILD_MINIMAL does.
