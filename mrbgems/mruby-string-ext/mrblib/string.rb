@@ -48,17 +48,24 @@ class String
 
   ##
   #  call-seq:
-  #    string.lines                ->  array of string
-  #    string.lines {|s| block}    ->  array of string
+  #    string.lines(separator = "\n", chomp: false)                ->  array of string
+  #    string.lines(separator = "\n", chomp: false) {|s| block}    ->  array of string
   #
-  #  Returns strings per line;
+  #  Returns strings per line, split as `each_line` splits them;
   #
   #    a = "abc\ndef"
-  #    a.lines    #=> ["abc\n", "def"]
+  #    a.lines                 #=> ["abc\n", "def"]
+  #    a.lines(chomp: true)    #=> ["abc", "def"]
+  #    "a,b".lines(",")        #=> ["a,", "b"]
   #
   #  If a block is given, it works the same as `each_line`.
-  def lines(&blk)
-    lines = self.__lines
+  def lines(separator = "\n", chomp: false, &blk)
+    if separator == "\n" && !chomp
+      lines = self.__lines
+    else
+      lines = []
+      each_line(separator, chomp: chomp) { |line| lines << line }
+    end
     if blk
       lines.each do |line|
         blk.call(line)

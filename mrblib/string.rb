@@ -10,9 +10,13 @@ class String
   # Calls the given block for each line
   # and pass the respective line.
   #
+  # With chomp: true, each line is passed without its separator; for the
+  # separator "\n", a CR before it goes too, and in paragraph mode (an
+  # empty separator) all the newlines after the line.
+  #
   # ISO 15.2.10.5.15
-  def each_line(separator = "\n", &block)
-    return to_enum(:each_line, separator) unless block
+  def each_line(separator = "\n", chomp: false, &block)
+    return to_enum(:each_line, separator, chomp: chomp) unless block
 
     if separator.nil?
       yield(self)
@@ -30,10 +34,20 @@ class String
     self_len = self.bytesize
     sep_len = separator.bytesize
 
+    crlf = chomp && separator == "\n"
     while (pointer = string.byteindex(separator, start))
+      line_end = pointer
       pointer += sep_len
+      # the line ends with its separator: in paragraph mode the newlines
+      # after it are skipped, not passed
+      line_stop = pointer
       pointer += 1 while paragraph_mode && string.getbyte(pointer) == 10 # 10 == \n
-      yield(string.byteslice(start, pointer - start))
+      if chomp
+        line_end -= 1 if crlf && start < line_end && string.getbyte(line_end - 1) == 13 # 13 == \r
+        yield(string.byteslice(start, line_end - start))
+      else
+        yield(string.byteslice(start, line_stop - start))
+      end
       start = pointer
     end
     return self if start == self_len

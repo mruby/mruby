@@ -830,6 +830,27 @@ assert('String#each_line', '15.2.10.5.15') do
     n_list << line
   end
   assert_equal ["first li", "ne\nsecond li", "ne\nthird li", "ne"], n_list
+
+  # paragraph mode: the newlines after "\n\n" are skipped
+  n_list.clear
+  "a\n\n\nb\n\nc".each_line("") { |line| n_list << line }
+  assert_equal ["a\n\n", "b\n\n", "c"], n_list
+end
+
+assert('String#each_line with chomp') do
+  # a block, not to_a: the core tests have no Enumerator
+  lines = Proc.new do |str, *args|
+    list = []
+    str.each_line(*args, chomp: true) { |line| list << line }
+    list
+  end
+  assert_equal ["a", "b", "c"], lines.call("a\nb\r\nc\n")
+  assert_equal ["a", "b", "c"], lines.call("a,b,c", ",")
+  assert_equal ["a", "b", "c"], lines.call("a\n\n\nb\n\nc", "")
+  assert_equal ["a\nb"], lines.call("a\nb", nil)
+  assert_equal ["a", "b"], lines.call("a\r\nb", "\r\n")
+  # a CR alone ends no line
+  assert_equal ["a\r"], lines.call("a\r")
 end
 
 assert('String#empty?', '15.2.10.5.16') do

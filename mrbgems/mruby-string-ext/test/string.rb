@@ -733,6 +733,17 @@ assert('String#lines') do
   assert_equal [], "".lines
 end
 
+assert('String#lines with a separator and chomp') do
+  assert_equal ["a\n", "b\r\n", "c"], "a\nb\r\nc".lines("\n")
+  assert_equal ["a", "b", "c"], "a\nb\r\nc".lines(chomp: true)
+  assert_equal ["a,", "b,", "c"], "a,b,c".lines(",")
+  assert_equal ["a", "b", "c"], "a,b,c".lines(",", chomp: true)
+  assert_equal ["a\n\n", "b\n\n", "c"], "a\n\n\nb\n\nc".lines("")
+  assert_equal ["a\nb"], "a\nb".lines(nil)
+  # Reline's form (reline/line_editor.rb)
+  assert_equal ["a", "b"], "a\nb\n".lines("\n").map { |l| l.chomp('') }
+end
+
 assert('String#clear') do
   # embed string
   s = "foo"
