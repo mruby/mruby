@@ -721,6 +721,24 @@ assert('Kernel#public_method with respond_to_missing?') do
   e = assert_raise(NameError) { o.public_method(:hidden) }
   assert_equal :hidden, e.name
   assert_equal :hidden, o.method(:hidden).call
+
+  # the hook is asked once: false for public_method, true for method
+  c = Class.new do
+    attr_reader :calls
+    def respond_to_missing?(name, include_private)
+      (@calls ||= []) << include_private
+      name == :shown
+    end
+    def method_missing(name, *args)
+      name
+    end
+  end
+  o = c.new
+  o.public_method(:shown)
+  assert_equal [false], o.calls
+  o = c.new
+  o.method(:shown)
+  assert_equal [true], o.calls
 end
 
 assert('Module#define_method with a Method or UnboundMethod') do
