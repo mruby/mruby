@@ -14,6 +14,7 @@
 #include <mruby/proc.h>
 #include <mruby/data.h>
 #include <mruby/compile.h>
+#include <mruby/internal.h>
 #include <mruby/string.h>
 #include <mruby/variable.h>
 #include <mruby/array.h>
@@ -243,6 +244,62 @@ mrbtest_nofree_cstr(mrb_state *mrb, mrb_value self)
   return mrb_bool_value(valid);
 }
 
+/* Mrbtest.fstr_sites: entries in the frozen string literal site cache */
+static mrb_value
+mrbtest_fstr_sites(mrb_state *mrb, mrb_value self)
+{
+  return mrb_fixnum_value((mrb_int)mrb_fstr_site_count(mrb));
+}
+
+/* Mrbtest.fstr_contents: entries in the frozen string literal content index */
+static mrb_value
+mrbtest_fstr_contents(mrb_state *mrb, mrb_value self)
+{
+  return mrb_fixnum_value((mrb_int)mrb_fstr_content_count(mrb));
+}
+
+#if defined(MRBTEST_COMPILER_PRISM)
+/* Mrbtest.fstr_load(src): run src through mrb_load_string() so its irep is
+   freeable afterwards (the arena does not keep its proc) */
+static mrb_value
+mrbtest_fstr_load(mrb_state *mrb, mrb_value self)
+{
+  const char *src;
+  int ai = mrb_gc_arena_save(mrb);
+
+  mrb_get_args(mrb, "z", &src);
+  mrb_value v = mrb_load_string(mrb, src);
+  mrb_gc_arena_restore(mrb, ai);
+  mrb_gc_protect(mrb, v);
+  return v;
+}
+/* Mrbtest.fstr_orphans_left: in a state of its own, two literals whose ireps
+   are freed (so the content index is still a small table) should both leave
+   the index on the next full GC; answers how many are left */
+static mrb_value
+mrbtest_fstr_orphans_left(mrb_state *mrb, mrb_value self)
+{
+  mrb_state *m2 = mrb_open_core();
+  size_t n;
+
+  if (!m2) return mrb_nil_value();
+  /* no GC step during the loads, so exactly two cycles follow them */
+  mrb_full_gc(m2);
+  m2->gc.disabled = TRUE;
+  int ai = mrb_gc_arena_save(m2);
+  mrb_load_string(m2, "# frozen_string_literal: true\n'fsl orphan one'");
+  mrb_load_string(m2, "# frozen_string_literal: true\n'fsl orphan two'");
+  mrb_load_string(m2, "nil");  /* the top-level register that held the last literal */
+  mrb_gc_arena_restore(m2, ai);
+  m2->gc.disabled = FALSE;
+  mrb_full_gc(m2);  /* cycle 1 frees the ireps: their sites go */
+  mrb_full_gc(m2);  /* cycle 2 marks neither String: both are pruned */
+  n = mrb_fstr_content_count(m2);
+  mrb_close(m2);
+  return mrb_fixnum_value((mrb_int)n);
+}
+#endif
+
 /* Mrbtest.gem_init_by_name(name): mrb_gem_init_by_name() for test/t/mrbgems.rb,
    which checks a gem the build config marked lazy. */
 static mrb_value
@@ -289,6 +346,12 @@ mrb_init_test_driver(mrb_state *mrb, mrb_bool verbose)
 
   struct RClass *mrbtest = mrb_define_module(mrb, "Mrbtest");
   mrb_define_module_function(mrb, mrbtest, "nofree_cstr?", mrbtest_nofree_cstr, MRB_ARGS_NONE());
+  mrb_define_module_function(mrb, mrbtest, "fstr_sites", mrbtest_fstr_sites, MRB_ARGS_NONE());
+  mrb_define_module_function(mrb, mrbtest, "fstr_contents", mrbtest_fstr_contents, MRB_ARGS_NONE());
+#if defined(MRBTEST_COMPILER_PRISM)
+  mrb_define_module_function(mrb, mrbtest, "fstr_load", mrbtest_fstr_load, MRB_ARGS_REQ(1));
+  mrb_define_module_function(mrb, mrbtest, "fstr_orphans_left", mrbtest_fstr_orphans_left, MRB_ARGS_NONE());
+#endif
   mrb_define_module_function(mrb, mrbtest, "gem_init_by_name", mrbtest_gem_init_by_name, MRB_ARGS_REQ(1));
   mrb_define_module_function(mrb, mrbtest, "gem_init_by_name_in_frame", mrbtest_gem_init_by_name_in_frame, MRB_ARGS_REQ(1)|MRB_ARGS_REST());
 

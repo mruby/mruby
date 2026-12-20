@@ -161,6 +161,7 @@ mrb_irep_free(mrb_state *mrb, mrb_irep *irep)
   mrb_bool consolidated;
 
   if (irep->flags & MRB_IREP_NO_FREE) return;
+  mrb_fstr_forget_irep(mrb, irep);
   consolidated = (irep->flags & MRB_IREP_CONSOLIDATED) != 0;
   if (!(irep->flags & MRB_ISEQ_NO_FREE))
     mrb_free(mrb, (void*)irep->iseq);
@@ -214,6 +215,7 @@ mrb_close(mrb_state *mrb)
   mrb_gc_free_gv(mrb);
   mrb_gc_free_giv_all(mrb);
   mrb_gc_destroy(mrb, &mrb->gc);
+  mrb_free_fstr(mrb);
 #ifdef MRB_USE_REFINEMENTS
   mrb_free(mrb, mrb->refscopes);
 #endif

@@ -1010,3 +1010,10 @@ assert("String#force_encoding with US-ASCII") do
   # read a byte at a time, as CRuby reads US-ASCII
   assert_equal 2, "\xffa".dup.force_encoding("US-ASCII").length
 end
+
+assert('String#force_encoding on a frozen string') do
+  s = "frozen literal".freeze
+  enc = s.encoding
+  assert_raise(FrozenError) { s.force_encoding("BINARY") }
+  assert_equal enc, s.encoding
+end

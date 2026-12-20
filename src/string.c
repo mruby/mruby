@@ -17,6 +17,8 @@
 #include <mruby/range.h>
 #include <mruby/string.h>
 #include <mruby/numeric.h>
+#include <mruby/irep.h>
+#include <mruby/khash.h>
 #include <mruby/internal.h>
 #include <string.h>
 
@@ -267,6 +269,161 @@ mrb_str_new_static(mrb_state *mrb, const char *p, mrb_int len)
 {
   struct RString *s = str_new_static(mrb, p, len);
   return mrb_obj_value(s);
+}
+
+/* Frozen string literals (OP_FSTRING).
+
+   A literal under `# frozen_string_literal: true` is one String per site:
+   `fstr_sites` maps the irep pool entry that holds the literal to its
+   String and keeps it alive while the irep lives. `fstr_table` indexes
+   those Strings by content so two sites with the same text share one
+   object, as CRuby's fstring table does; it is weak, like CRuby's: nothing
+   is marked through it, and mrb_fstr_prune() drops what a GC cycle did not
+   mark once the sites that used a String are gone. Both are C tables whose
+   hashing never calls back into the VM, so the sweep may delete from them
+   when an irep is freed. */
+#define fstr_hash_func(mrb,key) mrb_int_hash_func(mrb, (intptr_t)(key) >> 3)
+#define fstr_hash_equal(mrb,a,b) ((a) == (b))
+KHASH_DECLARE(fstr, const mrb_irep_pool*, struct RString*, TRUE)
+KHASH_DEFINE(fstr, const mrb_irep_pool*, struct RString*, TRUE, fstr_hash_func, fstr_hash_equal)
+
+#define fstrc_hash_func(mrb,s) ((khint_t)mrb_str_hash(mrb, mrb_obj_value(s)))
+#define fstrc_hash_equal(mrb,a,b) \
+  (RSTR_LEN(a) == RSTR_LEN(b) && memcmp(RSTR_PTR(a), RSTR_PTR(b), (size_t)RSTR_LEN(a)) == 0)
+KHASH_DECLARE(fstrc, struct RString*, char, FALSE)
+KHASH_DEFINE(fstrc, struct RString*, char, FALSE, fstrc_hash_func, fstrc_hash_equal)
+
+mrb_value
+mrb_fstring_literal(mrb_state *mrb, const struct mrb_irep_pool *pv)
+{
+  kh_fstr_t *h = mrb->fstr_sites;
+  kh_fstrc_t *tbl;
+  khiter_t k, kc;
+  struct RString *s;
+  mrb_value str;
+  mrb_int len;
+
+  if (h) {
+    k = kh_get(fstr, mrb, h, pv);
+    if (k != kh_end(h)) {
+      return mrb_obj_value(kh_value(fstr, h, k));
+    }
+  }
+  else {
+    h = mrb->fstr_sites = kh_init(fstr, mrb);
+  }
+
+  tbl = mrb->fstr_table;
+  if (!tbl) {
+    tbl = mrb->fstr_table = kh_init(fstrc, mrb);
+  }
+
+  mrb_assert((pv->tt&IREP_TT_NFLAG)==0);
+  len = pv->tt >> 2;
+  if (pv->tt & IREP_TT_SFLAG) {
+    str = mrb_str_new_static(mrb, pv->u.str, len);
+  }
+  else {
+    str = mrb_str_new(mrb, pv->u.str, len);
+  }
+  s = mrb_str_ptr(str);
+
+  /* The fresh copy is rooted by the arena until the instruction completes; a
+     String picked from the weak index may have no root at all. Each kh_put
+     can run a full GC (memory short) or raise NoMemoryError, so the order
+     below never leaves a site without its content indexed and never holds a
+     picked String across an allocation. */
+  kc = kh_get(fstrc, mrb, tbl, s);
+  if (kc != kh_end(tbl)) {
+    /* a hit: publish the site with the fresh copy, then look again, since a
+       GC inside kh_put may have pruned the unrooted hit meanwhile */
+    k = kh_put(fstr, mrb, h, pv);
+    kh_value(fstr, h, k) = s;
+    kc = kh_get(fstrc, mrb, tbl, s);
+    if (kc != kh_end(tbl)) {
+      s = kh_key(fstrc, tbl, kc);   /* the fresh copy is left to the arena */
+      kh_value(fstr, h, k) = s;
+      return mrb_obj_value(s);
+    }
+    kh_del(fstr, mrb, h, k);        /* gone: index the fresh copy as a miss */
+  }
+  s->frozen = 1;
+  kh_put(fstrc, mrb, tbl, s);       /* a failure here publishes nothing */
+  k = kh_put(fstr, mrb, h, pv);     /* a failure here leaves a weak entry only */
+  kh_value(fstr, h, k) = s;
+  return mrb_obj_value(s);
+}
+
+void
+mrb_gc_mark_fstr(mrb_state *mrb)
+{
+  kh_fstr_t *h = mrb->fstr_sites;
+
+  if (h) {
+    for (khiter_t k = kh_begin(h); k != kh_end(h); k++) {
+      if (kh_exist(fstr, h, k)) {
+        mrb_gc_mark(mrb, (struct RBasic*)kh_value(fstr, h, k));
+      }
+    }
+  }
+}
+
+/* Called once marking is complete: a String no site kept alive leaves the
+   content index, so the sweep may free it. */
+void
+mrb_fstr_prune(mrb_state *mrb)
+{
+  kh_fstrc_t *tbl = mrb->fstr_table;
+
+  if (!tbl) return;
+  /* backwards: while the index is still a small table, a deletion shifts the
+     entries after it down one slot */
+  for (khiter_t k = kh_end(tbl); k-- > kh_begin(tbl);) {
+    if (kh_exist(fstrc, tbl, k) &&
+        mrb_object_dead_p(mrb, (struct RBasic*)kh_key(fstrc, tbl, k))) {
+      kh_del(fstrc, mrb, tbl, k);
+    }
+  }
+}
+
+/* The pool of a freed irep may be reused by a later irep at the same address:
+   drop its sites before the memory goes. Runs from the GC sweep (obj_free ->
+   mrb_irep_decref), where no Ruby object may be touched. */
+void
+mrb_fstr_forget_irep(mrb_state *mrb, const struct mrb_irep *irep)
+{
+  kh_fstr_t *h = mrb->fstr_sites;
+
+  if (!h || !irep->pool) return;
+  for (int i = 0; i < irep->plen; i++) {
+    khiter_t k = kh_get(fstr, mrb, h, &irep->pool[i]);
+    if (k != kh_end(h)) kh_del(fstr, mrb, h, k);
+  }
+}
+
+size_t
+mrb_fstr_site_count(mrb_state *mrb)
+{
+  return mrb->fstr_sites ? (size_t)kh_size(mrb->fstr_sites) : 0;
+}
+
+size_t
+mrb_fstr_content_count(mrb_state *mrb)
+{
+  return mrb->fstr_table ? (size_t)kh_size(mrb->fstr_table) : 0;
+}
+
+void
+mrb_free_fstr(mrb_state *mrb)
+{
+  if (mrb->fstr_sites) {
+    kh_destroy(fstr, mrb, mrb->fstr_sites);
+    mrb->fstr_sites = NULL;
+  }
+  if (mrb->fstr_table) {
+    kh_destroy(fstrc, mrb, mrb->fstr_table);   /* table storage only; the Strings are gone with the heap */
+    mrb->fstr_table = NULL;
+  }
 }
 
 static void

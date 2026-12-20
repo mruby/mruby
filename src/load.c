@@ -547,7 +547,7 @@ verify_insn(const mrb_irep *irep, const uint8_t *starts, uint32_t next,
     REG(a+1); break;
   case OP_APOST:
     REG(a+c); break;
-  case OP_SYMBOL: case OP_STRING:
+  case OP_SYMBOL: case OP_STRING: case OP_FSTRING:
     REG(a); STR(b); break;
   case OP_HASH:
     REG(b ? a+2*b-1 : a); break;

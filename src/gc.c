@@ -1506,6 +1506,7 @@ root_scan_phase(mrb_state *mrb, mrb_gc *gc)
 
   mrb_gc_mark_gv(mrb);
   mark_gc_roots(mrb, gc);
+  mrb_gc_mark_fstr(mrb);
   /* mark arena */
   for (i=0,e=gc->arena_idx; i<e; i++) {
     mrb_gc_mark(mrb, gc->arena[i]);
@@ -1635,6 +1636,7 @@ final_marking_phase(mrb_state *mrb, mrb_gc *gc)
   }
   mrb_gc_mark_gv(mrb);
   mark_gc_roots(mrb, gc);
+  mrb_gc_mark_fstr(mrb);
   mark_context(mrb, mrb->c);
   if (mrb->c != mrb->root_c) {
     mark_context(mrb, mrb->root_c);
@@ -1772,6 +1774,9 @@ incremental_gc(mrb_state *mrb, mrb_gc *gc, size_t limit)
       uint64_t fm0 = gc_prof_now_us();
 #endif
       final_marking_phase(mrb, gc);
+      /* marking is complete: literal contents nothing marked leave the
+         index before the sweep frees them */
+      mrb_fstr_prune(mrb);
 #ifdef MRB_USE_REFINEMENTS
       /* marking is complete: a refinement scope no proc marked is dropped
          from the weak table before the sweep frees it */

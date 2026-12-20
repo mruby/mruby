@@ -5133,6 +5133,12 @@ RETRY_TRY_BLOCK:
       NEXT;
     }
 
+    CASE(OP_FSTRING, BB) {
+      regs[a] = mrb_fstring_literal(mrb, &irep->pool[b]);
+      mrb_gc_arena_restore(mrb, ai);
+      NEXT;
+    }
+
     CASE(OP_STRCAT, B) {
       mrb_ensure_string_type(mrb, regs[a]);
       mrb_value ret = mrb_obj_as_string_nomethod(mrb, regs[a+1]);

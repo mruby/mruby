@@ -593,6 +593,14 @@ codedump(mrc_ccontext *c, const mrc_irep *irep, FILE *out)
       }
       print_lv_a(c, irep, a, out);
       break;
+    CASE(OP_FSTRING, BB):
+      mrc_assert((irep->pool[b].tt&IREP_TT_NFLAG)==0);
+      fprintf(out, "FSTRING\tR%d\tL[%d]", a, b);
+      if (irep->pool[b].u.str[0]) {
+        fprintf(out, "\t; %s", irep->pool[b].u.str);
+      }
+      print_lv_a(c, irep, a, out);
+      break;
     CASE(OP_STRCAT, B):
       fprintf(out, "STRCAT\tR%d\t(R%d)", a, a+1);
       print_lv_a(c, irep, a, out);

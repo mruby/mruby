@@ -395,6 +395,8 @@ struct mrb_state {
   struct mrb_context *root_c;
   struct iv_tbl *globals;                 /* global variable table */
   struct kh_giv *giv;                     /* instance variables of objects without an iv slot (variable.c) */
+  struct kh_fstr *fstr_sites;             /* frozen string literal per pool entry (string.c) */
+  struct kh_fstrc *fstr_table;            /* frozen string literals by content, weak (string.c) */
 
   struct RObject *exc;                    /* exception */
 

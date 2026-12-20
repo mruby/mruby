@@ -483,3 +483,11 @@ assert('a forward jump compiles after 32KB of bytecode') do
   File.write script.path, src
   assert_mruby("20000\n[:if, :and, :or, :rescue, :alt, 3]\n", "", true, [script.path])
 end
+
+assert('frozen_string_literal: a state with cached literals closes cleanly') do
+  Tempfile.create(['fsl', '.rb']) do |f|
+    f.write("# frozen_string_literal: true\ndef f; 'x'; end\nputs 'x'.frozen?, f.equal?(f)\n")
+    f.flush
+    assert_mruby("true\ntrue\n", "", true, [f.path])
+  end
+end

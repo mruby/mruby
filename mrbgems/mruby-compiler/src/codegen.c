@@ -1,4 +1,3 @@
-
 #include <assert.h>
 #include <math.h>
 #include <string.h>
@@ -1005,7 +1004,7 @@ gen_move(mrc_codegen_scope *s, uint16_t dst, uint16_t src, int nopeep)
     case OP_LOADI8: case OP_LOADINEG:
     case OP_LOADL: case OP_LOADSYM:
     case OP_GETGV: case OP_GETSV: case OP_GETIV: case OP_GETCV:
-    case OP_GETCONST: case OP_STRING:
+    case OP_GETCONST: case OP_STRING: case OP_FSTRING:
     case OP_LAMBDA: case OP_BLOCK: case OP_METHOD: case OP_BLKPUSH:
       if (data.a != src || data.a < s->nlocals) goto normal;
       rewind_pc(s);
@@ -5190,6 +5189,64 @@ codegen_defined(mrc_codegen_scope *s, mrc_node *value, int val)
   s->rlev = rlev;
 }
 
+/* Whether the target VM has OP_FSTRING: mruby/c does not, so its literals
+   stay fresh Strings and `.freeze` stays a call */
+#if defined(MRC_TARGET_MRUBYC)
+# define fstring_ops_p() FALSE
+#else
+# define fstring_ops_p() TRUE
+#endif
+/* The source under compilation starts with `# frozen_string_literal: true` */
+#define fstring_literal_p(s) (fstring_ops_p() && pm_parser_frozen_string_literal((s)->c->p) == 1)
+
+/* Parts that are all string literals, joined into one pool entry and loaded
+   with OP_FSTRING (no push). FALSE, with nothing emitted, when a part is not
+   a plain string. */
+static mrc_bool
+gen_fstring_concat(mrc_codegen_scope *s, mrc_node **nodes, uint32_t size)
+{
+  mrc_int total = 0;
+  char *buf, *p;
+  int off;
+
+  for (uint32_t i = 0; i < size; i++) {
+    if (nint(nodes[i]) != PM_STRING_NODE) return FALSE;
+    total += (mrc_int)((pm_string_node_t *)nodes[i])->unescaped.length;
+  }
+  /* a pool entry holds at most 64 KB (new_lit_str); longer runs keep the
+     run-time concatenation of parts that each fit */
+  if (total > UINT16_MAX) return FALSE;
+  p = buf = (char *)codegen_palloc(s, (size_t)total + 1);  /* freed with the scope */
+  for (uint32_t i = 0; i < size; i++) {
+    pm_string_node_t *str = (pm_string_node_t *)nodes[i];
+    size_t len = str->unescaped.length;
+    if (len) memcpy(p, str->unescaped.source, len);
+    p += len;
+  }
+  *p = '\0';
+  off = new_lit_str(s, buf, total);  /* copies the bytes into the pool */
+  genop_2(s, OP_FSTRING, cursp(), off);
+  return TRUE;
+}
+
+/* One part of an interpolated string, symbol, regexp or command: a string
+   part always becomes a fresh OP_STRING, never a shared frozen literal, since
+   the first part is the buffer OP_STRCAT appends to and the result must be
+   mutable. Prism flags these parts frozen regardless of the magic comment. */
+static void
+gen_str_part(mrc_codegen_scope *s, mrc_node *node)
+{
+  if (nint(node) == PM_STRING_NODE) {
+    pm_string_node_t *str = (pm_string_node_t *)node;
+    int off = new_lit_str(s, (const char *)str->unescaped.source, (mrc_int)str->unescaped.length);
+    genop_2(s, OP_STRING, cursp(), off);
+    push();
+  }
+  else {
+    codegen(s, node, VAL);
+  }
+}
+
 static void
 codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
 {
@@ -5881,6 +5938,19 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
     case PM_CALL_NODE:
     {
       CAST(call);
+      /* `"lit".freeze` is the shared frozen literal, with or without the
+         magic comment, resolved here like the operators gen_call resolves by
+         name (CRuby checks for a redefined String#freeze at run time) */
+      if (val && fstring_ops_p() && cast->receiver && nint(cast->receiver) == PM_STRING_NODE &&
+          cast->name == MRC_SYM_1(freeze) && cast->arguments == NULL &&
+          cast->block == NULL &&
+          !(cast->base.flags & PM_CALL_NODE_FLAGS_SAFE_NAVIGATION)) {
+        pm_string_node_t *str = (pm_string_node_t *)cast->receiver;
+        int off = new_lit_str(s, (const char *)str->unescaped.source, (mrc_int)str->unescaped.length);
+        genop_2(s, OP_FSTRING, cursp(), off);
+        push();
+        break;
+      }
       gen_call(s, tree, val, (cast->base.flags & PM_CALL_NODE_FLAGS_SAFE_NAVIGATION) ? 1 : 0, 0);
       break;
     }
@@ -5946,7 +6016,16 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
         mrc_int len = cast->unescaped.length;
         int off = new_lit_str(s, p, len);
 
-        genop_2(s, OP_STRING, cursp(), off);
+        /* under `# frozen_string_literal: true`, a literal prism flags frozen
+           is one shared frozen String (OP_FSTRING). The flag alone is not
+           enough: prism also sets it on the string parts of interpolations
+           in files without the comment. */
+        if ((cast->base.flags & PM_STRING_FLAGS_FROZEN) && fstring_literal_p(s)) {
+          genop_2(s, OP_FSTRING, cursp(), off);
+        }
+        else {
+          genop_2(s, OP_STRING, cursp(), off);
+        }
         push();
       }
       break;
@@ -6017,7 +6096,7 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
           str_begin = TRUE;
         }
         for (size_t i = 0; i < cast->parts.size; i++) {
-          codegen(s, cast->parts.nodes[i], VAL);
+          gen_str_part(s, cast->parts.nodes[i]);
           pop();
           if (str_begin || 0 < i) {
             pop();
@@ -6113,18 +6192,38 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
       }
       mrc_bool str_begin = FALSE;
       if (val) {
+        /* `"a" "b"` and a heredoc without interpolation under
+           `# frozen_string_literal: true`: prism flags the node frozen while
+           every part is a literal, so join the parts here into one shared
+           frozen String instead of concatenating fresh copies at run time */
+        if (nt == PM_INTERPOLATED_STRING_NODE &&
+            (tree->flags & PM_INTERPOLATED_STRING_NODE_FLAGS_FROZEN) &&
+            fstring_literal_p(s) && gen_fstring_concat(s, nodes, size)) {
+          push();
+          break;
+        }
         if (nint(nodes[0]) != PM_STRING_NODE) {
           genop_2(s, OP_STRING, cursp(), new_lit_cstr(s, ""));
           push();
           str_begin = TRUE;
         }
         for (i = 0; i < size; i++) {
-          codegen(s, nodes[i], VAL);
+          gen_str_part(s, nodes[i]);
           pop();
           if (str_begin || 0 < i) {
             pop();
             genop_1(s, OP_STRCAT, cursp());
           }
+          push();
+        }
+        /* a literal-only run that did not fit one pool entry is still a
+           frozen literal: freeze the concatenation */
+        if (nt == PM_INTERPOLATED_STRING_NODE &&
+            (tree->flags & PM_INTERPOLATED_STRING_NODE_FLAGS_FROZEN) &&
+            fstring_literal_p(s)) {
+          push(); /* space for a block */
+          pop_n(2);
+          genop_3(s, OP_SEND, cursp(), new_sym(s, MRC_SYM_1(freeze)), 0);
           push();
         }
       }
@@ -6188,7 +6287,7 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
         str_begin = TRUE;
       }
       for (i = 0; i < cast->parts.size; i++) {
-        codegen(s, (mrc_node *)cast->parts.nodes[i], VAL);
+        gen_str_part(s, (mrc_node *)cast->parts.nodes[i]);
         pop();
         if (str_begin || 0 < i) {
           pop();
@@ -7423,7 +7522,13 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
         char *p = (char *)cast->filepath.source;
         mrc_int len = cast->filepath.length;
         int off = new_lit_str(s, p, len);
-        genop_2(s, OP_STRING, cursp(), off);
+        /* frozen under `# frozen_string_literal: true`, like a literal */
+        if ((cast->base.flags & PM_STRING_FLAGS_FROZEN) && fstring_literal_p(s)) {
+          genop_2(s, OP_FSTRING, cursp(), off);
+        }
+        else {
+          genop_2(s, OP_STRING, cursp(), off);
+        }
         push();
       }
       break;

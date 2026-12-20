@@ -921,6 +921,15 @@ void mrb_const_cache_forget_irep(mrb_state *mrb, const struct mrb_irep *irep);
 #else
 #define mrb_const_cache_forget_irep(mrb, irep) ((void)0)
 #endif
+/* frozen string literals (OP_FSTRING), string.c */
+struct mrb_irep_pool;
+mrb_value mrb_fstring_literal(mrb_state *mrb, const struct mrb_irep_pool *pv);
+void mrb_gc_mark_fstr(mrb_state *mrb);
+void mrb_fstr_prune(mrb_state *mrb);
+size_t mrb_fstr_site_count(mrb_state *mrb);
+size_t mrb_fstr_content_count(mrb_state *mrb);
+void mrb_fstr_forget_irep(mrb_state *mrb, const struct mrb_irep *irep);
+void mrb_free_fstr(mrb_state *mrb);
 struct RProc *mrb_method_proc_new(mrb_state *mrb, const mrb_irep *irep);
 mrb_bool mrb_gv_defined(mrb_state *mrb, mrb_sym sym);
 #ifdef MRUBY_VARIABLE_H

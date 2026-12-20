@@ -1975,3 +1975,26 @@ assert('String.allocate is an empty String') do
   s.replace("abc")
   assert_equal "abc", s
 end
+
+def str_lit_plain; "plain literal"; end
+def str_lit_adjacent; "plain" " adjacent"; end
+
+assert('String literal without frozen_string_literal is mutable and fresh') do
+  assert_false str_lit_plain.frozen?
+  assert_false str_lit_plain.equal?(str_lit_plain)
+  assert_equal "changed", str_lit_plain.replace("changed")
+end
+
+assert('String adjacent literals without the comment are mutable') do
+  s = str_lit_adjacent
+  assert_false s.frozen?
+  assert_equal "changed", s.replace("changed")
+end
+
+def str_lit_freeze; "plain frozen".freeze; end
+
+assert('String literal .freeze without the comment is one shared object') do
+  assert_true str_lit_freeze.frozen?
+  assert_true str_lit_freeze.equal?(str_lit_freeze)
+  assert_true str_lit_freeze.equal?("plain frozen".freeze)
+end
