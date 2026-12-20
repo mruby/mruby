@@ -257,3 +257,78 @@ assert('Range#overlap?') do
   assert_raise(TypeError) { (0..).overlap?(1) }
   assert_raise(TypeError) { (0..).overlap?(nil) }
 end
+
+assert('Range#step') do
+  assert_equal [1, 4, 7, 10], (1..10).step(3).to_a
+  assert_equal [1, 4, 7], (1...10).step(3).to_a
+  assert_equal [1, 2, 3], (1..3).step.to_a
+  assert_equal [10, 7, 4, 1], (10..1).step(-3).to_a
+  assert_equal [10, 7, 4], (10...1).step(-3).to_a
+  assert_equal [], (1..2).step(-1).to_a
+  assert_equal [], (2..1).step(1).to_a
+  assert_equal [1, 3, 5], (1..).step(2).first(3)
+  assert_equal [1, 4, 7, 10], ((1..10) % 3).to_a
+
+  r = (1..5)
+  a = []
+  assert_same r, r.step(2) { |i| a << i }
+  assert_equal [1, 3, 5], a
+
+  assert_raise(ArgumentError) { (1..2).step(0) }
+  assert_raise(TypeError) { (1..2).step("x") }
+  assert_raise(ArgumentError) { (..2).step(1) { } }
+end
+
+assert('Range#step of strings and symbols') do
+  assert_equal ["a", "c", "e"], ("a".."e").step(2).to_a
+  assert_equal ["a", "c"], ("a"..."e").step(2).to_a
+  assert_equal ["aa", "ac", "ae"], ("aa".."ae").step(2).to_a
+  assert_equal ["a", "c", "e"], ("a"..).step(2).first(3)
+  assert_equal [:a, :c, :e], (:a..:e).step(2).to_a
+  assert_raise(ArgumentError) { ("a".."e").step(0) { } }
+  assert_raise(ArgumentError) { ("a".."e").step(-1) { } }
+end
+
+assert('Range#step by addition') do
+  # an object that is neither a Numeric nor a String steps by its own +
+  c = Class.new do
+    include Comparable
+    attr_reader :v
+    def initialize(v)
+      @v = v
+    end
+    def +(n)
+      self.class.new(@v + n)
+    end
+    def <=>(o)
+      @v <=> o.v
+    end
+  end
+  assert_equal [0, 5, 10], (c.new(0)..c.new(10)).step(5).map(&:v)
+  assert_equal [0, 5], (c.new(0)...c.new(10)).step(5).map(&:v)
+  assert_equal [10, 5, 0], (c.new(10)..c.new(0)).step(-5).map(&:v)
+  assert_raise(ArgumentError) { (c.new(0)..c.new(10)).step(0) { } }
+
+  # a String step on a range of strings adds by String#+
+  assert_equal ["a", "aa", "aaa"], ("a".."aaa").step("a").to_a
+  assert_equal ["a", "aa"], ("a"..."aaa").step("a").to_a
+end
+
+assert('Range#step of floats') do
+  skip unless Object.const_defined?(:Float)
+  # the elements are begin + i * step, and the end itself, as in CRuby
+  assert_equal [1.0, 1.5], (1.0...2.0).step(0.5).to_a
+  assert_equal [1.0, 2.0, 3.0], (1..3.5).step(1).to_a
+  a = (0.0..1.0).step(0.1).to_a
+  assert_equal 11, a.size
+  assert_equal 0.30000000000000004, a[3]
+  assert_equal 1.0, a.last
+  assert_equal 10, (0.0...1.0).step(0.1).to_a.size
+  assert_equal [2.0, 1.5, 1.0], (2.0..1.0).step(-0.5).to_a
+  assert_equal [2.0, 1.5], (2.0...1.0).step(-0.5).to_a
+  assert_equal [1.0, 1.5, 2.0], (1.0..).step(0.5).first(3)
+  assert_equal [1.0], (1..2).step(Float::INFINITY).to_a
+  # an infinite end makes the elements floats, as in CRuby
+  assert_equal [1.0, 3.0, 5.0], (1..Float::INFINITY).step(2).first(3)
+  assert_raise(ArgumentError) { (1.0..2.0).step(0.0) }
+end

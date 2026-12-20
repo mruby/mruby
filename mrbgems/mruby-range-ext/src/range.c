@@ -244,6 +244,50 @@ range_size(mrb_state *mrb, mrb_value range)
 }
 #endif /* MRB_NO_FLOAT */
 
+#ifndef MRB_NO_FLOAT
+/*
+ * Internal helper of Range#step: the number of elements from beg to fin
+ * by unit (a Float, Float::INFINITY for an endless range), counted as
+ * ruby_float_step_size() of CRuby counts them.
+ */
+static mrb_value
+range_float_step_size(mrb_state *mrb, mrb_value range)
+{
+  mrb_float beg, fin, unit, n, err;
+  mrb_bool excl;
+
+  mrb_get_args(mrb, "fffb", &beg, &fin, &unit, &excl);
+  if (isinf(unit)) {
+    mrb_bool one = 0 < unit ? beg <= fin : fin <= beg;
+    return mrb_float_value(mrb, one ? 1 : 0);
+  }
+  n = (fin - beg) / unit;
+  err = (fabs(beg) + fabs(fin) + fabs(fin - beg)) / fabs(unit) * MRB_FLOAT_EPSILON;
+  if (0.5 < err) err = 0.5;
+  if (excl) {
+    mrb_float d;
+
+    if (n <= 0) return mrb_float_value(mrb, 0);
+    if (n < 1)
+      n = 0;
+    else
+      n = floor(n - err);
+    d = (n + 1) * unit + beg;
+    if (beg < fin) {
+      if (d < fin) n++;
+    }
+    else if (fin < beg) {
+      if (fin < d) n++;
+    }
+  }
+  else {
+    if (n < 0) return mrb_float_value(mrb, 0);
+    n = floor(n + err);
+  }
+  return mrb_float_value(mrb, n + 1);
+}
+#endif /* MRB_NO_FLOAT */
+
 /*
  * Internal helper method to check if a range would be empty given
  * the specified begin, end, and exclude_end parameters.
@@ -269,6 +313,9 @@ static const mrb_mt_entry range_ext_rom_entries[] = {
   MRB_MT_ENTRY(range_cover,   MRB_SYM_Q(cover), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(range_size,    MRB_SYM(size),          MRB_ARGS_NONE()),
   MRB_MT_ENTRY(range_empty_p, MRB_SYM_Q(__empty_range), MRB_ARGS_REQ(3)),
+#ifndef MRB_NO_FLOAT
+  MRB_MT_ENTRY(range_float_step_size, MRB_SYM(__float_step_size), MRB_ARGS_REQ(4)),
+#endif
 };
 
 void

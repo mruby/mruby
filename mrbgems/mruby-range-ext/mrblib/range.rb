@@ -152,4 +152,91 @@ class Range
 
     true
   end
+
+  ##
+  # call-seq:
+  #    rng.step(n = 1) {|obj| block }  -> rng
+  #    rng.step(n = 1)                 -> an_enumerator
+  #    rng % n                         -> an_enumerator
+  #
+  # Iterates over the range, adding `n` to each element to get the next
+  # one. A negative `n` steps down a numeric range. A range of floats
+  # takes each element as `begin + i * n`, so that errors do not add up.
+  # A range of strings or symbols with an Integer `n` takes every `n`th
+  # element of #each.
+  #
+  #   (1..10).step(3).to_a         #=> [1, 4, 7, 10]
+  #   (1.0...2.0).step(0.5).to_a   #=> [1.0, 1.5]
+  #   (10..1).step(-3).to_a        #=> [10, 7, 4, 1]
+  #   ("a".."e").step(2).to_a      #=> ["a", "c", "e"]
+  #
+  def step(n = 1, &block)
+    b = self.begin
+    e = self.end
+    if Numeric === b || (b.nil? && Numeric === e)
+      raise TypeError, "#{n.class} can't be coerced into #{(b || e).class}" unless Numeric === n
+      raise ArgumentError, "step can't be 0" if n == 0
+    end
+    return to_enum(:step, n) unless block
+    raise ArgumentError, "#step iteration for beginless ranges is meaningless" if b.nil?
+
+    if Numeric === b && (e.nil? || Numeric === e)
+      if Object.const_defined?(:Float) && (Float === b || Float === e || Float === n)
+        __float_step(b.to_f, e, n.to_f, exclude_end?, &block)
+      else
+        __add_step(b, e, n, 0 < n, &block)
+      end
+    elsif (String === b || Symbol === b) && Integer === n
+      raise ArgumentError, "step can't be negative" if n < 0
+      raise ArgumentError, "step can't be 0" if n == 0
+      i = 0
+      each do |v|
+        yield v if i % n == 0
+        i += 1
+      end
+    else
+      c = (b + n) <=> b
+      raise ArgumentError, "step can't be 0" if c == 0
+      raise ArgumentError, "#{b.class} can't be stepped by #{n.class}" if c.nil?
+      __add_step(b, e, n, 0 < c, &block)
+    end
+    self
+  end
+
+  alias % step
+
+  private def __add_step(v, e, n, up)
+    excl = exclude_end?
+    while true
+      unless e.nil?
+        c = v <=> e
+        break if c.nil?
+        break if up ? (0 < c || (excl && c == 0)) : (c < 0 || (excl && c == 0))
+      end
+      yield v
+      v += n
+    end
+  end
+
+  # The elements are those of ruby_float_step() of CRuby: begin + i * unit,
+  # and the end itself where the product passes it
+  private def __float_step(beg, e, unit, excl)
+    if e.nil?
+      fin = unit < 0 ? -Float::INFINITY : Float::INFINITY
+    else
+      fin = e.to_f
+    end
+    count = __float_step_size(beg, fin, unit, excl)
+    if unit.infinite?
+      yield beg if 0 < count
+      return
+    end
+    i = 0
+    while i < count
+      d = i * unit + beg
+      d = fin if 0 <= unit ? fin < d : d < fin
+      yield d
+      i += 1
+    end
+  end
 end

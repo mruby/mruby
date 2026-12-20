@@ -88,6 +88,24 @@ Returns the number of elements in the range. Both the begin and the end of the R
 (1..).size       #=> Infinity
 ```
 
+### `step(n = 1)` / `% n`
+
+Iterates over the range and adds `n` to each element to get the next one. With no block, it returns an Enumerator (this needs `mruby-enumerator`).
+
+- A negative `n` steps down a numeric range.
+- A range that has a Float takes each element as `begin + i * n`, so that errors do not add up.
+- A range of strings or symbols with an Integer `n` takes every `n`th element of `each`.
+
+**Example:**
+
+```ruby
+(1..10).step(3).to_a        #=> [1, 4, 7, 10]
+(1.0...2.0).step(0.5).to_a  #=> [1.0, 1.5]
+(10..1).step(-3).to_a       #=> [10, 7, 4, 1]
+("a".."e").step(2).to_a     #=> ["a", "c", "e"]
+((1..10) % 3).to_a          #=> [1, 4, 7, 10]
+```
+
 ## License
 
 This gem is released under the MIT License.
