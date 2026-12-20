@@ -1,4 +1,5 @@
 MRuby::Gem::Specification.new('mruby-io') do |spec|
+  spec.cc.limit_optimization(2)
   spec.license = 'MIT'
   spec.authors = ['Internet Initiative Japan Inc.', 'mruby developers']
   spec.summary = 'IO and File class'
