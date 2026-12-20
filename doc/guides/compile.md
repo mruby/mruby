@@ -760,7 +760,10 @@ conf.linker.flags << '-Wl,--gc-sections'      # -Wl,-dead_strip on macOS
 conf.cc.flags << '-fno-asynchronous-unwind-tables'
 ```
 
-- `-Os` optimizes for size; on x86-64 it takes about 30% off the code.
+- `-Os` optimizes for size; on x86-64 it takes about 30% off the code,
+  and the VM runs about 30% slower.
+- `-O2` is the middle way: about 14% off the code, and up to about 10%
+  slower (optcarrot 9%; `fib` and `bm_shapes` the same).
 - `-ffunction-sections -fdata-sections` with `--gc-sections` lets the
   linker drop functions nothing calls. It saves only a few percent for
   `mruby` itself, because every method a gem defines is referenced from a
@@ -773,6 +776,28 @@ conf.cc.flags << '-fno-asynchronous-unwind-tables'
 
 Compare sizes with `size`, or after `strip`: the `-g` in the default flags
 makes the file much larger than what is loaded.
+
+On a host OS, the linker builds a position independent executable (PIE)
+by default. mruby keeps its method tables and the bytecode of `mrblib` in
+read-only data full of pointers, and in a PIE each of those pointers
+needs a relocation entry, which the loader applies at startup. For the
+`mruby` binary of the `default` gembox on x86-64 Linux, the entries take
+about 120 KB, and applying them leaves about 100 KB of the read-only data
+written in each process. Two linker flags avoid this:
+
+```ruby
+conf.linker.flags << '-no-pie'                         # no relocations
+conf.linker.flags << '-Wl,-z,pack-relative-relocs'     # or: packed ones
+```
+
+- `-no-pie` leaves out both the entries and the writes, but the binary is
+  always loaded at the same address, without address space layout
+  randomization (ASLR).
+- `-Wl,-z,pack-relative-relocs` keeps a PIE and ASLR and packs the entries
+  into a few KB, but the loader still writes the data. It needs binutils
+  2.38 and glibc 2.36 or later.
+
+A target without an OS links at a fixed address anyway and needs neither.
 
 ## Test Environment
 
