@@ -59,6 +59,15 @@ MRB_BEGIN_DECL
 # define mrb_deprecated
 #endif
 
+/** Keep a function out of line, to stop its body being copied into each caller. */
+#if defined __GNUC__ || defined __clang__
+# define mrb_noinline __attribute__((noinline))
+#elif defined _MSC_VER
+# define mrb_noinline __declspec(noinline)
+#else
+# define mrb_noinline
+#endif
+
 /** Branch prediction hints for optimization. */
 #if defined(__GNUC__) || defined(__clang__)
 # define mrb_likely(x)   __builtin_expect(!!(x), 1)

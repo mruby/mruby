@@ -357,7 +357,14 @@ static const uint64_t uint64_pow10[20] = {
   100000000000000000ULL, 1000000000000000000ULL, 10000000000000000000ULL,
 };
 
-static int count_digits(uint64_t d)
+/*
+ * count_digits() and format_base10() stay out of line: inlined at -O3, the
+ * digit count known at each of their six call sites let the loop in
+ * format_base10() be unrolled once per site, which made mrb_format_float()
+ * three times its -O2 size.
+ */
+static mrb_noinline int
+count_digits(uint64_t d)
 {
   if (d == 0) return 1;  /* clz64(0) is UB; "0" is one digit */
   int nd = log10_pow2(bits_len64(d));
@@ -548,7 +555,8 @@ static const char i2a[] =
   "80818283848586878889"
   "90919293949596979899";
 
-static void format_base10(char *buf, int nd, uint64_t u)
+static mrb_noinline void
+format_base10(char *buf, int nd, uint64_t u)
 {
   int idx;
   while (nd >= 2) {
