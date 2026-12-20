@@ -11,7 +11,7 @@ IO.readlines("const.def").each { |name|
 
   f.write <<CODE
 #if defined(#{name})#{name.start_with?('IPPROTO_') ? ' || defined(_WINSOCKAPI_)' : ''}
-  define_const(#{name});
+  define_const(#{name}, MRB_SYM(#{name}))
 #endif
 CODE
 }

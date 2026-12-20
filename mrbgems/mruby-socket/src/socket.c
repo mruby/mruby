@@ -1433,6 +1433,19 @@ static const mrb_mt_entry socket_option_rom_entries[] = {
   MRB_MT_ENTRY(mrb_notimplement_m,    MRB_SYM(unpack), MRB_ARGS_REQ(1)),
 };
 
+/* Socket::Constants as a table of symbols and values, which is a fraction
+   of the code a call for each takes. The values all fit in an int. The
+   last entry ends the table, which is never empty in C. */
+static const struct {
+  mrb_sym sym;
+  int val;
+} socket_consts[] = {
+#define define_const(val, sym) { sym, val },
+#include "const.cstub"
+#undef define_const
+  { 0, 0 }
+};
+
 void
 mrb_mruby_socket_gem_init(mrb_state* mrb)
 {
@@ -1476,12 +1489,9 @@ mrb_mruby_socket_gem_init(mrb_state* mrb)
 
   struct RClass *constants = mrb_define_module_under_id(mrb, sock, MRB_SYM(Constants));
 
-#define define_const(SYM) \
-  do {                                                                \
-    mrb_define_const(mrb, constants, #SYM, mrb_int_value(mrb, SYM));  \
-  } while (0)
-
-#include "const.cstub"
+  for (size_t i = 0; socket_consts[i].sym; i++) {
+    mrb_define_const_id(mrb, constants, socket_consts[i].sym, mrb_int_value(mrb, socket_consts[i].val));
+  }
 
   mrb_include_module(mrb, sock, constants);
 }
