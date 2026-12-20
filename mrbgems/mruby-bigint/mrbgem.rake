@@ -1,4 +1,5 @@
 MRuby::Gem::Specification.new('mruby-bigint') do |spec|
+  spec.cc.limit_optimization(2)
   spec.license = 'MIT'
   spec.author  = 'mruby developers'
   spec.summary = 'Integer class extension to multiple-precision'

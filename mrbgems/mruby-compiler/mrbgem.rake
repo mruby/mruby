@@ -1,4 +1,5 @@
 MRuby::Gem::Specification.new('mruby-compiler') do |spec|
+  spec.cc.limit_optimization(2)
   spec.license = 'MIT'
   spec.author  = 'mruby and PicoRuby developers'
   spec.summary = 'mruby compiler using Prism'

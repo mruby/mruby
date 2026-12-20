@@ -1,4 +1,5 @@
 MRuby::Gem::Specification.new('mruby-regexp') do |spec|
+  spec.cc.limit_optimization(2)
   spec.license = 'MIT'
   spec.authors = 'mruby developers'
   spec.summary = 'Regexp class (built-in NFA engine)'

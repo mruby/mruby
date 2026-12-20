@@ -453,6 +453,17 @@ module MRuby
       end
     end
 
+    # Lowers the optimization level to +level+ (a number) when the flags ask
+    # for a higher one, and leaves every other choice alone: -Os, -Oz, -Og,
+    # -O0 and -O1 stay as they are, and so does a level already at or below
+    # +level+. A gem whose code is not on a hot path calls this so that -O3
+    # does not spend size on it.
+    def limit_optimization(level)
+      last = flags.flatten.join(' ').split.grep(/\A-O\d*\z/).last
+      return unless last && last[2..].to_i > level
+      flags << "-O#{level}"
+    end
+
     # This method can be redefined as a singleton method where appropriate.
     # Manipulate `flags`, `include_paths` and/or more if necessary.
     def setup_debug(conf)
