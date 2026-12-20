@@ -1192,6 +1192,36 @@ static const mrb_mt_entry file_rom_entries[] = {
   MRB_MT_ENTRY(mrb_file_truncate, MRB_SYM(truncate), MRB_ARGS_REQ(1)),
 };
 
+/* The Integer constants of File::Constants: a table takes less code than
+   a call for each */
+static const struct {
+  mrb_sym sym;
+  int val;
+} file_int_consts[] = {
+  { MRB_SYM(LOCK_SH), LOCK_SH },
+  { MRB_SYM(LOCK_EX), LOCK_EX },
+  { MRB_SYM(LOCK_UN), LOCK_UN },
+  { MRB_SYM(LOCK_NB), LOCK_NB },
+  { MRB_SYM(RDONLY), MRB_O_RDONLY },
+  { MRB_SYM(WRONLY), MRB_O_WRONLY },
+  { MRB_SYM(RDWR), MRB_O_RDWR },
+  { MRB_SYM(APPEND), MRB_O_APPEND },
+  { MRB_SYM(CREAT), MRB_O_CREAT },
+  { MRB_SYM(EXCL), MRB_O_EXCL },
+  { MRB_SYM(TRUNC), MRB_O_TRUNC },
+  { MRB_SYM(NONBLOCK), MRB_O_NONBLOCK },
+  { MRB_SYM(NOCTTY), MRB_O_NOCTTY },
+  { MRB_SYM(BINARY), MRB_O_BINARY },
+  { MRB_SYM(SHARE_DELETE), MRB_O_SHARE_DELETE },
+  { MRB_SYM(SYNC), MRB_O_SYNC },
+  { MRB_SYM(DSYNC), MRB_O_DSYNC },
+  { MRB_SYM(RSYNC), MRB_O_RSYNC },
+  { MRB_SYM(NOFOLLOW), MRB_O_NOFOLLOW },
+  { MRB_SYM(NOATIME), MRB_O_NOATIME },
+  { MRB_SYM(DIRECT), MRB_O_DIRECT },
+  { MRB_SYM(TMPFILE), MRB_O_TMPFILE },
+};
+
 void
 mrb_init_file(mrb_state *mrb)
 {
@@ -1220,10 +1250,9 @@ mrb_init_file(mrb_state *mrb)
   MRB_MT_INIT_ROM(mrb, file, file_rom_entries);
 
   struct RClass *cnst = mrb_define_module_under_id(mrb, file, MRB_SYM(Constants));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(LOCK_SH), mrb_fixnum_value(LOCK_SH));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(LOCK_EX), mrb_fixnum_value(LOCK_EX));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(LOCK_UN), mrb_fixnum_value(LOCK_UN));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(LOCK_NB), mrb_fixnum_value(LOCK_NB));
+  for (size_t i = 0; i < sizeof(file_int_consts) / sizeof(file_int_consts[0]); i++) {
+    mrb_define_const_id(mrb, cnst, file_int_consts[i].sym, mrb_fixnum_value(file_int_consts[i].val));
+  }
   mrb_define_const_id(mrb, cnst, MRB_SYM(SEPARATOR), mrb_str_new_cstr(mrb, FILE_SEPARATOR));
   mrb_define_const_id(mrb, cnst, MRB_SYM(PATH_SEPARATOR), mrb_str_new_cstr(mrb, PATH_SEPARATOR));
 #if defined(_WIN32)
@@ -1232,23 +1261,4 @@ mrb_init_file(mrb_state *mrb)
   mrb_define_const_id(mrb, cnst, MRB_SYM(ALT_SEPARATOR), mrb_nil_value());
 #endif
   mrb_define_const_id(mrb, cnst, MRB_SYM(NULL), mrb_str_new_cstr(mrb, NULL_FILE));
-
-  mrb_define_const_id(mrb, cnst, MRB_SYM(RDONLY), mrb_fixnum_value(MRB_O_RDONLY));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(WRONLY), mrb_fixnum_value(MRB_O_WRONLY));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(RDWR), mrb_fixnum_value(MRB_O_RDWR));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(APPEND), mrb_fixnum_value(MRB_O_APPEND));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(CREAT), mrb_fixnum_value(MRB_O_CREAT));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(EXCL), mrb_fixnum_value(MRB_O_EXCL));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(TRUNC), mrb_fixnum_value(MRB_O_TRUNC));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(NONBLOCK), mrb_fixnum_value(MRB_O_NONBLOCK));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(NOCTTY), mrb_fixnum_value(MRB_O_NOCTTY));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(BINARY), mrb_fixnum_value(MRB_O_BINARY));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(SHARE_DELETE), mrb_fixnum_value(MRB_O_SHARE_DELETE));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(SYNC), mrb_fixnum_value(MRB_O_SYNC));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(DSYNC), mrb_fixnum_value(MRB_O_DSYNC));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(RSYNC), mrb_fixnum_value(MRB_O_RSYNC));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(NOFOLLOW), mrb_fixnum_value(MRB_O_NOFOLLOW));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(NOATIME), mrb_fixnum_value(MRB_O_NOATIME));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(DIRECT), mrb_fixnum_value(MRB_O_DIRECT));
-  mrb_define_const_id(mrb, cnst, MRB_SYM(TMPFILE), mrb_fixnum_value(MRB_O_TMPFILE));
 }
