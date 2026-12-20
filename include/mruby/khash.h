@@ -237,7 +237,7 @@ static const uint8_t __m_either[] = {0x03, 0x0c, 0x30, 0xc0};
     /* Check if we need to convert to hash table */                     \
     if (h->size >= KHASH_SMALL_LIMIT) {                                 \
       /* Convert from small table to hash table */                      \
-      kh__rebuild_##name(mrb, h, KHASH_MIN_SIZE);                       \
+      kh_resize_##name(mrb, h, KHASH_MIN_SIZE);                         \
       /* Now add the new key using regular hash table */                \
       return kh_put_##name(mrb, h, key, ret);                           \
     }                                                                   \
@@ -298,7 +298,10 @@ static const uint8_t __m_either[] = {0x03, 0x0c, 0x30, 0xc0};
     }                                                                   \
     return kh_end(h);                                                   \
   }                                                                     \
-  KH_FUNC_SCOPE void kh_resize_##name(mrb_state *mrb, kh_##name##_t *h, khint_t new_n_buckets) \
+  /* Out of line: the one copy of the rehash loop, rather than one in   \
+     each of its callers. */                                            \
+  KH_FUNC_SCOPE mrb_noinline void                                       \
+  kh_resize_##name(mrb_state *mrb, kh_##name##_t *h, khint_t new_n_buckets) \
   {                                                                     \
     if (new_n_buckets < KHASH_MIN_SIZE)                                 \
       new_n_buckets = KHASH_MIN_SIZE;                                   \
