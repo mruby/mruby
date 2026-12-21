@@ -104,6 +104,7 @@ str_force_encoding(mrb_state *mrb, mrb_value self)
 
   mrb_get_args(mrb, "S", &enc);
 
+  mrb_check_frozen_value(mrb, self);  /* the encoding is part of the frozen state */
   str_set_encoding(mrb, mrb_str_ptr(self), enc);
   return self;
 }
