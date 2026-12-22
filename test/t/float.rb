@@ -600,6 +600,10 @@ assert('Float#round, #floor, #ceil, #truncate keep a value with no more digits')
   assert_equal(291.4, 291.4.floor(2))
   assert_equal(-1.1, -1.1.floor(2))
 
+  # never past the receiver, also where float32 rounds the scaled number up
+  assert_true(956477.5625.floor(1) <= 956477.5625)
+  assert_true(-956477.5625.ceil(1) >= -956477.5625)
+
   # digits past the asked ones are still cut
   assert_equal(4.34, 4.349.floor(2))
   assert_equal(-4.35, -4.341.floor(2))

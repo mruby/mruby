@@ -1159,17 +1159,19 @@ flo_rounding(mrb_state *mrb, mrb_value num, double (*func)(double),
       if (ndigits > fprec) return num;
       mrb_check_num_exact(mrb, f);
       if (flo_no_digits_p(f, ndigits)) return num;
-      mrb_float d = pow(10, (double)ndigits);
+      /* scale in double: a float32 product can round up to the next
+         integer, and floor would then exceed the receiver */
+      double d = pow(10, (double)ndigits);
       /* volatile drops the excess precision of x87 */
-      volatile mrb_float t = func(f * d);
+      volatile double t = func((double)f * d);
       if (is_floor) {
         /* f * d may fall just short of an integer: 4.35 * 100 is
            434.99999999999994, and CRuby takes 4.35.floor(2) for 4.35 */
-        volatile mrb_float t1 = t + 1;
-        volatile mrb_float next = t1 / d;
+        volatile double t1 = t + 1;
+        volatile mrb_float next = (mrb_float)(t1 / d);
         if (next <= f) t = t1;
       }
-      return mrb_float_value(mrb, t / d);
+      return mrb_float_value(mrb, (mrb_float)(t / d));
     }
     if (ndigits < 0) {
       mrb_float t = func(f);
