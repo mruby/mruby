@@ -592,6 +592,36 @@ assert('Float comparison redefined on Float itself reaches the redefinition') do
   assert_true a >= b
 end
 
+assert('Float#round, #floor, #ceil, #truncate keep a value with no more digits') do
+  # scaling these up falls just short of an integer
+  assert_equal(4.35, 4.35.floor(2))
+  assert_equal(4.35, 4.35.truncate(2))
+  assert_equal(8.7, 8.7.floor(2))
+  assert_equal(291.4, 291.4.floor(2))
+  assert_equal(-1.1, -1.1.floor(2))
+
+  # digits past the asked ones are still cut
+  assert_equal(4.34, 4.349.floor(2))
+  assert_equal(-4.35, -4.341.floor(2))
+
+  # too big to have digits after the point
+  [1e15, 1e17, 1e20, 1e30, -1e20].each do |f|
+    [3, 7].each do |n|
+      assert_equal(f, f.round(n))
+      assert_equal(f, f.floor(n))
+      assert_equal(f, f.ceil(n))
+      assert_equal(f, f.truncate(n))
+    end
+  end
+
+  # scaling these up overflows
+  unless 1e39.infinite?
+    assert_equal(1e300, 1e300.floor(12))
+    assert_equal(1e300, 1e300.ceil(12))
+    assert_equal(-1e300, -1e300.truncate(12))
+  end
+end
+
 assert('Float#round, #floor, #ceil, #truncate, #to_i edge cases') do
   # Halfway ties round away from zero; signed zero and small fractions
   assert_equal( 0,  0.0.round)

@@ -1125,6 +1125,14 @@ no_args_p(mrb_state *mrb)
   return ci->n == 0 && !ci->kw;
 }
 
+/* whether a scaled float is too big to have digits after the point; scaling
+   it back could only change its value */
+static mrb_bool
+flo_no_digits_p(double scaled)
+{
+  return fabs(scaled) >= ldexp(1.0, MRB_FLT_MANT_DIG);
+}
+
 static mrb_value
 flo_rounding(mrb_state *mrb, mrb_value num, double (*func)(double),
              mrb_value (*int_func)(mrb_state*, mrb_value, mrb_value))
@@ -1144,10 +1152,17 @@ flo_rounding(mrb_state *mrb, mrb_value num, double (*func)(double),
     }
     if (ndigits > 0) {
       if (ndigits > fprec) return num;
-      mrb_float d = pow(10, (double)ndigits);
-      f = func(f * d) / d;
       mrb_check_num_exact(mrb, f);
-      return mrb_float_value(mrb, f);
+      mrb_float d = pow(10, (double)ndigits);
+      mrb_float t = f * d;
+      if (flo_no_digits_p(t)) return num;
+      t = func(t);
+      if (func == floor && (t + 1) / d <= f) {
+        /* f * d fell just short of an integer: 4.35 * 100 is
+           434.99999999999994, and CRuby takes 4.35.floor(2) for 4.35 */
+        t += 1;
+      }
+      return mrb_float_value(mrb, t / d);
     }
     if (ndigits < 0) {
       mrb_float t = func(f);
@@ -1343,6 +1358,7 @@ flo_round(mrb_state *mrb, mrb_value num)
       if (ndigits < 0) number /= f;
       else number *= f;
 
+      if (ndigits > 0 && flo_no_digits_p(number)) return num;
       number = round(number);
 
       if (ndigits < 0) number *= f;
