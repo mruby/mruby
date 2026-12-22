@@ -604,6 +604,9 @@ assert('Float#round, #floor, #ceil, #truncate keep a value with no more digits')
   assert_equal(4.34, 4.349.floor(2))
   assert_equal(-4.35, -4.341.floor(2))
 
+  # also when the scaled number has no digits left
+  assert_equal(900719925.4740992, 900719925.4740993.floor(7)) unless 1e39.infinite?
+
   # too big to have digits after the point
   [1e15, 1e17, 1e20, 1e30, -1e20].each do |f|
     [3, 7].each do |n|
