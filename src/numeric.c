@@ -1160,13 +1160,14 @@ flo_rounding(mrb_state *mrb, mrb_value num, double (*func)(double),
       mrb_check_num_exact(mrb, f);
       if (flo_no_digits_p(f, ndigits)) return num;
       mrb_float d = pow(10, (double)ndigits);
-      mrb_float t = func(f * d);
+      /* volatile drops the excess precision of x87 */
+      volatile mrb_float t = func(f * d);
       if (is_floor) {
         /* f * d may fall just short of an integer: 4.35 * 100 is
-           434.99999999999994, and CRuby takes 4.35.floor(2) for 4.35;
-           volatile drops the excess precision of x87 */
-        volatile mrb_float next = (t + 1) / d;
-        if (next <= f) t += 1;
+           434.99999999999994, and CRuby takes 4.35.floor(2) for 4.35 */
+        volatile mrb_float t1 = t + 1;
+        volatile mrb_float next = t1 / d;
+        if (next <= f) t = t1;
       }
       return mrb_float_value(mrb, t / d);
     }
