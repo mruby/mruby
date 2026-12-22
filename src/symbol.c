@@ -160,11 +160,17 @@ sym_pool_alloc(mrb_state *mrb, size_t size)
   return chunk->buf;
 }
 
-/* Hash table for symbols (allocated on demand when symbols exceed threshold) */
+/* Hash table for symbols (allocated on demand when symbols exceed threshold):
+ * open addressing with linear probing over the full hash. A slot holds a
+ * symbol table index, 0 when empty. capa is a power of two and the table
+ * grows before it is 3/4 full, so a probe ends at an empty slot. */
 struct mrb_sym_hash_table {
-  uint8_t *symlink;         /* collision resolution chains */
-  mrb_sym buckets[256];     /* hash buckets */
+  mrb_sym *slots;
+  uint32_t capa;
+  uint32_t count;
 };
+
+#define SYMHASH_MIN_CAPA 16
 
 #ifdef MRB_USE_ALL_SYMBOLS
 # define SYMBOL_INLINE_P(sym) FALSE
@@ -245,6 +251,24 @@ sym_check(mrb_state *mrb, const char *name, size_t len, mrb_sym i)
   return FALSE;
 }
 
+/* the name and length of the live symbol table entry i */
+static const char*
+symtbl_name(mrb_state *mrb, mrb_sym i, size_t *lenp)
+{
+  const char *tagged_ptr = mrb->symtbl[i];
+  const char *name = symtbl_get_ptr(tagged_ptr);
+
+  if (symtbl_is_literal(tagged_ptr)) {
+    *lenp = strlen(name);
+  }
+  else {
+    const uint8_t *p = (const uint8_t*)name;
+    *lenp = mrb_packed_int_decode(p, NULL, &p);
+    name = (const char*)p;
+  }
+  return name;
+}
+
 static mrb_sym
 find_symbol_linear(mrb_state *mrb, const char *name, size_t len)
 {
@@ -260,40 +284,24 @@ find_symbol_linear(mrb_state *mrb, const char *name, size_t len)
 }
 
 static mrb_sym
-find_symbol_hash(mrb_state *mrb, const char *name, size_t len, uint8_t *hashp)
+find_symbol_hash(mrb_state *mrb, const char *name, size_t len)
 {
-  mrb_sym i;
-  uint8_t hash;
   struct mrb_sym_hash_table *ht = mrb->symhash;
+  uint32_t mask = ht->capa - 1;
+  uint32_t idx = mrb_byte_hash((const uint8_t*)name, len) & mask;
+  mrb_sym i;
 
-  hash = mrb_byte_hash((const uint8_t*)name, len);
-  if (hashp) *hashp = hash;
-
-  i = ht->buckets[hash];
-  if (i == 0) return 0;
-  for (;;) {
+  while ((i = ht->slots[idx]) != 0) {
     if (sym_check(mrb, name, len, i)) {
       return (i+MRB_PRESYM_MAX);
     }
-    uint8_t diff = ht->symlink[i];
-    if (diff == 0xff) {
-      i -= 0xff;
-      while (i > 0) {
-        if (sym_check(mrb, name, len, i)) {
-          return (i+MRB_PRESYM_MAX);
-        }
-        i--;
-      }
-      return 0;
-    }
-    if (diff == 0) return 0;
-    i -= diff;
+    idx = (idx + 1) & mask;
   }
   return 0;
 }
 
 static mrb_sym
-find_symbol(mrb_state *mrb, const char *name, size_t len, uint8_t *hashp)
+find_symbol(mrb_state *mrb, const char *name, size_t len)
 {
   mrb_sym i;
 
@@ -307,12 +315,84 @@ find_symbol(mrb_state *mrb, const char *name, size_t len, uint8_t *hashp)
 
   if (using_hash_table(mrb)) {
     /* Hash table mode - O(1) average case */
-    return find_symbol_hash(mrb, name, len, hashp);
+    return find_symbol_hash(mrb, name, len);
   }
   else {
     /* Linear mode - O(n) but fast for small n */
-    if (hashp) *hashp = mrb_byte_hash((const uint8_t*)name, len);
     return find_symbol_linear(mrb, name, len);
+  }
+}
+
+/* enter the live symbol table entry i into the hash table, which has room */
+static void
+symhash_put(mrb_state *mrb, struct mrb_sym_hash_table *ht, mrb_sym i)
+{
+  size_t len;
+  const char *name = symtbl_name(mrb, i, &len);
+  uint32_t mask = ht->capa - 1;
+  uint32_t idx = mrb_byte_hash((const uint8_t*)name, len) & mask;
+
+  while (ht->slots[idx] != 0) {
+    idx = (idx + 1) & mask;
+  }
+  ht->slots[idx] = i;
+  ht->count++;
+}
+
+/* the slot count for n symbols: a power of two at most 3/4 full */
+static uint32_t
+symhash_capa_for(size_t n)
+{
+  uint32_t capa = SYMHASH_MIN_CAPA;
+  while (capa / 4 * 3 <= n) capa *= 2;
+  return capa;
+}
+
+/* the live entries of the symbol table */
+static size_t
+symtbl_live_count(mrb_state *mrb)
+{
+  size_t n = 0;
+  for (mrb_sym i = 1; i <= mrb->symidx; i++) {
+    if (mrb->symtbl[i] != NULL) n++;
+  }
+  return n;
+}
+
+/* fill the hash table, capa slots or more, from the live entries of the
+ * symbol table; FALSE, with the table as it was, when there is no memory.
+ * It raises nothing, so symbol GC can call it. The allocation can run GC,
+ * and a finalizer can intern names meanwhile: when that rebuilt this table
+ * the result stands, and when it added names past what capa holds, the
+ * size is chosen again. */
+static mrb_bool
+symhash_rebuild(mrb_state *mrb, struct mrb_sym_hash_table *ht, uint32_t capa)
+{
+  for (;;) {
+    mrb_sym *before = ht->slots;
+    mrb_sym *slots = (mrb_sym*)mrb_malloc_simple(mrb, sizeof(mrb_sym) * capa);
+
+    if (slots == NULL) return FALSE;
+    if (ht->slots != before) {           /* rebuilt meanwhile */
+      mrb_free(mrb, slots);
+      return TRUE;
+    }
+    uint32_t need = symhash_capa_for(symtbl_live_count(mrb));
+    if (capa < need) {                   /* names added meanwhile */
+      mrb_free(mrb, slots);
+      capa = need;
+      continue;
+    }
+    memset(slots, 0, sizeof(mrb_sym) * capa);
+    mrb_free(mrb, ht->slots);
+    ht->slots = slots;
+    ht->capa = capa;
+    ht->count = 0;
+    for (mrb_sym i = 1; i <= mrb->symidx; i++) {
+      if (mrb->symtbl[i] == NULL) continue;  /* skip tombstones */
+      symhash_put(mrb, ht, i);
+    }
+    return TRUE;
   }
 }
 
@@ -320,48 +400,22 @@ static void
 migrate_to_hash_table(mrb_state *mrb)
 {
   struct mrb_sym_hash_table *ht;
-  mrb_sym i;
 
-  mrb_assert(mrb->symhash == NULL);
   mrb_assert(mrb->symidx >= MRB_SYMBOL_LINEAR_THRESHOLD);
 
-  /* Allocate hash table structure */
   ht = (struct mrb_sym_hash_table*)mrb_calloc(mrb, 1, sizeof(struct mrb_sym_hash_table));
-  ht->symlink = (uint8_t*)mrb_calloc(mrb, mrb->symcapa, sizeof(uint8_t));
-
-  /* Rebuild hash table from existing linear data */
-  for (i = 1; i <= mrb->symidx; i++) {
-    const char *tagged_ptr = mrb->symtbl[i];
-    if (tagged_ptr == NULL) continue;  /* skip tombstones */
-    const char *name = symtbl_get_ptr(tagged_ptr);
-    size_t len;
-    uint8_t hash;
-
-    /* Get name and length from tagged pointer */
-    if (symtbl_is_literal(tagged_ptr)) {
-      len = strlen(name);
-    }
-    else {
-      /* This is a packed length string */
-      const uint8_t *p = (const uint8_t*)name;
-      len = mrb_packed_int_decode(p, NULL, &p);
-      name = (const char*)p;
-    }
-
-    hash = mrb_byte_hash((const uint8_t*)name, len);
-
-    /* Build collision chain */
-    if (ht->buckets[hash] != 0) {
-      mrb_sym diff = i - ht->buckets[hash];
-      ht->symlink[i] = (diff > 0xff) ? 0xff : (uint8_t)diff;
-    }
-    else {
-      ht->symlink[i] = 0;
-    }
-    ht->buckets[hash] = i;
+  if (!symhash_rebuild(mrb, ht, symhash_capa_for(mrb->symidx + 1))) {
+    mrb_free(mrb, ht);
+    mrb_raise_nomemory(mrb);
   }
-
-  mrb->symhash = ht;
+  if (mrb->symhash) {
+    /* an intern from a finalizer, run by one of the allocations above,
+       migrated first: its table holds every symbol */
+    mrb_free(mrb, ht->slots);
+    mrb_free(mrb, ht);
+    return;
+  }
+  mrb->symhash = ht;   /* published only when filled */
 }
 
 static mrb_sym
@@ -377,10 +431,6 @@ sym_intern_common(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
     mrb->symtbl = (const char**)mrb_realloc(mrb, (void*)mrb->symtbl, sizeof(char*)*symcapa);
     mrb->sym_flags = (uint8_t*)mrb_realloc(mrb, mrb->sym_flags, symcapa);
     memset(mrb->sym_flags + mrb->symcapa, 0, symcapa - mrb->symcapa);
-    if (using_hash_table(mrb)) {
-      struct mrb_sym_hash_table *ht = mrb->symhash;
-      ht->symlink = (uint8_t*)mrb_realloc(mrb, ht->symlink, symcapa);
-    }
     mrb->symcapa = symcapa;
   }
 
@@ -432,22 +482,15 @@ sym_intern_linear_mode(mrb_state *mrb, const char *name, size_t len, mrb_bool li
 static mrb_sym
 sym_intern_hash_mode(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
 {
-  mrb_sym sym = sym_intern_common(mrb, name, len, lit);
   struct mrb_sym_hash_table *ht = mrb->symhash;
-  uint8_t hash = mrb_byte_hash((const uint8_t*)name, len);
 
-  if (ht->buckets[hash]) {
-    mrb_sym i = sym - ht->buckets[hash];
-    if (i > 0xff)
-      ht->symlink[sym] = 0xff;
-    else
-      ht->symlink[sym] = i;
+  while (ht->capa / 4 * 3 <= ht->count + 1) {
+    if (!symhash_rebuild(mrb, ht, ht->capa * 2)) {
+      mrb_raise_nomemory(mrb);   /* the table is as it was */
+    }
   }
-  else {
-    ht->symlink[sym] = 0;
-  }
-  ht->buckets[hash] = sym;
-
+  mrb_sym sym = sym_intern_common(mrb, name, len, lit);
+  symhash_put(mrb, ht, sym);
   return (sym+MRB_PRESYM_MAX);
 }
 
@@ -457,14 +500,14 @@ sym_intern(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
   mrb_sym sym;
 
   sym_validate_len(mrb, len);
-  sym = find_symbol(mrb, name, len, NULL);
+  sym = find_symbol(mrb, name, len);
   if (sym > 0) return sym;
 
 #if MRB_SYMBOL_MAX > 0
   if (!lit && mrb->dynamic_sym_count >= MRB_SYMBOL_MAX) {
     mrb_symbol_gc(mrb);
     /* re-check: the symbol might have been reclaimed and re-interned */
-    sym = find_symbol(mrb, name, len, NULL);
+    sym = find_symbol(mrb, name, len);
     if (sym > 0) return sym;
     if (mrb->dynamic_sym_count >= MRB_SYMBOL_MAX) {
       mrb_raise(mrb, E_RUNTIME_ERROR, "symbol table overflow");
@@ -564,7 +607,7 @@ mrb_intern_check(mrb_state *mrb, const char *name, size_t len)
   mrb_sym sym;
 
   sym_validate_len(mrb, len);
-  sym = find_symbol(mrb, name, len, NULL);
+  sym = find_symbol(mrb, name, len);
   if (sym > 0) return sym;
   return 0;
 }
@@ -1035,30 +1078,12 @@ mrb_symbol_gc(mrb_state *mrb)
   }
   mrb->dynamic_sym_count -= freed;
 
-  /* Phase 4: rebuild hash table if in hash mode (chains may be broken) */
+  /* Phase 4: rebuild the hash table without the freed entries. Without
+     memory the old table stays: a freed entry is a miss to sym_check, so
+     a probe passes over it, and only the load is overstated. */
   if (freed > 0 && using_hash_table(mrb)) {
     struct mrb_sym_hash_table *ht = mrb->symhash;
-    memset(ht->buckets, 0, sizeof(ht->buckets));
-    memset(ht->symlink, 0, mrb->symcapa);
-    for (i = 1; i <= mrb->symidx; i++) {
-      if (mrb->symtbl[i] == NULL) continue;  /* skip tombstones */
-      const char *name = symtbl_get_ptr(mrb->symtbl[i]);
-      size_t len;
-      if (symtbl_is_literal(mrb->symtbl[i])) {
-        len = strlen(name);
-      }
-      else {
-        const uint8_t *p = (const uint8_t*)name;
-        len = mrb_packed_int_decode(p, NULL, &p);
-        name = (const char*)p;
-      }
-      uint8_t hash = mrb_byte_hash((const uint8_t*)name, len);
-      if (ht->buckets[hash] != 0) {
-        mrb_sym diff = i - ht->buckets[hash];
-        ht->symlink[i] = (diff > 0xff) ? 0xff : (uint8_t)diff;
-      }
-      ht->buckets[hash] = i;
-    }
+    (void)symhash_rebuild(mrb, ht, ht->capa);
   }
   in_symbol_gc = FALSE;
 }
@@ -1090,7 +1115,7 @@ mrb_free_symtbl(mrb_state *mrb)
 
   /* Free hash table if allocated */
   if (mrb->symhash) {
-    mrb_free(mrb, mrb->symhash->symlink);
+    mrb_free(mrb, mrb->symhash->slots);
     mrb_free(mrb, mrb->symhash);
     mrb->symhash = NULL;
   }

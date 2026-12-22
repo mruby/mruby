@@ -108,3 +108,37 @@ assert('Symbol#to_s and Symbol#name outlive symbol GC') do
   assert_equal name, str
   assert_equal name, frozen
 end
+
+assert('Symbol, a table of thousands of symbols') do
+  # Past MRB_SYMBOL_LINEAR_THRESHOLD the names go through the hash table;
+  # this crosses that point and several growths of the table.
+  # 1000 keeps under a small MRB_SYMBOL_MAX: these stay referenced, so
+  # symbol GC cannot make room for them
+  syms = []
+  1000.times { |i| syms << "table-symbol-#{i}".to_sym }
+  1000.times do |i|
+    name = "table-symbol-#{i}"
+    assert_true syms[i].equal?(name.to_sym)
+    assert_equal name, syms[i].to_s
+  end
+  seen = {}
+  syms.each { |s| seen[s] = true }
+  assert_equal 1000, seen.size
+  assert_true :"table-symbol-0".equal?(syms[0])
+end
+
+assert('Symbol, lookups after symbol GC rebuilds the table') do
+  kept = []
+  100.times { |i| kept << "kept-symbol-#{i}".to_sym }
+  # past the dynamic symbol limit a sweep frees the unreferenced ones and
+  # rebuilds the table from the survivors
+  6000.times { |i| "swept-symbol-#{i}".to_sym }
+  GC.start
+  100.times do |i|
+    assert_true kept[i].equal?("kept-symbol-#{i}".to_sym)
+    assert_equal "kept-symbol-#{i}", kept[i].to_s
+  end
+  again = "swept-symbol-1".to_sym
+  assert_equal "swept-symbol-1", again.to_s
+  assert_true again.equal?("swept-symbol-1".to_sym)
+end
