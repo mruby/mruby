@@ -15,7 +15,9 @@ MRB_BEGIN_DECL
 #define MRB_GPIO_OPEN_DRAIN 0x20
 
 /* HAL functions - implemented by hw-<platform>-gpio gems */
-void mrb_gpio_init(uint8_t pin);
+/* mrb_gpio_init() returns 0, or a negative value for a pin that the
+   port does not support */
+int  mrb_gpio_init(uint8_t pin);
 void mrb_gpio_set_dir(uint8_t pin, uint8_t flags);
 void mrb_gpio_pull_up(uint8_t pin);
 void mrb_gpio_pull_down(uint8_t pin);

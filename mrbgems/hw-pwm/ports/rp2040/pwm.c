@@ -6,17 +6,18 @@
 #define CLK_DIV      100.0f
 
 /* The pico-sdk gpio functions index the bank registers by pin unchecked
-   in release builds.  The HAL has no way to report a bad pin, so one past
-   the bank is ignored. */
+   in release builds.  Only mrb_pwm_init() can report a bad pin, so the
+   other functions ignore one past the bank. */
 #define PIN_CHECK(pin) if ((pin) >= NUM_BANK0_GPIOS) return
 
-void
+mrb_pwm_status
 mrb_pwm_init(uint32_t pin)
 {
-  PIN_CHECK(pin);
+  PIN_CHECK(pin) MRB_PWM_ERROR_PIN;
   gpio_set_function(pin, GPIO_FUNC_PWM);
   uint slice = pwm_gpio_to_slice_num(pin);
   pwm_set_clkdiv(slice, CLK_DIV);
+  return MRB_PWM_OK;
 }
 
 void

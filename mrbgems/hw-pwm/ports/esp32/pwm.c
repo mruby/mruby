@@ -1,3 +1,4 @@
+#include "driver/gpio.h"
 #include "driver/ledc.h"
 #include <mruby/pwm.h>
 
@@ -14,12 +15,15 @@ gpio_channel(uint32_t gpio)
   return channel_for_gpio[gpio] - 1;
 }
 
-void
+mrb_pwm_status
 mrb_pwm_init(uint32_t gpio)
 {
-  if (gpio >= GPIO_NUM_MAX) return;
-  if (channel_for_gpio[gpio] != 0) return;  /* already set up */
-  if (next_channel >= LEDC_CHANNEL_MAX) return;
+  /* an input-only pin is a bad pin even when no channel is free */
+  if (gpio >= GPIO_NUM_MAX || !GPIO_IS_VALID_OUTPUT_GPIO(gpio)) {
+    return MRB_PWM_ERROR_PIN;
+  }
+  if (channel_for_gpio[gpio] != 0) return MRB_PWM_OK;  /* already set up */
+  if (next_channel >= LEDC_CHANNEL_MAX) return MRB_PWM_ERROR_NO_CHANNEL;
 
   ledc_timer_config_t timer_cfg = {
     .speed_mode = LEDC_LOW_SPEED_MODE,
@@ -39,9 +43,11 @@ mrb_pwm_init(uint32_t gpio)
     .duty = 0,
     .hpoint = 0,
   };
-  ledc_channel_config(&ch_cfg);
+  /* the driver refuses a pin that cannot be an output */
+  if (ledc_channel_config(&ch_cfg) != ESP_OK) return MRB_PWM_ERROR_PIN;
 
   channel_for_gpio[gpio] = (int8_t)(++next_channel);
+  return MRB_PWM_OK;
 }
 
 void

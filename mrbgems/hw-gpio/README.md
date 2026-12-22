@@ -56,6 +56,7 @@ gpio = GPIO.new(pin, flags)
 - Exactly one of `IN`, `OUT`, or `HIGH_Z` must be specified
 - `PULL_UP` and `PULL_DOWN` are mutually exclusive
 - Raises `ArgumentError` on invalid flag combinations
+- Raises `ArgumentError` for a pin that the platform does not have
 
 ```ruby
 # Input with pull-up
@@ -127,7 +128,7 @@ directory and implement the following C functions declared in
 `<mruby/gpio.h>`:
 
 ```c
-void mrb_gpio_init(uint8_t pin);
+int  mrb_gpio_init(uint8_t pin);
 void mrb_gpio_set_dir(uint8_t pin, uint8_t flags);
 void mrb_gpio_pull_up(uint8_t pin);
 void mrb_gpio_pull_down(uint8_t pin);
@@ -135,6 +136,10 @@ void mrb_gpio_open_drain(uint8_t pin);
 int  mrb_gpio_read(uint8_t pin);
 void mrb_gpio_write(uint8_t pin, uint8_t val);
 ```
+
+`mrb_gpio_init` returns 0 on success. It returns a negative value for
+a pin that the platform does not support, and `GPIO.new` then raises
+`ArgumentError`.
 
 The port sources are compiled automatically when the build
 configuration includes a matching `conf.ports` tag.

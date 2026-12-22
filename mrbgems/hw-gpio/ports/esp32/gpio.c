@@ -1,10 +1,11 @@
 #include "driver/gpio.h"
 #include <mruby/gpio.h>
 
-void
+int
 mrb_gpio_init(uint8_t pin)
 {
-  gpio_reset_pin(pin);
+  if (pin >= GPIO_NUM_MAX || !GPIO_IS_VALID_GPIO(pin)) return -1;
+  return (gpio_reset_pin(pin) == ESP_OK) ? 0 : -1;
 }
 
 void
