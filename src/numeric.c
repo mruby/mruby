@@ -1140,7 +1140,7 @@ flo_no_digits_p(mrb_float f, mrb_int ndigits)
 
 static mrb_value
 flo_rounding(mrb_state *mrb, mrb_value num, double (*func)(double),
-             mrb_value (*int_func)(mrb_state*, mrb_value, mrb_value))
+             mrb_value (*int_func)(mrb_state*, mrb_value, mrb_value), mrb_bool is_floor)
 {
   mrb_float f = mrb_float(num);
 #ifdef MRB_USE_FLOAT32
@@ -1161,7 +1161,7 @@ flo_rounding(mrb_state *mrb, mrb_value num, double (*func)(double),
       if (flo_no_digits_p(f, ndigits)) return num;
       mrb_float d = pow(10, (double)ndigits);
       mrb_float t = func(f * d);
-      if (func == floor && (t + 1) / d <= f) {
+      if (is_floor && (t + 1) / d <= f) {
         /* f * d fell just short of an integer: 4.35 * 100 is
            434.99999999999994, and CRuby takes 4.35.floor(2) for 4.35 */
         t += 1;
@@ -1233,7 +1233,7 @@ finish:
 static mrb_value
 flo_floor(mrb_state *mrb, mrb_value num)
 {
-  return flo_rounding(mrb, num, floor, int_floor_by);
+  return flo_rounding(mrb, num, floor, int_floor_by, TRUE);
 }
 
 /* 15.2.9.3.8 */
@@ -1279,7 +1279,7 @@ flo_floor(mrb_state *mrb, mrb_value num)
 static mrb_value
 flo_ceil(mrb_state *mrb, mrb_value num)
 {
-  return flo_rounding(mrb, num, ceil, int_ceil_by);
+  return flo_rounding(mrb, num, ceil, int_ceil_by, FALSE);
 }
 
 /* 15.2.9.3.12 */
