@@ -1182,6 +1182,25 @@ assert('String#insert') do
   assert_equal expected, c
 end
 
+assert('String#insert with multibyte characters') do
+  assert_equal "héXllo", "héllo".insert(2, "X")
+  assert_equal "Xあいう", "あいう".insert(0, "X")
+  assert_equal "あXいう", "あいう".insert(1, "X")
+  assert_equal "あいうX", "あいう".insert(3, "X")
+  assert_equal "あいうX", "あいう".insert(-1, "X")
+  assert_equal "あいXう", "あいう".insert(-2, "X")
+  assert_equal "Xあいう", "あいう".insert(-4, "X")
+  assert_raise(IndexError) { "あいう".insert(4, "X") }
+  assert_raise(IndexError) { "あいう".insert(-5, "X") }
+
+  a = "あい"
+  a.insert(1, a)
+  assert_equal "ああいい", a
+
+  # a string read as bytes counts bytes
+  assert_equal "\xE3X\x81\x82".b, "あ".b.insert(1, "X")
+end if UTF8STRING
+
 assert('String#prepend') do
   # Basic prepend test
   a = "world"
