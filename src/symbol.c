@@ -163,14 +163,26 @@ sym_pool_alloc(mrb_state *mrb, size_t size)
 /* Hash table for symbols (allocated on demand when symbols exceed threshold):
  * open addressing with linear probing over the full hash. A slot holds a
  * symbol table index, 0 when empty. capa is a power of two and the table
- * grows before it is 3/4 full, so a probe ends at an empty slot. */
+ * grows before it is 3/4 full, so a probe ends at an empty slot. A slot
+ * takes 16 bits while every index fits, 32 bits after that. */
 struct mrb_sym_hash_table {
-  mrb_sym *slots;
+  void *slots;
   uint32_t capa;
   uint32_t count;
+  mrb_bool wide;            /* slots are uint32_t, not uint16_t */
 };
 
 #define SYMHASH_MIN_CAPA 16
+
+/* the next index does not fit in a 16-bit slot */
+#define symhash_need_wide(mrb) ((mrb)->symidx >= UINT16_MAX)
+
+static inline mrb_sym
+symhash_slot(const struct mrb_sym_hash_table *ht, uint32_t idx)
+{
+  if (ht->wide) return ((uint32_t*)ht->slots)[idx];
+  return ((uint16_t*)ht->slots)[idx];
+}
 
 #ifdef MRB_USE_ALL_SYMBOLS
 # define SYMBOL_INLINE_P(sym) FALSE
@@ -291,7 +303,7 @@ find_symbol_hash(mrb_state *mrb, const char *name, size_t len)
   uint32_t idx = mrb_byte_hash((const uint8_t*)name, len) & mask;
   mrb_sym i;
 
-  while ((i = ht->slots[idx]) != 0) {
+  while ((i = symhash_slot(ht, idx)) != 0) {
     if (sym_check(mrb, name, len, i)) {
       return (i+MRB_PRESYM_MAX);
     }
@@ -332,10 +344,16 @@ symhash_put(mrb_state *mrb, struct mrb_sym_hash_table *ht, mrb_sym i)
   uint32_t mask = ht->capa - 1;
   uint32_t idx = mrb_byte_hash((const uint8_t*)name, len) & mask;
 
-  while (ht->slots[idx] != 0) {
+  while (symhash_slot(ht, idx) != 0) {
     idx = (idx + 1) & mask;
   }
-  ht->slots[idx] = i;
+  if (ht->wide) {
+    ((uint32_t*)ht->slots)[idx] = i;
+  }
+  else {
+    mrb_assert(i <= UINT16_MAX);
+    ((uint16_t*)ht->slots)[idx] = (uint16_t)i;
+  }
   ht->count++;
 }
 
@@ -363,14 +381,16 @@ symtbl_live_count(mrb_state *mrb)
  * symbol table; FALSE, with the table as it was, when there is no memory.
  * It raises nothing, so symbol GC can call it. The allocation can run GC,
  * and a finalizer can intern names meanwhile: when that rebuilt this table
- * the result stands, and when it added names past what capa holds, the
- * size is chosen again. */
+ * the result stands, and when it added names past what capa holds or
+ * past what a 16-bit slot holds, the size is chosen again. */
 static mrb_bool
 symhash_rebuild(mrb_state *mrb, struct mrb_sym_hash_table *ht, uint32_t capa)
 {
   for (;;) {
-    mrb_sym *before = ht->slots;
-    mrb_sym *slots = (mrb_sym*)mrb_malloc_simple(mrb, sizeof(mrb_sym) * capa);
+    void *before = ht->slots;
+    mrb_bool wide = symhash_need_wide(mrb);
+    size_t size = (wide ? sizeof(uint32_t) : sizeof(uint16_t)) * capa;
+    void *slots = mrb_malloc_simple(mrb, size);
 
     if (slots == NULL) return FALSE;
     if (ht->slots != before) {           /* rebuilt meanwhile */
@@ -378,15 +398,16 @@ symhash_rebuild(mrb_state *mrb, struct mrb_sym_hash_table *ht, uint32_t capa)
       return TRUE;
     }
     uint32_t need = symhash_capa_for(symtbl_live_count(mrb));
-    if (capa < need) {                   /* names added meanwhile */
-      mrb_free(mrb, slots);
-      capa = need;
+    if (capa < need || wide != symhash_need_wide(mrb)) {
+      mrb_free(mrb, slots);              /* names added meanwhile */
+      if (capa < need) capa = need;
       continue;
     }
-    memset(slots, 0, sizeof(mrb_sym) * capa);
+    memset(slots, 0, size);
     mrb_free(mrb, ht->slots);
     ht->slots = slots;
     ht->capa = capa;
+    ht->wide = wide;
     ht->count = 0;
     for (mrb_sym i = 1; i <= mrb->symidx; i++) {
       if (mrb->symtbl[i] == NULL) continue;  /* skip tombstones */
@@ -484,8 +505,11 @@ sym_intern_hash_mode(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
 {
   struct mrb_sym_hash_table *ht = mrb->symhash;
 
-  while (ht->capa / 4 * 3 <= ht->count + 1) {
-    if (!symhash_rebuild(mrb, ht, ht->capa * 2)) {
+  for (;;) {
+    mrb_bool full = ht->capa / 4 * 3 <= ht->count + 1;
+    if (!full && (ht->wide || !symhash_need_wide(mrb))) break;
+    /* grow, or widen the slots for an index past 16 bits */
+    if (!symhash_rebuild(mrb, ht, full ? ht->capa * 2 : ht->capa)) {
       mrb_raise_nomemory(mrb);   /* the table is as it was */
     }
   }
