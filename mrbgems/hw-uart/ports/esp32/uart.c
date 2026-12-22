@@ -2,6 +2,7 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "driver/uart.h"
 #include <mruby/uart.h>
 
@@ -9,12 +10,14 @@
 #define QUEUE_LENGTH     20
 #define TASK_STACK_SIZE  4096
 #define TASK_PRIORITY    12
+#define TX_DRAIN_MS      200
 
 typedef struct {
   int unit;
   QueueHandle_t queue;
-  TaskHandle_t task;
-  mrb_uart_ringbuf *rxbuf;  /* NULL while the unit is free */
+  SemaphoreHandle_t stopped;  /* the rx task gives it on its way out */
+  volatile bool stop;
+  mrb_uart_ringbuf *rxbuf;    /* NULL while the unit is free */
 } uart_ctx;
 
 static uart_ctx ctx[UART_NUM_MAX];
@@ -28,6 +31,7 @@ rx_task(void *arg)
 
   for (;;) {
     if (xQueueReceive(c->queue, &event, portMAX_DELAY)) {
+      if (c->stop) break;
       if (event.type == UART_DATA) {
         size_t n = event.size > RX_TASK_BUF_SIZE ? RX_TASK_BUF_SIZE : event.size;
         uart_read_bytes(c->unit, buf, n, portMAX_DELAY);
@@ -37,6 +41,9 @@ rx_task(void *arg)
       }
     }
   }
+  /* from here the task uses neither the queue nor the rx buffer */
+  xSemaphoreGive(c->stopped);
+  vTaskDelete(NULL);
 }
 
 int
@@ -67,22 +74,28 @@ mrb_uart_init(int unit, uint32_t tx_pin, uint32_t rx_pin,
     .source_clk = UART_SCLK_DEFAULT,
   };
 
+  ctx[unit].stopped = xSemaphoreCreateBinary();
+  if (ctx[unit].stopped == NULL) return MRB_UART_ERROR_UNIT;
+
   int bufsize = (rxbuf->mask + 1);
   if (uart_driver_install(unit, bufsize, 0, QUEUE_LENGTH, &ctx[unit].queue, 0) != ESP_OK) {
+    vSemaphoreDelete(ctx[unit].stopped);
     return MRB_UART_ERROR_UNIT;
   }
   uart_param_config(unit, &cfg);
   uart_set_pin(unit, tx_pin, rx_pin, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
 
   ctx[unit].unit = unit;
+  ctx[unit].stop = false;
   ctx[unit].rxbuf = rxbuf;
 
   char name[32];
   snprintf(name, sizeof(name), "uart_rx_%d", unit);
   if (xTaskCreate(rx_task, name, TASK_STACK_SIZE, &ctx[unit], TASK_PRIORITY,
-                  &ctx[unit].task) != pdPASS) {
+                  NULL) != pdPASS) {
     ctx[unit].rxbuf = NULL;
     uart_driver_delete(unit);
+    vSemaphoreDelete(ctx[unit].stopped);
     return MRB_UART_ERROR_UNIT;
   }
 
@@ -95,10 +108,18 @@ mrb_uart_deinit(int unit)
   if (unit < 0 || unit >= UART_NUM_MAX) return;
   if (ctx[unit].rxbuf == NULL) return;
 
-  /* stop the task before the driver deletes the queue that it waits on */
-  vTaskDelete(ctx[unit].task);
+  /* vTaskDelete() does not wait for a task that runs on the other core,
+     so ask the task to stop and wait until it no longer uses the buffer.
+     The event only wakes the task: with a full queue it is awake already. */
+  uart_event_t wake = { .type = UART_EVENT_MAX };
+  ctx[unit].stop = true;
+  xQueueSend(ctx[unit].queue, &wake, 0);
+  xSemaphoreTake(ctx[unit].stopped, portMAX_DELAY);
+  vSemaphoreDelete(ctx[unit].stopped);
+
+  /* the driver stops the transmitter, so let the written bytes leave */
+  uart_wait_tx_done(unit, pdMS_TO_TICKS(TX_DRAIN_MS));
   uart_driver_delete(unit);
-  ctx[unit].task = NULL;
   ctx[unit].rxbuf = NULL;
 }
 

@@ -22,6 +22,8 @@
   default: return; \
   }
 
+#define TX_DRAIN_MS 200
+
 static mrb_uart_ringbuf *rx_bufs[2];
 
 static void
@@ -96,6 +98,13 @@ mrb_uart_deinit(int unit)
   irq_set_enabled(irq, false);
   irq_remove_handler(irq, (unit == 0) ? on_uart0_rx : on_uart1_rx);
   rx_bufs[unit] = NULL;
+
+  /* uart_deinit() resets the UART, so let the written bytes leave first.
+     The wait has a limit, because flow control can hold them back. */
+  absolute_time_t limit = make_timeout_time_ms(TX_DRAIN_MS);
+  while ((uart_get_hw(inst)->fr & UART_UARTFR_BUSY_BITS) && !time_reached(limit)) {
+    tight_loop_contents();
+  }
   uart_deinit(inst);
 }
 
