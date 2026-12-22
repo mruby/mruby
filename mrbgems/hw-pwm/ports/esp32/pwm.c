@@ -1,3 +1,4 @@
+#include "driver/gpio.h"
 #include "driver/ledc.h"
 #include <mruby/pwm.h>
 
@@ -17,7 +18,10 @@ gpio_channel(uint32_t gpio)
 mrb_pwm_status
 mrb_pwm_init(uint32_t gpio)
 {
-  if (gpio >= GPIO_NUM_MAX) return MRB_PWM_ERROR_PIN;
+  /* an input-only pin is a bad pin even when no channel is free */
+  if (gpio >= GPIO_NUM_MAX || !GPIO_IS_VALID_OUTPUT_GPIO(gpio)) {
+    return MRB_PWM_ERROR_PIN;
+  }
   if (channel_for_gpio[gpio] != 0) return MRB_PWM_OK;  /* already set up */
   if (next_channel >= LEDC_CHANNEL_MAX) return MRB_PWM_ERROR_NO_CHANNEL;
 
