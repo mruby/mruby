@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "driver/uart.h"
 #include <mruby/uart.h>
 
@@ -12,7 +13,8 @@
 typedef struct {
   int unit;
   QueueHandle_t queue;
-  mrb_uart_ringbuf *rxbuf;
+  TaskHandle_t task;
+  mrb_uart_ringbuf *rxbuf;  /* NULL while the unit is free */
 } uart_ctx;
 
 static uart_ctx ctx[UART_NUM_MAX];
@@ -53,6 +55,8 @@ mrb_uart_init(int unit, uint32_t tx_pin, uint32_t rx_pin,
               mrb_uart_ringbuf *rxbuf)
 {
   if (unit < 0 || unit >= UART_NUM_MAX) return MRB_UART_ERROR_UNIT;
+  /* one driver and one rx task for each unit */
+  if (ctx[unit].rxbuf) return MRB_UART_ERROR_BUSY;
 
   uart_config_t cfg = {
     .baud_rate = 9600,
@@ -64,7 +68,9 @@ mrb_uart_init(int unit, uint32_t tx_pin, uint32_t rx_pin,
   };
 
   int bufsize = (rxbuf->mask + 1);
-  uart_driver_install(unit, bufsize, 0, QUEUE_LENGTH, &ctx[unit].queue, 0);
+  if (uart_driver_install(unit, bufsize, 0, QUEUE_LENGTH, &ctx[unit].queue, 0) != ESP_OK) {
+    return MRB_UART_ERROR_UNIT;
+  }
   uart_param_config(unit, &cfg);
   uart_set_pin(unit, tx_pin, rx_pin, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
 
@@ -73,9 +79,27 @@ mrb_uart_init(int unit, uint32_t tx_pin, uint32_t rx_pin,
 
   char name[32];
   snprintf(name, sizeof(name), "uart_rx_%d", unit);
-  xTaskCreate(rx_task, name, TASK_STACK_SIZE, &ctx[unit], TASK_PRIORITY, NULL);
+  if (xTaskCreate(rx_task, name, TASK_STACK_SIZE, &ctx[unit], TASK_PRIORITY,
+                  &ctx[unit].task) != pdPASS) {
+    ctx[unit].rxbuf = NULL;
+    uart_driver_delete(unit);
+    return MRB_UART_ERROR_UNIT;
+  }
 
   return MRB_UART_OK;
+}
+
+void
+mrb_uart_deinit(int unit)
+{
+  if (unit < 0 || unit >= UART_NUM_MAX) return;
+  if (ctx[unit].rxbuf == NULL) return;
+
+  /* stop the task before the driver deletes the queue that it waits on */
+  vTaskDelete(ctx[unit].task);
+  uart_driver_delete(unit);
+  ctx[unit].task = NULL;
+  ctx[unit].rxbuf = NULL;
 }
 
 uint32_t

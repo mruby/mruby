@@ -10,13 +10,32 @@
 
 #define DEFAULT_RX_BUF_SIZE 256
 
+typedef struct {
+  int unit;               /* -1 until the port has the buffer */
+  mrb_uart_ringbuf *rb;
+} uart_data;
+
 static void
-rxbuf_free(mrb_state *mrb, void *ptr)
+uart_free(mrb_state *mrb, void *ptr)
 {
-  mrb_free(mrb, ptr);
+  uart_data *u = (uart_data*)ptr;
+  /* the port pushes received bytes into the buffer until told to stop */
+  if (u->unit >= 0) mrb_uart_deinit(u->unit);
+  mrb_free(mrb, u->rb);
+  mrb_free(mrb, u);
 }
 
-static const struct mrb_data_type rxbuf_type = { "UART", rxbuf_free };
+static const struct mrb_data_type uart_type = { "UART", uart_free };
+
+static uart_data*
+uart_get(mrb_state *mrb, mrb_value self)
+{
+  uart_data *u = (uart_data*)mrb_data_get_ptr(mrb, self, &uart_type);
+  if (u == NULL || u->rb == NULL) mrb_raise(mrb, E_IO_ERROR, "UART not opened");
+  return u;
+}
+
+#define uart_rxbuf(mrb, self) (uart_get(mrb, self)->rb)
 
 #if MRB_INT_MAX < UINT32_MAX
 # define U32_MAX MRB_INT_MAX
@@ -64,11 +83,14 @@ mrb_uart_m_open_rxbuf(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_ARGUMENT_ERROR, "rx_buffer_size must be a power of two");
   }
 
-  mrb_uart_ringbuf *rb = (mrb_uart_ringbuf*)mrb_malloc(mrb,
+  uart_data *u = (uart_data*)mrb_malloc(mrb, sizeof(uart_data));
+  u->unit = -1;
+  u->rb = NULL;
+  DATA_PTR(self) = u;
+  DATA_TYPE(self) = &uart_type;
+  u->rb = (mrb_uart_ringbuf*)mrb_malloc(mrb,
       sizeof(mrb_uart_ringbuf) + sizeof(uint8_t) * size);
-  mrb_uart_ringbuf_init(rb, (int)size);
-  DATA_PTR(self) = rb;
-  DATA_TYPE(self) = &rxbuf_type;
+  mrb_uart_ringbuf_init(u->rb, (int)size);
   return mrb_nil_value();
 }
 
@@ -88,11 +110,21 @@ mrb_uart_m_open_conn(mrb_state *mrb, mrb_value self)
   uart_in_range(mrb, tx_pin, -1, INT8_MAX, "tx_pin");
   uart_in_range(mrb, rx_pin, -1, INT8_MAX, "rx_pin");
 
-  mrb_uart_ringbuf *rb = (mrb_uart_ringbuf*)mrb_data_get_ptr(mrb, self, &rxbuf_type);
-  mrb_uart_status st = mrb_uart_init(num, (uint32_t)tx_pin, (uint32_t)rx_pin, rb);
+  uart_data *u = uart_get(mrb, self);
+  if (u->unit >= 0) mrb_raise(mrb, E_IO_ERROR, "UART already opened");
+  mrb_uart_status st = mrb_uart_init(num, (uint32_t)tx_pin, (uint32_t)rx_pin, u->rb);
+  if (st == MRB_UART_ERROR_BUSY) {
+    /* a UART object that is no longer referenced may still hold the unit */
+    mrb_full_gc(mrb);
+    st = mrb_uart_init(num, (uint32_t)tx_pin, (uint32_t)rx_pin, u->rb);
+  }
+  if (st == MRB_UART_ERROR_BUSY) {
+    mrb_raisef(mrb, E_IO_ERROR, "UART unit in use: %s", name);
+  }
   if (st != MRB_UART_OK) {
     mrb_raise(mrb, E_IO_ERROR, "UART init failed");
   }
+  u->unit = num;
   return mrb_fixnum_value(num);
 }
 
@@ -149,7 +181,7 @@ mrb_uart_m_read(mrb_state *mrb, mrb_value self)
   mrb_int len = -1;
   mrb_get_args(mrb, "|i", &len);
 
-  mrb_uart_ringbuf *rb = (mrb_uart_ringbuf*)mrb_data_get_ptr(mrb, self, &rxbuf_type);
+  mrb_uart_ringbuf *rb = uart_rxbuf(mrb, self);
   int avail = mrb_uart_ringbuf_available(rb);
   if (avail == 0) return mrb_nil_value();
 
@@ -168,7 +200,7 @@ mrb_uart_m_readpartial(mrb_state *mrb, mrb_value self)
   mrb_get_args(mrb, "i", &maxlen);
   if (maxlen < 0) mrb_raisef(mrb, E_ARGUMENT_ERROR, "negative length (%i)", maxlen);
 
-  mrb_uart_ringbuf *rb = (mrb_uart_ringbuf*)mrb_data_get_ptr(mrb, self, &rxbuf_type);
+  mrb_uart_ringbuf *rb = uart_rxbuf(mrb, self);
   int avail = mrb_uart_ringbuf_available(rb);
   if (avail == 0) return mrb_nil_value();
   if (avail > maxlen) avail = (int)maxlen;
@@ -179,7 +211,7 @@ mrb_uart_m_readpartial(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_uart_m_bytes_available(mrb_state *mrb, mrb_value self)
 {
-  mrb_uart_ringbuf *rb = (mrb_uart_ringbuf*)mrb_data_get_ptr(mrb, self, &rxbuf_type);
+  mrb_uart_ringbuf *rb = uart_rxbuf(mrb, self);
   return mrb_fixnum_value(mrb_uart_ringbuf_available(rb));
 }
 
@@ -187,7 +219,7 @@ mrb_uart_m_bytes_available(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_uart_m_gets(mrb_state *mrb, mrb_value self)
 {
-  mrb_uart_ringbuf *rb = (mrb_uart_ringbuf*)mrb_data_get_ptr(mrb, self, &rxbuf_type);
+  mrb_uart_ringbuf *rb = uart_rxbuf(mrb, self);
   int pos = mrb_uart_ringbuf_search(rb, (uint8_t)'\n');
   if (pos < 0) return mrb_nil_value();
   return uart_pop_str(mrb, rb, pos + 1);
@@ -213,7 +245,7 @@ mrb_uart_m_clear_tx(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_uart_m_clear_rx(mrb_state *mrb, mrb_value self)
 {
-  mrb_uart_ringbuf *rb = (mrb_uart_ringbuf*)mrb_data_get_ptr(mrb, self, &rxbuf_type);
+  mrb_uart_ringbuf *rb = uart_rxbuf(mrb, self);
   int unit = uart_unit(mrb, self);
   mrb_uart_ringbuf_clear(rb);
   mrb_uart_clear_rx(unit);
