@@ -181,7 +181,8 @@
 #define MRB_GC_REDUCTION_SLACK 64
 #endif
 
-/* Threshold for switching from linear search to hash table */
+/* Threshold for switching from linear search to hash table;
+   a large value saves the memory of the table */
 #ifndef MRB_SYMBOL_LINEAR_THRESHOLD
 #define MRB_SYMBOL_LINEAR_THRESHOLD 256
 #endif

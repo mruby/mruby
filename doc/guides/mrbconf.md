@@ -417,6 +417,9 @@ end
 
 - Default value is `256`.
 - Threshold for switching symbol table from linear search to hash table.
+- The hash table takes 2 bytes a slot (4 once symbol indexes pass 65535),
+  with slots for 4/3 to 8/3 of the symbol count. A large value saves that
+  memory and keeps the linear search, whose cost grows with the symbol count.
 
 `MRUBY_REVISION`, `MRUBY_FULL_REVISION`
 
