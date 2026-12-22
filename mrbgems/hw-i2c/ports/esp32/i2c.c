@@ -1,4 +1,5 @@
 #include <string.h>
+#include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include <mruby/i2c.h>
 
@@ -15,6 +16,13 @@ static bool
 valid_unit(int unit)
 {
   return unit >= 0 && unit <= 1 && ctx[unit].initialized;
+}
+
+/* SDA and SCL are open-drain outputs */
+static bool
+valid_pin(int8_t pin)
+{
+  return 0 <= pin && pin < GPIO_NUM_MAX && GPIO_IS_VALID_OUTPUT_GPIO(pin);
 }
 
 static uint32_t
@@ -50,6 +58,8 @@ mrb_i2c_status
 mrb_i2c_init(int unit, uint32_t freq, int8_t sda, int8_t scl)
 {
   if (unit < 0 || unit > 1) return MRB_I2C_ERROR_UNIT;
+  /* ESP-IDF has no default I2C pins, so -1 cannot select one */
+  if (!valid_pin(sda) || !valid_pin(scl)) return MRB_I2C_ERROR_PIN;
 
   if (ctx[unit].initialized) {
     i2c_del_master_bus(ctx[unit].bus);
