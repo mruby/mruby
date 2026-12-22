@@ -3,15 +3,16 @@
 #include <mruby/gpio.h>
 
 /* The pico-sdk gpio functions index the bank registers by pin unchecked
-   in release builds.  The HAL has no way to report a bad pin, so one past
-   the bank is ignored and reads as low. */
+   in release builds.  Only mrb_gpio_init() can report a bad pin, so the
+   other functions ignore one past the bank, and it reads as low. */
 #define PIN_CHECK(pin) if ((pin) >= NUM_BANK0_GPIOS) return
 
-void
+int
 mrb_gpio_init(uint8_t pin)
 {
-  PIN_CHECK(pin);
+  PIN_CHECK(pin) -1;
   gpio_init(pin);
+  return 0;
 }
 
 void

@@ -31,6 +31,8 @@ pwm = PWM.new(pin, frequency: 1000, duty: 50)
 - `pin` - GPIO pin number (Integer)
 - `frequency:` - frequency in Hz (default: 0, disabled)
 - `duty:` - duty cycle in percent 0-100 (default: 50)
+- Raises `ArgumentError` for a pin that the platform does not support
+- Raises `RuntimeError` when all PWM channels of the platform are in use
 
 ### PWM#frequency(freq)
 
@@ -74,10 +76,14 @@ directory and implement the following C functions declared in
 `<mruby/pwm.h>`:
 
 ```c
-void mrb_pwm_init(uint32_t pin);
+mrb_pwm_status mrb_pwm_init(uint32_t pin);
 void mrb_pwm_set_freq_duty(uint32_t pin, float frequency, float duty);
 void mrb_pwm_set_enabled(uint32_t pin, bool enabled);
 ```
+
+- `mrb_pwm_init` returns `MRB_PWM_OK`, `MRB_PWM_ERROR_PIN` for a pin
+  that the platform does not support, or `MRB_PWM_ERROR_NO_CHANNEL`
+  when all channels are in use
 
 - `frequency` is in Hz, `duty` is in percent (0-100)
 - `mrb_pwm_set_enabled` is called with `false` when frequency is 0

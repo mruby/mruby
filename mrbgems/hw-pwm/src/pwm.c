@@ -37,7 +37,13 @@ mrb_pwm_m_init(mrb_state *mrb, mrb_value self)
 {
   mrb_int pin;
   mrb_get_args(mrb, "i", &pin);
-  mrb_pwm_init(pwm_pin(mrb, pin));
+  mrb_pwm_status st = mrb_pwm_init(pwm_pin(mrb, pin));
+  if (st == MRB_PWM_ERROR_NO_CHANNEL) {
+    mrb_raise(mrb, E_RUNTIME_ERROR, "no free PWM channel");
+  }
+  if (st != MRB_PWM_OK) {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "unsupported pin (%i)", pin);
+  }
   return mrb_nil_value();
 }
 

@@ -24,7 +24,9 @@ mrb_gpio_m_init(mrb_state *mrb, mrb_value self)
 {
   mrb_int pin;
   mrb_get_args(mrb, "i", &pin);
-  mrb_gpio_init(gpio_pin(mrb, pin));
+  if (mrb_gpio_init(gpio_pin(mrb, pin)) < 0) {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "unsupported pin (%i)", pin);
+  }
   return mrb_nil_value();
 }
 
