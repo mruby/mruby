@@ -215,6 +215,11 @@ mrb_i2c_m_init(mrb_state *mrb, mrb_value self)
   i2c_in_range(mrb, sda, -1, INT8_MAX, "sda_pin");
   i2c_in_range(mrb, scl, -1, INT8_MAX, "scl_pin");
   mrb_i2c_status st = mrb_i2c_init(num, (uint32_t)freq, (int8_t)sda, (int8_t)scl);
+  if (st == MRB_I2C_ERROR_PIN) {
+    /* the port has no default for -1, or does not have the pin */
+    mrb_raisef(mrb, E_ARGUMENT_ERROR,
+               "invalid I2C pins (sda_pin: %i, scl_pin: %i)", sda, scl);
+  }
   if (st != MRB_I2C_OK) {
     mrb_raise(mrb, E_IO_ERROR, "I2C init failed");
   }

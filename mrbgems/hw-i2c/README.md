@@ -36,8 +36,8 @@ end
 i2c = I2C.new(
   unit:      :ESP32_I2C0,   # I2C unit name (platform-specific, required)
   frequency: 100_000,       # bus frequency in Hz (default: 100kHz)
-  sda_pin:   21,            # SDA GPIO pin number (default: -1 for platform default)
-  scl_pin:   22,            # SCL GPIO pin number (default: -1 for platform default)
+  sda_pin:   21,            # SDA GPIO pin number (default: -1, see below)
+  scl_pin:   22,            # SCL GPIO pin number (default: -1, see below)
   timeout:   500            # default timeout in ms (default: 500)
 )
 ```
@@ -50,6 +50,12 @@ i2c = I2C.new(
 | RP2040   | `:RP2040_I2C0`, `:RP2040_I2C1` |
 
 On RP2040, if `sda_pin` or `scl_pin` is -1, the Pico SDK default pins are used.
+
+On ESP32, `sda_pin` and `scl_pin` are mandatory, because ESP-IDF has
+no default I2C pins.
+
+`I2C.new` raises `ArgumentError` for a pin that the platform does not
+have, and for -1 on a platform that has no default pins.
 
 ### I2C#write
 
@@ -154,6 +160,7 @@ typedef enum {
   MRB_I2C_ERROR_UNIT     = -1,  /* invalid or uninitialized unit */
   MRB_I2C_ERROR_TIMEOUT  = -2,  /* communication timeout */
   MRB_I2C_ERROR_NACK     = -3,  /* device did not acknowledge */
+  MRB_I2C_ERROR_PIN      = -4,  /* unsupported pin, or no default pin */
 } mrb_i2c_status;
 ```
 

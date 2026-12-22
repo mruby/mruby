@@ -28,7 +28,7 @@ mrb_i2c_init(int unit, uint32_t freq, int8_t sda, int8_t scl)
   if (scl < 0) scl = PICO_DEFAULT_I2C_SCL_PIN;
   /* gpio_set_function() indexes the bank registers by pin unchecked */
   if ((unsigned)sda >= NUM_BANK0_GPIOS || (unsigned)scl >= NUM_BANK0_GPIOS) {
-    return MRB_I2C_ERROR_UNIT;
+    return MRB_I2C_ERROR_PIN;
   }
 
   i2c_init(inst, freq);

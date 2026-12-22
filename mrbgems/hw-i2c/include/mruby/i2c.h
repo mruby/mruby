@@ -13,6 +13,7 @@ typedef enum {
   MRB_I2C_ERROR_UNIT     = -1,
   MRB_I2C_ERROR_TIMEOUT  = -2,
   MRB_I2C_ERROR_NACK     = -3,
+  MRB_I2C_ERROR_PIN      = -4,
 } mrb_i2c_status;
 
 /* HAL functions - implemented by hw-<platform>-i2c gems */
