@@ -1060,10 +1060,7 @@ set_cmp(mrb_state *mrb, mrb_value self)
     return mrb_fixnum_value(1); /* Any non-empty set is a proper superset of an empty set */
   }
 
-  /* Compare sizes */
-  mrb_int size_diff = kset_size(self_set) - kset_size(other_set);
-
-  if (size_diff < 0) {
+  if (kset_size(self_set) < kset_size(other_set)) {
     /* self might be a proper subset of other */
     int ai = mrb_gc_arena_save(mrb);
     KSET_FOREACH(self_set, k) {
@@ -1078,7 +1075,7 @@ set_cmp(mrb_state *mrb, mrb_value self)
     /* All elements of self are in other, and self is smaller than other */
     return mrb_fixnum_value(-1); /* self is a proper subset of other */
   }
-  else if (size_diff > 0) {
+  else if (kset_size(self_set) > kset_size(other_set)) {
     /* self might be a proper superset of other */
     int ai = mrb_gc_arena_save(mrb);
     KSET_FOREACH(other_set, k) {
@@ -1093,7 +1090,7 @@ set_cmp(mrb_state *mrb, mrb_value self)
     /* All elements of other are in self, and self is larger than other */
     return mrb_fixnum_value(1); /* self is a proper superset of other */
   }
-  else { /* size_diff == 0 */
+  else {
     /* Same size, check if they're equal */
     mrb_bool is_equal = TRUE;
 
