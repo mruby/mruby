@@ -33,10 +33,17 @@ rx_task(void *arg)
     if (xQueueReceive(c->queue, &event, portMAX_DELAY)) {
       if (c->stop) break;
       if (event.type == UART_DATA) {
-        size_t n = event.size > RX_TASK_BUF_SIZE ? RX_TASK_BUF_SIZE : event.size;
-        uart_read_bytes(c->unit, buf, n, portMAX_DELAY);
-        for (size_t i = 0; i < n; i++) {
-          mrb_uart_ringbuf_push(c->rxbuf, buf[i]);
+        /* Do not wait for the bytes: mrb_uart_clear_rx() may have
+           discarded them, and a task that waits here cannot be stopped. */
+        size_t rest = event.size;
+        while (rest > 0) {
+          size_t want = rest > RX_TASK_BUF_SIZE ? RX_TASK_BUF_SIZE : rest;
+          int n = uart_read_bytes(c->unit, buf, want, 0);
+          if (n <= 0) break;
+          for (int i = 0; i < n; i++) {
+            mrb_uart_ringbuf_push(c->rxbuf, buf[i]);
+          }
+          rest -= (size_t)n;
         }
       }
     }
@@ -82,8 +89,13 @@ mrb_uart_init(int unit, uint32_t tx_pin, uint32_t rx_pin,
     vSemaphoreDelete(ctx[unit].stopped);
     return MRB_UART_ERROR_UNIT;
   }
-  uart_param_config(unit, &cfg);
-  uart_set_pin(unit, tx_pin, rx_pin, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+  /* the driver refuses a pin that the chip cannot route */
+  if (uart_param_config(unit, &cfg) != ESP_OK ||
+      uart_set_pin(unit, tx_pin, rx_pin, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE) != ESP_OK) {
+    uart_driver_delete(unit);
+    vSemaphoreDelete(ctx[unit].stopped);
+    return MRB_UART_ERROR_UNIT;
+  }
 
   ctx[unit].unit = unit;
   ctx[unit].stop = false;
