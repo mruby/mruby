@@ -2406,12 +2406,21 @@ str_insert(mrb_state *mrb, mrb_value self)
 
   mrb_check_frozen(mrb, s);
 
-  if (idx < 0) {
-    idx = self_len + idx + 1;
+  /* The index counts characters. -1 is the end, which takes no counting. */
+  if (idx == -1) {
+    idx = self_len;
   }
+  else {
+    mrb_int char_len = mrb_str_char_len(mrb, self);
 
-  if (idx < 0 || idx > self_len) {
-    mrb_raisef(mrb, E_INDEX_ERROR, "index %S out of string", mrb_int_value(mrb, idx));
+    if (idx < 0) {
+      idx = char_len + idx + 1;
+    }
+
+    if (idx < 0 || idx > char_len) {
+      mrb_raisef(mrb, E_INDEX_ERROR, "index %S out of string", mrb_int_value(mrb, idx));
+    }
+    idx = mrb_str_char_to_byte(mrb, self, 0, idx);
   }
 
   /* Inserting at the end is an append: it writes nothing any sharer of the
