@@ -217,9 +217,10 @@ mrb_int_float_cmp(mrb_int x, mrb_float y)
  *
  * @param mrb The mruby state.
  * @param x The base (must be an integer type, possibly BigInt).
- * @param y The exponent (can be Integer or Float).
+ * @param y The exponent (can be Integer, Float or Rational).
  * @return An mrb_value representing the result of the exponentiation.
- *         This can be an Integer, Float, or BigInt.
+ *         This can be an Integer, Float, or BigInt. A Rational exponent gives
+ *         what Rational#** does.
  * Handles potential overflows by promoting to BigInt if MRB_USE_BIGINT is defined,
  * or by raising RangeError if not.
  * Handles negative exponents by returning a Float if MRB_NO_FLOAT is not defined,
@@ -228,6 +229,11 @@ mrb_int_float_cmp(mrb_int x, mrb_float y)
 mrb_value
 mrb_int_pow(mrb_state *mrb, mrb_value x, mrb_value y)
 {
+#ifdef MRB_USE_RATIONAL
+  if (mrb_type(y) == MRB_TT_RATIONAL) {
+    return mrb_rational_pow(mrb, mrb_as_rational(mrb, x), y);
+  }
+#endif
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(x)) {
 #ifndef MRB_NO_FLOAT

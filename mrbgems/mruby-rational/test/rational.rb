@@ -709,6 +709,30 @@ assert 'Rational#** is exact for a whole exponent' do
   assert_rational(Rational(12157665459056928801, 1099511627776), Rational(2, 3) ** -40)
 end
 
+assert 'Integer#**(Rational)' do
+  # a whole exponent is exact, and gives a Rational as Rational#** does
+  assert_rational(16r, 4 ** 2r)
+  assert_rational(1/16r, 4 ** -2r)
+  assert_rational(1r, 4 ** 0r)
+  assert_rational(-27r, (-3) ** 3r)
+  assert_raise(ZeroDivisionError) { 0 ** -1r }
+
+  if RATIONAL_FLOAT
+    assert_float(2.0, 4 ** (1/2r))
+    assert_float(0.5, 4 ** (-1/2r))
+    assert_float(8.0, 4 ** (3/2r))
+    assert_float(0.0, 0 ** (1/2r))
+  end
+
+  begin
+    big = 1 << 70
+  rescue RangeError
+    skip 'requires mruby-bigint'
+  end
+  assert_rational(Rational(1 << 140, 1), big ** 2r)
+  assert_float((1 << 35).to_f, big ** (1/2r)) if RATIONAL_FLOAT
+end
+
 assert 'Integer#quo' do
   a = 6.quo(5)
   assert_equal 6/5r, a
