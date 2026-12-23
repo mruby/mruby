@@ -1016,13 +1016,24 @@ assert('Kernel#dup and #clone call initialize_dup and initialize_clone') do
 end
 
 assert('Module#dup calls initialize_dup, not initialize_clone') do
+  c = Class.new(Module) do
+    attr_reader :log
+    def initialize_dup(o); super; @log = :dup; end
+    def initialize_clone(o); super; @log = :clone; end
+  end
+  assert_equal :dup, c.new.dup.log
+  assert_equal :clone, c.new.clone.log
+end
+
+assert('Module#dup does not call a hook that is a singleton method') do
   [Module.new, Class.new].each do |m|
     class << m
       attr_reader :log
+      def initialize_copy(o); super; @log = :copy; end
       def initialize_dup(o); super; @log = :dup; end
       def initialize_clone(o); super; @log = :clone; end
     end
-    assert_equal :dup, m.dup.log
+    assert_nil m.dup.log
     assert_equal :clone, m.clone.log
   end
 end
@@ -1034,11 +1045,10 @@ assert('initialize_dup and initialize_clone may freeze the copy') do
     end
     assert_true o.clone.frozen?
   end
-  m = Module.new
-  class << m
+  c = Class.new(Module) do
     def initialize_dup(o); super; freeze; end
   end
-  assert_true m.dup.frozen?
+  assert_true c.new.dup.frozen?
   assert_false Module.new.freeze.dup.frozen?
   assert_true Module.new.freeze.clone.frozen?
 end

@@ -5159,15 +5159,6 @@ mrb_mod_eqq(mrb_state *mrb, mrb_value mod)
   return mrb_bool_value(eqq);
 }
 
-static mrb_value obj_clone(mrb_state *mrb, mrb_value self, mrb_sym hook);
-
-/* A module's dup keeps its singleton methods, as clone does. */
-static mrb_value
-mrb_mod_dup(mrb_state *mrb, mrb_value self)
-{
-  return obj_clone(mrb, self, MRB_SYM(initialize_dup));
-}
-
 static mrb_value
 mrb_mod_module_function(mrb_state *mrb, mrb_value mod)
 {
@@ -5366,27 +5357,21 @@ init_copy(mrb_state *mrb, mrb_value dest, mrb_value obj, mrb_sym hook)
   }
 }
 
+/* A module's dup keeps its singleton methods, as clone does. They are given
+   to the copy here, and not before the hooks are called, so that dup does not
+   run a hook which is itself a singleton method of the original. */
 static mrb_value
-obj_clone(mrb_state *mrb, mrb_value self, mrb_sym hook)
+mrb_mod_init_copy(mrb_state *mrb, mrb_value self)
 {
-  if (mrb_immediate_p(self)) {
-    return self;
-  }
-  if (mrb_sclass_p(self)) {
-    mrb_raise(mrb, E_TYPE_ERROR, "can't clone singleton class");
-  }
-  struct RObject *p = (struct RObject*)mrb_obj_alloc(mrb, mrb_unboxed_type(self), mrb_obj_class(mrb, self));
-  p->c = mrb_singleton_class_clone(mrb, self);
-  mrb_field_write_barrier(mrb, (struct RBasic*)p, (struct RBasic*)p->c);
+  mrb_value orig = mrb_get_arg1(mrb);
+  mrb_obj_init_copy(mrb, self);
 
-  mrb_value clone = mrb_obj_value(p);
-  init_copy(mrb, clone, self, hook);
-  /* the hook may have frozen the copy itself */
-  if (hook == MRB_SYM(initialize_clone) && mrb_obj_ptr(self)->frozen) {
-    p->frozen = 1;
+  struct RBasic *p = mrb_basic_ptr(self);
+  if (p->c->tt != MRB_TT_SCLASS) {
+    p->c = mrb_singleton_class_clone(mrb, orig);
+    mrb_field_write_barrier(mrb, p, (struct RBasic*)p->c);
   }
-
-  return clone;
+  return self;
 }
 
 /* 15.3.1.3.8  */
@@ -5444,7 +5429,24 @@ obj_clone(mrb_state *mrb, mrb_value self, mrb_sym hook)
 MRB_API mrb_value
 mrb_obj_clone(mrb_state *mrb, mrb_value self)
 {
-  return obj_clone(mrb, self, MRB_SYM(initialize_clone));
+  if (mrb_immediate_p(self)) {
+    return self;
+  }
+  if (mrb_sclass_p(self)) {
+    mrb_raise(mrb, E_TYPE_ERROR, "can't clone singleton class");
+  }
+  struct RObject *p = (struct RObject*)mrb_obj_alloc(mrb, mrb_unboxed_type(self), mrb_obj_class(mrb, self));
+  p->c = mrb_singleton_class_clone(mrb, self);
+  mrb_field_write_barrier(mrb, (struct RBasic*)p, (struct RBasic*)p->c);
+
+  mrb_value clone = mrb_obj_value(p);
+  init_copy(mrb, clone, self, MRB_SYM(initialize_clone));
+  /* the hook may have frozen the copy itself */
+  if (mrb_obj_ptr(self)->frozen) {
+    p->frozen = 1;
+  }
+
+  return clone;
 }
 
 /* 15.3.1.3.9  */
@@ -5665,7 +5667,7 @@ static const mrb_mt_entry mod_rom_entries[] = {
   MRB_MT_ENTRY(mrb_mod_const_set,       MRB_SYM(const_set),        MRB_ARGS_REQ(2)),                   /* 15.2.2.4.23 */
   MRB_MT_ENTRY(mod_define_method,       MRB_SYM(define_method),    MRB_ARGS_ARG(1,1)),
   MRB_MT_ENTRY(mrb_mod_deprecate_constant, MRB_SYM(deprecate_constant), MRB_ARGS_ANY()),
-  MRB_MT_ENTRY(mrb_mod_dup,             MRB_SYM(dup),              MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(mrb_mod_init_copy,       MRB_SYM(initialize_copy),  MRB_ARGS_REQ(1) | MRB_MT_PRIVATE),
   MRB_MT_ENTRY(mrb_do_nothing,          MRB_SYM(extended),         MRB_ARGS_REQ(1) | MRB_MT_PRIVATE),  /* 15.2.2.4.26 */
   MRB_MT_ENTRY(mrb_mod_extend_object,   MRB_SYM(extend_object),    MRB_ARGS_REQ(1) | MRB_MT_PRIVATE),
   MRB_MT_ENTRY(mrb_mod_append_features, MRB_SYM(append_features),  MRB_ARGS_REQ(1) | MRB_MT_PRIVATE),
