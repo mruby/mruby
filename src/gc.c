@@ -821,6 +821,24 @@ gc_defer_step(mrb_state *mrb, mrb_gc *gc)
 #define gc_defer_step(mrb, gc) FALSE
 #endif
 
+/* Reclaim for an allocation that found no free slot, by a minor collection
+   where the collector is between minor cycles. FALSE, with nothing done, where
+   it is not: the caller then runs a full collection. */
+static mrb_bool
+gc_reclaim_minor(mrb_state *mrb, mrb_gc *gc)
+{
+  if (!mrb->c || gc->disabled || gc->iterating) return FALSE;
+  if (!is_minor_gc(gc) || gc->state != MRB_GC_STATE_ROOT) return FALSE;
+#ifdef MRB_GC_PROFILE
+  uint64_t prof_t0 = gc_prof_enter(gc, &gc->prof_sync);
+#endif
+  incremental_gc_run(mrb, gc);
+#ifdef MRB_GC_PROFILE
+  gc_prof_leave(gc, prof_t0);
+#endif
+  return TRUE;
+}
+
 /* Core allocation without type validation.
    Used internally by mrb_proc_new, mrb_env_new, etc. */
 struct RBasic*
@@ -916,9 +934,28 @@ mrb_obj_alloc_core(mrb_state *mrb, enum mrb_vtype ttype, struct RClass *cls)
       if (gc->live_after_mark + slack < capacity &&
           (gc->reclaim_hold == 0 || capacity >= gc->reclaim_hold + gc->reclaim_hold/2)) {
         size_t before = gc->live;
-        mrb_full_gc(mrb);
+        size_t enough = slack;
+        /* What fills the heap between two collections is mostly young, and a
+           minor collection frees that for the price of marking the young
+           objects alone. A full one here marks every live object each time
+           the slack, a tenth of the heap, is used up: once the live set is
+           past a few pages the slots run out long before gc_debt asks for a
+           collection, so every collection would be this one and the
+           generational mode would never get to run a minor cycle. The major
+           collections still come from oldgen_threshold, which
+           incremental_gc_run() checks after the minor cycle.
+
+           The free space a minor collection is asked to refill is about the
+           slack itself, and what it frees is that less what survived, so it
+           is held to half of the slack, not all of it. */
+        if (gc_reclaim_minor(mrb, gc)) {
+          enough = slack/2;
+        }
+        else {
+          mrb_full_gc(mrb);
+        }
         size_t freed = before > gc->live ? before - gc->live : 0;
-        gc->reclaim_hold = freed < slack ? capacity : 0;
+        gc->reclaim_hold = freed < enough ? capacity : 0;
       }
     }
     if (gc->free_heaps == NULL) {
