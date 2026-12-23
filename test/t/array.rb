@@ -234,6 +234,30 @@ assert('Array#collect!', '15.2.12.5.7') do
   assert_equal([2,4,6], a)
 end
 
+assert('Array#collect! follows the size of the receiver') do
+  a = [1, 2, 3, 4]
+  seen = []
+  a.collect! {|x| seen << x; a.pop if x == 1; x * 10 }
+  assert_equal([1, 2, 3], seen)
+  assert_equal([10, 20, 30], a)
+
+  a = [1, 2]
+  a.map! {|x| a.push(3) if x == 1; x * 10 }
+  assert_equal([10, 20, 30], a)
+end
+
+assert('Array#collect! on a subclass with its own []') do
+  default = Class.new(Array) { def [](i); super || 0; end }
+  strict = Class.new(Array) { def [](i); raise IndexError if i >= size; super; end }
+  [default, strict].each do |c|
+    a = c.new([1, 2, 3])
+    seen = []
+    a.collect! {|x| seen << x; break if seen.size > 3; x * 10 }
+    assert_equal([1, 2, 3], seen)
+    assert_equal([10, 20, 30], a.to_a)
+  end
+end
+
 assert('Array#concat', '15.2.12.5.8') do
   assert_equal([1,2,3,4], [1, 2].concat([3, 4]))
 
