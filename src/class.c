@@ -1214,6 +1214,8 @@ mrb_define_method_raw(mrb_state *mrb, struct RClass *c, mrb_sym mid, mrb_method_
   mrb_bool modfunc = FALSE;
   if (mid == MRB_SYM(initialize) ||
       mid == MRB_SYM(initialize_copy) ||
+      mid == MRB_SYM(initialize_dup) ||
+      mid == MRB_SYM(initialize_clone) ||
       mid == MRB_SYM_Q(respond_to_missing)) {
     MRB_SET_VISIBILITY_FLAGS(flags, MRB_METHOD_PRIVATE_FL);
   }
@@ -5276,9 +5278,10 @@ copy_class(mrb_state *mrb, mrb_value dst, mrb_value src)
 
 /* 15.3.1.3.16 */
 mrb_value mrb_obj_init_copy(mrb_state *mrb, mrb_value self);
+mrb_value mrb_obj_init_dup(mrb_state *mrb, mrb_value self);
 
 static void
-init_copy(mrb_state *mrb, mrb_value dest, mrb_value obj)
+init_copy(mrb_state *mrb, mrb_value dest, mrb_value obj, mrb_sym hook)
 {
   mrb_assert((mrb_type(dest) == mrb_type(obj)));
   switch (mrb_unboxed_type(obj)) {
@@ -5346,7 +5349,12 @@ init_copy(mrb_state *mrb, mrb_value dest, mrb_value obj)
        table; the copy takes them as an Object's copy does */
     mrb_iv_copy(mrb, dest, obj);
   }
-  if (!mrb_func_basic_p(mrb, dest, MRB_SYM(initialize_copy), mrb_obj_init_copy)) {
+  /* `hook` is initialize_dup or initialize_clone. Kernel's calls
+     initialize_copy; it is passed over when nothing overrides it. */
+  if (!mrb_func_basic_p(mrb, dest, hook, mrb_obj_init_dup)) {
+    mrb_funcall_argv(mrb, dest, hook, 1, &obj);
+  }
+  else if (!mrb_func_basic_p(mrb, dest, MRB_SYM(initialize_copy), mrb_obj_init_copy)) {
     mrb_funcall_argv(mrb, dest, MRB_SYM(initialize_copy), 1, &obj);
   }
 }
@@ -5417,7 +5425,7 @@ mrb_obj_clone(mrb_state *mrb, mrb_value self)
   mrb_field_write_barrier(mrb, (struct RBasic*)p, (struct RBasic*)p->c);
 
   mrb_value clone = mrb_obj_value(p);
-  init_copy(mrb, clone, self);
+  init_copy(mrb, clone, self, MRB_SYM(initialize_clone));
   p->frozen = mrb_obj_ptr(self)->frozen;
 
   return clone;
@@ -5478,7 +5486,7 @@ mrb_obj_dup(mrb_state *mrb, mrb_value obj)
 
   struct RBasic *p = mrb_obj_alloc(mrb, mrb_type(obj), mrb_obj_class(mrb, obj));
   mrb_value dup = mrb_obj_value(p);
-  init_copy(mrb, dup, obj);
+  init_copy(mrb, dup, obj, MRB_SYM(initialize_dup));
 
   return dup;
 }

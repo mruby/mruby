@@ -1002,3 +1002,15 @@ assert('an instance variable read on true, false or nil') do
   assert_nil false.instance_eval { @a }
   assert_nil nil.instance_eval { @a }
 end
+
+assert('Kernel#dup and #clone call initialize_dup and initialize_clone') do
+  c = Class.new do
+    attr_reader :log
+    def initialize_copy(o); @log = [:copy]; super; end
+    def initialize_dup(o); super; @log += [:dup]; end
+    def initialize_clone(o); super; @log += [:clone]; end
+  end
+  assert_equal [:copy, :dup], c.new.dup.log
+  assert_equal [:copy, :clone], c.new.clone.log
+  assert_raise(NoMethodError) { c.new.initialize_dup(c.new) }
+end
