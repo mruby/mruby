@@ -1670,7 +1670,7 @@ clear_error_object(mrb_state *mrb, struct RObject *obj)
   mrb_gc_free_iv(mrb, obj);
   struct RException *err = (struct RException*)obj;
   err->iv = NULL;
-  err->mesg = NULL;
+  mrb_gc_mark(mrb, err->mesg); /* set once in mrb_init_exception(); keep it */
   err->backtrace = NULL;
 }
 
