@@ -576,6 +576,11 @@ assert('Array#shift', '15.2.12.5.27') do
   assert_equal([1,2,3], b)
 end
 
+assert('Array#shift refuses a negative count of an empty array') do
+  assert_raise(ArgumentError) { [].shift(-1) }
+  assert_raise(ArgumentError) { [1].shift(-1) }
+end
+
 assert('Array#size', '15.2.12.5.28') do
   a = [1,2,3]
 
