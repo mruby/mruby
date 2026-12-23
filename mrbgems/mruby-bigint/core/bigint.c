@@ -5778,6 +5778,17 @@ mrb_bint_add(mrb_state *mrb, mrb_value x, mrb_value y)
     return mrb_float_value(mrb,v1+v2);
   }
 #endif
+  /* bint_operand() takes `y` as an Integer, which would cut a Rational */
+#ifdef MRB_USE_RATIONAL
+  if (mrb_type(y) == MRB_TT_RATIONAL) {
+    return mrb_rational_add(mrb, y, x);
+  }
+#endif
+#ifdef MRB_USE_COMPLEX
+  if (mrb_type(y) == MRB_TT_COMPLEX) {
+    return mrb_complex_add(mrb, y, x);
+  }
+#endif
   return bint_add(mrb, x, y, TRUE);
 }
 
@@ -5825,6 +5836,20 @@ mrb_bint_sub(mrb_state *mrb, mrb_value x, mrb_value y)
     return mrb_float_value(mrb,v1-v2);
   }
 #endif
+#ifdef MRB_USE_RATIONAL
+  if (mrb_type(y) == MRB_TT_RATIONAL) {
+    return mrb_rational_sub(mrb, mrb_as_rational(mrb, x), y);
+  }
+#endif
+#ifdef MRB_USE_COMPLEX
+  if (mrb_type(y) == MRB_TT_COMPLEX) {
+#ifdef MRB_COMPLEX_FLOAT_ONLY
+    return mrb_complex_sub(mrb, mrb_complex_new(mrb, mrb_as_float(mrb, x), 0), y);
+#else
+    return mrb_complex_sub(mrb, mrb_complex_new_value(mrb, x, mrb_fixnum_value(0)), y);
+#endif
+  }
+#endif
   return bint_sub(mrb, x, y, TRUE);
 }
 
@@ -5855,6 +5880,16 @@ mrb_bint_mul(mrb_state *mrb, mrb_value x, mrb_value y)
     mrb_float v1 = mrb_bint_as_float(mrb, x);
     mrb_float v2 = mrb_float(y);
     return mrb_float_value(mrb,v1*v2);
+  }
+#endif
+#ifdef MRB_USE_RATIONAL
+  if (mrb_type(y) == MRB_TT_RATIONAL) {
+    return mrb_rational_mul(mrb, y, x);
+  }
+#endif
+#ifdef MRB_USE_COMPLEX
+  if (mrb_type(y) == MRB_TT_COMPLEX) {
+    return mrb_complex_mul(mrb, y, x);
   }
 #endif
   return bint_mul(mrb, x, y, TRUE);

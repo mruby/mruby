@@ -330,6 +330,15 @@ assert 'Complex holds a Bigint part' do
   assert_equal big, c.to_i
 end
 
+assert 'Integer#+, #- and #* of a Bigint and a Complex' do
+  skip "no bigint in this build" unless complex_test_bigint
+  big = complex_test_bigint
+  assert_equal Complex(big + 1, 2), big + Complex(1, 2)
+  assert_equal Complex(big - 1, -2), big - Complex(1, 2)
+  assert_equal Complex(big, big * 2), big * Complex(1, 2)
+  assert_equal Complex(1, 2) + big, big + Complex(1, 2)
+end
+
 assert('Complex#/ by a divisor with a NaN real part and a zero imaginary part') do
   # the divisor is not zero, so this is NaN, not ZeroDivisionError; the
   # quotient used to come from a C division by zero
