@@ -80,13 +80,14 @@ end
 # process and never run here; each ends at once, without its ensure
 # clauses, so a join of one returns, and alive? and status say it is
 # gone. The forking thread is the child's main thread. Process.fork and
-# Kernel#fork both reach __fork, the call itself.
+# Kernel#fork both reach __fork, the call itself. Thread.__fork makes it,
+# and holds the other threads in the child until they are ended.
 if Object.const_defined?(:Process) && Process.respond_to?(:__fork)
   class << Process
     alias __task_fork __fork
 
     def __fork
-      pid = __task_fork
+      pid = Thread.__fork
       Thread.__after_fork_child if pid == 0
       pid
     end

@@ -19,6 +19,7 @@ class Thread
   @finished = []
   @main = nil
   @main_on_task = false
+  @child_main = nil             # in a child a thread forked, that thread
   @watchdog = nil
   @watchdog_main = nil
   @old_dogs = []
@@ -65,6 +66,40 @@ class Thread
       m.include?("C function boundary") || m.include?("synchronous execution")
     end
 
+    # Root context: one scheduler step (Thread.__step). The task it ran may
+    # have forked, and this may be the child now.
+    def __root_step
+      ran = __step
+      Thread.__end_with_child_main
+      ran
+    end
+
+    # In a child, called by Thread.__fork (C) before any task switch: when a
+    # thread forked, the program on the root context is not to go on here
+    def __note_child_main
+      @child_main = current if __on_task?
+    end
+
+    # Root context: nothing, but in a child that a thread forked. There the
+    # program here is the parent's main thread, which the child does not
+    # have, so it goes no further. It runs the forking thread, the child's
+    # main thread, to its end, and the process ends with it. Any step may
+    # fork again, and the child of that has another main thread.
+    def __end_with_child_main
+      return unless @child_main
+      failure = nil
+      until @child_main.__done?
+        next if __step
+        # as in __wait_until: a false step may have ended a task
+        next if @child_main.__done? || __live_tasks?
+        failure = ThreadError.new("No live threads left. Deadlock?")
+        break
+      end
+      failure ||= @child_main.__failure
+      @child_main = nil          # an at_exit block may wait
+      __end_process(failure)
+    end
+
     # Root context: step the scheduler until the block answers truthy, or
     # until the deadline (from __deadline) passes. With no deadline and no
     # task left that could change anything, the wait would never end.
@@ -74,7 +109,7 @@ class Thread
         v = yield
         return v if v
         return nil if deadline && __expired?(deadline)
-        next if __step
+        next if __root_step
         # Nothing ran, or a task ran and ended with nil (the scheduler answers
         # both the same): ask again before calling it a deadlock.
         v = yield
@@ -106,7 +141,7 @@ class Thread
         @root_woken = false      # before the step: a wakeup made in it counts
         main.__sleeping = true   # so other threads see it as stopped
         begin
-          __step                 # sleep(0) gives way once, as it does on a task
+          __root_step            # sleep(0) gives way once, as it does on a task
           __wait_until(ms ? [Task.tick, ms] : nil) { @root_woken }
         ensure
           main.__sleeping = false
@@ -300,6 +335,43 @@ class Thread
       end
     end
 
+    # The tasks a child of fork must not run, which Thread.__fork (C)
+    # suspends there: every thread's but the current one's, and the
+    # watchdogs, as __after_fork_child ends them; not those that ended.
+    # Thread.__fork asks for them just before the fork, under its C call,
+    # where no other thread can run and make another.
+    def __tasks_to_hold
+      me = current
+      tasks = [] #: Array[Task]
+      threads = @by_task.values
+      i = 0
+      n = threads.size
+      while i < n
+        th = threads[i]
+        __hold_task(tasks, th.__task) unless th.equal?(me)
+        i += 1
+      end
+      dogs = @old_dogs
+      i = 0
+      n = dogs.size
+      while i < n
+        __hold_task(tasks, dogs[i])
+        i += 1
+      end
+      dog = @watchdog
+      __hold_task(tasks, dog) if dog
+      tasks
+    end
+
+    def __hold_task(tasks, task)
+      return unless task
+      begin
+        tasks.push(task) unless task.status == :DORMANT
+      rescue ArgumentError
+        # gone already
+      end
+    end
+
     # After fork(2), in the child: only the forking thread lives on, as in
     # CRuby. The other threads' tasks are the parent's, copied with the
     # process, and never run here: each ends now, without its ensure
@@ -439,7 +511,10 @@ class Thread
       rescue RuntimeError
         nil
       end
-      __check_root(0) unless __on_task?
+      unless __on_task?
+        Thread.__end_with_child_main
+        __check_root(0)
+      end
       nil
     end
 
@@ -779,6 +854,11 @@ class Thread
   end
   alias terminate kill
   alias exit kill
+
+  # The exception that ended this thread, nil when none did or it was killed
+  def __failure
+    @killed ? nil : @exception
+  end
 
   # In a forked child, once Thread.__after_fork_child ended this thread's
   # task (the parent's copy, which never runs here): it reads as killed,
