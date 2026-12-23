@@ -19,6 +19,34 @@ r_less(mrb_state *mrb, mrb_value a, mrb_value b, mrb_bool excl)
   }
 }
 
+/* Whether every value `val` covers is covered by `r`, as CRuby decides it.
+   A backward or empty `val` is covered by nothing. */
+static mrb_bool
+cover_range_p(mrb_state *mrb, const struct RRange *r, mrb_value val)
+{
+  const struct RRange *r2 = mrb_range_ptr(mrb, val);
+  mrb_value beg = RANGE_BEG(r), end = RANGE_END(r);
+  mrb_value beg2 = RANGE_BEG(r2), end2 = RANGE_END(r2);
+
+  if (!mrb_nil_p(end) && mrb_nil_p(end2)) return FALSE;
+  if (!mrb_nil_p(beg) && mrb_nil_p(beg2)) return FALSE;
+  if (!mrb_nil_p(beg2)) {
+    if (!mrb_nil_p(end2) && !r_less(mrb, beg2, end2, RANGE_EXCL(r2))) return FALSE;
+    if (!mrb_nil_p(beg) && !r_less(mrb, beg, beg2, FALSE)) return FALSE;
+    if (!mrb_nil_p(end) && !r_less(mrb, beg2, end, RANGE_EXCL(r))) return FALSE;
+  }
+  if (mrb_nil_p(end)) return TRUE;
+
+  mrb_int cmp = mrb_cmp(mrb, end2, end);
+  if (cmp == -2) return FALSE;
+  if (cmp < 0) return TRUE;
+  if (cmp == 0) return !RANGE_EXCL(r) || RANGE_EXCL(r2);
+  /* past the end, but (1..4) covers (1...5): the last value counts */
+  if (RANGE_EXCL(r) || !RANGE_EXCL(r2)) return FALSE;
+  if (!mrb_integer_p(end2) || !mrb_integer_p(beg2)) return FALSE;
+  return r_less(mrb, mrb_int_value(mrb, mrb_integer(end2) - 1), end, FALSE);
+}
+
 /*
  *  call-seq:
  *     rng.cover?(obj)   -> true or false
@@ -45,45 +73,9 @@ range_cover(mrb_state *mrb, mrb_value range)
   mrb_value beg = RANGE_BEG(r);
   mrb_value end = RANGE_END(r);
 
+  if (mrb_range_p(val)) return mrb_bool_value(cover_range_p(mrb, r, val));
+
   if (mrb_nil_p(beg) && mrb_nil_p(end)) return mrb_true_value();
-
-  if (mrb_range_p(val)) {
-    struct RRange *r2 = mrb_range_ptr(mrb, val);
-    mrb_value beg2 = RANGE_BEG(r2);
-    mrb_value end2 = RANGE_END(r2);
-
-    /* range.cover?(nil..nil) => true */
-    if (mrb_nil_p(beg2) && mrb_nil_p(end2)) return mrb_true_value();
-
-    /* (a..b).cover?(c..d) */
-    if (mrb_nil_p(end)) {       /* a.. */
-      /* (a..).cover?(c..) => true */
-      if (mrb_nil_p(end2)) return mrb_bool_value(mrb_cmp(mrb, beg, beg2) != -2);
-      /* (a..).cover?(c..d) where d<a => false */
-      if (r_less(mrb, end2, beg, RANGE_EXCL(r2))) return mrb_false_value();
-      return mrb_true_value();
-    }
-    else if (mrb_nil_p(beg)) {  /* ..b */
-      /* (..b).cover?(..d) => true */
-      if (mrb_nil_p(beg2)) return mrb_bool_value(mrb_cmp(mrb, end, end2) != -2);
-      /* (..b).cover?(c..d) where b<c => false */
-      if (r_less(mrb, end, beg2, RANGE_EXCL(r))) return mrb_false_value();
-      return mrb_true_value();
-    }
-    else {                      /* a..b */
-      /* (a..b).cover?(c..) => (c<b) */
-      if (mrb_nil_p(end2))
-        return mrb_bool_value(r_less(mrb, beg2, end, RANGE_EXCL(r)));
-      /* (a..b).cover?(..d) => (a<d) */
-      if (mrb_nil_p(beg2))
-        return mrb_bool_value(r_less(mrb, beg, end2, RANGE_EXCL(r2)));
-      /* (a..b).cover?(c..d) where (b<c) => false */
-      if (r_less(mrb, end, beg2, RANGE_EXCL(r))) return mrb_false_value();
-      /* (a..b).cover?(c..d) where (d<a) => false */
-      if (r_less(mrb, end2, beg, RANGE_EXCL(r2))) return mrb_false_value();
-      return mrb_true_value();
-    }
-  }
 
   if (mrb_nil_p(beg) || r_less(mrb, beg, val, FALSE)) {
     if (mrb_nil_p(end)) {

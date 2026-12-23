@@ -14,14 +14,28 @@ assert('Range#cover?') do
   assert_true (.."z").cover?("z")
   assert_true (nil..nil).cover?(nil)
 
-  assert_true ("a".."c").cover?("b".."d")
+  assert_false ("a".."c").cover?("b".."d")
   assert_true ("a"..).cover?("b"..)
   assert_false ("a"..).cover?(1..)
   assert_false ("d"..).cover?(.."b")
-  assert_true (.."c").cover?("b".."d")
-  assert_true (.."c").cover?(.."d")
+  assert_false (.."c").cover?("b".."d")
+  assert_false (.."c").cover?(.."d")
   assert_false (.."c").cover?(..2)
   assert_false (.."c").cover?("d"..)
+end
+
+assert('Range#cover? with a Range is containment, not overlap') do
+  assert_true (1..10).cover?(3..5)
+  assert_true (1..10).cover?(1...11)
+  assert_true (1...10).cover?(1...10)
+  assert_false (1...10).cover?(1..10)
+  assert_false (1..10).cover?(3..)
+  assert_false (1..10).cover?(..3)
+  assert_false (1..10).cover?(5..3)
+  assert_false (1..10).cover?(5...5)
+  assert_true (1..).cover?(3..5)
+  assert_false (1..).cover?(0..5)
+  assert_true (..10).cover?(..5)
 end
 
 assert('Range#cover? with a NaN') do
