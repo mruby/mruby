@@ -19,6 +19,26 @@ r_less(mrb_state *mrb, mrb_value a, mrb_value b, mrb_bool excl)
   }
 }
 
+static mrb_bool
+int_p(mrb_value v)
+{
+  return mrb_integer_p(v) || mrb_bigint_p(v);
+}
+
+/* The last value of a Range that excludes its end, or nil when it has none
+   to name: 1...5.0 and a Range of values without succ. */
+static mrb_value
+last_value(mrb_state *mrb, mrb_value range)
+{
+  const struct RRange *r = mrb_range_ptr(mrb, range);
+  mrb_value beg = RANGE_BEG(r), end = RANGE_END(r);
+
+  if ((mrb_nil_p(beg) || int_p(beg)) && int_p(end)) return mrb_num_sub(mrb, end, mrb_fixnum_value(1));
+  if (!mrb_respond_to(mrb, beg, MRB_SYM(succ))) return mrb_nil_value();
+  if (int_p(beg)) return mrb_nil_value();
+  return mrb_funcall_argv(mrb, range, MRB_SYM(max), 0, NULL);
+}
+
 /* Whether every value `val` covers is covered by `r`, as CRuby decides it.
    A backward or empty `val` is covered by nothing. */
 static mrb_bool
@@ -35,16 +55,16 @@ cover_range_p(mrb_state *mrb, const struct RRange *r, mrb_value val)
     if (!mrb_nil_p(beg) && !r_less(mrb, beg, beg2, FALSE)) return FALSE;
     if (!mrb_nil_p(end) && !r_less(mrb, beg2, end, RANGE_EXCL(r))) return FALSE;
   }
-  if (mrb_nil_p(end)) return TRUE;
 
-  mrb_int cmp = mrb_cmp(mrb, end2, end);
+  mrb_int cmp;
+  if (!mrb_nil_p(end)) cmp = mrb_cmp(mrb, end2, end);
+  else cmp = mrb_nil_p(end2) ? 0 : -1;
   if (cmp == -2) return FALSE;
   if (cmp < 0) return TRUE;
   if (cmp == 0) return !RANGE_EXCL(r) || RANGE_EXCL(r2);
   /* past the end, but (1..4) covers (1...5): the last value counts */
   if (RANGE_EXCL(r) || !RANGE_EXCL(r2)) return FALSE;
-  if (!mrb_integer_p(end2) || !mrb_integer_p(beg2)) return FALSE;
-  return r_less(mrb, mrb_int_value(mrb, mrb_integer(end2) - 1), end, FALSE);
+  return r_less(mrb, last_value(mrb, val), end, FALSE);
 }
 
 /*

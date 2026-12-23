@@ -38,6 +38,39 @@ assert('Range#cover? with a Range is containment, not overlap') do
   assert_true (..10).cover?(..5)
 end
 
+assert('Range#cover? with a Range that shares a missing end') do
+  assert_false (1...).cover?(1..)
+  assert_true (1...).cover?(1...)
+  assert_true (1..).cover?(1...)
+  assert_true (1...).cover?(2..3)
+  assert_false (nil...nil).cover?(nil..nil)
+  assert_true (nil..nil).cover?(..3)
+end
+
+assert('Range#cover? with a Range that excludes an end past the receiver') do
+  assert_true (1..4).cover?(1...5)
+  assert_false (1..4).cover?(1...6)
+  assert_false (1...4).cover?(1...5)
+  assert_true (..4).cover?(...5)
+
+  skip unless "".respond_to?(:succ)
+  assert_true ("a".."d").cover?("b"..."e")
+  assert_true (.."d").cover?("b"..."e")
+  assert_false ("a".."d").cover?("b"..."f")
+  assert_false ("a"..."d").cover?("b"..."e")
+end
+
+assert('Range#cover? with a Range of bigints') do
+  begin
+    n = 1 << 70
+  rescue RangeError
+    skip "no bigint"
+  end
+  assert_true (1..n).cover?(1...(n + 1))
+  assert_false (1..n).cover?(1...(n + 2))
+  assert_false (1..4).cover?(1...n)
+end
+
 assert('Range#cover? with a NaN') do
   # `cover?` reads the same comparison `===` does, and an endless range answers
   # a covered range by testing that comparison for the pair it cannot compare,
