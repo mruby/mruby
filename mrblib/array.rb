@@ -60,8 +60,8 @@ class Array
     __check_frozen
 
     idx = 0
-    len = size
-    while idx < len
+    # The block may change the size of the array.
+    while idx < size
       self[idx] = yield(self[idx])
       idx += 1
     end
