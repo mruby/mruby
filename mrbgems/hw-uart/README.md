@@ -68,6 +68,10 @@ uart = UART.new(
 
 \*UART2 availability depends on ESP32 variant.
 
+Only one UART object can use a unit at a time. `UART.new` raises
+`IOError` when a live UART object already uses the unit. The unit
+becomes free when the garbage collector frees that object.
+
 ### Instance Methods
 
 #### UART#write(str)
@@ -160,6 +164,7 @@ directory and implement the following C functions declared in
 int  mrb_uart_unit_name_to_num(const char *name);
 mrb_uart_status mrb_uart_init(int unit, uint32_t tx_pin, uint32_t rx_pin,
                                mrb_uart_ringbuf *rxbuf);
+void mrb_uart_deinit(int unit);
 uint32_t mrb_uart_set_baudrate(int unit, uint32_t baudrate);
 void mrb_uart_set_format(int unit, uint32_t data_bits,
                           uint32_t stop_bits, uint8_t parity);
@@ -175,6 +180,14 @@ The `rxbuf` parameter passed to `mrb_uart_init` is a ring buffer
 allocated by the common gem. The platform must arrange for received
 bytes to be pushed into it using `mrb_uart_ringbuf_push()` (e.g.,
 from an interrupt handler or RTOS task).
+
+The common gem frees the ring buffer together with the UART object.
+It calls `mrb_uart_deinit` immediately before that. The platform must
+stop the interrupt handler or the task there, and must not use
+`rxbuf` after `mrb_uart_deinit` returns.
+
+`mrb_uart_init` must return `MRB_UART_ERROR_BUSY` for a unit that
+already has a ring buffer.
 
 ## License
 

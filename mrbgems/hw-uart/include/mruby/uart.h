@@ -18,6 +18,7 @@ MRB_BEGIN_DECL
 typedef enum {
   MRB_UART_OK           =  0,
   MRB_UART_ERROR_UNIT   = -1,
+  MRB_UART_ERROR_BUSY   = -2,  /* the unit already has an rx buffer */
 } mrb_uart_status;
 
 /* Ring buffer for interrupt-driven RX.
@@ -42,6 +43,9 @@ int  mrb_uart_ringbuf_search(const mrb_uart_ringbuf *rb, uint8_t ch);
 int  mrb_uart_unit_name_to_num(const char *name);
 mrb_uart_status mrb_uart_init(int unit, uint32_t tx_pin, uint32_t rx_pin,
                                mrb_uart_ringbuf *rxbuf);
+/* Stops the receiver of a unit that mrb_uart_init() started.  The port
+   must not touch rxbuf after this returns; the caller frees it. */
+void mrb_uart_deinit(int unit);
 uint32_t mrb_uart_set_baudrate(int unit, uint32_t baudrate);
 void mrb_uart_set_format(int unit, uint32_t data_bits, uint32_t stop_bits,
                           uint8_t parity);
