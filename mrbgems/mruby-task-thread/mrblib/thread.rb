@@ -307,9 +307,19 @@ class Thread
       main_task = main.__task
       @watchdog_main = main
       @watchdog = Task.new(name: "Thread watchdog", priority: 0) do
+        Thread.__note_watchdog
         main_task.join
         Thread.__kill_all(main)
       end
+    end
+
+    # The watchdog itself, first of all. It runs as soon as it is made, and
+    # another thread may run next and fork before __watch has stored it. The
+    # child must know of the watchdog then, to end it: the copy would take
+    # the end of the main thread there for that of the program, and kill the
+    # forking thread.
+    def __note_watchdog
+      @watchdog = Task.current
     end
 
     # A watchdog no longer current is closed once dormant; one still ending
