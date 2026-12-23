@@ -195,6 +195,13 @@ assert("backward search - the match the globals describe is the answered one") d
   assert_equal "bc", Regexp.last_match(0)
 end
 
+assert("Regexp.escape - a BINARY String stays BINARY") do
+  skip unless Object.const_defined?(:Encoding) && "".respond_to?(:force_encoding)
+  str = "a.\xFF".dup.force_encoding("ASCII-8BIT")
+  assert_equal Encoding::BINARY, Regexp.escape(str).encoding
+  assert_equal 2, (/#{Regexp.escape(str)}/n =~ "xya.\xFF".dup.force_encoding("ASCII-8BIT"))
+end
+
 assert("Regexp.escape") do
   assert_equal "a\\.b\\*c", Regexp.escape("a.b*c")
 

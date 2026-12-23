@@ -1238,7 +1238,13 @@ regexp_escape(mrb_state *mrb, mrb_value self)
 {
   mrb_value str;
   mrb_get_args(mrb, "S", &str);
-  return re_escape_str(mrb, str);
+  mrb_value result = re_escape_str(mrb, str);
+  /* The bytes of a BINARY String past ASCII are kept as they are, so the
+     answer is BINARY too, for a //n literal to take it. */
+  if (re_pattern_binary(str) && re_has_high_byte(str)) {
+    RSTR_ENCODING_SET(mrb_str_ptr(result), MRB_STR_ENCODING_BINARY);
+  }
+  return result;
 }
 
 /*
