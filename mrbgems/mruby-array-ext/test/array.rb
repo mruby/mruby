@@ -86,6 +86,34 @@ assert("Array#uniq") do
   assert_equal [["student", "sam"], ["teacher", "matz"]], b.uniq { |s| s.first }
 end
 
+assert('Array#uniq with a block walks the receiver') do
+  a = [1, 2, 3]
+  assert_equal([1, 2, 3, 4], a.uniq {|x| a.push(4) if x == 1; x })
+
+  c = Class.new(Array)
+  assert_equal(Array, c.new([1, 1]).uniq {|x| x }.class)
+end
+
+assert('Array#uniq and Array#uniq! defined through each other in a subclass') do
+  c = Class.new(Array) do
+    def uniq(&block)
+      a = dup
+      a.uniq!(&block)
+      a
+    end
+  end
+  assert_equal([1, 2], c.new([1, 1, 2]).uniq! {|x| x })
+  assert_equal([1, 2], c.new([1, 1, 2]).uniq {|x| x })
+
+  c = Class.new(Array) do
+    def uniq!(&block)
+      replace(uniq(&block))
+    end
+  end
+  assert_equal([1, 2], c.new([1, 1, 2]).uniq! {|x| x })
+  assert_equal([1, 2], c.new([1, 1, 2]).uniq {|x| x })
+end
+
 assert("Array#uniq, Array#- and Array#include? with a NaN") do
   # A NaN is equal to no value, its own included, so none of these can find one
   # by what it is equal to; they search for the object instead, and every NaN
