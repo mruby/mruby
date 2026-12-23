@@ -479,6 +479,32 @@ assert('Module#include calls append_features') do
   assert_false d.include?(skip)
 end
 
+assert('Module#append_features and #prepend_features take a singleton class') do
+  m = Module.new do
+    def self.append_features(base); super; end
+    def hi; :inc; end
+  end
+  n = Module.new do
+    def self.prepend_features(base); super; end
+    def ho; :pre; end
+  end
+  $__sc_m = m
+  $__sc_n = n
+  c = Class.new
+  class << c
+    include $__sc_m
+    prepend $__sc_n
+  end
+  assert_equal :inc, c.hi
+  assert_equal :pre, c.ho
+  o = Object.new
+  class << o
+    include $__sc_m
+  end
+  assert_equal :inc, o.hi
+  assert_raise(TypeError) { m.__send__(:append_features, 1) }
+end
+
 assert('Module#prepend calls prepend_features') do
   log = []
   m = Module.new do

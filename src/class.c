@@ -2445,11 +2445,12 @@ mrb_prepend_module(mrb_state *mrb, struct RClass *c, struct RClass *m)
  *     end
  *     Klass.new.hello   #=> "Hello from Mod.\n"
  */
-/* the base of append_features/prepend_features: a class or a module */
+/* the base of append_features/prepend_features: a class, a singleton
+ * class or a module */
 static void
 check_feature_base(mrb_state *mrb, mrb_value base)
 {
-  if (!mrb_class_p(base) && !mrb_module_p(base)) {
+  if (!mrb_class_p(base) && !mrb_sclass_p(base) && !mrb_module_p(base)) {
     mrb_raisef(mrb, E_TYPE_ERROR, "wrong argument type %C (expected Module)", mrb_obj_class(mrb, base));
   }
 }
