@@ -2160,3 +2160,28 @@ assert('Module#to_s of a class nested two levels in a module named later') do
   assert_equal "ModuleNamedLater::A::B", n::A::B.to_s
   assert_equal "ModuleNamedLater::A::B::C", n::A::B::C.to_s
 end
+
+assert('a module whose initialize does not call super') do
+  c = Class.new(Module) { def initialize(x); @x = x; end }
+
+  # methods defined after the module went into a class
+  m = c.new(1)
+  included = Class.new { include m }
+  m.define_method(:a) { :ok }
+  assert_equal :ok, included.new.a
+
+  m = c.new(1)
+  prepended = Class.new { prepend m; def a; :orig; end }
+  m.define_method(:a) { :ok }
+  assert_equal :ok, prepended.new.a
+
+  m = c.new(1)
+  o = Object.new.extend(m)
+  m.define_method(:a) { :ok }
+  assert_equal :ok, o.a
+
+  m = Module.allocate
+  included = Class.new { include m }
+  m.define_method(:a) { :ok }
+  assert_equal :ok, included.new.a
+end

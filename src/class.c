@@ -3890,6 +3890,12 @@ mrb_instance_alloc(mrb_state *mrb, mrb_value cv)
        initialize never filled is the embedded buffer, not NULL */
     RSTR_SET_TYPE((struct RString*)o, EMBED);
   }
+  else if (ttype == MRB_TT_MODULE) {
+    /* an include class shares the method table its module has when it is
+       included, so there has to be one even if initialize never gets to
+       Module#initialize */
+    boot_initmod(mrb, (struct RClass*)o);
+  }
   return mrb_obj_value(o);
 }
 
