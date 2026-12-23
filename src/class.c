@@ -5165,9 +5165,7 @@ static mrb_value obj_clone(mrb_state *mrb, mrb_value self, mrb_sym hook);
 static mrb_value
 mrb_mod_dup(mrb_state *mrb, mrb_value self)
 {
-  mrb_value mod = obj_clone(mrb, self, MRB_SYM(initialize_dup));
-  mrb_obj_ptr(mod)->frozen = 0;
-  return mod;
+  return obj_clone(mrb, self, MRB_SYM(initialize_dup));
 }
 
 static mrb_value
@@ -5383,7 +5381,10 @@ obj_clone(mrb_state *mrb, mrb_value self, mrb_sym hook)
 
   mrb_value clone = mrb_obj_value(p);
   init_copy(mrb, clone, self, hook);
-  p->frozen = mrb_obj_ptr(self)->frozen;
+  /* the hook may have frozen the copy itself */
+  if (hook == MRB_SYM(initialize_clone) && mrb_obj_ptr(self)->frozen) {
+    p->frozen = 1;
+  }
 
   return clone;
 }

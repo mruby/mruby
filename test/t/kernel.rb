@@ -1026,3 +1026,19 @@ assert('Module#dup calls initialize_dup, not initialize_clone') do
     assert_equal :clone, m.clone.log
   end
 end
+
+assert('initialize_dup and initialize_clone may freeze the copy') do
+  [Object.new, Module.new].each do |o|
+    class << o
+      def initialize_clone(o); super; freeze; end
+    end
+    assert_true o.clone.frozen?
+  end
+  m = Module.new
+  class << m
+    def initialize_dup(o); super; freeze; end
+  end
+  assert_true m.dup.frozen?
+  assert_false Module.new.freeze.dup.frozen?
+  assert_true Module.new.freeze.clone.frozen?
+end
