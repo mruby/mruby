@@ -212,6 +212,16 @@ assert('Array#[]=', '15.2.12.5.5') do
   assert_equal([0, 1, 2] + (0..30).to_a + (5..30).to_a, a)
 end
 
+assert('Array#[]= reads its length from the second argument') do
+  a = [1, 2, 3, 4]
+  assert_raise(TypeError) { a[0, nil] = 9 }
+  assert_raise(TypeError) { a[1, nil] = [9] }
+  assert_raise(TypeError) { a[1, "1"] = 9 }
+  assert_equal([1, 2, 3, 4], a)
+  a[1, 2] = 9
+  assert_equal([1, 9, 4], a)
+end
+
 assert('Array#clear', '15.2.12.5.6') do
   a = [1]
   a.clear

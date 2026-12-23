@@ -1479,12 +1479,13 @@ mrb_ary_aget(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_ary_aset(mrb_state *mrb, mrb_value self)
 {
-  mrb_value v1, v2, v3;
+  mrb_value v1, v3;
 
   if (mrb_get_argc(mrb) == 2) {
     mrb_int i, len;
     const mrb_value *vs = mrb_get_argv(mrb);
-    v1 = vs[0]; v2 = vs[1];
+    mrb_value v2 = vs[1];
+    v1 = vs[0];
 
     /* a[n..m] = v */
     switch (mrb_range_beg_len(mrb, v1, &i, &len, RARRAY_LEN(self), FALSE)) {
@@ -1501,9 +1502,11 @@ mrb_ary_aset(mrb_state *mrb, mrb_value self)
     return v2;
   }
 
-  mrb_get_args(mrb, "ooo", &v1, &v2, &v3);
-  /* a[n,m] = v */
-  mrb_ary_splice(mrb, self, aget_index(mrb, v1), aget_index(mrb, v2), v3);
+  /* a[n,m] = v; aget_index() converts the first argument only, so the length
+     is asked of mrb_get_args(), as mrb_ary_aget() does */
+  mrb_int len;
+  mrb_get_args(mrb, "oio", &v1, &len, &v3);
+  mrb_ary_splice(mrb, self, aget_index(mrb, v1), len, v3);
   return v3;
 }
 
