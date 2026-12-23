@@ -1038,6 +1038,26 @@ assert('Module#dup does not call a hook that is a singleton method') do
   end
 end
 
+assert('Module#initialize_copy does not modify a frozen module') do
+  o = Module.new
+  def o.foo; end
+  m = Module.new.freeze
+  assert_raise(FrozenError) { m.__send__(:initialize_copy, o) }
+  assert_false m.respond_to?(:foo)
+  assert_same m, m.__send__(:initialize_copy, m)
+end
+
+assert('a copied singleton class is attached to the copy') do
+  [[Module.new, :dup], [Module.new, :clone], [Class.new, :dup], [Object.new, :clone]].each do |o, m|
+    def o.singleton_method_added(_); $singleton_method_added_to = self; end
+    copy = o.__send__(m)
+    def copy.foo; end
+    assert_same copy, $singleton_method_added_to
+  end
+ensure
+  $singleton_method_added_to = nil
+end
+
 assert('initialize_dup and initialize_clone may freeze the copy') do
   [Object.new, Module.new].each do |o|
     class << o

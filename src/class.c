@@ -5205,8 +5205,9 @@ mrb_mod_module_function(mrb_state *mrb, mrb_value mod)
   return visibility_result(mrb, argv, argc);
 }
 
+/* `copy` is the object the cloned singleton class is for */
 static struct RClass*
-mrb_singleton_class_clone(mrb_state *mrb, mrb_value obj)
+mrb_singleton_class_clone(mrb_state *mrb, mrb_value obj, mrb_value copy)
 {
   struct RClass *klass = mrb_basic_ptr(obj)->c;
 
@@ -5221,14 +5222,14 @@ mrb_singleton_class_clone(mrb_state *mrb, mrb_value obj)
     case MRB_TT_SCLASS:
       break;
     default:
-      clone->c = mrb_singleton_class_clone(mrb, mrb_obj_value(klass));
+      clone->c = mrb_singleton_class_clone(mrb, mrb_obj_value(klass), mrb_obj_value(clone));
       break;
     }
     clone->super = klass->super;
     if (klass->iv) {
       mrb_iv_copy(mrb, mrb_obj_value(clone), mrb_obj_value(klass));
       mrb_const_flags_copy(mrb, clone, klass);
-      mrb_obj_iv_set(mrb, (struct RObject*)clone, MRB_SYM(__attached__), obj);
+      mrb_obj_iv_set(mrb, (struct RObject*)clone, MRB_SYM(__attached__), copy);
     }
     if (klass->mt) {
       clone->mt = mt_copy(mrb, klass->mt);
@@ -5365,10 +5366,12 @@ mrb_mod_init_copy(mrb_state *mrb, mrb_value self)
 {
   mrb_value orig = mrb_get_arg1(mrb);
   mrb_obj_init_copy(mrb, self);
+  if (mrb_obj_equal(mrb, self, orig)) return self;
 
   struct RBasic *p = mrb_basic_ptr(self);
   if (p->c->tt != MRB_TT_SCLASS) {
-    p->c = mrb_singleton_class_clone(mrb, orig);
+    mrb_check_frozen(mrb, p);
+    p->c = mrb_singleton_class_clone(mrb, orig, self);
     mrb_field_write_barrier(mrb, p, (struct RBasic*)p->c);
   }
   return self;
@@ -5436,7 +5439,7 @@ mrb_obj_clone(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_TYPE_ERROR, "can't clone singleton class");
   }
   struct RObject *p = (struct RObject*)mrb_obj_alloc(mrb, mrb_unboxed_type(self), mrb_obj_class(mrb, self));
-  p->c = mrb_singleton_class_clone(mrb, self);
+  p->c = mrb_singleton_class_clone(mrb, self, mrb_obj_value(p));
   mrb_field_write_barrier(mrb, (struct RBasic*)p, (struct RBasic*)p->c);
 
   mrb_value clone = mrb_obj_value(p);
