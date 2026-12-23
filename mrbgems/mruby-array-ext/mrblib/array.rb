@@ -247,7 +247,7 @@ class Array
       while idx < size
         elem = self[idx]
         unless yield(elem)
-          self[kept] = elem
+          __store(kept, elem)
           kept += 1
         end
         idx += 1
@@ -428,7 +428,7 @@ class Array
       while idx < size
         elem = self[idx]
         if yield(elem)
-          self[kept] = elem
+          __store(kept, elem)
           kept += 1
         end
         idx += 1

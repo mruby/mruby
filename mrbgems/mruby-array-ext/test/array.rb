@@ -788,7 +788,7 @@ end
 assert('Array#delete_if and its kin on a subclass with its own [] or []=') do
   default = Class.new(Array) { def [](i); super || 0; end }
   strict = Class.new(Array) { def [](i); fetch(i); end }
-  setter = Class.new(Array) { def []=(i, v); super; end }
+  setter = Class.new(Array) { def []=(i, v); super(i, v * 10); end }
   {delete_if: false, reject!: false, keep_if: true, select!: true}.each do |meth, keep|
     [default, strict, setter].each do |c|
       a = c.new([1, 2, 3])
