@@ -221,6 +221,19 @@ assert('bare `nil?` in if/unless uses self as receiver (#6874)') do
   assert_equal :yes, result
 end
 
+assert('`nil?` as a condition behind a safe navigation') do
+  # nil&.nil? is nil, not true
+  x = nil
+  assert_equal :no, (if x&.nil? then :yes else :no end)
+  assert_equal :yes, (unless x&.nil? then :yes else :no end)
+  assert_equal :no, (x&.nil? ? :yes : :no)
+  x = 1
+  assert_equal :no, (if x&.nil? then :yes else :no end)
+  # on any other receiver it is a call
+  def (x = Object.new).nil?; true; end
+  assert_equal :yes, (if x&.nil? then :yes else :no end)
+end
+
 assert('op-assign on empty index does not crash the compiler') do
   # Empty index `recv[] op= val` must compile; it used to segfault codegen
   # because the index argument list was NULL.
