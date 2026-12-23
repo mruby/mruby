@@ -21,16 +21,7 @@ class Array
     __check_frozen
 
     if block
-      hash = {}
-      result = []
-      self.each do |val|
-        key = block.call(val)
-        unless hash.key?(key)
-          hash[key] = true
-          result << val
-        end
-      end
-
+      result = __uniq_by(&block)
       if result.size == self.size
         nil
       else
@@ -56,12 +47,25 @@ class Array
   #
   def uniq(&block)
     if block
-      ary = self.dup
-      ary.uniq!(&block)
-      ary
+      __uniq_by(&block)
     else
       __uniq
     end
+  end
+
+  # Does the work of uniq and uniq! with a block. Neither calls the other,
+  # since a subclass may define one of them through the other.
+  def __uniq_by
+    hash = {}
+    result = []
+    self.each do |val|
+      key = yield(val)
+      unless hash.key?(key)
+        hash[key] = true
+        result << val
+      end
+    end
+    result
   end
 
   # for efficiency
