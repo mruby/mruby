@@ -618,6 +618,30 @@ assert 'Rational#frozen?' do
   assert_predicate(4/5r, :frozen?)
 end
 
+assert 'Rational with a bigint part and a Float' do
+  skip 'no Float in this build' unless RATIONAL_FLOAT
+  begin
+    big = 1 << 70
+  rescue RangeError
+    skip 'requires mruby-bigint'
+  end
+
+  # The numerator and the denominator of these are pointers, which must not be
+  # read as if they were the integers of the narrow layout.
+  wide = Rational(big, 3)
+  assert_float(wide.to_f + 0.5, wide + 0.5)
+  assert_float(wide.to_f - 0.5, wide - 0.5)
+  assert_float(wide.to_f * 0.5, wide * 0.5)
+  assert_float(wide.to_f / 0.5, wide / 0.5)
+  assert_float(wide.to_f / 0.5, wide.quo(0.5))
+
+  small = Rational(1, big)
+  assert_equal(1.0, small + 1.0)
+  assert_equal(-1.0, small - 1.0)
+  assert_equal(1.0, small * big.to_f)
+  assert_equal(1.0, small / small.to_f)
+end
+
 assert 'Rational#**' do
   assert_rational(1r, (14/2r)**0)
   assert_rational(14/2r, (14/2r)**1)

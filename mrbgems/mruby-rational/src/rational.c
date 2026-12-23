@@ -903,10 +903,7 @@ mrb_rational_add(mrb_state *mrb, mrb_value x, mrb_value y)
 
 #ifndef MRB_NO_FLOAT
   case MRB_TT_FLOAT:
-    {
-      mrb_float z = p1->numerator + mrb_float(y) * p1->denominator;
-      return mrb_float_value(mrb, mrb_div_float(z, (mrb_float)p1->denominator));
-    }
+    return mrb_float_value(mrb, rat_float(mrb, x) + mrb_float(y));
 #endif
 
 #ifdef RAT_BIGINT
@@ -1001,10 +998,7 @@ mrb_rational_sub(mrb_state *mrb, mrb_value x, mrb_value y)
   case MRB_TT_FLOAT:
   default:
     if (!mrb_float_p(y)) RAT_COERCE(mrb, x, y, MRB_OPSYM(sub));
-    {
-      mrb_float z = p1->numerator - mrb_as_float(mrb, y) * p1->denominator;
-      return mrb_float_value(mrb, mrb_div_float(z, (mrb_float)p1->denominator));
-    }
+    return mrb_float_value(mrb, rat_float(mrb, x) - mrb_as_float(mrb, y));
 #else
   default:
     RAT_COERCE(mrb, x, y, MRB_OPSYM(sub));
@@ -1085,11 +1079,7 @@ mrb_rational_mul(mrb_state *mrb, mrb_value x, mrb_value y)
 
 #ifndef MRB_NO_FLOAT
   case MRB_TT_FLOAT:
-    {
-      struct mrb_rational *p1 = rat_ptr(mrb, x);
-      mrb_float z = p1->numerator * mrb_float(y);
-      return mrb_float_value(mrb, mrb_div_float(z, (mrb_float)p1->denominator));
-  }
+    return mrb_float_value(mrb, rat_float(mrb, x) * mrb_float(y));
 #endif
 
 #if defined(MRB_USE_COMPLEX)
@@ -1187,11 +1177,7 @@ mrb_rational_div(mrb_state *mrb, mrb_value x, mrb_value y)
 
 #ifndef MRB_NO_FLOAT
   case MRB_TT_FLOAT:
-    {
-      struct mrb_rational *p1 = rat_ptr(mrb, x);
-      mrb_float z = mrb_div_float((mrb_float)p1->numerator, mrb_as_float(mrb, y));
-      return mrb_float_value(mrb, mrb_div_float(z, (mrb_float)p1->denominator));
-    }
+    return mrb_float_value(mrb, mrb_div_float(rat_float(mrb, x), mrb_float(y)));
 #endif
 
   default:
