@@ -977,18 +977,23 @@ class Array
   def sort_by(&block)
     return to_enum(:sort_by) unless block
 
+    # The index keeps the sort stable, and keeps the elements themselves from
+    # being compared. The element is held as well, since the block may have
+    # changed what the receiver holds at that index.
     ary = []
     self.each_with_index {|e, i|
-      ary.push([block.call(e), i])
+      ary.push([block.call(e), i, e])
     }
     if ary.size > 1
       ary.sort!
     end
-    ary.collect! {|e,i| self[i]}
+    ary.collect! {|t| t[2]}
   end
 
   def sort_by!(&block)
     return to_enum(:sort_by!) unless block
+    # Asked before the block runs, as CRuby does.
+    __check_frozen
     self.replace(self.sort_by(&block))
   end
 end
