@@ -250,6 +250,19 @@ ary_slice_bang(mrb_state *mrb, mrb_value self)
 }
 
 /*
+ * Internal method: removes `len` elements at `start` as `slice!` does, without
+ * building an array of them.
+ */
+static mrb_value
+ary_remove_range(mrb_state *mrb, mrb_value self)
+{
+  mrb_int start, len;
+
+  mrb_get_args(mrb, "ii", &start, &len);
+  return mrb_ary_splice(mrb, self, start, len, mrb_undef_value());
+}
+
+/*
  * call-seq:
  *    ary.compact!    -> ary  or  nil
  *
@@ -1904,6 +1917,7 @@ static const mrb_mt_entry array_ext_rom_entries[] = {
   MRB_MT_ENTRY(ary_intersection_multi, MRB_SYM(intersection),       MRB_ARGS_ANY()),
   MRB_MT_ENTRY(ary_intersect_p,        MRB_SYM_Q(intersect),        MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(ary_fill_parse_arg,     MRB_SYM(__fill_parse_arg),   MRB_ARGS_ARG(0,4)),
+  MRB_MT_ENTRY(ary_remove_range,       MRB_SYM(__remove_range),     MRB_ARGS_REQ(2)),
   MRB_MT_ENTRY(ary_fill_exec,          MRB_SYM(__fill_exec),        MRB_ARGS_REQ(3)),
   MRB_MT_ENTRY(ary_uniq,               MRB_SYM(__uniq),             MRB_ARGS_NONE()),
   MRB_MT_ENTRY(ary_uniq_bang,          MRB_SYM_B(__uniq),           MRB_ARGS_NONE()),
