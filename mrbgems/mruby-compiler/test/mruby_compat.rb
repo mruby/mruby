@@ -124,3 +124,35 @@ assert('mrc_load_string_cxt_hook calls the hook once, between parse and code gen
   # a source with a syntax error is reported without calling the hook
   assert_equal [0, false, false], __load_with_ast_hook("def (", true)
 end
+
+assert('a redefined `nil?` as a condition is called under MRC_CALL_NIL_P only') do
+  # Compiled here, by the compiler `__call_nil_p?` answers for: in a cross
+  # build this file itself is compiled by the `mrbc` of another build.
+  __load_string_keeping_frame(<<'RUBY')
+c = Class.new do
+  attr_reader :calls
+  def nil?; @calls = (@calls || 0) + 1; true; end
+  def bare; nil? ? :called : :not_called; end
+end
+o = c.new
+r = []
+r << (if o.nil? then :called else :not_called end)
+r << (unless o.nil? then :not_called else :called end)
+r << (o.nil? ? :called : :not_called)
+r << o.bare
+# an empty then-part, and a condition with no value
+e = :called
+if o.nil? then else e = :not_called end
+r << e
+$nil_p_conditions = [r, o.calls, (nil.nil? ? :yes : :no), (1.nil? ? :yes : :no), o.nil?]
+RUBY
+  results, calls, on_nil, on_one, value = $nil_p_conditions
+  $nil_p_conditions = nil
+
+  assert_equal [__call_nil_p? ? :called : :not_called] * 5, results
+  assert_equal __call_nil_p? ? 5 : nil, calls
+  assert_equal :yes, on_nil
+  assert_equal :no, on_one
+  # used as a value it is a call in every build
+  assert_true value
+end

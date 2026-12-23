@@ -391,9 +391,21 @@ load_with_ast_hook(mrb_state *mrb, mrb_value self)
 }
 #endif
 
+/* Whether the compiler of this build makes a call of `nil?` as a condition */
+static mrb_value
+call_nil_p_p(mrb_state *mrb, mrb_value self)
+{
+#ifdef MRC_CALL_NIL_P
+  return mrb_true_value();
+#else
+  return mrb_false_value();
+#endif
+}
+
 void
 mrb_mruby_compiler_gem_test(mrb_state *mrb)
 {
+  mrb_define_method(mrb, mrb->object_class, "__call_nil_p?", call_nil_p_p, MRB_ARGS_NONE());
 #ifndef MRB_NO_STDIO
   mrb_define_method(mrb, mrb->object_class, "load_file_exc", load_file_exc, MRB_ARGS_REQ(1));
 #endif

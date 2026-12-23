@@ -403,7 +403,8 @@ or UTF-8 (opt-in via `MRB_UTF8_STRING` compile flag).
 ### `nil?` in Conditionals
 
 Redefining `nil?` has no effect on conditional expressions.
-The VM uses direct nil checks for performance.
+The VM uses direct nil checks for performance. A build with
+`MRC_CALL_NIL_P` defined calls the method instead.
 
 ### Integer Precision
 

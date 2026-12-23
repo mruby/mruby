@@ -100,6 +100,10 @@ Prism takes its memory in arena blocks. A parser has a metadata arena for its ow
 - `MRC_TARGET_MRUBYC`. The compiler is built for the mruby/c VM (FemtoRuby). `mrbgem.rake` sets it when `PICORB_VM_MRUBYC` is set.
 - Neither macro: the standalone `mrbc` of PicoRuby. The compiler uses `mrbconf.h` for the integer width and libc for memory.
 
+### Generated code
+
+- `MRC_CALL_NIL_P`. `nil?` as the condition of an `if`, an `unless` or a ternary is a method call, so a class can redefine it. Not set by default: the compiler then emits a jump on nil and makes no call, which is smaller and faster but ignores a redefinition. The macro belongs to the compiler, so for Ruby files compiled into a cross build it has to be set in the build whose `mrbc` compiles them.
+
 ### Memory
 
 - Default (`MRC_TARGET_MRUBY`): Prism's blocks come from the mruby state through `global_mrb`. The executable or the embedding runtime owns `global_mrb`; the compiler library does not define it. `mrb_malloc()` answers a size of zero with NULL, so the header asks for one byte in that case.
