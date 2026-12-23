@@ -1014,3 +1014,15 @@ assert('Kernel#dup and #clone call initialize_dup and initialize_clone') do
   assert_equal [:copy, :clone], c.new.clone.log
   assert_raise(NoMethodError) { c.new.initialize_dup(c.new) }
 end
+
+assert('Module#dup calls initialize_dup, not initialize_clone') do
+  [Module.new, Class.new].each do |m|
+    class << m
+      attr_reader :log
+      def initialize_dup(o); super; @log = :dup; end
+      def initialize_clone(o); super; @log = :clone; end
+    end
+    assert_equal :dup, m.dup.log
+    assert_equal :clone, m.clone.log
+  end
+end
