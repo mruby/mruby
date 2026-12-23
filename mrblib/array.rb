@@ -88,7 +88,8 @@ class Array
   # With a block, the block orders each pair of elements as it does for
   # `Array#sort!`, which states what the block is to return.
   def sort(&block)
-    self.dup.sort!(&block)
+    # Not `dup`, which would answer an instance of the receiver's subclass.
+    [*self].sort!(&block)
   end
 
   ##

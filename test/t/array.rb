@@ -767,6 +767,15 @@ assert('Array#sort!') do
   assert_equal [1, 2, 3], a    # it is sorted.
 end
 
+assert('Array#sort answers an Array for a subclass') do
+  c = Class.new(Array)
+  a = c.new([3, 1, 2])
+  assert_equal(Array, a.sort.class)
+  assert_equal([1, 2, 3], a.sort)
+  assert_equal([3, 2, 1], a.sort {|x, y| y <=> x })
+  assert_equal([3, 1, 2], a)
+end
+
 assert('Array#sort with a NaN in it') do
   # A NaN stands in no order with anything, so there is no sorted order for an
   # array holding one and the comparison is refused rather than answered. The
