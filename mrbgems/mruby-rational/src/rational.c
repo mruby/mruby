@@ -1254,24 +1254,9 @@ rat_pow_int(mrb_state *mrb, mrb_value x, mrb_value e)
   return rational_new(mrb, a, b);
 }
 
-/*
- * call-seq:
- *   rational ** numeric -> numeric
- *
- * Returns rational raised to the power of numeric. A whole-number exponent
- * gives a Rational, worked out exactly; an exponent with a fraction in it
- * gives a Float.
- *
- *   Rational(1, 2) ** 2          #=> Rational(1, 4)
- *   Rational(3, 7) ** 3          #=> Rational(27, 343)
- *   Rational(2, 3) ** -3         #=> Rational(27, 8)
- *   Rational(4, 1) ** Rational(2, 1) #=> Rational(16, 1)
- *   Rational(4, 1) ** 0.5        #=> 2.0
- */
-static mrb_value
-rational_pow(mrb_state *mrb, mrb_value x)
+mrb_value
+mrb_rational_pow(mrb_state *mrb, mrb_value x, mrb_value y)
 {
-  mrb_value y = mrb_get_arg1(mrb);
   mrb_value e = y;
 
   /* a Rational exponent whose denominator is 1 is a whole number */
@@ -1305,6 +1290,27 @@ rational_pow(mrb_state *mrb, mrb_value x)
   /* not reached */
   return mrb_nil_value();
 #endif
+}
+
+/*
+ * call-seq:
+ *   rational ** numeric -> numeric
+ *
+ * Returns rational raised to the power of numeric. A whole-number exponent
+ * gives a Rational, worked out exactly; an exponent with a fraction in it
+ * gives a Float.
+ *
+ *   Rational(1, 2) ** 2          #=> Rational(1, 4)
+ *   Rational(3, 7) ** 3          #=> Rational(27, 343)
+ *   Rational(2, 3) ** -3         #=> Rational(27, 8)
+ *   Rational(4, 1) ** Rational(2, 1) #=> Rational(16, 1)
+ *   Rational(4, 1) ** 0.5        #=> 2.0
+ */
+static mrb_value
+rational_pow(mrb_state *mrb, mrb_value x)
+{
+  mrb_value y = mrb_get_arg1(mrb);
+  return mrb_rational_pow(mrb, x, y);
 }
 
 /*
