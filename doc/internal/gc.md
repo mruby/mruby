@@ -159,12 +159,15 @@ The gray stack is a fixed-size array of object pointers:
 struct RBasic *gray_stack[MRB_GRAY_STACK_SIZE];  /* default 1024 */
 size_t gray_stack_top;
 mrb_bool gray_overflow;
+struct mrb_heap_page *gray_rescan;
 ```
 
 When the stack overflows, `gray_overflow` is set to `TRUE`. During
-marking, `gc_gray_rescan()` scans the entire heap to find any gray
-objects that could not be pushed. This guarantees correctness at the
-cost of a full heap scan.
+marking, `gc_gray_rescan()` walks the heap to find the gray objects
+that could not be pushed. When the stack fills up again, the walk stops
+and `gray_rescan` keeps the page it stopped at, so the next call goes on
+from there: a pass visits each page once, whatever the stack size. This
+guarantees correctness at the cost of a heap scan.
 
 ## Write Barriers
 

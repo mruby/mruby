@@ -1539,6 +1539,7 @@ root_scan_phase(mrb_state *mrb, mrb_gc *gc)
   if (!is_minor_gc(gc)) {
     gc->gray_stack_top = 0;
     gc->gray_overflow = FALSE;
+    gc->gray_rescan = NULL;
   }
 
   mrb_gc_mark_gv(mrb);
@@ -1591,19 +1592,30 @@ root_scan_phase(mrb_state *mrb, mrb_gc *gc)
 #endif
 }
 
+/* gray objects may be left in the heap, off the gray stack */
+#define gray_pending(gc) ((gc)->gray_overflow || (gc)->gray_rescan)
+
+/* Refills the empty gray stack from the heap.  A pass that fills the stack
+   stops there, and the next call resumes at that page instead of the first
+   one, so a pass walks the heap once however small the stack is.  An
+   overflow during a pass starts another pass after it. */
 static void
 gc_gray_rescan(mrb_state *mrb, mrb_gc *gc)
 {
-  mrb_heap_page *page = gc->heaps;
+  mrb_heap_page *page = gc->gray_rescan;
 
-  gc->gray_overflow = FALSE;
+  if (page == NULL) {
+    if (!gc->gray_overflow) return;
+    gc->gray_overflow = FALSE;
+    page = gc->heaps;
+  }
   while (page) {
     RVALUE *p = page->objects;
     RVALUE *e = p + MRB_HEAP_PAGE_SIZE;
     for (; p < e; p++) {
       if (is_gray(&p->as.basic) && p->as.basic.tt != MRB_TT_FREE) {
         if (gc->gray_stack_top >= MRB_GRAY_STACK_SIZE) {
-          gc->gray_overflow = TRUE;
+          gc->gray_rescan = page;
           return;
         }
         gc->gray_stack[gc->gray_stack_top++] = &p->as.basic;
@@ -1611,6 +1623,7 @@ gc_gray_rescan(mrb_state *mrb, mrb_gc *gc)
     }
     page = page->next;
   }
+  gc->gray_rescan = NULL;
 }
 
 static void
@@ -1620,7 +1633,7 @@ gc_mark_gray_list(mrb_state *mrb, mrb_gc *gc) {
       struct RBasic *obj = gc->gray_stack[--gc->gray_stack_top];
       gc_mark_children(mrb, gc, obj);
     }
-    if (!gc->gray_overflow) break;
+    if (!gray_pending(gc)) break;
     gc_gray_rescan(mrb, gc);
   }
 }
@@ -1635,7 +1648,7 @@ incremental_marking_phase(mrb_state *mrb, mrb_gc *gc, size_t limit)
       struct RBasic *obj = gc->gray_stack[--gc->gray_stack_top];
       tried_marks += gc_mark_children(mrb, gc, obj);
     }
-    else if (gc->gray_overflow) {
+    else if (gray_pending(gc)) {
       gc_gray_rescan(mrb, gc);
       if (gc->gray_stack_top == 0) break;
     }
@@ -1757,6 +1770,8 @@ incremental_sweep_phase(mrb_state *mrb, mrb_gc *gc, size_t limit)
       if (prev) prev->next = next;
       if (gc->heaps == page)
         gc->heaps = page->next;
+      if (gc->gray_rescan == page)
+        gc->gray_rescan = next;
 
       mrb_free(mrb, page);
       page = next;
@@ -1797,7 +1812,7 @@ incremental_gc(mrb_state *mrb, mrb_gc *gc, size_t limit)
     flip_white_part(gc);
     return 0;
   case MRB_GC_STATE_MARK:
-    if (gc->gray_stack_top > 0 || gc->gray_overflow) {
+    if (gc->gray_stack_top > 0 || gray_pending(gc)) {
       size_t tried_marks = incremental_marking_phase(mrb, gc, limit);
 #ifdef MRB_GC_PROFILE
       gc->prof_mark_work_total += tried_marks;
@@ -1968,6 +1983,7 @@ clear_all_old(mrb_state *mrb, mrb_gc *gc)
   /* The gray objects have already been painted as white */
   gc->gray_stack_top = 0;
   gc->gray_overflow = FALSE;
+  gc->gray_rescan = NULL;
 }
 
 /* One unit of incremental GC progress plus the end-of-cycle bookkeeping.

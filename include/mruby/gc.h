@@ -60,6 +60,7 @@ typedef struct mrb_gc {
   struct RBasic *gray_stack[MRB_GRAY_STACK_SIZE]; /* stack of gray objects */
   size_t gray_stack_top;           /* top index of gray stack */
   mrb_bool gray_overflow:1;        /* gray stack overflowed; needs heap rescan */
+  struct mrb_heap_page *gray_rescan; /* page where the heap rescan resumes */
   size_t live;                     /* count of live objects */
   size_t live_after_mark;          /* old generation objects */
   size_t reclaim_hold;             /* heap capacity at the last reclaim that
