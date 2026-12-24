@@ -234,6 +234,9 @@ Explicit conversion methods (`to_i`, `to_s`, `to_a`) work as in
 CRuby and are called by features such as string interpolation and
 the splat operator (`*obj`).
 
+`Array#==` does not call `to_ary` either, but as in CRuby it leaves the
+answer to an object that has the method: `ary == obj` is then `obj == ary`.
+
 `String.try_convert`, `Array.try_convert` and `Hash.try_convert`
 report what the interpreter takes as that type. In mruby that is the
 type itself, so they return the argument when it is a String, an
