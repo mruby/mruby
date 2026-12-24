@@ -223,8 +223,8 @@ class Enumerator
   def with_object(object, &block)
     return to_enum(:with_object, object) unless block
 
-    __enumerator_block_call do |i|
-      block.call([i,object])
+    __enumerator_block_call do |*i|
+      block.call([i.__svalue,object])
     end
     object
   end
@@ -767,7 +767,8 @@ module Enumerable
     enum = self
     Enumerator.new do |y|
       last_value, arr = nil, []
-      enum.each do |element|
+      enum.each do |*element|
+        element = element.__svalue
         value = block.call(element)
         case value
         when :_alone
@@ -844,7 +845,8 @@ module Enumerable
     Enumerator.new do |y|
       n = 0
       last_value, arr = nil, []
-      enum.each do |element|
+      enum.each do |*element|
+        element = element.__svalue
         if n > 0
           unless block.call(last_value, element)
             y.yield arr

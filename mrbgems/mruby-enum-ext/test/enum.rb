@@ -507,3 +507,27 @@ assert("Array#minmax keeps the pair it returns out of reach") do
   assert_equal [1, 3], r.map(&:v)
   assert_false seen.any? { |x| x.equal?(r) }
 end
+
+assert('Enumerable extensions pass values yielded together to the block as one') do
+  c = Class.new do
+    include Enumerable
+    def each; yield 1, 2; yield 3, 4; self; end
+  end
+  e = c.new
+  assert_equal({[1, 2] => [[1, 2]], [3, 4] => [[3, 4]]}, e.group_by { |x| x })
+  assert_equal({2 => [[1, 2]], 4 => [[3, 4]]}, e.group_by { |x, y| y })
+  assert_equal({2 => [[1, 2]], 4 => [[3, 4]]}, e.group_by(&->(x, y) { y }))
+  assert_equal({2 => [[1, 2], [3, 4]]}, e.group_by(&:size))
+  assert_equal [1, 2], e.min_by { |x| x[1] }
+  assert_equal [3, 4], e.max_by { |x| x[1] }
+  assert_equal [[1, 2], [3, 4]], e.minmax_by { |x| x[1] }
+  assert_equal 6, e.sum { |x| x[1] }
+  assert_equal [[3, 4]], e.drop_while { |x| x == [1, 2] }
+  assert_equal [[1, 2], [3, 4]], e.grep_v(Integer) { |x| x }
+  a = []
+  e.cycle(2) { |x| a << x }
+  assert_equal [[1, 2], [3, 4], [1, 2], [3, 4]], a
+  a = []
+  assert_equal [[1, 2], [3, 4]], e.uniq { |x| a << x; x }
+  assert_equal [1, 3], a
+end

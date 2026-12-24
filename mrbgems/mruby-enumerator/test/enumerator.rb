@@ -662,3 +662,16 @@ assert("Enumerable#chunk_while") do
   a = [7, 5, 9, 2, 0, 7, 9, 4, 2, 0]
   assert_equal [[7, 5, 9], [2, 0], [7, 9], [4, 2, 0]], a.chunk_while {|i, j| i % 2 == j % 2 }.to_a
 end
+
+assert('Enumerable#chunk, #chunk_while and Enumerator#with_object with values yielded together') do
+  c = Class.new do
+    include Enumerable
+    def each; yield 1, 2; yield 3, 4; self; end
+  end
+  e = c.new
+  assert_equal [[true, [[1, 2], [3, 4]]]], e.chunk { |x| x.size == 2 }.to_a
+  assert_equal [[[1, 2], [3, 4]]], e.chunk_while { |a, b| a[1] + 1 == b[0] }.to_a
+  a = []
+  e.to_enum.with_object(:o) { |x, o| a << [x, o] }
+  assert_equal [[[1, 2], :o], [[3, 4], :o]], a
+end

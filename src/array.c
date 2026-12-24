@@ -2135,6 +2135,19 @@ mrb_ary_svalue(mrb_state *mrb, mrb_value ary)
   }
 }
 
+/* internal method: the arguments to call `block` with for the values yielded
+   together that this array holds, where they are one element, `[[a, b]]` for
+   `[a, b]`; CRuby's `rb_yield_force_blockarg()` */
+static mrb_value
+mrb_ary_svalue_args(mrb_state *mrb, mrb_value ary)
+{
+  mrb_value blk = mrb_get_arg1(mrb);
+
+  if (RARRAY_LEN(ary) < 2) return ary;
+  if (mrb_proc_p(blk) && mrb_proc_takes_values_p(mrb_proc_ptr(blk))) return ary;
+  return mrb_ary_new_from_values(mrb, 1, &ary);
+}
+
 /* internal method: whether the value `__svalue` reads off this array is equal
    to `other`, as `mrb_equal_in_c()` answers it: `true`, `false`, or `:send`
    when the element's `==` is written in Ruby, for the caller, which is Ruby,
@@ -2728,6 +2741,7 @@ static const mrb_mt_entry array_rom_entries[] = {
   MRB_MT_ENTRY(mrb_ary_to_s,         MRB_SYM(inspect),         MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_ary_sort_bang,    MRB_SYM_B(sort),          MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_ary_svalue,       MRB_SYM(__svalue),        MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(mrb_ary_svalue_args,  MRB_SYM(__svalue_args),   MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(mrb_ary_svalue_eq,    MRB_SYM(__svalue_eq),     MRB_ARGS_REQ(1)),
 };
 
