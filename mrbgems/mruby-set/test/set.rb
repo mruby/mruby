@@ -386,6 +386,25 @@ assert("Set#proper_subset?") do
   assert_false Set[].proper_subset?(Set[])
 end
 
+assert("Set#<=>") do
+  set = Set[1,2,3]
+
+  assert_equal(-1, set <=> Set[1,2,3,4])
+  assert_equal(-1, Set[2] <=> set)
+  assert_equal(-1, Set[] <=> set)
+  assert_equal 0, set <=> Set[3,2,1]
+  assert_equal 0, Set[] <=> Set[]
+  assert_equal 1, set <=> Set[1,2]
+  assert_equal 1, set <=> Set[]
+
+  assert_nil set <=> Set[1,2,4]
+  assert_nil set <=> Set[1,4]
+  assert_nil set <=> Set[1,2,4,5]
+  assert_nil set <=> [1,2,3]
+
+  assert_equal [Set[1], Set[1,2], set], [set, Set[1], Set[1,2]].sort
+end
+
 assert("Set#intersect?") do
   set = Set[3,4,5]
 
