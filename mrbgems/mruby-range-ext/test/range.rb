@@ -14,14 +14,81 @@ assert('Range#cover?') do
   assert_true (.."z").cover?("z")
   assert_true (nil..nil).cover?(nil)
 
-  assert_true ("a".."c").cover?("b".."d")
+  assert_false ("a".."c").cover?("b".."d")
   assert_true ("a"..).cover?("b"..)
   assert_false ("a"..).cover?(1..)
   assert_false ("d"..).cover?(.."b")
-  assert_true (.."c").cover?("b".."d")
-  assert_true (.."c").cover?(.."d")
+  assert_false (.."c").cover?("b".."d")
+  assert_false (.."c").cover?(.."d")
   assert_false (.."c").cover?(..2)
   assert_false (.."c").cover?("d"..)
+end
+
+assert('Range#cover? with a Range is containment, not overlap') do
+  assert_true (1..10).cover?(3..5)
+  assert_true (1..10).cover?(1...11)
+  assert_true (1...10).cover?(1...10)
+  assert_false (1...10).cover?(1..10)
+  assert_false (1..10).cover?(3..)
+  assert_false (1..10).cover?(..3)
+  assert_false (1..10).cover?(5..3)
+  assert_false (1..10).cover?(5...5)
+  assert_true (1..).cover?(3..5)
+  assert_false (1..).cover?(0..5)
+  assert_true (..10).cover?(..5)
+end
+
+assert('Range#cover? with a Range that shares a missing end') do
+  assert_false (1...).cover?(1..)
+  assert_true (1...).cover?(1...)
+  assert_true (1..).cover?(1...)
+  assert_true (1...).cover?(2..3)
+  assert_false (nil...nil).cover?(nil..nil)
+  assert_true (nil..nil).cover?(..3)
+end
+
+assert('Range#cover? with a Range that excludes an end past the receiver') do
+  assert_true (1..4).cover?(1...5)
+  assert_false (1..4).cover?(1...6)
+  assert_false (1...4).cover?(1...5)
+  assert_true (..4).cover?(...5)
+
+  skip unless "".respond_to?(:succ)
+  assert_true ("a".."d").cover?("b"..."e")
+  assert_true (.."d").cover?("b"..."e")
+  assert_false ("a".."d").cover?("b"..."f")
+  assert_false ("a"..."d").cover?("b"..."e")
+  # answered at "za", not after 26**8 Strings
+  assert_false ("a".."z").cover?("a"..."zzzzzzzz")
+end
+
+assert('Range#cover? with a Range that has no last value to name') do
+  c = Class.new do
+    include Comparable
+    attr_reader :v
+    def initialize(v, error); @v = v; @error = error; end
+    def <=>(other); @v <=> other.v; end
+    def succ; raise @error; end
+  end
+  one, four, five = [1, 4, 5].map { |i| c.new(i, TypeError) }
+  assert_false (one..four).cover?(one...five)
+
+  one, four, five = [1, 4, 5].map { |i| c.new(i, ArgumentError) }
+  assert_raise(ArgumentError) { (one..four).cover?(one...five) }
+end
+
+assert('Range#cover? with a Range of bigints') do
+  begin
+    n = 1 << 70
+  rescue RangeError
+    skip "no bigint"
+  end
+  assert_true (1..n).cover?(1...(n + 1))
+  assert_false (1..n).cover?(1...(n + 2))
+  assert_false (1..4).cover?(1...n)
+  [-(1 << 63), -(1 << 31)].each do |min|
+    assert_true ((min - 2)..(min - 1)).cover?((min - 2)...min)
+  end
 end
 
 assert('Range#cover? with a NaN') do

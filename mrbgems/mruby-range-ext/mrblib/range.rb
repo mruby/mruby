@@ -239,4 +239,18 @@ class Range
       i += 1
     end
   end
+
+  # Whether there are values and none is past `last`; for #cover?, which
+  # needs no more of them than the first that is.
+  private def __within?(last)
+    any = false
+    each do |v|
+      cmp = v <=> last
+      return false if cmp.nil? || cmp > 0
+      any = true
+    end
+    any
+  rescue TypeError
+    false # cannot be walked
+  end
 end
