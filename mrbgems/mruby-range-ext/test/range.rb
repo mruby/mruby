@@ -58,6 +58,8 @@ assert('Range#cover? with a Range that excludes an end past the receiver') do
   assert_true (.."d").cover?("b"..."e")
   assert_false ("a".."d").cover?("b"..."f")
   assert_false ("a"..."d").cover?("b"..."e")
+  # answered at "za", not after 26**8 Strings
+  assert_false ("a".."z").cover?("a"..."zzzzzzzz")
 end
 
 assert('Range#cover? with a Range that has no last value to name') do
@@ -84,6 +86,9 @@ assert('Range#cover? with a Range of bigints') do
   assert_true (1..n).cover?(1...(n + 1))
   assert_false (1..n).cover?(1...(n + 2))
   assert_false (1..4).cover?(1...n)
+  [-(1 << 63), -(1 << 31)].each do |min|
+    assert_true ((min - 2)..(min - 1)).cover?((min - 2)...min)
+  end
 end
 
 assert('Range#cover? with a NaN') do

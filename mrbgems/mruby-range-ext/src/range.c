@@ -1,7 +1,6 @@
 #include <mruby.h>
 #include <mruby/range.h>
 #include <mruby/class.h>
-#include <mruby/error.h>
 #include <mruby/numeric.h>
 #include <mruby/internal.h>
 
@@ -26,33 +25,22 @@ int_p(mrb_value v)
   return mrb_integer_p(v) || mrb_bigint_p(v);
 }
 
-static mrb_value
-call_max(mrb_state *mrb, void *range)
+/* Whether the values of `val`, which excludes its end, stay within `end`
+   although that end is past it, as those of 1...5 stay within 4 */
+static mrb_bool
+values_within_p(mrb_state *mrb, mrb_value val, mrb_value end)
 {
-  return mrb_funcall_argv(mrb, *(mrb_value*)range, MRB_SYM(max), 0, NULL);
-}
+  const struct RRange *r = mrb_range_ptr(mrb, val);
+  mrb_value beg2 = RANGE_BEG(r), end2 = RANGE_END(r);
 
-/* The last value of a Range that excludes its end, or nil when it has none
-   to name: 1...5.0 and a Range of values without succ. */
-static mrb_value
-last_value(mrb_state *mrb, mrb_value range)
-{
-  const struct RRange *r = mrb_range_ptr(mrb, range);
-  mrb_value beg = RANGE_BEG(r), end = RANGE_END(r);
-
-  if ((mrb_nil_p(beg) || int_p(beg)) && int_p(end)) {
-    if (mrb_integer_p(end) && mrb_integer(end) == MRB_INT_MIN) return mrb_nil_value();
-    return mrb_num_sub(mrb, end, mrb_fixnum_value(1));
+  if ((mrb_nil_p(beg2) || int_p(beg2)) && int_p(end2)) {
+#ifndef MRB_USE_BIGINT
+    if (mrb_integer(end2) == MRB_INT_MIN) return FALSE;  /* has no predecessor */
+#endif
+    return r_less(mrb, mrb_num_sub(mrb, end2, mrb_fixnum_value(1)), end, FALSE);
   }
-  if (!mrb_respond_to(mrb, beg, MRB_SYM(succ))) return mrb_nil_value();
-  if (int_p(beg)) return mrb_nil_value();
-
-  /* a Range that cannot be walked has no last value */
-  mrb_bool error;
-  mrb_value max = mrb_protect_error(mrb, call_max, &range, &error);
-  if (!error) return max;
-  if (!mrb_obj_is_kind_of(mrb, max, E_TYPE_ERROR)) mrb_exc_raise(mrb, max);
-  return mrb_nil_value();
+  if (int_p(beg2) || !mrb_respond_to(mrb, beg2, MRB_SYM(succ))) return FALSE;
+  return mrb_test(mrb_funcall_argv(mrb, val, MRB_SYM_Q(__within), 1, &end));
 }
 
 /* Whether every value `val` covers is covered by `r`, as CRuby decides it.
@@ -78,9 +66,9 @@ cover_range_p(mrb_state *mrb, const struct RRange *r, mrb_value val)
   if (cmp == -2) return FALSE;
   if (cmp < 0) return TRUE;
   if (cmp == 0) return !RANGE_EXCL(r) || RANGE_EXCL(r2);
-  /* past the end, but (1..4) covers (1...5): the last value counts */
+  /* past the end, but (1..4) covers (1...5): the values count */
   if (RANGE_EXCL(r) || !RANGE_EXCL(r2)) return FALSE;
-  return r_less(mrb, last_value(mrb, val), end, FALSE);
+  return values_within_p(mrb, val, end);
 }
 
 /*
