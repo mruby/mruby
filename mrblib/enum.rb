@@ -76,7 +76,7 @@ module Enumerable
     return to_enum(:detect, ifnone) unless block
 
     self.each {|*val|
-      if yield(*val)
+      if yield(*val.__svalue_args(block))
         return val.__svalue
       end
     }
@@ -133,7 +133,7 @@ module Enumerable
 
     ary = []
     self.each {|*val|
-      ary.push(val.__svalue) if yield(*val)
+      ary.push(val.__svalue) if yield(*val.__svalue_args(block))
     }
     ary
   end
@@ -151,7 +151,7 @@ module Enumerable
     self.each {|*val|
       sv = val.__svalue
       if pattern === sv
-        ary.push((block)? yield(*val): sv)
+        ary.push((block)? yield(*val.__svalue_args(block)): sv)
       end
     }
     ary
@@ -326,7 +326,7 @@ module Enumerable
     ary_T = []
     ary_F = []
     self.each {|*val|
-      if yield(*val)
+      if yield(*val.__svalue_args(block))
         ary_T.push(val.__svalue)
       else
         ary_F.push(val.__svalue)
@@ -347,7 +347,7 @@ module Enumerable
 
     ary = []
     self.each {|*val|
-      ary.push(val.__svalue) unless yield(*val)
+      ary.push(val.__svalue) unless yield(*val.__svalue_args(block))
     }
     ary
   end

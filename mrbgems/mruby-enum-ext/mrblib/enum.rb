@@ -40,7 +40,7 @@ module Enumerable
 
     ary, state = [], false
     self.each do |*val|
-      state = true if !state and !block.call(*val)
+      state = true if !state and !block.call(*val.__svalue_args(block))
       ary << val.__svalue if state
     end
     ary
@@ -172,7 +172,7 @@ module Enumerable
 
     h = {}
     self.each do |*val|
-      key = block.call(*val)
+      key = block.call(*val.__svalue_args(block))
       sv = val.__svalue
       h.key?(key) ? (h[key] << sv) : (h[key] = [sv])
     end
@@ -313,10 +313,10 @@ module Enumerable
     self.each do |*val|
       if first
         max = val.__svalue
-        max_cmp = block.call(*val)
+        max_cmp = block.call(*val.__svalue_args(block))
         first = false
       else
-        value = block.call(*val)
+        value = block.call(*val.__svalue_args(block))
         # A comparison with no answer is not an ordering, the same as in
         # Enumerable#max: without this the operator below would place a pair
         # that stands in none.
@@ -353,10 +353,10 @@ module Enumerable
     self.each do |*val|
       if first
         min = val.__svalue
-        min_cmp = block.call(*val)
+        min_cmp = block.call(*val.__svalue_args(block))
         first = false
       else
-        value = block.call(*val)
+        value = block.call(*val.__svalue_args(block))
         # A comparison with no answer is not an ordering, the same as in
         # Enumerable#min.
         cmp = (value <=> min_cmp)
@@ -456,14 +456,14 @@ module Enumerable
     self.each do |*val|
       if first
         max = min = val.__svalue
-        max_cmp = min_cmp = block.call(*val)
+        max_cmp = min_cmp = block.call(*val.__svalue_args(block))
         first = false
       else
         # The block is asked once an element and its value held, as it is in
         # Enumerable#max_by and #min_by: the two bounds are both placed against
         # the one value, where asking again would let a block that answers
         # differently each time place the element in two orders.
-        value = block.call(*val)
+        value = block.call(*val.__svalue_args(block))
         # A comparison with no answer is not an ordering, the same as in
         # Enumerable#minmax, which this walks by the block's values.
         cmp = (value <=> max_cmp)
@@ -716,6 +716,7 @@ module Enumerable
 
     ary = []
     each do |*i|
+      i = i.__svalue_args(block)
       ary.push(i)
       yield(*i)
     end
@@ -859,8 +860,8 @@ module Enumerable
     hash = {}
     if block
       self.each do|*v|
-        v = v.__svalue
-        hash[block.call(v)] ||= v
+        key = block.call(*v)
+        hash[key] = v.__svalue unless hash.key?(key)
       end
     else
       self.each do|*v|
@@ -889,7 +890,7 @@ module Enumerable
     self.each {|*val|
       sv = val.__svalue
       unless pattern === sv
-        ary.push((block)? block.call(*val): sv)
+        ary.push((block)? block.call(*val.__svalue_args(block)): sv)
       end
     }
     ary
@@ -927,7 +928,7 @@ module Enumerable
     result=init
     if block
       self.each do |*e|
-        result += block.call(*e)
+        result += block.call(*e.__svalue_args(block))
       end
     else
       self.each do |*e|

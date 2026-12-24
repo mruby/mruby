@@ -182,3 +182,28 @@ assert('Enumerable#max, #min - a comparison with no answer') do
   assert_nil [].max
   assert_nil [].min
 end
+
+assert('Enumerable passes values yielded together to the block as one') do
+  c = Class.new do
+    include Enumerable
+    def each; yield 1, 2; yield 3, 4; self; end
+  end
+  e = c.new
+  %i[find_all select reject partition].each do |m|
+    a = []
+    e.__send__(m) { |x| a << x }
+    assert_equal [[1, 2], [3, 4]], a, m.to_s
+    a = []
+    e.__send__(m) { |x, y| a << y }
+    assert_equal [2, 4], a, m.to_s
+    a = []
+    e.__send__(m, &->(x, y) { a << y })
+    assert_equal [2, 4], a, m.to_s
+    a = []
+    e.__send__(m, &->(x) { a << x })
+    assert_equal [[1, 2], [3, 4]], a, m.to_s
+  end
+  assert_equal [3, 4], e.find { |x| x == [3, 4] }
+  assert_equal [[1, 2], [3, 4]], e.grep(Array) { |x| x }
+  assert_equal [1, 3], e.map { |x| x }
+end

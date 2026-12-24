@@ -2135,6 +2135,34 @@ mrb_ary_svalue(mrb_state *mrb, mrb_value ary)
   }
 }
 
+/* Whether a block takes the values yielded together one by one where a method
+   hands them over as one: a lambda written with parameters for them. The
+   lambda of a Symbol sends its name to the one value. */
+static mrb_bool
+block_takes_values_p(mrb_state *mrb, const struct RProc *p)
+{
+  if (!MRB_PROC_STRICT_P(p)) return FALSE;
+
+  mrb_int arity = mrb_proc_arity(p);
+  if (arity == 1 || arity == -1) return FALSE;
+
+  const struct REnv *e = MRB_PROC_ENV(p);
+  return !(e && e->mid == MRB_SYM(to_proc) && e->stack && mrb_symbol_p(e->stack[0]));
+}
+
+/* internal method: the arguments to call `block` with for the values yielded
+   together that this array holds, where they are one element, `[[a, b]]` for
+   `[a, b]`; CRuby's `rb_yield_force_blockarg()` */
+static mrb_value
+mrb_ary_svalue_args(mrb_state *mrb, mrb_value ary)
+{
+  mrb_value blk = mrb_get_arg1(mrb);
+
+  if (RARRAY_LEN(ary) < 2) return ary;
+  if (mrb_proc_p(blk) && block_takes_values_p(mrb, mrb_proc_ptr(blk))) return ary;
+  return mrb_ary_new_from_values(mrb, 1, &ary);
+}
+
 /* internal method: whether the value `__svalue` reads off this array is equal
    to `other`, as `mrb_equal_in_c()` answers it: `true`, `false`, or `:send`
    when the element's `==` is written in Ruby, for the caller, which is Ruby,
@@ -2728,6 +2756,7 @@ static const mrb_mt_entry array_rom_entries[] = {
   MRB_MT_ENTRY(mrb_ary_to_s,         MRB_SYM(inspect),         MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_ary_sort_bang,    MRB_SYM_B(sort),          MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_ary_svalue,       MRB_SYM(__svalue),        MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(mrb_ary_svalue_args,  MRB_SYM(__svalue_args),   MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(mrb_ary_svalue_eq,    MRB_SYM(__svalue_eq),     MRB_ARGS_REQ(1)),
 };
 
