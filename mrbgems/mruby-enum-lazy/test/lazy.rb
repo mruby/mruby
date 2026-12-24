@@ -112,3 +112,60 @@ assert("Enumerator::Lazy#with_index") do
   assert_equal [1, 2], [1, 2, 3].lazy.with_index {|x, i| seen << i }.first(2)
   assert_equal [0, 1], seen
 end
+
+assert("Enumerator::Lazy with values yielded together") do
+  c = Class.new do
+    include Enumerable
+    def each
+      yield 1, 2
+      yield 3
+      yield [4, 5]
+      self
+    end
+  end
+  lz = c.new.lazy
+  all = [[1, 2], 3, [4, 5]]
+
+  # one element, an array of them
+  assert_equal all, lz.force
+  assert_equal [[1, 2]], lz.first(1)
+  assert_equal all, lz.select { |x| x }.force
+  assert_equal [[1, 2], [4, 5]], lz.reject { |x| x == 3 }.force
+  assert_equal [[1, 2], [4, 5]], lz.grep(Array).force
+  assert_equal [3], lz.grep_v(Array).force
+  assert_equal [3, [4, 5]], lz.drop(1).force
+  assert_equal [3, [4, 5]], lz.drop_while { |x, y| y == 2 }.force
+  assert_equal [[1, 2], 3], lz.take(2).force
+  assert_equal [[1, 2]], lz.take_while { |x, y| y }.first(1)
+  assert_equal all, lz.uniq.force
+  assert_equal [[[1, 2], 6], [3, 7], [[4, 5], nil]], lz.zip(6..7).force
+  assert_equal [[[1, 2], 0], [3, 1], [[4, 5], 2]], lz.with_index.force
+
+  # whole for the block of one of these
+  seen = []
+  lz.select { |x| seen << x }.force
+  lz.tap_each { |x| seen << x }.force
+  lz.uniq { |x| seen << x; x }.force
+  lz.with_index { |x, i| seen << x }.force
+  assert_equal all * 4, seen
+
+  # apart for the block of one of these, wherever in the chain it is
+  args = ->(*a) { a }
+  apart = [[1, 2], [3], [[4, 5]]]
+  assert_equal apart, lz.map(&args).force
+  assert_equal apart, lz.flat_map { |*a| [a] }.force
+  assert_equal apart, lz.select { true }.drop(0).take(3).uniq.map(&args).force
+  seen = []
+  lz.take_while { |*a| seen << a }.force
+  lz.drop_while { |*a| seen << a }.force
+  assert_equal apart * 2, seen
+
+  # #each at the end of a chain gives out one value
+  seen = []
+  lz.select { true }.each { |x| seen << x }
+  assert_equal all, seen
+
+  assert_equal [[0, "a"], [1, "b"]], %w[a b].each_with_index.lazy.map { |s, i| [i, s] }.force
+  assert_equal [[2, 1], [nil, 3], [nil, [4, 5]]],
+               Enumerator::Lazy.new(c.new) { |y, a, b| y << [b, a] }.force
+end
