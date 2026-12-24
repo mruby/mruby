@@ -121,6 +121,83 @@ assert('Numeric#step') do
   assert_step([-inf], -inf, [-inf, -inf])
 end
 
+assert('Numeric#step does not add up errors') do
+  skip unless Object.const_defined?(:Float)
+  assert_step([1.0, 1.1, 1.2, 1.3], 1.0, [1.3, 0.1])
+  assert_step([1.0, 1.1, 1.2, 1.3], 1, [1.3, 0.1])
+  assert_step([1.0, 0.75, 0.5, 0.25, 0.0], 1.0, [0, -0.25])
+
+  a = []
+  0.0.step(1.0, 0.1) { |x| a << x }
+  assert_equal 11, a.size
+  assert_equal 1.0, a.last
+
+  a = []
+  1.step(0, -0.1) { |x| a << x }
+  assert_equal 11, a.size
+  assert_equal 0.0, a.last
+
+  a = []
+  0.0.step(nil, 0.1) { |x| a << x; break if a.size == 11 }
+  assert_equal 1.0, a.last
+end
+
+def step_values(from, *args)
+  a = []
+  from.step(*args) { |x| a << x; break if a.size == 6 }
+  a
+end
+
+assert('Numeric#step from infinity') do
+  skip unless Object.const_defined?(:Float)
+  inf = Float::INFINITY
+  assert_equal [inf] * 6, step_values(inf)
+  assert_equal [-inf] * 6, step_values(-inf, nil, -1)
+  assert_equal [inf] * 6, step_values(inf, 5, -1)
+end
+
+# has <=>, but no to_f
+class StepLimitTest < Numeric
+  def initialize(v); @v = v; end
+  def <=>(o); @v <=> o; end
+end
+
+assert('Numeric#step to a limit without to_f') do
+  skip unless Object.const_defined?(:Float)
+  assert_equal [0.0, 1.0, 2.0], step_values(0.0, StepLimitTest.new(2.0), 1)
+end
+
+assert('Numeric#step with a big Integer step') do
+  skip unless Object.const_defined?(:Float)
+  # multiples of the step do not fit an Integer
+  begin
+    bits = 62
+    step = 1 << bits
+  rescue RangeError
+    step = 1 << 30
+  end
+  f = step.to_f
+  assert_equal [0.0, f, f * 2, f * 3], step_values(0.0, f * 3, step)
+  assert_equal [0.0, -f, -f * 2, -f * 3], step_values(0.0, -f * 3, -step)
+end
+
+assert('Numeric#step over more than the biggest Float') do
+  skip unless Object.const_defined?(:Float)
+  big = 1.0
+  big *= 2 until (big * 2).infinite?
+  assert_equal [-big, 0.0, big], step_values(-big, big, big)
+  assert_equal [big, 0.0, -big], step_values(big, -big, -big)
+end
+
+assert('Numeric#step close to the biggest Float') do
+  skip unless Object.const_defined?(:Float)
+  big = 1.0
+  big *= 2 until (big * 2).infinite?
+  inf = Float::INFINITY
+  assert_equal [0.0, big], step_values(0.0, big * 1.5, big)
+  assert_equal [-big, 0.0, big, inf, inf, inf], step_values(-big, nil, big)
+end
+
 # A Numeric of its own, which converts to Float with to_f
 class ToFTestFour < Numeric
   def to_f; 4.0; end

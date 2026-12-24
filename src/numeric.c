@@ -1053,6 +1053,46 @@ flo_infinite_p(mrb_state *mrb, mrb_value num)
   return mrb_nil_value();
 }
 
+/* whether Numeric#step can use the Float value of `val` */
+static mrb_bool
+step_float_p(mrb_state *mrb, mrb_value val)
+{
+  if (mrb_float_p(val) || mrb_integer_p(val)) return TRUE;
+  return mrb_obj_is_kind_of(mrb, val, mrb_class_get_id(mrb, MRB_SYM(Numeric))) &&
+         mrb_respond_to(mrb, val, MRB_SYM(to_f));
+}
+
+/*
+ * Internal helper of Numeric#step: how many times `step` goes into the way
+ * from `flt` to `limit`, with the margin ruby_float_step_size() of CRuby
+ * allows for rounding errors. Infinity without a limit; `nil` when the values
+ * can't be taken from a count, because a number is not finite, has no Float
+ * value or is so big that the calculation overflows.
+ */
+static mrb_value
+flo_step_count(mrb_state *mrb, mrb_value flt)
+{
+  mrb_float beg = mrb_float(flt);
+  mrb_float fin, unit, sum, err;
+  mrb_value limit, step;
+
+  mrb_get_args(mrb, "oo", &limit, &step);
+  if (!step_float_p(mrb, step)) return mrb_nil_value();
+  unit = mrb_as_float(mrb, step);
+  if (!isfinite(beg) || !isfinite(unit) || unit == 0) return mrb_nil_value();
+  if (mrb_nil_p(limit) || (mrb_float_p(limit) && isinf(mrb_float(limit)))) {
+    fin = unit > 0 ? MRB_FLT_MAX : -MRB_FLT_MAX;
+    return isfinite(fin - beg) ? mrb_float_value(mrb, INFINITY) : mrb_nil_value();
+  }
+  if (!step_float_p(mrb, limit)) return mrb_nil_value();
+  fin = mrb_as_float(mrb, limit);
+  sum = fabs(beg) + fabs(fin) + fabs(fin - beg);
+  if (!isfinite(sum)) return mrb_nil_value();
+  err = sum / fabs(unit) * MRB_FLOAT_EPSILON;
+  if (0.5 < err) err = 0.5;
+  return mrb_float_value(mrb, (fin - beg) / unit + err);
+}
+
 /* 15.2.9.3.9 */
 /*
  *  call-seq:
@@ -3028,6 +3068,7 @@ static const mrb_mt_entry float_rom_entries[] = {
   MRB_MT_ENTRY(flo_finite_p,   MRB_SYM_Q(finite), MRB_ARGS_NONE()),  /* 15.2.9.3.9  */
   MRB_MT_ENTRY(flo_floor,      MRB_SYM(floor), MRB_ARGS_OPT(1)),  /* 15.2.9.3.10 */
   MRB_MT_ENTRY(flo_infinite_p, MRB_SYM_Q(infinite), MRB_ARGS_NONE()),  /* 15.2.9.3.11 */
+  MRB_MT_ENTRY(flo_step_count, MRB_SYM(__step_count), MRB_ARGS_REQ(2)),
   MRB_MT_ENTRY(flo_round,      MRB_SYM(round), MRB_ARGS_OPT(1)),  /* 15.2.9.3.12 */
   MRB_MT_ENTRY(mrb_obj_itself, MRB_SYM(to_f),     MRB_ARGS_NONE()),  /* 15.2.9.3.13 */
   MRB_MT_ENTRY(flo_to_i,       MRB_SYM(to_i),     MRB_ARGS_NONE()),  /* 15.2.9.3.14 */
