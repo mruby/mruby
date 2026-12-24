@@ -158,6 +158,7 @@ class Enumerator
     #   #=> [2, 4, 6]
     #
     def select(&block)
+      raise ArgumentError, "tried to call lazy select without a block" unless block
       __chain {|out|
         __each_element {|val, packed|
           out.call(val, packed) if block.call(val)
@@ -177,6 +178,7 @@ class Enumerator
     #   #=> [4, 8, 12]
     #
     def filter_map(&block)
+      raise ArgumentError, "tried to call lazy filter_map without a block" unless block
       __chain {|out|
         __each_element {|val, packed|
           result = packed ? block.call(*val) : block.call(val)
@@ -313,17 +315,13 @@ class Enumerator
     def take(n)
       n = Integer.__ensure(n)
       raise ArgumentError, "attempt to take negative size" if n < 0
-      if n == 0
-        return Lazy.new(self){raise StopIteration}
-      end
+      return __chain {|out| } if n == 0
       __chain {|out|
         taken = 0
         __each_element {|val, packed|
           out.call(val, packed)
           taken += 1
-          if taken >= n
-            raise StopIteration
-          end
+          break if taken >= n
         }
       }
     end
@@ -343,7 +341,7 @@ class Enumerator
           if packed ? block.call(*val) : block.call(val)
             out.call(val, packed)
           else
-            raise StopIteration
+            break
           end
         }
       }

@@ -243,3 +243,19 @@ assert("Enumerator::Lazy methods that stay lazy") do
   assert_equal [1, 3], pairs.filter_map {|a| a }.force
   assert_equal [[1, 2], [3, 4]], pairs.filter {|a| a }.force
 end
+
+assert("Enumerator::Lazy#take and #take_while after #chunk") do
+  # the group that ends the enumeration is not given out twice
+  a = [1, 2, 3].lazy
+  assert_equal [[1, [1]]], a.chunk {|i| i }.take(1).to_a
+  assert_equal [[1]], a.chunk_while { false }.take(1).to_a
+  assert_equal [[1]], a.chunk_while { false }.take_while {|g| g != [2] }.to_a
+  assert_equal [[0, [1]], [1, [2, 3]]], a.take(3).chunk {|i| i.div(2) }.to_a
+  assert_equal [], a.take(0).to_a
+end
+
+assert("Enumerator::Lazy#filter and #filter_map without a block") do
+  assert_raise(ArgumentError) { [].lazy.select }
+  assert_raise(ArgumentError) { [].lazy.filter }
+  assert_raise(ArgumentError) { [].lazy.filter_map }
+end
