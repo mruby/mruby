@@ -683,4 +683,14 @@ assert('Float#round, #floor, #ceil, #truncate, #to_i edge cases') do
   end
 end
 
+assert('Float#dup and #clone') do
+  [0.0, 1.1, -1.1, 1.0e+30, -1.0e+30, 1.0e-30, Float::INFINITY, -Float::INFINITY].each do |f|
+    assert_equal f, f.dup
+    assert_equal f, f.clone
+    assert_equal f.frozen?, f.dup.frozen?
+  end
+  assert_true Float::NAN.dup.nan?
+  assert_true Float::NAN.clone.nan?
+end
+
 end # const_defined?(:Float)

@@ -5321,14 +5321,6 @@ init_copy(mrb_state *mrb, mrb_value dest, mrb_value obj, mrb_sym hook)
     case MRB_TT_ISTRUCT:
       mrb_istruct_copy(dest, obj);
       break;
-#if !defined(MRB_NO_FLOAT) && defined(MRB_WORD_BOXING)
-    case MRB_TT_FLOAT:
-      {
-        struct RFloat *f = (struct RFloat*)mrb_obj_ptr(dest);
-        mrb_rfloat_set(f, mrb_float(obj));
-      }
-      break;
-#endif
 #ifdef MRB_USE_BIGINT
     case MRB_TT_BIGINT:
       mrb_bint_copy(mrb, dest, obj);
@@ -5361,6 +5353,14 @@ init_copy(mrb_state *mrb, mrb_value dest, mrb_value obj, mrb_sym hook)
   else if (!mrb_func_basic_p(mrb, dest, MRB_SYM(initialize_copy), mrb_obj_init_copy)) {
     mrb_funcall_argv(mrb, dest, MRB_SYM(initialize_copy), 1, &obj);
   }
+}
+
+/* An Integer or a Float is its own copy. One that does not fit in an mrb_value
+   is boxed in an object, but that must not make a difference. */
+static mrb_bool
+copy_is_self_p(mrb_value obj)
+{
+  return mrb_immediate_p(obj) || mrb_integer_p(obj) || mrb_float_p(obj);
 }
 
 /* A module's dup keeps its singleton methods, as clone does. They are given
@@ -5437,7 +5437,7 @@ mrb_mod_init_copy(mrb_state *mrb, mrb_value self)
 MRB_API mrb_value
 mrb_obj_clone(mrb_state *mrb, mrb_value self)
 {
-  if (mrb_immediate_p(self)) {
+  if (copy_is_self_p(self)) {
     return self;
   }
   if (mrb_sclass_p(self)) {
@@ -5503,7 +5503,7 @@ mrb_obj_clone(mrb_state *mrb, mrb_value self)
 MRB_API mrb_value
 mrb_obj_dup(mrb_state *mrb, mrb_value obj)
 {
-  if (mrb_immediate_p(obj)) {
+  if (copy_is_self_p(obj)) {
     return obj;
   }
   if (mrb_sclass_p(obj)) {
