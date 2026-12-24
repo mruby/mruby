@@ -219,3 +219,27 @@ assert("Enumerator::Lazy#drop with negative or non-integer size") do
   assert_equal [3], [1, 2, 3].lazy.drop(2).force
   assert_equal [1, 2, 3], [1, 2, 3].lazy.drop(0).force
 end
+
+assert("Enumerator::Lazy methods that stay lazy") do
+  # raises when more elements are taken than the result needs
+  src = Enumerator.new {|y|
+    i = 0
+    while true
+      i += 1
+      raise "ran too far" if i > 20
+      y << i
+    end
+  }.lazy
+
+  assert_equal [2, 4], src.filter {|i| i % 2 == 0 }.first(2)
+  assert_equal [4, 8], src.filter_map {|i| i * 2 if i % 2 == 0 }.first(2)
+  assert_equal [[0, [1, 2]], [1, [3, 4, 5]]], src.chunk {|i| i.div(3) }.first(2)
+  assert_equal [[1, 2], [3, 4, 5]], src.chunk {|i| i.div(3) }.map {|_, a| a }.first(2)
+  assert_equal [3, 12], src.chunk_while {|_, i| i % 3 != 0 }.map {|a| a.sum }.first(2)
+
+  # the block of filter_map is given values yielded together one by one
+  pairs = Enumerator.new {|y| y.yield 1, 2; y.yield 3, 4 }.lazy
+  assert_equal [3, 7], pairs.filter_map {|a, b| a + b }.force
+  assert_equal [1, 3], pairs.filter_map {|a| a }.force
+  assert_equal [[1, 2], [3, 4]], pairs.filter {|a| a }.force
+end
