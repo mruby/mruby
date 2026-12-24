@@ -394,10 +394,16 @@ class Hash
       return to_enum(:transform_keys!) unless block
       mapping = {}
     end
-    # replace takes the comparison of its argument, and the receiver keeps its
-    # own, so the new keys are gathered as the receiver compares them
+    # replace takes the comparison and the default of its argument, and the
+    # receiver keeps its own, so the new keys are gathered in a hash that has
+    # the same ones
     hash = {}
     hash.compare_by_identity if compare_by_identity?
+    if default_proc
+      hash.default_proc = default_proc
+    else
+      hash.default = default
+    end
     self.replace(__transform_keys_into(hash, mapping, block))
     self
   end

@@ -491,6 +491,22 @@ assert("Hash#transform_keys with a hash") do
   assert_raise(FrozenError) { {a: 1}.freeze.transform_keys!({a: :b}) }
 end
 
+assert("Hash#transform_keys! keeps the default") do
+  h = Hash.new(0)
+  h[:a] = 1
+  h.transform_keys! {|k| k.to_s}
+  assert_equal({"a" => 1}, h)
+  assert_equal(0, h[:b])
+  h.transform_keys!({"a" => :a})
+  assert_equal(0, h[:b])
+
+  h = Hash.new {|_, k| [k]}
+  h[:a] = 1
+  h.transform_keys! {|k| k.to_s}
+  assert_equal({"a" => 1}, h)
+  assert_equal([:b], h[:b])
+end
+
 assert("Hash#transform_values") do
   h = {a: 1, b: 2, c: 3}
   assert_equal({a: 2, b: 5, c: 10},
