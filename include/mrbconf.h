@@ -238,6 +238,10 @@
 #  define MRB_HEAP_PAGE_SIZE 256
 # endif
 
+# ifndef MRB_GRAY_STACK_SIZE
+#  define MRB_GRAY_STACK_SIZE 64
+# endif
+
 /* A profile for default mruby */
 #elif defined(MRB_BASELINE_PROFILE)
 
@@ -251,6 +255,10 @@
 #  define MRB_HEAP_PAGE_SIZE 4096
 # endif
 
+# ifndef MRB_GRAY_STACK_SIZE
+#  define MRB_GRAY_STACK_SIZE 1024
+# endif
+
 /* A profile for server; mruby vm is long life */
 #elif defined(MRB_HIGH_PROFILE)
 # ifndef MRB_METHOD_CACHE_SIZE
@@ -259,6 +267,10 @@
 
 # ifndef MRB_HEAP_PAGE_SIZE
 #  define MRB_HEAP_PAGE_SIZE 4096
+# endif
+
+# ifndef MRB_GRAY_STACK_SIZE
+#  define MRB_GRAY_STACK_SIZE 1024
 # endif
 #endif
 

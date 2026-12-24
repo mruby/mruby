@@ -156,7 +156,7 @@ position between steps.
 The gray stack is a fixed-size array of object pointers:
 
 ```c
-struct RBasic *gray_stack[MRB_GRAY_STACK_SIZE];  /* default 1024 */
+struct RBasic *gray_stack[MRB_GRAY_STACK_SIZE];  /* default 256 */
 size_t gray_stack_top;
 mrb_bool gray_overflow;
 struct mrb_heap_page *gray_rescan;
@@ -367,7 +367,7 @@ From Ruby: `GC.start`.
 | Macro                          | Default | Description                             |
 | ------------------------------ | ------- | --------------------------------------- |
 | `MRB_HEAP_PAGE_SIZE`           | 1024    | Objects per heap page                   |
-| `MRB_GRAY_STACK_SIZE`          | 1024    | Gray stack capacity                     |
+| `MRB_GRAY_STACK_SIZE`          | 256     | Gray stack capacity                     |
 | `MRB_GC_ARENA_SIZE`            | 100     | Arena size (fixed mode) or initial size |
 | `MRB_GC_FIXED_ARENA`           | off     | Use fixed-size arena                    |
 | `MRB_GC_TURN_OFF_GENERATIONAL` | off     | Disable generational mode               |

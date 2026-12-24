@@ -150,6 +150,14 @@ end
 - Default value is `1024`.
 - Specifies number of `RBasic` per each heap page.
 
+`MRB_GRAY_STACK_SIZE`
+
+- Default value is `256`.
+- Number of objects the GC can queue for marking. The stack is a part of
+  `mrb_state` and takes one pointer per entry.
+- When it is full, the GC finds the rest by walking the heap, so a smaller
+  value only costs time: a few percent of a GC-heavy program at `64`.
+
 `MRB_USE_REDUCTION`
 
 - Counts reductions in the VM, one for each method call and each taken jump.
@@ -472,7 +480,7 @@ deployment targets. Define one of the following:
 
 - For micro controllers.
 - Enables `MRB_NO_METHOD_CACHE`, reduces `KHASH_INITIAL_SIZE` to `16`,
-  and `MRB_HEAP_PAGE_SIZE` to `256`.
+  `MRB_HEAP_PAGE_SIZE` to `256` and `MRB_GRAY_STACK_SIZE` to `64`.
 
 `MRB_BASELINE_PROFILE`
 
@@ -481,11 +489,11 @@ deployment targets. Define one of the following:
 `MRB_MAIN_PROFILE`
 
 - For desktop computers or workstations.
-- Increases `MRB_METHOD_CACHE_SIZE` to `1024` and `MRB_HEAP_PAGE_SIZE`
-  to `4096`.
+- Increases `MRB_METHOD_CACHE_SIZE` to `1024`, `MRB_HEAP_PAGE_SIZE`
+  to `4096` and `MRB_GRAY_STACK_SIZE` to `1024`.
 
 `MRB_HIGH_PROFILE`
 
 - For long-lived server processes.
-- Increases `MRB_METHOD_CACHE_SIZE` to `4096` and `MRB_HEAP_PAGE_SIZE`
-  to `4096`.
+- Increases `MRB_METHOD_CACHE_SIZE` to `4096`, `MRB_HEAP_PAGE_SIZE`
+  to `4096` and `MRB_GRAY_STACK_SIZE` to `1024`.

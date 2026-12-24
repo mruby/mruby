@@ -26,7 +26,7 @@ MRB_API void mrb_free_context(mrb_state *mrb, struct mrb_context *c);
 #endif
 
 #ifndef MRB_GRAY_STACK_SIZE
-#define MRB_GRAY_STACK_SIZE 1024
+#define MRB_GRAY_STACK_SIZE 256
 #endif
 
 typedef enum {
