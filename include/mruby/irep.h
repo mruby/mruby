@@ -81,9 +81,10 @@ struct mrb_irep {
   uint32_t ilen;
   uint16_t plen, slen;
   uint16_t rlen;
-  uint16_t refcnt;
+  uint32_t refcnt;
 };
 
+#define MRB_IREP_REFCNT_MAX UINT32_MAX
 #define MRB_ISEQ_NO_FREE 1
 #define MRB_IREP_NO_FREE 2
 #define MRB_IREP_STATIC (MRB_ISEQ_NO_FREE | MRB_IREP_NO_FREE)

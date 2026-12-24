@@ -16,7 +16,6 @@
 #include <mruby/data.h>
 #include <mruby/internal.h>
 
-#define MAX_IREP_REFCNT UINT16_MAX
 #define UNKNOWN_LINENO -1
 #define UNKNOWN_LOCATION "(unknown):0"
 
@@ -28,7 +27,7 @@ copy_backtrace(mrb_state *mrb,
 {
   ptr[n] = *loc;
   if (loc->irep) {
-    if (loc->irep->refcnt == MAX_IREP_REFCNT) {
+    if (loc->irep->refcnt == MRB_IREP_REFCNT_MAX) {
       ptr[n].irep = NULL;
     }
     else {
