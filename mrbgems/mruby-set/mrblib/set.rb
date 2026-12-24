@@ -23,10 +23,13 @@ class Set
     self
   end
 
-  # internal method
+  # internal method: values `each` yields together are one element, an array of
+  # them; an Array yields its elements one by one and needs no packing
   def __do_with_enum(enum, &block)
-    if enum.respond_to?(:each)
+    if enum.instance_of?(Array)
       enum.each(&block)
+    elsif enum.respond_to?(:each)
+      enum.each {|*val| yield val.__svalue }
     else
       raise ArgumentError, "value must be enumerable"
     end
