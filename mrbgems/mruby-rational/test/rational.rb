@@ -755,6 +755,24 @@ assert 'Integer#quo with a Bigint operand' do
   assert_raise(ZeroDivisionError) { big.quo(0) }
 end
 
+assert 'Integer#+, #- and #* of a Bigint and a Rational stay exact' do
+  k = 65
+  begin
+    big = 1 << k
+  rescue RangeError
+    skip 'requires mruby-bigint'
+  end
+  assert_equal Rational(big * 2 + 1, 2), big + Rational(1, 2)
+  assert_equal Rational(big * 2 - 1, 2), big - Rational(1, 2)
+  assert_equal Rational(big / 2, 1), big * Rational(1, 2)
+  assert_equal Rational(big * -2 + 1, 2), -big + Rational(1, 2)
+  assert_kind_of Rational, big * Rational(1, 2)
+  # the Rational may hold a Bigint too
+  assert_equal Rational(big * 5, 3), big + Rational(big * 2, 3)
+  assert_equal Rational(big, 3), big - Rational(big * 2, 3)
+  assert_equal Rational(1, 1), big * Rational(1, big)
+end
+
 assert 'Kernel#Rational with a Rational operand stays exact' do
   assert_equal Rational(1, 3), Rational(Rational(1, 3), 1)
   assert_equal Rational(3, 2), Rational(Rational(1, 2), Rational(1, 3))
