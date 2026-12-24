@@ -10,6 +10,7 @@
 #include <mruby/opcode.h>
 #include <mruby/proc.h>
 #include <mruby/string.h>
+#include <stddef.h>
 #include <string.h>
 
 #include "../include/mrc_ccontext.h"
@@ -19,6 +20,14 @@
 #include "../include/mrc_irep.h"
 #include "../include/mrc_parser_util.h"
 #include "../include/mrc_pool.h"
+
+/* This file goes through a dump and a load, but a host may cast an mrc_irep
+   to an mrb_irep. Both structs are in sight here, so the layout is checked
+   here. */
+mrb_static_assert(sizeof(mrc_irep) == sizeof(mrb_irep),
+                  "mrc_irep and mrb_irep must have the same size");
+mrb_static_assert(offsetof(mrc_irep, refcnt) == offsetof(mrb_irep, refcnt),
+                  "refcnt of mrc_irep and mrb_irep must be at the same offset");
 
 static void
 copy_context_to_mrc(mrc_ccontext *dst, const mrb_ccontext *src)
