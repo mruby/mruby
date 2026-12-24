@@ -785,20 +785,34 @@ assert('Array#delete_if and its kin, results') do
   assert_false(called)
 end
 
-assert('Array#delete_if and its kin on a subclass with its own [] or []=') do
+assert('Array#delete_if and its kin on a subclass with its own []') do
+  # What `[]` answers past the end must not keep the walk going.
   default = Class.new(Array) { def [](i); super || 0; end }
   strict = Class.new(Array) { def [](i); fetch(i); end }
-  setter = Class.new(Array) { def []=(i, v); super(i, v * 10); end }
   {delete_if: false, reject!: false, keep_if: true, select!: true}.each do |meth, keep|
-    [default, strict, setter].each do |c|
-      a = c.new([1, 2, 3])
-      seen = []
-      a.__send__(meth) {|x| seen << x; break if seen.size > 3; keep }
-      assert_equal([1, 2, 3], seen, meth.to_s)
-
-      a.__send__(meth) {|x| (x != 2) == keep }
-      assert_equal([1, 3], a.to_a, meth.to_s)
+    [default, strict].each do |c|
+      [[], [2]].each do |removed|
+        a = c.new([1, 2, 3])
+        seen = []
+        a.__send__(meth) do |x|
+          raise "called past the end" if seen.size == 3
+          seen << x
+          removed.include?(x) != keep
+        end
+        assert_equal([1, 2, 3], seen, meth.to_s)
+        assert_equal([1, 2, 3] - removed, a.to_a, meth.to_s)
+      end
     end
+  end
+end
+
+assert('Array#delete_if and its kin on a subclass with its own []=') do
+  # The elements kept are moved without going through `[]=`.
+  c = Class.new(Array) { def []=(i, v); super(i, v * 10); end }
+  {delete_if: false, reject!: false, keep_if: true, select!: true}.each do |meth, keep|
+    a = c.new([1, 2, 3])
+    a.__send__(meth) {|x| (x != 2) == keep }
+    assert_equal([1, 3], a.to_a, meth.to_s)
   end
 end
 
