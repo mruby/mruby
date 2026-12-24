@@ -731,3 +731,22 @@ assert('Integer operators on two literals reach a redefinition') do
   i += 1
   assert_equal 8, i
 end
+
+assert('Integer#dup and #clone') do
+  # From some width on, which depends on the build, an Integer is boxed in an
+  # object, and that one was copied as 0.
+  [1, 29, 30, 31, 61, 62, 63].each do |k|
+    begin
+      n = (1 << (k - 1)) - 1 + (1 << (k - 1))
+      ints = [n, -n, -n - 1]
+    rescue RangeError
+      next
+    end
+    ints.each do |i|
+      assert_equal i, i.dup
+      assert_equal i, i.clone
+      assert_equal i.frozen?, i.dup.frozen?
+      assert_equal i + 1, i.dup + 1 if i < n
+    end
+  end
+end
