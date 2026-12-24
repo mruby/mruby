@@ -219,3 +219,43 @@ assert("Enumerator::Lazy#drop with negative or non-integer size") do
   assert_equal [3], [1, 2, 3].lazy.drop(2).force
   assert_equal [1, 2, 3], [1, 2, 3].lazy.drop(0).force
 end
+
+assert("Enumerator::Lazy methods that stay lazy") do
+  # raises when more elements are taken than the result needs
+  src = Enumerator.new {|y|
+    i = 0
+    while true
+      i += 1
+      raise "ran too far" if i > 20
+      y << i
+    end
+  }.lazy
+
+  assert_equal [2, 4], src.filter {|i| i % 2 == 0 }.first(2)
+  assert_equal [4, 8], src.filter_map {|i| i * 2 if i % 2 == 0 }.first(2)
+  assert_equal [[0, [1, 2]], [1, [3, 4, 5]]], src.chunk {|i| i.div(3) }.first(2)
+  assert_equal [[1, 2], [3, 4, 5]], src.chunk {|i| i.div(3) }.map {|_, a| a }.first(2)
+  assert_equal [3, 12], src.chunk_while {|_, i| i % 3 != 0 }.map {|a| a.sum }.first(2)
+
+  # the block of filter_map is given values yielded together one by one
+  pairs = Enumerator.new {|y| y.yield 1, 2; y.yield 3, 4 }.lazy
+  assert_equal [3, 7], pairs.filter_map {|a, b| a + b }.force
+  assert_equal [1, 3], pairs.filter_map {|a| a }.force
+  assert_equal [[1, 2], [3, 4]], pairs.filter {|a| a }.force
+end
+
+assert("Enumerator::Lazy#take and #take_while after #chunk") do
+  # the group that ends the enumeration is not given out twice
+  a = [1, 2, 3].lazy
+  assert_equal [[1, [1]]], a.chunk {|i| i }.take(1).to_a
+  assert_equal [[1]], a.chunk_while { false }.take(1).to_a
+  assert_equal [[1]], a.chunk_while { false }.take_while {|g| g != [2] }.to_a
+  assert_equal [[0, [1]], [1, [2, 3]]], a.take(3).chunk {|i| i.div(2) }.to_a
+  assert_equal [], a.take(0).to_a
+end
+
+assert("Enumerator::Lazy#filter and #filter_map without a block") do
+  assert_raise(ArgumentError) { [].lazy.select }
+  assert_raise(ArgumentError) { [].lazy.filter }
+  assert_raise(ArgumentError) { [].lazy.filter_map }
+end

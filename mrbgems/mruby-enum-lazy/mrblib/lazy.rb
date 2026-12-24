@@ -150,6 +150,7 @@ class Enumerator
     # call-seq:
     #   lazy.select {|obj| block } -> lazy_enumerator
     #   lazy.find_all {|obj| block } -> lazy_enumerator
+    #   lazy.filter {|obj| block } -> lazy_enumerator
     #
     # Like Enumerable#select, but chains operation to be lazy-evaluated.
     #
@@ -157,6 +158,7 @@ class Enumerator
     #   #=> [2, 4, 6]
     #
     def select(&block)
+      raise ArgumentError, "tried to call lazy select without a block" unless block
       __chain {|out|
         __each_element {|val, packed|
           out.call(val, packed) if block.call(val)
@@ -164,6 +166,26 @@ class Enumerator
       }
     end
     alias find_all select
+    alias filter select
+
+    #
+    # call-seq:
+    #   lazy.filter_map {|obj| block } -> lazy_enumerator
+    #
+    # Like Enumerable#filter_map, but chains operation to be lazy-evaluated.
+    #
+    #   (1..Float::INFINITY).lazy.filter_map {|i| i * 2 if i.even? }.first(3)
+    #   #=> [4, 8, 12]
+    #
+    def filter_map(&block)
+      raise ArgumentError, "tried to call lazy filter_map without a block" unless block
+      __chain {|out|
+        __each_element {|val, packed|
+          result = packed ? block.call(*val) : block.call(val)
+          out.call(result, false) if result
+        }
+      }
+    end
 
     #
     # call-seq:
@@ -293,17 +315,13 @@ class Enumerator
     def take(n)
       n = Integer.__ensure(n)
       raise ArgumentError, "attempt to take negative size" if n < 0
-      if n == 0
-        return Lazy.new(self){raise StopIteration}
-      end
+      return __chain {|out| } if n == 0
       __chain {|out|
         taken = 0
         __each_element {|val, packed|
           out.call(val, packed)
           taken += 1
-          if taken >= n
-            raise StopIteration
-          end
+          break if taken >= n
         }
       }
     end
@@ -323,7 +341,7 @@ class Enumerator
           if packed ? block.call(*val) : block.call(val)
             out.call(val, packed)
           else
-            raise StopIteration
+            break
           end
         }
       }
@@ -392,6 +410,32 @@ class Enumerator
           end
         }
       }
+    end
+
+    #
+    # call-seq:
+    #   lazy.chunk {|obj| block } -> lazy_enumerator
+    #
+    # Like Enumerable#chunk, but the result is lazy as well.
+    #
+    #   (1..Float::INFINITY).lazy.chunk {|i| i.div(3) }.map {|_, a| a }.first(2)
+    #   #=> [[1, 2], [3, 4, 5]]
+    #
+    def chunk(&block)
+      super.lazy
+    end
+
+    #
+    # call-seq:
+    #   lazy.chunk_while {|before, after| block } -> lazy_enumerator
+    #
+    # Like Enumerable#chunk_while, but the result is lazy as well.
+    #
+    #   (1..Float::INFINITY).lazy.chunk_while {|_, i| i % 3 != 0 }.map {|a| a.sum }.first(2)
+    #   #=> [3, 12]
+    #
+    def chunk_while(&block)
+      super.lazy
     end
 
     #
