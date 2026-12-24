@@ -1106,3 +1106,10 @@ assert('Kernel#<=> overridden with super') do
   assert_equal 0, o <=> o
   assert_nil o <=> c.new
 end
+
+assert('Kernel#<=> with nil from a == that another <=> asks') do
+  c = Class.new do
+    def ==(other); other.nil? || (self <=> nil) == 0; end
+  end
+  assert_equal 0, c.new <=> Object.new
+end

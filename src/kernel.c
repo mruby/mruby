@@ -188,17 +188,15 @@ same_method_p(const mrb_callinfo *a, const mrb_callinfo *b)
 /* Whether the method running in `cur` is already running for `obj1` (and
    `obj2`) further down the stack. An override that came here by `super`, or
    by an alias, has the name and the receiver of `cur` but is another method,
-   and is no recursion. */
+   and is no recursion. `obj2` is undef for a method without an argument. */
 static mrb_bool
 recursive_p(mrb_state *mrb, const mrb_callinfo *cur, mrb_sym mid, mrb_value obj1, mrb_value obj2)
 {
   for (const mrb_callinfo *ci=cur; ci-->mrb->c->cibase;) {
     if (ci->mid != mid && ci->mid != cur->mid) continue;
     if (!mrb_obj_eq(mrb, obj1, ci->stack[0]) || !same_method_p(ci, cur)) continue;
-    /* For unary methods, only check first argument */
-    if (mrb_nil_p(obj2)) return TRUE;
+    if (mrb_undef_p(obj2)) return TRUE;
 
-    /* For binary methods, check both arguments */
     mrb_value arg = ci->stack[1];
     /* a C function is left its arguments packed, as a bare `super` passes them */
     if (ci->n == 15 && (!ci->proc || MRB_PROC_CFUNC_P(ci->proc)) &&
@@ -225,25 +223,26 @@ mrb_cmp_m(mrb_state *mrb, mrb_value self)
   return mrb_nil_value();
 }
 
-/* To be called from the C function of the method that may recur */
+/* To be called from the C function of the method that may recur; a nil `obj2`
+   stands for none */
 MRB_API mrb_bool
 mrb_recursive_method_p(mrb_state *mrb, mrb_sym mid, mrb_value obj1, mrb_value obj2)
 {
-  return recursive_p(mrb, mrb->c->ci, mid, obj1, obj2);
+  return recursive_p(mrb, mrb->c->ci, mid, obj1, mrb_nil_p(obj2) ? mrb_undef_value() : obj2);
 }
 
 /* The same as mrb_recursive_method_p(); kept for compatibility */
 MRB_API mrb_bool
 mrb_recursive_func_p(mrb_state *mrb, mrb_sym mid, mrb_value obj1, mrb_value obj2)
 {
-  return recursive_p(mrb, mrb->c->ci, mid, obj1, obj2);
+  return recursive_p(mrb, mrb->c->ci, mid, obj1, mrb_nil_p(obj2) ? mrb_undef_value() : obj2);
 }
 
 static mrb_value
 mrb_obj_method_recursive_p(mrb_state *mrb, mrb_value obj)
 {
   mrb_sym mid;
-  mrb_value arg2 = mrb_nil_value();
+  mrb_value arg2 = mrb_undef_value();
   mrb_get_args(mrb, "n|o", &mid, &arg2);
 
   /* asked by a method in Ruby, whose frame is the one below */
