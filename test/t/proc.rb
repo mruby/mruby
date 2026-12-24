@@ -181,8 +181,14 @@ end
 
 assert('more than 65534 live closures can share one irep') do
   stress
-  # The enclosing irep holds the first reference.
-  procs = Array.new(65535) { -> { 42 } }
+  # MRB_GC_STRESS would rescan the growing array on every allocation.
+  was_disabled = GC.disable
+  begin
+    # The enclosing irep holds the first reference.
+    procs = Array.new(65535) { -> { 42 } }
+  ensure
+    GC.enable unless was_disabled
+  end
   GC.start
   assert_equal 42, procs[0].call
   assert_equal 42, procs[-1].call
