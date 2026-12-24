@@ -6321,6 +6321,8 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
         codegen(s, subsequent, val);
         goto exit;
       }
+#ifndef MRC_CALL_NIL_P
+      /* `nil?` as a condition is a jump on nil, not a call */
       if (nint(predicate) == PM_CALL_NODE) {
         pm_call_node_t *n = (pm_call_node_t *)predicate;
         mrc_sym mid = n->name;
@@ -6338,6 +6340,7 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
           }
         }
       }
+#endif
       if (!nil_p) {
         codegen(s, predicate, VAL);
       }

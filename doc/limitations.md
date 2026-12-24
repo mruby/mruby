@@ -93,7 +93,8 @@ end
 puts(a.nil? ? "truthy" : "falsy")
 ```
 
-Ruby outputs `truthy`. mruby outputs `falsy`.
+Ruby outputs `truthy`. mruby outputs `falsy`, unless it is built with
+`MRC_CALL_NIL_P` (see the README of `mruby-compiler`).
 
 ## No Double Dispatch in Module Loading
 
