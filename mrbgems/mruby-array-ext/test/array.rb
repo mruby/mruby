@@ -632,6 +632,10 @@ assert("Array#insert") do
   a.insert(2, 'a', 'b')
   assert_equal [1, 2, 'a', 'b', 3], a
 
+  a = [1, 2]
+  a.insert(1, *Array.new(40, 0))
+  assert_equal [1] + [0] * 40 + [2], a
+
   # Negative index
   a = [1, 2, 3, 4]
   a.insert(-2, 99)

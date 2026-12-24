@@ -571,8 +571,16 @@ mrb_ary_concat_m(mrb_state *mrb, mrb_value self)
   for (int i=0; i<len; i++) {
     mrb_ensure_array_type(mrb, args[i]);
   }
-  for (int i=0; i<len; i++) {
-    mrb_ary_concat(mrb, self, args[i]);
+  if (len == 1) {
+    mrb_ary_concat(mrb, self, args[0]);
+  }
+  else if (len > 1) {
+    /* collect them first; `self` can be among them, and is added as it was */
+    mrb_value ary = mrb_ary_new(mrb);
+    for (int i=0; i<len; i++) {
+      mrb_ary_concat(mrb, ary, args[i]);
+    }
+    mrb_ary_concat(mrb, self, ary);
   }
   return self;
 }
@@ -2724,7 +2732,7 @@ static const mrb_mt_entry array_rom_entries[] = {
   MRB_MT_ENTRY(mrb_ary_aset,         MRB_OPSYM(aset),          MRB_ARGS_ARG(2,1)),                 /* 15.2.12.5.5  */
   MRB_MT_ENTRY(mrb_ary_clear,        MRB_SYM(clear),           MRB_ARGS_NONE()),                   /* 15.2.12.5.6  */
   MRB_MT_ENTRY(mrb_ary_cmp,          MRB_OPSYM(cmp),           MRB_ARGS_REQ(1)),
-  MRB_MT_ENTRY(mrb_ary_concat_m,     MRB_SYM(concat),          MRB_ARGS_REQ(1)),                   /* 15.2.12.5.8  */
+  MRB_MT_ENTRY(mrb_ary_concat_m,     MRB_SYM(concat),          MRB_ARGS_REST()),                   /* 15.2.12.5.8  */
   MRB_MT_ENTRY(mrb_ary_delete,       MRB_SYM(delete),          MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(mrb_ary_delete_at,    MRB_SYM(delete_at),       MRB_ARGS_REQ(1)),                   /* 15.2.12.5.9  */
   MRB_MT_ENTRY(mrb_ary_empty_p,      MRB_SYM_Q(empty),         MRB_ARGS_NONE()),                   /* 15.2.12.5.12 */
