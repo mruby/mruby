@@ -58,15 +58,12 @@ class Enumerator
     #
     def initialize(obj, &block)
       super(){|yielder|
-        begin
-          if @chain
-            @chain.call(->(val, packed) { yielder << val })
-          elsif block
-            obj.each {|*vals| block.call(yielder, *vals) }
-          else
-            obj.each {|*vals| yielder.yield(*vals) }
-          end
-        rescue StopIteration
+        if @chain
+          @chain.call(->(val, packed) { yielder << val })
+        elsif block
+          obj.each {|*vals| block.call(yielder, *vals) }
+        else
+          obj.each {|*vals| yielder.yield(*vals) }
         end
       }
     end

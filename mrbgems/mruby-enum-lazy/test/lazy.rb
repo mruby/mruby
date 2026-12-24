@@ -259,3 +259,14 @@ assert("Enumerator::Lazy#filter and #filter_map without a block") do
   assert_raise(ArgumentError) { [].lazy.filter }
   assert_raise(ArgumentError) { [].lazy.filter_map }
 end
+
+assert("Enumerator::Lazy does not rescue StopIteration") do
+  a = [1, 2, 3]
+  stop = ->(i) { raise StopIteration if i == 2; i }
+  assert_raise(StopIteration) { a.lazy.map(&stop).to_a }
+  assert_raise(StopIteration) { a.lazy.select(&stop).map {|i| i }.to_a }
+  assert_raise(StopIteration) { a.lazy.each(&stop) }
+  # such as one of an enumerator that runs out in the block
+  e = [10, 20].each
+  assert_raise(StopIteration) { a.lazy.map {|i| i + e.next }.to_a }
+end
