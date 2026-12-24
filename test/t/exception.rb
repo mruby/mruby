@@ -978,6 +978,72 @@ assert('SystemStackError keeps its message across GC') do
   end
 end
 
+class SystemStackError
+  def __gc_gray_test_tag; @__gc_gray_test_tag; end
+  def __gc_gray_test_tag=(v); @__gc_gray_test_tag = v; end
+end
+
+assert('SystemStackError held in a container during incremental GC keeps backtrace and ivars') do
+  origin_gen = GC.generational_mode
+  origin_limit = GC.step_limit
+  origin_thresh = GC.malloc_threshold
+  begin
+    keep = Array.new(200) { [Object.new] }
+    GC.generational_mode = false
+    GC.step_limit = 1
+    GC.malloc_threshold = 4096
+    GC.start
+
+    # Advance one byte-triggered step into MRB_GC_STATE_MARK while gc_debt
+    # still has >= 1024 objects of credit so small allocations below do not
+    # step (under MRB_GC_STRESS every allocation runs a full GC instead).
+    "x" * 8192
+
+    box = 1.times do
+      begin
+        exc_cause_overflow
+      rescue SystemStackError => e
+        e.set_backtrace(["kept:1"])
+        e.__gc_gray_test_tag = :alive
+        break [e]
+      end
+    end
+    1.times do
+      a = b = c = d = nil
+      [a, b, c, d]
+    end
+
+    # Finish the in-progress mark (runs final_marking_phase) and sweep.
+    GC.step_limit = 0
+    4.times { "x" * 8192 }
+
+    assert_equal 200, keep.size
+    assert_equal ["kept:1"], box[0].backtrace
+    assert_equal :alive, box[0].__gc_gray_test_tag
+
+    # Once the container is dropped, the next GC still clears ivars (#5789).
+    box = nil
+    1.times do
+      a = b = c = d = nil
+      [a, b, c, d]
+    end
+    GC.start
+    tag_after = 1.times do
+      begin
+        exc_cause_overflow
+      rescue SystemStackError => e
+        break e.__gc_gray_test_tag
+      end
+    end
+    assert_nil tag_after
+  ensure
+    GC.malloc_threshold = origin_thresh
+    GC.step_limit = origin_limit
+    GC.generational_mode = origin_gen
+    GC.start
+  end
+end
+
 assert('Kernel#raise with cause: leaves a frozen exception as it is') do
   f = RuntimeError.new("f").freeze
   e = begin
