@@ -21,6 +21,14 @@
 #include <mruby/dump.h>
 #include <mruby/internal.h>
 
+#ifdef MRB_WORDBOX_FLOAT_FAST
+/* the arithmetic below boxes and unboxes an inline float in place */
+#undef mrb_float
+#define mrb_float(o) mrb_wordbox_float(o)
+#undef SET_FLOAT_VALUE
+#define SET_FLOAT_VALUE(mrb,r,v) ((r) = mrb_wordbox_float_value(mrb, v))
+#endif
+
 #ifdef MRB_NO_STDIO
 #if defined(__cplusplus)
 extern "C" {

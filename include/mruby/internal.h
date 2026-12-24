@@ -1176,6 +1176,137 @@ void mrb_task_foreach(mrb_state *mrb, void (*ctx)(mrb_state*, struct mrb_context
 mrb_bool mrb_task_across_c_boundary(mrb_state *mrb);
 #endif
 
+#if defined(MRB_WORD_BOXING) && !defined(MRB_NO_FLOAT)
+#if !defined(MRB_WORDBOX_NO_INLINE_FLOAT) && \
+    (!defined(MRB_USE_FLOAT32) || !defined(MRB_64BIT))
+/*
+ * Rotation-based float encoding (shared between 64-bit float64 and
+ * 32-bit float32 paths).
+ *
+ * Encode: rotl(bits - ADDEND, 3) produces a tagged value with bottom
+ *         2 bits == 10 (WORDBOX_FLOAT_FLAG).
+ * Decode: rotl(tagged_value, N-3) + ADDEND recovers the original bits.
+ *
+ * Special values (0.0, -0.0, +Inf, -Inf) are encoded as small
+ * sentinel constants that also have bottom 2 bits == 10.  This avoids
+ * heap allocation for these common values.
+ */
+#define WORDBOX_FLOAT_ROTATE      3
+
+/* sentinel values for special floats (all have & 3 == 2) */
+#define WORDBOX_FLOAT_PZERO       0x02  /* +0.0 */
+#define WORDBOX_FLOAT_NZERO       0x06  /* -0.0 */
+#define WORDBOX_FLOAT_PINF        0x0a  /* +Infinity */
+#define WORDBOX_FLOAT_NINF        0x0e  /* -Infinity */
+/* A NaN gets no sentinel of its own. It is equal to nothing at all, its own
+   operand included, so `==` can never find one and a container searching for
+   the NaN it holds has only the object to go by. A NaN therefore takes the
+   heap, where the object it is answers for it and two of them are never one.
+   Every float a sentinel does stand for is equal to itself, so one word does
+   for all the copies of it there will ever be. */
+#define WORDBOX_FLOAT_SENTINEL_MAX WORDBOX_FLOAT_NINF
+
+#if defined(MRB_USE_FLOAT32) && !defined(MRB_64BIT)
+/*
+ * 32-bit + float32 rotation.
+ *
+ * Biased exponents [95, 158] (actual [-32, +31]) produce the correct
+ * tag pattern after rotation, covering values ~2.3e-10 to ~4.3e9.
+ * Out-of-range floats are heap-allocated as RFloat.
+ */
+#define WORDBOX_FLOAT32_EXP_MIN   95   /* biased, actual -32 */
+#define WORDBOX_FLOAT32_EXP_MAX   158  /* biased, actual +31 */
+#define WORDBOX_FLOAT32_ADDEND    ((uint32_t)(WORDBOX_FLOAT32_EXP_MIN - (WORDBOX_FLOAT_FLAG << 6)) << 23)
+
+static inline uint32_t
+wordbox_rotl32(uint32_t a, int n)
+{
+  return (a << n) | (a >> (32 - n));
+}
+
+static inline uint32_t
+wordbox_float32_to_u32(float f)
+{
+  union { float f; uint32_t u; } u;
+  u.f = f;
+  return u.u;
+}
+
+static inline float
+wordbox_u32_to_float32(uint32_t v)
+{
+  union { float f; uint32_t u; } u;
+  u.u = v;
+  return u.f;
+}
+
+#else /* 64-bit + float64 */
+/*
+ * 64-bit + float64 rotation.
+ *
+ * Biased exponents [768, 1279] (actual [-255, +256]) produce the
+ * correct tag pattern.  Obscure floats whose rotation would collide
+ * with a sentinel are heap-allocated instead.
+ */
+#define WORDBOX_FLOAT_EXP_MIN     (1023 - 255)  /* 768 */
+#define WORDBOX_FLOAT_EXP_MAX     (1023 + 256)  /* 1279 */
+#define WORDBOX_FLOAT_ADDEND      ((uint64_t)(WORDBOX_FLOAT_EXP_MIN - (WORDBOX_FLOAT_FLAG << 9)) << 52)
+
+static inline uint64_t
+wordbox_rotl64(uint64_t a, int n)
+{
+  return (a << n) | (a >> (64 - n));
+}
+
+static inline uint64_t
+wordbox_float64_to_u64(double d)
+{
+  union { double d; uint64_t u; } u;
+  u.d = d;
+  return u.u;
+}
+
+static inline double
+wordbox_u64_to_float64(uint64_t v)
+{
+  union { double d; uint64_t u; } u;
+  u.u = v;
+  return u.d;
+}
+#endif /* MRB_USE_FLOAT32 && !MRB_64BIT */
+#endif
+
+#if defined(MRB_64BIT) && !defined(MRB_USE_FLOAT32)
+/* mrb_float() and mrb_float_value() for the arithmetic of the VM: the
+   rotation is done in place, and a sentinel or a heap float is left to the
+   functions. */
+#define MRB_WORDBOX_FLOAT_FAST
+static inline mrb_float
+mrb_wordbox_float(mrb_value v)
+{
+  if ((v.w & WORDBOX_FLOAT_MASK) == WORDBOX_FLOAT_FLAG && v.w > WORDBOX_FLOAT_SENTINEL_MAX) {
+    return wordbox_u64_to_float64(
+      wordbox_rotl64((uint64_t)v.w, 64 - WORDBOX_FLOAT_ROTATE) + WORDBOX_FLOAT_ADDEND);
+  }
+  return mrb_word_boxing_value_float(v);
+}
+
+static inline mrb_value
+mrb_wordbox_float_value(mrb_state *mrb, mrb_float f)
+{
+  uint64_t bits = wordbox_float64_to_u64(f);
+  uint64_t exp = (bits >> 52) & 0x7FF;
+
+  if (exp >= WORDBOX_FLOAT_EXP_MIN && exp <= WORDBOX_FLOAT_EXP_MAX) {
+    mrb_value v;
+    v.w = (uintptr_t)wordbox_rotl64(bits - WORDBOX_FLOAT_ADDEND, WORDBOX_FLOAT_ROTATE);
+    if (v.w > WORDBOX_FLOAT_SENTINEL_MAX) return v;
+  }
+  return mrb_word_boxing_float_value(mrb, f);
+}
+#endif
+#endif  /* MRB_WORD_BOXING && !MRB_NO_FLOAT */
+
 /* Internal object allocation without type validation (gc.c) */
 struct RBasic* mrb_obj_alloc_core(mrb_state*, enum mrb_vtype, struct RClass*);
 
