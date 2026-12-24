@@ -1016,15 +1016,46 @@ assert('Kernel#dup and #clone call initialize_dup and initialize_clone') do
 end
 
 assert('Module#dup calls initialize_dup, not initialize_clone') do
+  c = Class.new(Module) do
+    attr_reader :log
+    def initialize_dup(o); super; @log = :dup; end
+    def initialize_clone(o); super; @log = :clone; end
+  end
+  assert_equal :dup, c.new.dup.log
+  assert_equal :clone, c.new.clone.log
+end
+
+assert('Module#dup does not call a hook that is a singleton method') do
   [Module.new, Class.new].each do |m|
     class << m
       attr_reader :log
+      def initialize_copy(o); super; @log = :copy; end
       def initialize_dup(o); super; @log = :dup; end
       def initialize_clone(o); super; @log = :clone; end
     end
-    assert_equal :dup, m.dup.log
+    assert_nil m.dup.log
     assert_equal :clone, m.clone.log
   end
+end
+
+assert('Module#initialize_copy does not modify a frozen module') do
+  o = Module.new
+  def o.foo; end
+  m = Module.new.freeze
+  assert_raise(FrozenError) { m.__send__(:initialize_copy, o) }
+  assert_false m.respond_to?(:foo)
+  assert_same m, m.__send__(:initialize_copy, m)
+end
+
+assert('a copied singleton class is attached to the copy') do
+  [[Module.new, :dup], [Module.new, :clone], [Class.new, :dup], [Object.new, :clone]].each do |o, m|
+    def o.singleton_method_added(_); $singleton_method_added_to = self; end
+    copy = o.__send__(m)
+    def copy.foo; end
+    assert_same copy, $singleton_method_added_to
+  end
+ensure
+  $singleton_method_added_to = nil
 end
 
 assert('initialize_dup and initialize_clone may freeze the copy') do
@@ -1034,11 +1065,10 @@ assert('initialize_dup and initialize_clone may freeze the copy') do
     end
     assert_true o.clone.frozen?
   end
-  m = Module.new
-  class << m
+  c = Class.new(Module) do
     def initialize_dup(o); super; freeze; end
   end
-  assert_true m.dup.frozen?
+  assert_true c.new.dup.frozen?
   assert_false Module.new.freeze.dup.frozen?
   assert_true Module.new.freeze.clone.frozen?
 end
