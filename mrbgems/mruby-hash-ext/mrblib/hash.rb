@@ -333,43 +333,72 @@ class Hash
 
   ##
   # call-seq:
-  #    hsh.transform_keys {|key| block } -> new_hash
-  #    hsh.transform_keys                -> an_enumerator
+  #    hsh.transform_keys {|key| block }          -> new_hash
+  #    hsh.transform_keys(mapping)                -> new_hash
+  #    hsh.transform_keys(mapping) {|key| block } -> new_hash
+  #    hsh.transform_keys                         -> an_enumerator
   #
   # Returns a new hash, with the keys computed from running the block
   # once for each key in the hash, and the values unchanged.
   #
-  # If no block is given, an enumerator is returned instead.
+  # With a hash *mapping*, a key found in it is replaced with the value it
+  # has there. Any other key goes to the block, or is kept without one.
   #
-  def transform_keys(&block)
-    return to_enum(:transform_keys) unless block
-    hash = {}
+  # If neither is given, an enumerator is returned instead.
+  #
+  #    h = {a: 1, b: 2}
+  #    h.transform_keys({a: :c})              #=> {c: 1, b: 2}
+  #    h.transform_keys({a: :c}) {|k| k.to_s} #=> {c: 1, "b" => 2}
+  #
+  def transform_keys(mapping = (no_mapping = true; nil), &block)
+    if no_mapping
+      return to_enum(:transform_keys) unless block
+      mapping = {}
+    end
+    __transform_keys_into({}, mapping, block)
+  end
+
+  # internal method: adds the pairs of the receiver to `hash`, under the keys
+  # that #transform_keys gives them
+  def __transform_keys_into(hash, mapping, block)
+    unless Hash === mapping
+      raise TypeError, "no implicit conversion of #{mapping.class} into Hash"
+    end
     self.keys.each do |k|
-      new_key = block.call(k)
+      if mapping.key?(k)
+        new_key = mapping[k]
+      elsif block
+        new_key = block.call(k)
+      else
+        new_key = k
+      end
       hash[new_key] = self[k]
     end
     hash
   end
   ##
   # call-seq:
-  #    hsh.transform_keys! {|key| block } -> hsh
-  #    hsh.transform_keys!                -> an_enumerator
+  #    hsh.transform_keys! {|key| block }          -> hsh
+  #    hsh.transform_keys!(mapping)                -> hsh
+  #    hsh.transform_keys!(mapping) {|key| block } -> hsh
+  #    hsh.transform_keys!                         -> an_enumerator
   #
   # Invokes the given block once for each key in *hsh*, replacing it
   # with the new key returned by the block, and then returns *hsh*.
+  # A hash *mapping* is used as in #transform_keys.
   #
-  # If no block is given, an enumerator is returned instead.
+  # If neither is given, an enumerator is returned instead.
   #
-  def transform_keys!(&block)
-    return to_enum(:transform_keys!) unless block
+  def transform_keys!(mapping = (no_mapping = true; nil), &block)
+    if no_mapping
+      return to_enum(:transform_keys!) unless block
+      mapping = {}
+    end
     # replace takes the comparison of its argument, and the receiver keeps its
     # own, so the new keys are gathered as the receiver compares them
     hash = {}
     hash.compare_by_identity if compare_by_identity?
-    self.keys.each do |k|
-      hash[block.call(k)] = self[k]
-    end
-    self.replace(hash)
+    self.replace(__transform_keys_into(hash, mapping, block))
     self
   end
   ##
