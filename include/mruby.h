@@ -278,7 +278,13 @@ typedef struct {
 struct mrb_cache_entry {
   struct RClass *c, *c0;
   mrb_sym mid;
-  mrb_method_t m;
+  /* the fields of mrb_method_t; kept apart so that the flags share a word
+     with the symbol on 64-bit */
+  uint32_t flags;
+  union {
+    const struct RProc *proc;
+    mrb_func_t func;
+  } as;
 };
 #endif
 

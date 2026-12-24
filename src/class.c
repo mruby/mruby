@@ -3588,13 +3588,17 @@ mrb_vm_find_method(mrb_state *mrb, struct RClass *c, struct RClass **cp, mrb_sym
   /* check way 0 */
   if (mc->c == c && mc->mid == mid) {
     *cp = mc->c0;
-    return mc->m;
+    m.flags = mc->flags;
+    m.as.proc = mc->as.proc;
+    return m;
   }
   /* check way 1 */
   mc++;
   if (mc->c == c && mc->mid == mid) {
     *cp = mc->c0;
-    return mc->m;
+    m.flags = mc->flags;
+    m.as.proc = mc->as.proc;
+    return m;
   }
 #endif
 
@@ -3615,7 +3619,8 @@ mrb_vm_find_method(mrb_state *mrb, struct RClass *c, struct RClass **cp, mrb_sym
         mc->c = oc;
         mc->c0 = c;
         mc->mid = mid;
-        mc->m = m;
+        mc->flags = m.flags;
+        mc->as.proc = m.as.proc;
 #endif
         return m;
       }
