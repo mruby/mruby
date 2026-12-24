@@ -695,6 +695,25 @@ mrb_proc_arity(const struct RProc *p)
   return min;
 }
 
+/* Whether a block takes the values yielded together one by one where a method
+   hands them over as one: a lambda with positional parameters for more than
+   one. The lambda of a Symbol, `|obj, *args|`, sends its name to the one. */
+mrb_bool
+mrb_proc_takes_values_p(const struct RProc *p)
+{
+  if (!MRB_PROC_STRICT_P(p) || MRB_PROC_CFUNC_P(p) || MRB_PROC_ALIAS_P(p)) return FALSE;
+
+  const mrb_irep *irep = p->body.irep;
+  if (!irep || *irep->iseq != OP_ENTER) return FALSE;
+
+  mrb_aspec aspec = PEEK_W(irep->iseq+1);
+  int req = MRB_ASPEC_REQ(aspec) + MRB_ASPEC_POST(aspec);
+  if (req + MRB_ASPEC_OPT(aspec) < 2 && !(req == 1 && MRB_ASPEC_REST(aspec))) return FALSE;
+
+  const struct REnv *e = MRB_PROC_ENV(p);
+  return !(e && e->mid == MRB_SYM(to_proc) && e->stack && mrb_symbol_p(e->stack[0]));
+}
+
 mrb_value
 mrb_proc_local_variables(mrb_state *mrb, const struct RProc *proc)
 {

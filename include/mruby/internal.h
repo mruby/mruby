@@ -414,6 +414,7 @@ mrb_make_static_proc_from_func(mrb_func_t func)
 struct RProc *mrb_closure_new(mrb_state*, const mrb_irep*);
 void mrb_proc_copy(mrb_state *mrb, struct RProc *a, const struct RProc *b);
 mrb_int mrb_proc_arity(const struct RProc *p);
+mrb_bool mrb_proc_takes_values_p(const struct RProc *p);
 struct REnv *mrb_env_new(mrb_state *mrb, struct mrb_context *c, mrb_callinfo *ci, int nstacks, mrb_value *stack, struct RClass *tc);
 mrb_bool mrb_env_detach(mrb_state *mrb, struct REnv *e, struct RBasic *sv, mrb_bool noraise);
 void mrb_env_detach_all(mrb_state *mrb, struct mrb_context *c, mrb_bool resolve);

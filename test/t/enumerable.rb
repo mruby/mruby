@@ -206,4 +206,19 @@ assert('Enumerable passes values yielded together to the block as one') do
   assert_equal [3, 4], e.find { |x| x == [3, 4] }
   assert_equal [[1, 2], [3, 4]], e.grep(Array) { |x| x }
   assert_equal [1, 3], e.map { |x| x }
+
+  # a lambda takes the values one by one where it has parameters for them
+  r = nil
+  e.find(&->(x = nil, y = nil) { r = [x, y] })
+  assert_equal [1, 2], r
+  e.find(&->(x, y = nil) { r = [x, y] })
+  assert_equal [1, 2], r
+  e.find(&->(x, *y) { r = [x, y] })
+  assert_equal [1, [2]], r
+  e.find(&->(x = nil) { r = x })
+  assert_equal [1, 2], r
+  e.find(&->(*x) { r = x })
+  assert_equal [[1, 2]], r
+  e.find(&->(x, k: 1) { r = [x, k] })
+  assert_equal [[1, 2], 1], r
 end
