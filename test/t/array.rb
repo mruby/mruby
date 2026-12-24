@@ -1036,3 +1036,39 @@ assert('Array grown from an odd capacity stops at the length limit') do
   assert_raise(ArgumentError) { 61073.times { a << 1 } }
   assert_equal 131072, a.size
 end
+
+assert('Array#inspect overridden with super') do
+  c = Class.new(Array) { def inspect; "<1 #{super}>"; end }
+  d = Class.new(c) { def inspect; "<2 #{super}>"; end }
+  assert_equal "<1 [1]>", c.new([1]).inspect
+  assert_equal "<2 <1 [1]>>", d.new([1]).inspect
+
+  a = c.new([1])
+  a << a
+  assert_equal "<1 [1, <1 [...]>]>", a.inspect
+end
+
+assert('Array#==, #eql? and #hash overridden with super') do
+  c = Class.new(Array) do
+    def ==(other); super; end
+    def eql?(other); super; end
+    def hash; super; end
+  end
+  d = Class.new(c) do
+    def ==(other); super; end
+    def eql?(other); super; end
+    def hash; super; end
+  end
+  [c, d].each do |k|
+    a, b = k.new([1]), k.new([2])
+    assert_false a == b
+    assert_false a.eql?(b)
+    assert_not_equal a.hash, b.hash
+
+    a << a
+    b = k.new([1])
+    b << b
+    assert_true a == b
+    assert_true a.eql?(b)
+  end
+end

@@ -174,19 +174,50 @@ mrb_obj_not_match(mrb_state *mrb, mrb_value self)
   return mrb_bool_value(!matched);
 }
 
+/* Whether two frames run the same method body: a C function has no irep to
+   tell it by, but there is one of a name in a class. */
+static mrb_bool
+same_method_p(const mrb_callinfo *a, const mrb_callinfo *b)
+{
+  const mrb_irep *ia = a->proc && !MRB_PROC_CFUNC_P(a->proc) ? a->proc->body.irep : NULL;
+  const mrb_irep *ib = b->proc && !MRB_PROC_CFUNC_P(b->proc) ? b->proc->body.irep : NULL;
+
+  return ia == ib && mrb_vm_ci_target_class(a) == mrb_vm_ci_target_class(b);
+}
+
+/* Whether the method running in `cur` is already running for `obj1` (and
+   `obj2`) further down the stack. An override that came here by `super`, or
+   by an alias, has the name and the receiver of `cur` but is another method,
+   and is no recursion. */
+static mrb_bool
+recursive_p(mrb_state *mrb, const mrb_callinfo *cur, mrb_sym mid, mrb_value obj1, mrb_value obj2)
+{
+  for (const mrb_callinfo *ci=cur; ci-->mrb->c->cibase;) {
+    if (ci->mid != mid && ci->mid != cur->mid) continue;
+    if (!mrb_obj_eq(mrb, obj1, ci->stack[0]) || !same_method_p(ci, cur)) continue;
+    /* For unary methods, only check first argument */
+    if (mrb_nil_p(obj2)) return TRUE;
+
+    /* For binary methods, check both arguments */
+    mrb_value arg = ci->stack[1];
+    /* a C function is left its arguments packed, as a bare `super` passes them */
+    if (ci->n == 15 && (!ci->proc || MRB_PROC_CFUNC_P(ci->proc)) &&
+        mrb_array_p(arg) && RARRAY_LEN(arg) > 0) {
+      arg = RARRAY_PTR(arg)[0];
+    }
+    if (mrb_obj_eq(mrb, obj2, arg)) return TRUE;
+  }
+  return FALSE;
+}
+
 static mrb_value
 mrb_cmp_m(mrb_state *mrb, mrb_value self)
 {
   mrb_value arg = mrb_get_arg1(mrb);
 
-  /* recursion check */
-  for (mrb_callinfo *ci=&mrb->c->ci[-1]; ci>=mrb->c->cibase; ci--) {
-    if (ci->mid == MRB_OPSYM(cmp) &&
-        mrb_obj_eq(mrb, self, ci->stack[0]) &&
-        mrb_obj_eq(mrb, arg, ci->stack[1])) {
-      /* recursive <=> calling returns `nil` */
-      return mrb_nil_value();
-    }
+  /* recursive <=> calling returns `nil` */
+  if (recursive_p(mrb, mrb->c->ci, MRB_OPSYM(cmp), self, arg)) {
+    return mrb_nil_value();
   }
 
   if (mrb_equal(mrb, self, arg))
@@ -194,43 +225,18 @@ mrb_cmp_m(mrb_state *mrb, mrb_value self)
   return mrb_nil_value();
 }
 
+/* To be called from the C function of the method that may recur */
 MRB_API mrb_bool
 mrb_recursive_method_p(mrb_state *mrb, mrb_sym mid, mrb_value obj1, mrb_value obj2)
 {
-  for (mrb_callinfo *ci=&mrb->c->ci[-1]; ci>=mrb->c->cibase; ci--) {
-    if (ci->mid == mid && mrb_obj_eq(mrb, obj1, ci->stack[0])) {
-      /* For unary methods, only check first argument */
-      if (mrb_nil_p(obj2)) return TRUE;
-
-      /* For binary methods, check both arguments */
-      if (mrb_obj_eq(mrb, obj2, ci->stack[1])) return TRUE;
-    }
-  }
-  return FALSE;
+  return recursive_p(mrb, mrb->c->ci, mid, obj1, obj2);
 }
 
-/**
- * Check if a C function call is recursive.
- *
- * Like mrb_recursive_method_p, but starts from ci[-2] to skip the immediate
- * parent frame. Use this from C functions implementing Ruby methods that can
- * be overridden with super calls.
- */
+/* The same as mrb_recursive_method_p(); kept for compatibility */
 MRB_API mrb_bool
 mrb_recursive_func_p(mrb_state *mrb, mrb_sym mid, mrb_value obj1, mrb_value obj2)
 {
-  /* Start from ci[-2] to skip immediate parent frame which may be a
-     Ruby override calling super */
-  for (mrb_callinfo *ci=&mrb->c->ci[-2]; ci>=mrb->c->cibase; ci--) {
-    if (ci->mid == mid && mrb_obj_eq(mrb, obj1, ci->stack[0])) {
-      /* For unary methods, only check first argument */
-      if (mrb_nil_p(obj2)) return TRUE;
-
-      /* For binary methods, check both arguments */
-      if (mrb_obj_eq(mrb, obj2, ci->stack[1])) return TRUE;
-    }
-  }
-  return FALSE;
+  return recursive_p(mrb, mrb->c->ci, mid, obj1, obj2);
 }
 
 static mrb_value
@@ -238,19 +244,10 @@ mrb_obj_method_recursive_p(mrb_state *mrb, mrb_value obj)
 {
   mrb_sym mid;
   mrb_value arg2 = mrb_nil_value();
-  mrb_int argc = mrb_get_args(mrb, "n|o", &mid, &arg2);
+  mrb_get_args(mrb, "n|o", &mid, &arg2);
 
-  /* Use frame-skipping version for Ruby method calls */
-  for (mrb_callinfo *ci=&mrb->c->ci[-2]; ci>=mrb->c->cibase; ci--) {
-    if (ci->mid == mid && mrb_obj_eq(mrb, obj, ci->stack[0])) {
-      /* For unary methods, only check first argument */
-      if (argc == 1 || mrb_nil_p(arg2)) return mrb_true_value();
-
-      /* For binary methods, check both arguments */
-      if (mrb_obj_eq(mrb, arg2, ci->stack[1])) return mrb_true_value();
-    }
-  }
-  return mrb_false_value();
+  /* asked by a method in Ruby, whose frame is the one below */
+  return mrb_bool_value(recursive_p(mrb, mrb->c->ci - 1, mid, obj, arg2));
 }
 
 /* 15.3.1.3.3  */

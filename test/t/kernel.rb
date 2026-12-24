@@ -1072,3 +1072,37 @@ assert('initialize_dup and initialize_clone may freeze the copy') do
   assert_false Module.new.freeze.dup.frozen?
   assert_true Module.new.freeze.clone.frozen?
 end
+
+assert('Kernel#inspect overridden with super') do
+  c = Class.new do
+    attr_writer :a
+    def inspect; "<1 #{super}>"; end
+  end
+  d = Class.new(c) do
+    def inspect; "<2 #{super}>"; end
+  end
+  o = d.new
+  o.a = 1
+  assert_equal "<2 <1 #<", o.inspect[0, 8]
+  assert_include o.inspect, "@a=1>"
+
+  o.a = o
+  assert_include o.inspect, "@a=<2 <1 #<"
+  assert_include o.inspect, " ...>"
+end
+
+assert('Kernel#inspect called through an alias by its override') do
+  c = Class.new do
+    def initialize; @a = 1; end
+    alias old_inspect inspect
+    def inspect; "<#{old_inspect}>"; end
+  end
+  assert_include c.new.inspect, "@a=1>"
+end
+
+assert('Kernel#<=> overridden with super') do
+  c = Class.new { def <=>(other); super; end }
+  o = c.new
+  assert_equal 0, o <=> o
+  assert_nil o <=> c.new
+end
