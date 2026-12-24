@@ -185,16 +185,24 @@ class Enumerator
     #
     # call-seq:
     #   lazy.grep(pattern) -> lazy_enumerator
+    #   lazy.grep(pattern) {|obj| block } -> lazy_enumerator
     #
     # Like Enumerable#grep, but chains operation to be lazy-evaluated.
+    # With a block, its results take the place of the elements.
     #
     #   (1..Float::INFINITY).lazy.grep(1..10).force
     #   #=> [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     #
-    def grep(pattern)
+    def grep(pattern, &block)
       __chain {|out|
         __each_element {|val, packed|
-          out.call(val, packed) if pattern === val
+          if pattern === val
+            if block
+              out.call(block.call(val), false)
+            else
+              out.call(val, packed)
+            end
+          end
         }
       }
     end
@@ -202,16 +210,24 @@ class Enumerator
     #
     # call-seq:
     #   lazy.grep_v(pattern) -> lazy_enumerator
+    #   lazy.grep_v(pattern) {|obj| block } -> lazy_enumerator
     #
     # Like Enumerable#grep_v, but chains operation to be lazy-evaluated.
+    # With a block, its results take the place of the elements.
     #
     #   (1..Float::INFINITY).lazy.grep_v(2..4).first(3)
     #   #=> [1, 5, 6]
     #
-    def grep_v(pattern)
+    def grep_v(pattern, &block)
       __chain {|out|
         __each_element {|val, packed|
-          out.call(val, packed) unless pattern === val
+          unless pattern === val
+            if block
+              out.call(block.call(val), false)
+            else
+              out.call(val, packed)
+            end
+          end
         }
       }
     end

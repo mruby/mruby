@@ -190,3 +190,18 @@ assert("Enumerator::Lazy enumerated again") do
   assert_equal 3, drop.first
   assert_equal [3, 4, 5], drop.force
 end
+
+assert("Enumerator::Lazy#grep and #grep_v with a block") do
+  assert_equal [4, 6], (1..5).lazy.grep(2..3) { |x| x * 2 }.force
+  assert_equal [2, 8, 10], (1..5).lazy.grep_v(2..3) { |x| x * 2 }.force
+  assert_equal [nil, nil], (1..5).lazy.grep(2..3) { nil }.force
+  assert_equal [[0, "a"]], ["a"].each_with_index.lazy.grep(Array) { |s, i| [i, s] }.force
+  assert_equal [[0, "a"]], ["a"].each_with_index.lazy.grep_v(String) { |s, i| [i, s] }.force
+
+  # called as the elements are asked for
+  seen = []
+  lz = (1..).lazy.grep(Integer) { |x| seen << x; x }
+  assert_equal [], seen
+  assert_equal [1, 2], lz.first(2)
+  assert_equal [1, 2], seen
+end
