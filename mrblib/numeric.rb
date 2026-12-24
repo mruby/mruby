@@ -147,12 +147,19 @@ class Float
     elsif (num.nil? || (step > 0 ? i <= num : i >= num)) && (n = __step_count(num, step))
       step = step.to_f
       num = num.to_f if num
+      beg = self
       i = 0
       while i <= n
-        v = i * step + self
+        v = i * step + beg
         v = num if num && (step > 0 ? num < v : v < num)
         yield(v)
         i += 1
+        if i == 0x40000000
+          # start counting again before `i` overflows with MRB_INT32
+          beg += i * step
+          n -= i
+          i = 0
+        end
       end
     elsif num == nil
       while true
