@@ -110,7 +110,7 @@ class Hash
       elsif !NONE.equal?(none)
         none
       else
-        raise KeyError, "Key not found: #{key.inspect}"
+        raise KeyError.new("Key not found: #{key.inspect}", receiver: self, key: key)
       end
     else
       self[key]

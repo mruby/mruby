@@ -47,7 +47,7 @@ class << ENV
     elsif args.length > 0
       args[0]
     else
-      raise KeyError, "key not found: \"#{key}\""
+      raise KeyError.new("key not found: \"#{key}\"", receiver: self, key: key)
     end
   end
 

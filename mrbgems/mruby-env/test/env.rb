@@ -144,7 +144,9 @@ assert('ENV.fetch') do
   assert_equal "fetch_val", ENV.fetch("MRUBY_ENV_TEST_M")
   assert_equal "default", ENV.fetch("MRUBY_ENV_TEST_NONE", "default")
   assert_equal "block", ENV.fetch("MRUBY_ENV_TEST_NONE") { "block" }
-  assert_raise(KeyError) { ENV.fetch("MRUBY_ENV_TEST_NONE") }
+  e = assert_raise(KeyError) { ENV.fetch("MRUBY_ENV_TEST_NONE") }
+  assert_same ENV, e.receiver
+  assert_equal "MRUBY_ENV_TEST_NONE", e.key
   ENV.delete("MRUBY_ENV_TEST_M")
 end
 

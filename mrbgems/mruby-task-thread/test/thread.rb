@@ -376,4 +376,7 @@ assert("Thread#fetch takes one default and passes the key to its block") do
   assert_raise(ArgumentError) { Thread.current.fetch(:missing, :a, :b) }
   assert_equal "missing", Thread.current.fetch("missing") { |k| k }
   assert_equal :dflt, Thread.current.fetch(:missing, :dflt)
+  e = assert_raise(KeyError) { Thread.current.fetch(:missing) }
+  assert_same Thread.current, e.receiver
+  assert_equal :missing, e.key
 end

@@ -32,6 +32,31 @@ class NoMethodError < NameError
   end
 end
 
+class KeyError
+  def initialize(message=nil, **opts)
+    opts.each_key do |k|
+      raise ArgumentError, "unknown keyword: #{k.inspect}" unless k == :receiver || k == :key
+    end
+    @receiver = opts[:receiver] if opts.key?(:receiver)
+    @key = opts[:key] if opts.key?(:key)
+    super(message)
+  end
+
+  # The object the key was looked up in. Raises ArgumentError for an error
+  # that was given none.
+  def receiver
+    raise ArgumentError, "no receiver is available" unless defined?(@receiver)
+    @receiver
+  end
+
+  # The key that was not found. Raises ArgumentError for an error that was
+  # given none.
+  def key
+    raise ArgumentError, "no key is available" unless defined?(@key)
+    @key
+  end
+end
+
 class StopIteration < IndexError
   attr_accessor :result
 end
