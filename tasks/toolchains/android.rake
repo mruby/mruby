@@ -18,6 +18,8 @@ class MRuby::Toolchain::Android
     /opt/homebrew/share/android-ndk
     /usr/local/share/android-ndk
     /opt/android-ndk
+    ~/Android/Sdk/ndk/*
+    ~/Library/Android/sdk/ndk/*
   }
 
   TOOLCHAINS = [:clang]
@@ -51,33 +53,67 @@ Set ANDROID_NDK_HOME environment variable or set :ndk_home parameter
     @home_path ||= Pathname.new(
       params[:ndk_home] ||
       ENV['ANDROID_NDK_HOME'] ||
-      DEFAULT_NDK_HOMES.find { |path|
-        path.gsub! '%LOCALAPPDATA%', ENV['LOCALAPPDATA'] || '%LOCALAPPDATA%'
-        path.gsub! '\\', '/'
-        path.gsub! '~', Dir.home || '~'
-        path.gsub!('*') do
-          next nil unless path[-1] == "*"
-          dirs = Dir.glob(path).collect do |d|
-            m = d.match(/(\d+)\.(\d+)\.(\d+)$/)
-            m ? [m[1], m[2], m[3]].collect(&:to_i) : nil
-          end
-          dirs.compact!
-          dirs.sort! do |before, after|
-            f = 0
-            if (f = (after.first <=> before.first)) != 0
-              next f
-            elsif (f = (after[1] <=> before[1])) != 0
-              next f
-            else
-              next after.last <=> before.last
-            end
-          end
-          dirs.empty? ? nil.to_s : dirs.first.join(".")
-        end
-        File.directory?(path)
-      } || raise(AndroidNDKHomeNotFound)
+      find_default_ndk_home ||
+      raise(AndroidNDKHomeNotFound)
     )
   end
+
+  def find_default_ndk_home
+    home = begin
+      Dir.home
+    rescue ArgumentError
+      nil
+    end
+    localappdata = ENV['LOCALAPPDATA']
+
+    DEFAULT_NDK_HOMES.each do |pattern|
+      path = pattern.tr('\\', '/')
+      if path.include?('%LOCALAPPDATA%')
+        next unless localappdata && !localappdata.empty?
+        path = path.gsub('%LOCALAPPDATA%', localappdata.tr('\\', '/').chomp('/'))
+      end
+      if path.start_with?('~/')
+        next unless home && !home.empty?
+        path = home.tr('\\', '/').chomp('/') + path[1..-1]
+      end
+
+      candidates = if path.end_with?('/*')
+        base = path.chomp('/*')
+        entries = begin
+          Dir.children(base) if File.directory?(base)
+        rescue SystemCallError
+          nil
+        end
+        if entries
+          entries.filter_map do |entry|
+            m = entry.match(/\A(\d+)\.(\d+)\.(\d+)\z/)
+            [[m[1].to_i, m[2].to_i, m[3].to_i], File.join(base, entry)] if m
+          end.sort_by(&:first).reverse.map(&:last)
+        else
+          []
+        end
+      else
+        [path]
+      end
+
+      found = candidates.find { |dir| valid_ndk_home?(dir) }
+      return found if found
+    end
+    nil
+  end
+
+  def valid_ndk_home?(dir)
+    prebuilt = File.join(dir, 'toolchains', 'llvm', 'prebuilt')
+    return false unless File.directory?(prebuilt)
+    hosts = begin
+      Dir.children(prebuilt)
+    rescue SystemCallError
+      []
+    end
+    return false if hosts.empty?
+    params[:sdk_version] || File.file?(File.join(dir, 'meta', 'platforms.json'))
+  end
+  private :find_default_ndk_home, :valid_ndk_home?
 
   def toolchain
     @toolchain ||= params.fetch(:toolchain){ DEFAULT_TOOLCHAIN }
