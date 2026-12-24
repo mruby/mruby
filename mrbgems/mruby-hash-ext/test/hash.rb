@@ -505,6 +505,13 @@ assert("Hash#transform_keys! keeps the default") do
   h.transform_keys! {|k| k.to_s}
   assert_equal({"a" => 1}, h)
   assert_equal([:b], h[:b])
+
+  # an overridden #default is not called
+  h = Class.new(Hash) { def default(key); key; end }.new
+  h[:a] = 1
+  h.transform_keys! {|k| k.to_s}
+  assert_equal(["a"], h.keys)
+  assert_equal(:b, h[:b])
 end
 
 assert("Hash#transform_values") do
