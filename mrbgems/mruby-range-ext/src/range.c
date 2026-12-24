@@ -1,6 +1,7 @@
 #include <mruby.h>
 #include <mruby/range.h>
 #include <mruby/class.h>
+#include <mruby/error.h>
 #include <mruby/numeric.h>
 #include <mruby/internal.h>
 
@@ -25,6 +26,12 @@ int_p(mrb_value v)
   return mrb_integer_p(v) || mrb_bigint_p(v);
 }
 
+static mrb_value
+call_max(mrb_state *mrb, void *range)
+{
+  return mrb_funcall_argv(mrb, *(mrb_value*)range, MRB_SYM(max), 0, NULL);
+}
+
 /* The last value of a Range that excludes its end, or nil when it has none
    to name: 1...5.0 and a Range of values without succ. */
 static mrb_value
@@ -33,10 +40,19 @@ last_value(mrb_state *mrb, mrb_value range)
   const struct RRange *r = mrb_range_ptr(mrb, range);
   mrb_value beg = RANGE_BEG(r), end = RANGE_END(r);
 
-  if ((mrb_nil_p(beg) || int_p(beg)) && int_p(end)) return mrb_num_sub(mrb, end, mrb_fixnum_value(1));
+  if ((mrb_nil_p(beg) || int_p(beg)) && int_p(end)) {
+    if (mrb_integer_p(end) && mrb_integer(end) == MRB_INT_MIN) return mrb_nil_value();
+    return mrb_num_sub(mrb, end, mrb_fixnum_value(1));
+  }
   if (!mrb_respond_to(mrb, beg, MRB_SYM(succ))) return mrb_nil_value();
   if (int_p(beg)) return mrb_nil_value();
-  return mrb_funcall_argv(mrb, range, MRB_SYM(max), 0, NULL);
+
+  /* a Range that cannot be walked has no last value */
+  mrb_bool error;
+  mrb_value max = mrb_protect_error(mrb, call_max, &range, &error);
+  if (!error) return max;
+  if (!mrb_obj_is_kind_of(mrb, max, E_TYPE_ERROR)) mrb_exc_raise(mrb, max);
+  return mrb_nil_value();
 }
 
 /* Whether every value `val` covers is covered by `r`, as CRuby decides it.

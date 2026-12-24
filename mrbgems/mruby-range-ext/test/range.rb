@@ -60,6 +60,21 @@ assert('Range#cover? with a Range that excludes an end past the receiver') do
   assert_false ("a"..."d").cover?("b"..."e")
 end
 
+assert('Range#cover? with a Range that has no last value to name') do
+  c = Class.new do
+    include Comparable
+    attr_reader :v
+    def initialize(v, error); @v = v; @error = error; end
+    def <=>(other); @v <=> other.v; end
+    def succ; raise @error; end
+  end
+  one, four, five = [1, 4, 5].map { |i| c.new(i, TypeError) }
+  assert_false (one..four).cover?(one...five)
+
+  one, four, five = [1, 4, 5].map { |i| c.new(i, ArgumentError) }
+  assert_raise(ArgumentError) { (one..four).cover?(one...five) }
+end
+
 assert('Range#cover? with a Range of bigints') do
   begin
     n = 1 << 70
