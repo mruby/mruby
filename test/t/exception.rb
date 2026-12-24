@@ -961,6 +961,23 @@ assert('Exception#cause stays off what every SystemStackError shares') do
   assert_nil e.cause
 end
 
+assert('SystemStackError keeps its message across GC') do
+  GC.start
+  2.times do
+    msg, frozen = 1.times do
+      begin
+        exc_cause_overflow
+      rescue SystemStackError => e
+        e.backtrace
+        break [e.message, e.message.frozen?]
+      end
+    end
+    assert_equal "stack level too deep", msg
+    assert_true frozen
+    GC.start
+  end
+end
+
 assert('Kernel#raise with cause: leaves a frozen exception as it is') do
   f = RuntimeError.new("f").freeze
   e = begin
