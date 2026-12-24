@@ -770,7 +770,9 @@ conf.cc.flags << '-fno-asynchronous-unwind-tables'
   method table, but more where an application links `libmruby.a` and uses
   a part of its C API.
 - `-fno-asynchronous-unwind-tables` leaves out the `.eh_frame` tables that
-  only debuggers, profilers and sanitizers read to walk the stack. Do not
+  only debuggers, profilers and sanitizers read to walk the stack. On
+  x86-64 Linux they are about 190 KB, a tenth of the `mruby` binary. A
+  bare-metal toolchain usually does not emit them for C at all. Do not
   use it with `conf.enable_cxx_abi`, which needs them to throw an exception
   through C frames, or on mingw-w64 targets, where `longjmp` uses them.
 
