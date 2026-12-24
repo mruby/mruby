@@ -738,6 +738,50 @@ assert('Array#== takes an element for equal to itself') do
   assert_equal(0, [never].index(never))
 end
 
+assert('Array#== leaves the answer to an object that has to_ary') do
+  list = Class.new do
+    def initialize(ary)
+      @ary = ary
+    end
+
+    def to_ary
+      raise "not to be called"
+    end
+
+    def ==(other)
+      @ary == other
+    end
+  end
+
+  assert_true([] == list.new([]))
+  assert_true([1, 2] == list.new([1, 2]))
+  assert_false([1, 2] == list.new([1]))
+  assert_false([1, 2] != list.new([1, 2]))
+  assert_true([[1]] == [list.new([1])])
+  assert_equal(1, [0, [1]].index(list.new([1])))
+  assert_false([1].eql?(list.new([1])))
+
+  # the answer is true or false, whatever the method gives
+  truthy = Class.new do
+    def to_ary; end
+    def ==(other) = :yes
+  end
+  assert_same(true, [1].__send__(:==, truthy.new))
+
+  # without to_ary the object is not asked
+  always = Class.new do
+    def ==(other) = true
+  end
+  assert_false([1] == always.new)
+
+  # an object that asks the array back gets an answer
+  back = Class.new do
+    def to_ary; end
+    def ==(other) = other == self
+  end
+  assert_false([1] == back.new)
+end
+
 assert('Array#eql?', '15.2.12.5.34') do
   a1 = [ 1, 2, 3 ]
   a2 = [ 1, 2, 3 ]

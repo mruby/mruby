@@ -2022,11 +2022,24 @@ ary_eq(mrb_state *mrb, mrb_value ary1, mrb_value ary2)
  *  of elements and if each element is equal to (according to
  *  Object.==) the corresponding element in the other array.
  *
+ *  An _other_ that is not an array but has `to_ary` is asked
+ *  `other == array` instead; `to_ary` itself is not called.
+ *
  */
 static mrb_value
 mrb_ary_eq(mrb_state *mrb, mrb_value ary1)
 {
   mrb_value ary2 = mrb_get_arg1(mrb);
+
+  if (!mrb_array_p(ary2)) {
+    if (!mrb_respond_to(mrb, ary2, MRB_SYM(to_ary))) return mrb_false_value();
+    /* when that `==` asks the array back, the pair is not equal */
+    if (MRB_RECURSIVE_BINARY_FUNC_P(mrb, MRB_OPSYM(eq), ary1, ary2)) {
+      return mrb_false_value();
+    }
+    return mrb_bool_value(mrb_equal(mrb, ary2, ary1));
+  }
+
   mrb_int n = ary_eq(mrb, ary1, ary2);
 
   if (n == 1) return mrb_true_value();
