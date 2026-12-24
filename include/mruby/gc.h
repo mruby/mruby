@@ -7,6 +7,7 @@
 #ifndef MRUBY_GC_H
 #define MRUBY_GC_H
 
+#include <stddef.h>
 #include "common.h"
 
 /**
@@ -84,6 +85,8 @@ typedef struct mrb_gc {
   size_t step_limit;               /* 0=unlimited, >0=absolute step cap */
   size_t malloc_increase;          /* malloc bytes since last GC cycle */
   size_t malloc_threshold;         /* 0=disabled, >0=bytes to trigger GC */
+  size_t ext_bytes;                /* live external bytes (mrb_gc_adjust_memory_usage) */
+  size_t ext_survived;             /* ext_bytes baseline after last full GC */
   mrb_int debt_limit;              /* 0=disabled; when auto_step off, force a
                                       sync step once gc_debt exceeds this */
 
@@ -123,6 +126,32 @@ typedef struct mrb_gc {
 
 MRB_API mrb_bool mrb_object_dead_p(mrb_state *mrb, struct RBasic *object);
 MRB_API int mrb_gc_add_region(mrb_state *mrb, void *start, size_t size);
+
+/* Adjust the count of externally allocated bytes whose lifetime is tied to
+ * GC-managed objects (such as an `RData` wrapping a GPU buffer, an `mmap`
+ * mapping, or a third-party C library allocation), modeled on CRuby's
+ * `rb_gc_adjust_memory_usage()`.
+ *
+ * - `diff > 0`: call *before* the external allocation so unreachable objects
+ *   can be reclaimed first. Adds `diff` to `gc.ext_bytes` (live external
+ *   bytes) and may run GC when `auto_step` is active, `gc.malloc_threshold > 0`,
+ *   and GC is enabled outside an active collection or iteration (under
+ *   `MRB_GC_STRESS` with `MRB_DEBUG`, it also runs a full GC like
+ *   `mrb_malloc()`). `GC.malloc_threshold = 0` disables collections triggered
+ *   here on the allocation path while still counting `ext_bytes`. Because this
+ *   is a scheduling signal rather than an out-of-memory hook, if the external
+ *   allocation fails, roll back the reservation with `-diff`, call
+ *   `mrb_full_gc(mrb)`, reserve `+diff` again, and retry once. In
+ *   scheduler-driven mode (`auto_step` off), it does not collect synchronously
+ *   (outside `MRB_GC_STRESS` debug builds) and instead arms
+ *   `mrb_gc_scheduler_pending()`.
+ * - `diff < 0`: call when the external memory is released, including from an
+ *   `RData` `dfree` callback or an explicit early-release method. It only
+ *   lowers `gc.ext_bytes` (clamped at 0, leaving `gc.malloc_increase`
+ *   untouched so sweep releases do not cancel concurrent mutator byte
+ *   pressure) and never runs GC.
+ * - `diff == 0`: no-op. */
+MRB_API void mrb_gc_adjust_memory_usage(mrb_state *mrb, ptrdiff_t diff);
 
 /* Task-scheduled GC control.
  *

@@ -281,6 +281,24 @@ mrb_static_assert(MRB_GC_RED <= GC_COLOR_MASK);
 static size_t incremental_gc_finish(mrb_state *mrb, mrb_gc *gc);
 static size_t incremental_gc_run(mrb_state *mrb, mrb_gc *gc);
 
+#if MRB_INT_MAX > SIZE_MAX
+# define GC_MALLOC_INCREASE_MAX SIZE_MAX
+#else
+# define GC_MALLOC_INCREASE_MAX ((size_t)MRB_INT_MAX)
+#endif
+
+static inline void
+gc_malloc_charge(mrb_gc *gc, size_t bytes)
+{
+  if (bytes >= GC_MALLOC_INCREASE_MAX ||
+      gc->malloc_increase > GC_MALLOC_INCREASE_MAX - bytes) {
+    gc->malloc_increase = GC_MALLOC_INCREASE_MAX;
+  }
+  else {
+    gc->malloc_increase += bytes;
+  }
+}
+
 MRB_API void*
 mrb_realloc_simple(mrb_state *mrb, void *p,  size_t len)
 {
@@ -320,7 +338,7 @@ mrb_realloc_simple(mrb_state *mrb, void *p,  size_t len)
   }
 
   if (p2 && len > 0) {
-    mrb->gc.malloc_increase += len;
+    gc_malloc_charge(&mrb->gc, len);
     if (p == NULL &&
         mrb->gc.malloc_threshold > 0 &&
         mrb->gc.malloc_increase >= mrb->gc.malloc_threshold &&
@@ -615,6 +633,28 @@ mrb_static_assert((intmax_t)(MRB_GC_MALLOC_THRESHOLD) >= 0
 #define is_generational(gc) ((gc)->generational)
 #define is_major_gc(gc) (is_generational(gc) && (gc)->full)
 #define is_minor_gc(gc) (is_generational(gc) && !(gc)->full)
+
+/* Live external-memory threshold for triggering a full GC: max(floor, 2 *
+   ext_survived).  The floor is 4 * malloc_threshold (64 MiB by default),
+   scaling by one malloc_threshold per 12 heap pages on large heaps up to a cap
+   of 16 * malloc_threshold (256 MiB by default) so scan cost stays bounded
+   without letting the floor itself exceed an embedded device's memory. */
+#define GC_EXT_LIVE_UNIT ((size_t)12 * MRB_HEAP_PAGE_SIZE)
+
+static size_t
+gc_ext_threshold(const mrb_gc *gc)
+{
+  size_t thresh = gc->malloc_threshold;
+  size_t ref_live = gc->live_after_mark ? gc->live_after_mark : gc->live;
+  size_t units = ref_live / GC_EXT_LIVE_UNIT;
+  size_t floor_bytes, doubled;
+
+  if (units < 4) units = 4;
+  else if (units > 16) units = 16;
+  floor_bytes = (thresh > SIZE_MAX / units) ? SIZE_MAX : thresh * units;
+  doubled = (gc->ext_survived > SIZE_MAX / 2) ? SIZE_MAX : gc->ext_survived * 2;
+  return (doubled > floor_bytes) ? doubled : floor_bytes;
+}
 
 void
 mrb_gc_init(mrb_state *mrb, mrb_gc *gc)
@@ -1992,6 +2032,37 @@ clear_all_old(mrb_state *mrb, mrb_gc *gc)
   gc->gray_rescan = NULL;
 }
 
+static void
+gc_cycle_reset(mrb_state *mrb, mrb_gc *gc)
+{
+  gc->malloc_increase = 0;
+  mrb_assert(gc->live >= gc->live_after_mark);
+  {
+    mrb_int credit = (mrb_int)((gc->live_after_mark/100) * gc->interval_ratio)
+                   - (mrb_int)gc->live_after_mark;
+    if (credit < (mrb_int)GC_STEP_SIZE) credit = (mrb_int)GC_STEP_SIZE;
+    gc->gc_debt = -credit;
+  }
+
+  if (is_major_gc(gc)) {
+    size_t threshold = gc->live_after_mark/100 * MAJOR_GC_INC_RATIO;
+
+    gc->full = FALSE;
+    if (threshold < MAJOR_GC_TOOMANY) {
+      gc->oldgen_threshold = threshold;
+    }
+    else {
+      /* too many objects allocated during incremental GC, */
+      /* instead of increasing threshold, invoke full GC. */
+      mrb_full_gc(mrb);
+    }
+  }
+  else if (is_minor_gc(gc) && gc->live > gc->oldgen_threshold) {
+    clear_all_old(mrb, gc);
+    gc->full = TRUE;
+  }
+}
+
 /* One unit of incremental GC progress plus the end-of-cycle bookkeeping.
    This is the body of the GC engine with no policy guard: callers decide
    whether it may run (mrb_incremental_gc honours disabled/auto_step;
@@ -2020,32 +2091,7 @@ incremental_gc_run(mrb_state *mrb, mrb_gc *gc)
   }
 
   if (gc->state == MRB_GC_STATE_ROOT) {
-    gc->malloc_increase = 0;
-    mrb_assert(gc->live >= gc->live_after_mark);
-    {
-      mrb_int credit = (mrb_int)((gc->live_after_mark/100) * gc->interval_ratio)
-                     - (mrb_int)gc->live_after_mark;
-      if (credit < (mrb_int)GC_STEP_SIZE) credit = (mrb_int)GC_STEP_SIZE;
-      gc->gc_debt = -credit;
-    }
-
-    if (is_major_gc(gc)) {
-      size_t threshold = gc->live_after_mark/100 * MAJOR_GC_INC_RATIO;
-
-      gc->full = FALSE;
-      if (threshold < MAJOR_GC_TOOMANY) {
-        gc->oldgen_threshold = threshold;
-      }
-      else {
-        /* too many objects allocated during incremental GC, */
-        /* instead of increasing threshold, invoke full GC. */
-        mrb_full_gc(mrb);
-      }
-    }
-    else if (is_minor_gc(gc) && gc->live > gc->oldgen_threshold) {
-      clear_all_old(mrb, gc);
-      gc->full = TRUE;
-    }
+    gc_cycle_reset(mrb, gc);
   }
 
   return work;
@@ -2124,6 +2170,7 @@ mrb_full_gc(mrb_state *mrb)
      just reclaimed still charged, and the next fresh allocation could cross
      the threshold on pressure that no longer exists. */
   gc->malloc_increase = 0;
+  gc->ext_survived = gc->ext_bytes;
   {
     mrb_int credit = (mrb_int)((gc->live_after_mark/100) * gc->interval_ratio)
                    - (mrb_int)gc->live_after_mark;
@@ -2149,6 +2196,91 @@ MRB_API void
 mrb_garbage_collect(mrb_state *mrb)
 {
   mrb_full_gc(mrb);
+}
+
+MRB_API void
+mrb_gc_adjust_memory_usage(mrb_state *mrb, ptrdiff_t diff)
+{
+  mrb_gc *gc = &mrb->gc;
+  size_t bytes, ext_thresh;
+
+  if (diff == 0) return;
+  if (diff < 0) {
+    bytes = (size_t)-(diff + 1) + 1;
+    gc->ext_bytes = (bytes >= gc->ext_bytes) ? 0 : gc->ext_bytes - bytes;
+    /* Follow live bytes down so a rolled-back reservation or released spike
+       does not leave the full-GC ceiling elevated. */
+    if (gc->ext_bytes < gc->ext_survived) {
+      gc->ext_survived = gc->ext_bytes;
+    }
+    return;
+  }
+
+  bytes = (size_t)diff;
+
+#if defined(MRB_GC_STRESS) && defined(MRB_DEBUG)
+  if (gc->heaps && !gc->collecting && gc->state != MRB_GC_STATE_SWEEP) {
+    mrb_full_gc(mrb);
+  }
+#endif
+
+  gc->ext_bytes = (gc->ext_bytes > SIZE_MAX - bytes) ? SIZE_MAX : gc->ext_bytes + bytes;
+
+  if (!gc->heaps || gc->collecting || gc->disabled || gc->iterating || !gc->auto_step) {
+    gc_malloc_charge(gc, bytes);
+    return;
+  }
+  if (gc->malloc_threshold == 0) {
+    return;
+  }
+
+  ext_thresh = gc_ext_threshold(gc);
+
+  if (is_minor_gc(gc)) {
+    mrb_bool ran_minor = FALSE;
+    gc_malloc_charge(gc, bytes);
+    if (gc->malloc_increase >= gc->malloc_threshold) {
+      gc->malloc_increase = 0;
+      mrb_incremental_gc(mrb);
+      ran_minor = TRUE;
+    }
+    if (gc->ext_bytes >= ext_thresh) {
+      if (!ran_minor && is_minor_gc(gc) && gc->state == MRB_GC_STATE_ROOT) {
+        gc->malloc_increase = 0;
+        mrb_incremental_gc(mrb);
+      }
+      if (gc->ext_bytes >= gc_ext_threshold(gc)) {
+        mrb_full_gc(mrb);
+      }
+    }
+  }
+  else {
+    /* Advance an active cycle or a small heap at malloc_threshold; on a large
+       heap at ROOT, let ext_bytes drive collection at ext_thresh without
+       leaving malloc_increase primed for the next small mrb_malloc(). */
+    if (gc->state != MRB_GC_STATE_ROOT || gc->live <= GC_EXT_LIVE_UNIT) {
+      gc_malloc_charge(gc, bytes);
+      if (gc->malloc_increase >= gc->malloc_threshold) {
+        gc->malloc_increase = 0;
+        mrb_incremental_gc(mrb);
+      }
+    }
+    if (gc->ext_bytes >= gc_ext_threshold(gc)) {
+      if (gc->state != MRB_GC_STATE_ROOT) {
+#ifdef MRB_GC_PROFILE
+        uint64_t prof_t0 = gc_prof_enter(gc, &gc->prof_sync);
+#endif
+        incremental_gc_finish(mrb, gc);
+        gc_cycle_reset(mrb, gc);
+#ifdef MRB_GC_PROFILE
+        gc_prof_leave(gc, prof_t0);
+#endif
+      }
+      if (gc->ext_bytes >= gc_ext_threshold(gc)) {
+        mrb_full_gc(mrb);
+      }
+    }
+  }
 }
 
 /*
@@ -2389,12 +2521,13 @@ gc_step_limit_set(mrb_state *mrb, mrb_value obj)
  *  incremental GC cycle (0 = disabled, default MRB_GC_MALLOC_THRESHOLD).
  *  Unlike GC.debt (which counts objects), this catches workloads that
  *  allocate few but large malloc-backed payloads (long String/Array
- *  buffers). The ordinary allocation path triggers GC.start's incremental
- *  counterpart once malloc growth reaches this threshold, even in stock
- *  auto_step mode. mruby-task's GC.scheduler_driven does not read the
- *  threshold at all: any byte growth is reason enough to spend idle time
- *  stepping, so 0 stops byte growth from driving collection here but not
- *  there.
+ *  buffers) or report external memory via mrb_gc_adjust_memory_usage().
+ *  The ordinary allocation path triggers GC once byte growth reaches this
+ *  threshold (and scales the full-GC floor for external memory from it),
+ *  even in stock auto_step mode. Setting 0 stops byte growth (including
+ *  mrb_gc_adjust_memory_usage()) from driving collection on the allocation
+ *  path, while mruby-task's GC.scheduler_driven still steps on any byte
+ *  growth during idle time.
  */
 static mrb_value
 gc_malloc_threshold_get(mrb_state *mrb, mrb_value obj)

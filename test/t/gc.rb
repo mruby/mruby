@@ -23,6 +23,48 @@ assert('GC heap region smaller than the alignment padding') do
   assert_equal 0, __gc_add_region_undersized
 end
 
+assert('mrb_gc_adjust_memory_usage C invariants') do
+  assert_equal 0, __gc_adjust_memory_usage_c_invariants
+end
+
+assert('mrb_gc_adjust_memory_usage reclaims unreachable RData including promoted old buffers') do
+  origin_thresh = GC.malloc_threshold
+  origin_mode = GC.generational_mode
+  origin_step = GC.step_ratio
+  begin
+    keep = Array.new(2000) { Object.new }
+    [true, false].each do |gen|
+      GC.generational_mode = gen
+      GC.step_ratio = 1000
+      GC.malloc_threshold = 4096
+      GC.start
+      __gc_ext_alloc_reset
+
+      # 128 wrappers are well below the ~2000-object gc_debt credit and the
+      # major-GC object threshold.  Holding `prev` across one iteration lets a
+      # subset of wrappers survive a minor GC into the old generation before
+      # becoming unreachable, exercising both minor/incremental steps and the
+      # live-external-bytes full-GC trigger.
+      prev = nil
+      128.times do
+        cur = __gc_ext_alloc_make(1024)
+        prev = cur
+        nil
+      end
+      prev = nil
+
+      assert_operator __gc_ext_alloc_freed, :>, 0
+      assert_operator __gc_ext_live_bytes, :<=, 4 * 4096
+    end
+    assert_equal 2000, keep.size
+  ensure
+    GC.step_ratio = origin_step
+    GC.malloc_threshold = origin_thresh
+    GC.generational_mode = origin_mode
+    GC.start
+  end
+end
+
 assert('GC.interval_ratio=') do
   origin = GC.interval_ratio
   begin

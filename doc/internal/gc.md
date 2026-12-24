@@ -351,6 +351,22 @@ yet stored the new pointer, so marking in that window would walk
 freed memory. Byte pressure from reallocs is not lost, it fires
 at the next fresh allocation.
 
+C extensions that wrap memory allocated outside `mrb_realloc()`
+(such as `mmap`, `posix_memalign`, GPU/DMA buffers, or third-party
+C libraries) report external byte lifetimes through
+`mrb_gc_adjust_memory_usage(mrb, diff)` (`mruby/gc.h`). A positive
+`diff` (called before the external allocation) adds to `gc->ext_bytes`
+and, when `GC.malloc_threshold` is non-zero and `auto_step` is on,
+runs a minor GC first in generational mode at `malloc_threshold`
+before checking whether surviving plus pending `ext_bytes` still
+reaches the full-GC ceiling (`max(floor, 2 * gc->ext_survived)`, where
+`floor` is `4 * malloc_threshold` up to 48 heap pages and scales up to
+`16 * malloc_threshold` on larger heaps). With `auto_step` off, it
+arms `mrb_gc_scheduler_pending()` via `gc->malloc_increase` instead.
+A negative `diff` (including from `dfree`) lowers `gc->ext_bytes` (and
+`gc->ext_survived` with it) without touching `malloc_increase` or
+invoking GC.
+
 ### Manual
 
 ```c

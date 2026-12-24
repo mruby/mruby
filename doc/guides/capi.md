@@ -394,8 +394,27 @@ mrb_define_method(mrb, point, "x", point_x, MRB_ARGS_NONE());
 from inside GC sweep; allocating Ruby objects, calling
 `mrb_funcall`, `mrb_yield`, raising exceptions, or otherwise
 re-entering the VM can trigger a recursive GC that revisits the
-same object and causes double-free. Keep `dfree` to `mrb_free` /
-plain C cleanup of the wrapped data only.
+same object and causes double-free. Keep `dfree` to `mrb_free`,
+`mrb_gc_adjust_memory_usage` with a negative delta, and plain C
+cleanup of the wrapped data only.
+
+When an `RData` owns a large resource allocated outside `mrb_malloc()`
+(for example via a third-party C library, `mmap`, or a GPU/device API),
+report its byte lifetime with `mrb_gc_adjust_memory_usage(mrb, diff)`
+(`#include <mruby/gc.h>`):
+
+1. Call `mrb_gc_adjust_memory_usage(mrb, (ptrdiff_t)bytes)` (for
+   `bytes <= PTRDIFF_MAX`) *before* allocating the external resource so
+   unreachable objects can be reclaimed first (`GC.malloc_threshold = 0`
+   disables allocation-path collections here while still counting bytes).
+2. Because this is a scheduling signal rather than an out-of-memory
+   handler, if the external allocation fails, roll back the reservation
+   with `mrb_gc_adjust_memory_usage(mrb, -(ptrdiff_t)bytes)`, run
+   `mrb_full_gc(mrb)`, reserve `+(ptrdiff_t)bytes` again, and retry once.
+3. Call `mrb_gc_adjust_memory_usage(mrb, -(ptrdiff_t)bytes)` when the
+   resource is released in `dfree` (or in an explicit `close`/`release`
+   method, clearing the size/pointer so `dfree` does not subtract twice).
+   A negative `diff` only lowers the live-bytes counter and never runs GC.
 
 ## Exception Handling
 
