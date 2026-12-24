@@ -970,3 +970,8 @@ assert("Set#flatten keeps a nested set alive while an element's #hash runs") do
   e.outer = outer
   assert_equal 21, outer.flatten.size
 end
+
+assert("Set#inspect overridden with super") do
+  c = Class.new(Set) { def inspect; "<#{super}>"; end }
+  assert_include c.new([1]).inspect, "[1]>"
+end

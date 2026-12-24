@@ -690,3 +690,8 @@ assert("Struct#each, #each_pair and #select return an Enumerator without a block
   assert_equal [[:a, 1], [:b, 2]], s.each_pair.to_a
   assert_equal [2], s.select.each { |v| v > 1 }
 end
+
+assert('Struct#inspect overridden with super') do
+  c = Struct.new(:a) { def inspect; "<#{super}>"; end }
+  assert_equal "<#<struct a=1>>", c.new(1).inspect
+end

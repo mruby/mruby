@@ -1524,3 +1524,34 @@ assert('Hash#select and Hash#reject keep compare_by_identity') do
   assert_equal 2, h.reject { false }.size
   assert_false({"a" => 1}.select { true }.compare_by_identity?)
 end
+
+assert('Hash#inspect overridden with super') do
+  c = Class.new(Hash) { def inspect; "<1 #{super}>"; end }
+  d = Class.new(c) { def inspect; "<2 #{super}>"; end }
+  h = c.new
+  assert_equal "<1 {}>", h.inspect
+  h[:a] = 1
+  assert_equal "<1 {a: 1}>", h.inspect
+  h[:a] = h
+  assert_equal "<1 {a: <1 {...}>}>", h.inspect
+
+  h = d.new
+  h[:a] = 1
+  assert_equal "<2 <1 {a: 1}>>", h.inspect
+end
+
+assert('Hash#== and #eql? overridden twice with super') do
+  c = Class.new(Hash) do
+    def ==(other); super; end
+    def eql?(other); super; end
+  end
+  d = Class.new(c) do
+    def ==(other); super; end
+    def eql?(other); super; end
+  end
+  a, b = d.new, d.new
+  a[1] = 1
+  b[1] = 2
+  assert_false a == b
+  assert_false a.eql?(b)
+end
