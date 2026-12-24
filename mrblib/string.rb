@@ -65,7 +65,7 @@ class String
     else
       sep_len = separator.bytesize
       crlf = chomp && separator == "\n"
-      while (pointer = string.byteindex(separator, start))
+      while (pointer = string.__byteindex_unchecked(separator, start))
         line_end = pointer
         pointer += sep_len
         if chomp
@@ -101,7 +101,7 @@ class String
     end
     offset = 0
     result = []
-    while found = self.byteindex(pattern, offset)
+    while found = self.__byteindex_unchecked(pattern, offset)
       result << self.byteslice(offset, found - offset)
       offset = found + plen
       result << if block
