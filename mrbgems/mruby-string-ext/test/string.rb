@@ -1705,6 +1705,12 @@ assert('String#delete_prefix and #delete_suffix around a multibyte character') d
   assert_equal "あ", "あい".delete_suffix!("い")
 end
 
+assert('String#sub! and #gsub! find what #sub and #gsub find') do
+  # a byte string matches inside a character
+  assert_equal "あ".sub("\x81".b, "x"), "あ".dup.sub!("\x81".b, "x")
+  assert_equal "あ".gsub("\x82".b, "x"), "あ".dup.gsub!("\x82".b, "x")
+end
+
 assert('String#+@') do
   a = +"abc"
   assert_false(a.frozen?)
