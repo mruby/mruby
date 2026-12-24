@@ -902,6 +902,38 @@ assert("Enumerable#to_set") do
   assert_kind_of Set, [].to_set
 end
 
+assert("Set takes values yielded together for one element") do
+  c = Class.new do
+    include Enumerable
+    def each
+      yield 1, 2
+      yield 3
+      yield
+      yield [4]
+      self
+    end
+  end
+  e = c.new
+  all = Set[[1, 2], 3, nil, [4]]
+
+  assert_equal all, Set.new(e)
+  assert_equal all, e.to_set
+  assert_equal Set[["a", 0], ["b", 1]], %w[a b].each_with_index.to_set
+  assert_equal Set[["a", 0]], Set.new(["a"].each_with_index)
+
+  assert_equal Set[[[1, 2]], [3], [nil], [[4]]], Set.new(e) { |x| [x] }
+  assert_equal Set["a0", "b1"], %w[a b].each_with_index.to_set { |s, i| "#{s}#{i}" }
+  assert_equal Set[[["a", 0]]], ["a"].each_with_index.to_set(&->(x) { [x] })
+
+  assert_equal Set[9, [1, 2], 3, nil, [4]], Set[9].merge(e)
+  assert_equal all, Set[9].replace(e)
+  assert_equal Set[1], Set[1, 3, [1, 2]].subtract(e)
+  assert_equal Set[3, [1, 2]], Set[1, 3, [1, 2]] & e
+  assert_equal Set[1, [1, 2], 3, nil, [4]], Set[1] | e
+  assert_equal Set[1], Set[1, 3, [1, 2]] - e
+  assert_equal Set[1, nil, [4]], Set[1, 3, [1, 2]] ^ e
+end
+
 assert("Set#to_set") do
   s = Set[1, 2]
   assert_same s, s.to_set
