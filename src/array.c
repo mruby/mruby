@@ -571,10 +571,13 @@ mrb_ary_concat_m(mrb_state *mrb, mrb_value self)
   for (int i=0; i<len; i++) {
     mrb_ensure_array_type(mrb, args[i]);
   }
-  if (len == 1) {
+  if (len == 0) {
+    ary_modify_check(mrb, mrb_ary_ptr(self));
+  }
+  else if (len == 1) {
     mrb_ary_concat(mrb, self, args[0]);
   }
-  else if (len > 1) {
+  else {
     /* collect them first; `self` can be among them, and is added as it was */
     mrb_value ary = mrb_ary_new(mrb);
     for (int i=0; i<len; i++) {
