@@ -110,8 +110,8 @@ class String
         self.__sub_replace(replace, pattern, found)
       end
       if plen == 0
-        # step over one character (4 bytes hold any)
-        char = self.byteslice(offset, 4)[0]
+        # step over one character (4 bytes hold any; nil if the block shortened self)
+        char = self.byteslice(offset, 4).to_s[0]
         break unless char
         result << char
         offset += char.bytesize
