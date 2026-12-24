@@ -2511,6 +2511,19 @@ mrb_hash_except_keys(mrb_state *mrb, mrb_value hash)
   return result;
 }
 
+/* whether `name: value` is a valid hash entry without quoting `name`; bytes
+   outside ASCII are taken for letters, as the compiler does */
+static mrb_bool
+sym_key_bare_p(const char *name, mrb_int len)
+{
+  mrb_int i = 0;
+
+  if (len == 0 || ISDIGIT(name[0])) return FALSE;
+  while (i < len && (ISALNUM(name[i]) || name[i] == '_' || !ISASCII(name[i]))) i++;
+  if (i > 0 && i == len-1 && (name[i] == '?' || name[i] == '!')) i++;
+  return i == len;
+}
+
 /*
  * call-seq:
  *    hash.to_s    -> string
@@ -2537,7 +2550,11 @@ mrb_hash_to_s(mrb_state *mrb, mrb_value self)
     mrb_value stored = entry->key;
     if (i++ > 0) mrb_str_cat_lit(mrb, ret, ", ");
     if (mrb_symbol_p(stored)) {
-      mrb_str_cat_str(mrb, ret, mrb_obj_as_string(mrb, stored));
+      mrb_value name = mrb_sym_str(mrb, mrb_symbol(stored));
+      if (!sym_key_bare_p(RSTRING_PTR(name), RSTRING_LEN(name))) {
+        name = mrb_str_inspect(mrb, name);
+      }
+      mrb_str_cat_str(mrb, ret, name);
       mrb_gc_arena_restore(mrb, ai);
       mrb_str_cat_lit(mrb, ret, ": ");
     }

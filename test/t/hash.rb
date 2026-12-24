@@ -924,6 +924,19 @@ end
   end
 end
 
+assert('Hash#inspect with symbol keys that need quotes') do
+  %i[a A _a a1 a? A? a! if nil].each do |key|
+    assert_equal("{#{key}: 1}", {key => 1}.inspect)
+  end
+
+  ["", "a b", "a-b", "9", "a=", "a?=", "?", "+", "!", "==", "[]", "@a", "@@a", "$a"].each do |name|
+    assert_equal("{\"#{name}\": 1}", {name.to_sym => 1}.inspect)
+  end
+
+  assert_equal('{"a\nb": 1, "a\"b": 2, "a\x00b": 3}', {"a\nb": 1, "a\"b": 2, "a\0b": 3}.inspect)
+  assert_equal("{\u3042: 1}", {"\u3042": 1}.inspect)
+end
+
 assert('Hash#rehash') do
   cls = Class.new(Hash){attr_accessor :foo}
   [ar_entries, ht_entries].each do |entries|
