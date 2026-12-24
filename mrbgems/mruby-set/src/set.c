@@ -87,8 +87,32 @@ kset_equal_value(mrb_state *mrb, mrb_value a, mrb_value b)
 
 KHASH_DEFINE(set_val, mrb_value, char, FALSE, kset_hash_value, kset_equal_value)
 
-#define KSET_INITIAL_SIZE 4
 #define GOLDEN_RATIO_PRIME 0x9e3779b97f4a7c15ULL
+
+/* The same table for a Set that compares by identity, which calls nothing.
+   It shares the struct and the layout with set_val, so only the functions
+   that hash or compare an element differ. */
+static inline khint_t
+kset_hash_identity(mrb_state *mrb, mrb_value key)
+{
+  (void)mrb;
+  /* the object, as mrb_obj_eq() tells objects apart; an id is an address
+     more often than not, whose low bits say little */
+  return (khint_t)(((uint64_t)mrb_obj_id(key) * GOLDEN_RATIO_PRIME) >> 32);
+}
+
+#define kh_set_id_t kh_set_val_t
+#define kh_keys_set_id kh_keys_set_val
+#define kh_vals_set_id kh_vals_set_val
+#define kh_flags_set_id kh_flags_set_val
+KH_FUNC_SCOPE khint_t kh_put_set_id(mrb_state *mrb, kh_set_id_t *h, mrb_value key, int *ret);
+KH_FUNC_SCOPE void kh_resize_set_id(mrb_state *mrb, kh_set_id_t *h, khint_t new_n_buckets);
+KH_FUNC_SCOPE void kh_init_data_set_id(mrb_state *mrb, kh_set_id_t *h, khint_t size);
+KH_FUNC_SCOPE void kh_destroy_data_set_id(mrb_state *mrb, kh_set_id_t *h);
+KH_FUNC_SCOPE void kh_replace_set_id(mrb_state *mrb, kh_set_id_t *dst, const kh_set_id_t *src);
+KHASH_DEFINE(set_id, mrb_value, char, FALSE, kset_hash_identity, mrb_obj_eq)
+
+#define KSET_INITIAL_SIZE 4
 
 /* Compatibility layer and type definitions */
 typedef kh_set_val_t kset_t;
@@ -99,10 +123,7 @@ typedef khint_t kset_iter_t;
 #define kset_init_data(mrb, s, sz) kh_init_data(set_val, mrb, s, sz)
 #define kset_destroy_data(mrb, s) kh_destroy_data(set_val, mrb, s)
 #define kset_clear(mrb, s) kh_clear(set_val, mrb, s)
-#define kset_resize(mrb, s, sz) kh_resize(set_val, mrb, s, sz)
-#define kset_put(mrb, s, k) kh_put(set_val, mrb, s, k)
-#define kset_put2(mrb, s, k, r) kh_put2(set_val, mrb, s, k, r)
-#define kset_get(mrb, s, k) kh_get(set_val, mrb, s, k)
+#define kset_put(mrb, s, k) kset_put2(mrb, s, k, NULL)
 #define kset_del(mrb, s, k) kh_del(set_val, mrb, s, k)
 #define kset_exist(s, k) kh_exist(set_val, s, k)
 #define kset_key(s, k) kh_key(set_val, s, k)
@@ -145,6 +166,67 @@ set_get_kset_mut(mrb_state *mrb, mrb_value self)
 
 /* Get RSet pointer from embedded kset_t pointer */
 #define kset_to_rset(kset) ((struct RBasic*)((char*)(kset) - offsetof(struct RSet, set)))
+
+/* Flag of a Set that compares its elements by identity */
+#define MRB_SET_COMPARE_BY_IDENTITY (1 << 0)
+#define kset_identity_p(s) ((mrb_bool)((kset_to_rset(s)->flags & MRB_SET_COMPARE_BY_IDENTITY) != 0))
+
+/* The operations that hash or compare; every kset_t is one inside a Set */
+static kset_iter_t
+kset_get(mrb_state *mrb, kset_t *set, mrb_value key)
+{
+  if (kset_identity_p(set)) return kh_get(set_id, mrb, set, key);
+  return kh_get(set_val, mrb, set, key);
+}
+
+static kset_iter_t
+kset_put2(mrb_state *mrb, kset_t *set, mrb_value key, int *ret)
+{
+  if (kset_identity_p(set)) return kh_put2(set_id, mrb, set, key, ret);
+  return kh_put2(set_val, mrb, set, key, ret);
+}
+
+static void
+kset_resize(mrb_state *mrb, kset_t *set, khint_t size)
+{
+  if (kset_identity_p(set)) kh_resize(set_id, mrb, set, size);
+  else kh_resize(set_val, mrb, set, size);
+}
+
+/* Make a set compare by identity, or by #eql? again. The table is a new one
+   where it has elements, so that an operation whose callback comes here
+   finds it modified (see KHASH_CHECK_MODIFIED). */
+static void
+kset_compare_as(mrb_state *mrb, kset_t *set, mrb_bool identity)
+{
+  if (identity == kset_identity_p(set)) return;
+  if (!kset_is_uninitialized(set) && (set->n_buckets > 0 || set->size > 0)) {
+    if (!identity) {
+      kh_resize(set_val, mrb, set, set->n_buckets);
+    }
+    else if (set->n_buckets > 0) {
+      kh_resize(set_id, mrb, set, set->n_buckets);
+    }
+    else {
+      /* a small table is searched in order: a copy will do */
+      kset_t copy = { NULL, 0, 0 };
+      kh_replace(set_val, mrb, &copy, set);
+      kset_destroy_data(mrb, set);
+      *set = copy;
+    }
+  }
+  if (identity) kset_to_rset(set)->flags |= MRB_SET_COMPARE_BY_IDENTITY;
+  else kset_to_rset(set)->flags &= ~MRB_SET_COMPARE_BY_IDENTITY;
+}
+
+/* A new empty Set of the class of self that compares as self does */
+static mrb_value
+set_new_like(mrb_state *mrb, mrb_value self)
+{
+  mrb_value obj = mrb_obj_new(mrb, mrb_obj_class(mrb, self), 0, NULL);
+  kset_compare_as(mrb, set_get_kset(mrb, obj), kset_identity_p(set_get_kset(mrb, self)));
+  return obj;
+}
 
 /* Copy all elements from src to dst (merge operation) */
 static void
@@ -267,6 +349,7 @@ set_init_copy(mrb_state *mrb, mrb_value self)
   set_ensure_initialized(mrb, orig_set);
 
   kset_t *self_set = set_get_kset(mrb, self);
+  mrb_bool identity = kset_identity_p(orig_set);
   /* Free existing data if already initialized (for replace semantics) */
   if (!kset_is_uninitialized(self_set)) {
     kset_destroy_data(mrb, self_set);
@@ -277,6 +360,9 @@ set_init_copy(mrb_state *mrb, mrb_value self)
   if (!kset_is_empty(orig_set)) {
     kh_replace(set_val, mrb, self_set, orig_set);
   }
+  /* the table is hashed the way of the original */
+  if (identity) mrb_basic_ptr(self)->flags |= MRB_SET_COMPARE_BY_IDENTITY;
+  else mrb_basic_ptr(self)->flags &= ~MRB_SET_COMPARE_BY_IDENTITY;
   /* the elements came in by a copy, past the barrier on each insert */
   mrb_write_barrier(mrb, mrb_basic_ptr(self));
 
@@ -597,7 +683,7 @@ set_core_intersection(mrb_state *mrb, mrb_value self)
   }
 
   /* Create a new empty set of the same class as self */
-  mrb_value result = mrb_obj_new(mrb, mrb_obj_class(mrb, self), 0, NULL);
+  mrb_value result = set_new_like(mrb, self);
   kset_t *result_set = set_get_kset(mrb, result);
 
   kset_t *self_set = set_get_kset(mrb, self);
@@ -639,7 +725,13 @@ set_core_xor(mrb_state *mrb, mrb_value self)
     return mrb_nil_value();
   }
 
-  mrb_value result = mrb_obj_new(mrb, mrb_obj_class(mrb, self), 0, NULL);
+  /* each lookup below goes by the set it is made in, so the two have to
+     compare alike; the caller makes such a set out of other */
+  if (kset_identity_p(set_get_kset(mrb, self)) != kset_identity_p(set_get_kset(mrb, other))) {
+    return mrb_nil_value();
+  }
+
+  mrb_value result = set_new_like(mrb, self);
   kset_t *result_set = set_get_kset(mrb, result);
   kset_t *self_set, *other_set;
 
@@ -730,6 +822,11 @@ set_equal(mrb_state *mrb, mrb_value self)
 
   /* Fast path: different sizes */
   if (kset_size(self_set) != kset_size(other_set)) {
+    return mrb_false_value();
+  }
+
+  /* One compares by identity and the other does not */
+  if (kset_identity_p(self_set) != kset_identity_p(other_set)) {
     return mrb_false_value();
   }
 
@@ -1241,6 +1338,53 @@ set_reset(mrb_state *mrb, mrb_value self)
 }
 
 /*
+ * Make a set compare as another one does; what is not a Set leaves it as
+ * it is.
+ * This is an internal method that will be called from Ruby
+ */
+static mrb_value
+set_core_compare_like(mrb_state *mrb, mrb_value self)
+{
+  mrb_value other = mrb_get_arg1(mrb);
+  kset_t *set = set_get_kset_mut(mrb, self);
+
+  if (set_is_set(other)) {
+    kset_compare_as(mrb, set, kset_identity_p(set_get_kset(mrb, other)));
+  }
+  return self;
+}
+
+/*
+ * call-seq:
+ *   set.compare_by_identity -> self
+ *
+ * Makes the set compare its elements by their identity, so that two
+ * elements are the same only when they are the same object.
+ */
+static mrb_value
+set_compare_by_identity(mrb_state *mrb, mrb_value self)
+{
+  kset_t *set = set_get_kset(mrb, self);
+  set_ensure_initialized(mrb, set);
+  if (kset_identity_p(set)) return self;
+  mrb_check_frozen_value(mrb, self);
+  kset_compare_as(mrb, set, TRUE);
+  return self;
+}
+
+/*
+ * call-seq:
+ *   set.compare_by_identity? -> true or false
+ *
+ * Returns true if the set compares its elements by their identity.
+ */
+static mrb_value
+set_compare_by_identity_p(mrb_state *mrb, mrb_value self)
+{
+  return mrb_bool_value(kset_identity_p(set_get_kset(mrb, self)));
+}
+
+/*
  * call-seq:
  *   set.add_all(*objects) -> self
  *
@@ -1372,7 +1516,7 @@ set_flatten(mrb_state *mrb, mrb_value self)
 
   /* Fast path for empty sets */
   if (kset_is_empty(self_set)) {
-    return mrb_obj_new(mrb, mrb_obj_class(mrb, self), 0, NULL);
+    return set_new_like(mrb, self);
   }
 
   /* Fast path: check if there are any nested sets */
@@ -1381,7 +1525,7 @@ set_flatten(mrb_state *mrb, mrb_value self)
   }
 
   /* Create a new set and flatten into it */
-  mrb_value result = mrb_obj_new(mrb, mrb_obj_class(mrb, self), 0, NULL);
+  mrb_value result = set_new_like(mrb, self);
   kset_t *result_set = set_get_kset(mrb, result);
 
   set_do_flatten(mrb, result_set, self_set);
@@ -1412,10 +1556,12 @@ set_flatten_bang(mrb_state *mrb, mrb_value self)
   mrb_check_frozen_value(mrb, self);
 
   /* Create a temporary set to flatten into (GC-protected) */
-  mrb_value temp = mrb_obj_new(mrb, mrb_obj_class(mrb, self), 0, NULL);
+  mrb_value temp = set_new_like(mrb, self);
   kset_t *temp_set = set_get_kset(mrb, temp);
 
   set_do_flatten(mrb, temp_set, self_set);
+  /* a callback may have changed how self compares */
+  kset_compare_as(mrb, temp_set, kset_identity_p(self_set));
 
   /* Swap the data between self and temp */
   kset_t temp_data = *self_set;
@@ -1560,6 +1706,9 @@ static const mrb_mt_entry set_rom_entries[] = {
   MRB_MT_ENTRY(set_inspect,           MRB_SYM(inspect),        MRB_ARGS_NONE()),
   MRB_MT_ENTRY(set_inspect,           MRB_SYM(to_s),           MRB_ARGS_NONE()),
   MRB_MT_ENTRY(set_reset,             MRB_SYM(reset),          MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(set_core_compare_like, MRB_SYM(__compare_like), MRB_ARGS_REQ(1)),
+  MRB_MT_ENTRY(set_compare_by_identity, MRB_SYM(compare_by_identity), MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(set_compare_by_identity_p, MRB_SYM_Q(compare_by_identity), MRB_ARGS_NONE()),
   MRB_MT_ENTRY(set_add_all,           MRB_SYM(add_all), MRB_ARGS_ANY()),
   MRB_MT_ENTRY(set_delete_all,        MRB_SYM(delete_all), MRB_ARGS_ANY()),
   MRB_MT_ENTRY(set_include_all_p,     MRB_SYM_Q(include_all), MRB_ARGS_ANY()),

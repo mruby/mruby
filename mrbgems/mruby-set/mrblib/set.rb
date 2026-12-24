@@ -63,6 +63,7 @@ class Set
   #
   def replace(enum)
     clear
+    __compare_like(enum)
     merge(enum)
   end
 
@@ -96,6 +97,7 @@ class Set
   def intersection(enum)
     __intersection(enum) || begin
       n = Set.new
+      n.__compare_like(self)
       __do_with_enum(enum) {|o| n.add(o) if include?(o) }
       n
     end
@@ -159,7 +161,9 @@ class Set
   #
   def ^(enum)
     __xor(enum) || begin
-      s2 = Set.new(enum)
+      s2 = Set.new
+      s2.__compare_like(self)
+      s2.merge(enum)
       (self | s2) - (self & s2)
     end
   end
@@ -236,6 +240,7 @@ class Set
   def collect!
     return to_enum(:collect!) unless block_given?
     set = self.class.new
+    set.__compare_like(self)
     each { set << yield(_1) }
     replace(set)
   end
@@ -299,7 +304,11 @@ class Set
     h = {}
     each {|i|
       x = yield(i)
-      (h[x] ||= self.class.new).add(i)
+      unless set = h[x]
+        h[x] = set = self.class.new
+        set.__compare_like(self)
+      end
+      set.add(i)
     }
     h
   end

@@ -244,6 +244,7 @@ Here's a list of commonly used methods available in `mruby-set`:
 - `join(separator = nil)`
 - `inspect`, `to_s`
 - `flatten`, `flatten!`
+- `compare_by_identity`, `compare_by_identity?`
 - `to_set`, and `Enumerable#to_set`
 
 ## Limitations

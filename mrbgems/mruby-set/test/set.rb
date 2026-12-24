@@ -1007,3 +1007,196 @@ assert("Set#inspect overridden with super") do
   c = Class.new(Set) { def inspect; "<#{super}>"; end }
   assert_include c.new([1]).inspect, "[1]>"
 end
+
+assert('Set#compare_by_identity') do
+  a = [1]
+  b = [1]
+  s = Set.new
+  assert_false s.compare_by_identity?
+  assert_same s, s.compare_by_identity
+  assert_true s.compare_by_identity?
+
+  s << a << b << a
+  assert_equal 2, s.size
+  assert_true s.include?(a)
+  assert_true s.include?(b)
+  assert_false s.include?([1])
+  assert_nil s.add?(a)
+  assert_nil s.delete?([1])
+  s.delete(a)
+  assert_equal 1, s.size
+  assert_true s.to_a[0].equal?(b)
+
+  # elements already there are kept
+  s = Set[a, 1, :b]
+  s.compare_by_identity
+  assert_equal 3, s.size
+  assert_true s.include?(a)
+  assert_true s.include?(1)
+  assert_true s.include?(:b)
+  assert_false s.include?(b)
+end
+
+assert('Set#compare_by_identity with many elements') do
+  keys = (0...50).map { "k".dup }
+  s = Set.new.compare_by_identity
+  2.times { keys.each { |k| s << k } }
+  assert_equal 50, s.size
+  assert_true keys.all? { |k| s.include?(k) }
+  assert_false s.include?("k".dup)
+  keys.each_with_index { |k, i| s.delete(k) if i % 2 == 0 }
+  assert_equal 25, s.size
+  s.reset
+  assert_equal 25, s.size
+  assert_true s.include?(keys[1])
+  assert_false s.include?(keys[0])
+
+  # a table that is already hashed is hashed anew
+  arys = (0...50).map { |i| [i] }
+  s = Set.new(arys).compare_by_identity
+  assert_equal 50, s.size
+  assert_true arys.all? { |k| s.include?(k) }
+  assert_false s.include?([1])
+end
+
+assert('Set#compare_by_identity does not call #hash and #eql?') do
+  c = Class.new do
+    def hash; raise "hash"; end
+    def eql?(other); raise "eql?"; end
+  end
+  objs = (0...20).map { c.new }
+  s = Set.new.compare_by_identity
+  objs.each { |o| s << o }
+  assert_equal 20, s.size
+  assert_true objs.all? { |o| s.include?(o) }
+end
+
+assert('Set#compare_by_identity on a frozen set') do
+  assert_raise(FrozenError) { Set[1].freeze.compare_by_identity }
+  s = Set[1].compare_by_identity.freeze
+  assert_same s, s.compare_by_identity
+end
+
+assert('Set#compare_by_identity and the sets made from one') do
+  a = [1]
+  b = [1]
+  s = Set.new.compare_by_identity
+  s << a << b
+  n = Set[[1]]
+
+  assert_true s.dup.compare_by_identity?
+  assert_equal 2, s.dup.size
+  assert_true s.clone.compare_by_identity?
+  assert_false Set.new(s).compare_by_identity?
+  assert_equal 1, Set.new(s).size
+  assert_true s.dup.clear.compare_by_identity?
+
+  # the receiver decides, for a set and for another enumerable
+  [n, n.to_a].each do |other|
+    assert_equal [3, true], (r = s | other; [r.size, r.compare_by_identity?])
+    assert_equal [0, true], (r = s & other; [r.size, r.compare_by_identity?])
+    assert_equal [2, true], (r = s - other; [r.size, r.compare_by_identity?])
+    assert_equal [3, true], (r = s ^ other; [r.size, r.compare_by_identity?])
+  end
+  assert_equal [1, false], (r = n | s; [r.size, r.compare_by_identity?])
+  assert_false((n & s).compare_by_identity?)
+  assert_equal [0, false], (r = n - s; [r.size, r.compare_by_identity?])
+  assert_false((n ^ s).compare_by_identity?)
+  assert_equal [2, true], (r = s ^ Set.new; [r.size, r.compare_by_identity?])
+  assert_equal [2, true], (r = s & [a, b, a]; [r.size, r.compare_by_identity?])
+
+  assert_true s.dup.map! { |x| x }.compare_by_identity?
+  assert_equal 2, s.dup.map! { |x| x }.size
+  assert_equal [2, true], (r = s.classify { 1 }[1]; [r.size, r.compare_by_identity?])
+
+  # replace takes the comparison of a set along with its elements
+  assert_false s.dup.replace(Set[1]).compare_by_identity?
+  assert_equal [2, true], (r = Set[1].replace(s); [r.size, r.compare_by_identity?])
+  assert_true s.dup.replace([1]).compare_by_identity?
+end
+
+assert('Set#compare_by_identity and #flatten') do
+  a = [1]
+  b = [1]
+  s = Set.new.compare_by_identity
+  s << a << Set[b]
+  assert_equal [2, true], (r = s.flatten; [r.size, r.compare_by_identity?])
+  s.flatten!
+  assert_equal [2, true], [s.size, s.compare_by_identity?]
+  assert_true s.flatten.compare_by_identity?
+  assert_equal [1, false], (r = Set[Set[a].compare_by_identity, Set[b]].flatten; [r.size, r.compare_by_identity?])
+end
+
+assert('Set#compare_by_identity and comparing sets') do
+  a = [1]
+  b = [1]
+  id = ->(*x) { Set.new.compare_by_identity.merge(x) }
+  assert_true id[a] == id[a]
+  assert_false id[a] == id[b]
+  assert_false id[1] == Set[1]
+  assert_false Set[1] == id[1]
+  assert_true id[] == Set[]
+  assert_true id[a] <= id[a, 1]
+  assert_false id[a] <= id[b, 1]
+  assert_true id[a].disjoint?(id[b])
+  assert_false id[a].disjoint?(id[a, b])
+end
+
+assert('Set#compare_by_identity and a set replaced by itself') do
+  s = Set.new.compare_by_identity
+  s.replace(s)
+  assert_true s.compare_by_identity?
+end
+
+assert('Set#compare_by_identity in the initialize of a subclass') do
+  c = Class.new(Set) do
+    def initialize(*)
+      super
+      compare_by_identity
+    end
+  end
+  assert_equal 2, c.new.add([1]).add([1]).size
+
+  # however it compares now, what is made from it does the same, and the
+  # elements are found that way
+  s = c.new.replace(Set[1, [2]])
+  id = s.compare_by_identity?
+  assert_equal id, (s & Set[1]).compare_by_identity?
+  assert_equal id, (s & [1]).compare_by_identity?
+  assert_equal id, s.classify { 1 }[1].compare_by_identity?
+  s.map! { |x| x }
+  assert_equal id, s.compare_by_identity?
+  assert_equal !id, s.include?([2])
+  s << Set[3]
+  s.flatten!
+  assert_equal id, s.compare_by_identity?
+  assert_equal !id, s.include?([2])
+  assert_true s.include?(3)
+end
+
+assert('Set#compare_by_identity called by the #hash of an element') do
+  c = Class.new do
+    attr_accessor :set
+    def hash
+      @set.compare_by_identity if @set
+      1
+    end
+  end
+
+  o = c.new
+  s = Set[1, o]
+  o.set = s
+  assert_raise(RuntimeError) { s.reset }
+  assert_true s.include?(o)
+  assert_true s.include?(1)
+
+  o = c.new
+  inner = Set.new.compare_by_identity
+  inner << o << 1 << 2 << 3 << 4 << 5
+  s = Set[inner]
+  o.set = s
+  s.flatten!
+  assert_true s.compare_by_identity?
+  assert_true s.include?(o)
+  assert_true s.include?(5)
+end
