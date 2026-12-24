@@ -59,16 +59,36 @@ class Enumerator
     def initialize(obj, &block)
       super(){|yielder|
         begin
-          obj.each {|x|
-            if block
-              block.call(yielder, x)
-            else
-              yielder << x
-            end
-          }
+          if @chain
+            @chain.call(->(val, packed) { yielder << val })
+          elsif block
+            obj.each {|*vals| block.call(yielder, *vals) }
+          else
+            obj.each {|*vals| yielder.yield(*vals) }
+          end
         rescue StopIteration
         end
       }
+    end
+
+    # internal method: calls the block with each element and whether it is
+    # `packed`, an array made of values yielded together. The methods chained
+    # to this one read it through here, as some of them give their block the
+    # values apart again; #each gives out the element alone.
+    def __each_element(&block)
+      if @chain
+        @chain.call(block)
+      else
+        each {|*vals| block.call(vals.__svalue, vals.size > 1) }
+      end
+    end
+
+    # internal method: a Lazy whose elements are the ones `chain` calls its
+    # argument with, each along with its `packed`
+    def __chain(&chain)
+      lz = Lazy.new(self)
+      lz.instance_eval { @chain = chain }
+      lz
     end
 
     #
@@ -118,8 +138,10 @@ class Enumerator
     #   #=> [1, 4, 9]
     #
     def map(&block)
-      Lazy.new(self){|yielder, val|
-        yielder << block.call(val)
+      __chain {|out|
+        __each_element {|val, packed|
+          out.call(packed ? block.call(*val) : block.call(val), false)
+        }
       }
     end
     alias collect map
@@ -135,10 +157,10 @@ class Enumerator
     #   #=> [2, 4, 6]
     #
     def select(&block)
-      Lazy.new(self){|yielder, val|
-        if block.call(val)
-          yielder << val
-        end
+      __chain {|out|
+        __each_element {|val, packed|
+          out.call(val, packed) if block.call(val)
+        }
       }
     end
     alias find_all select
@@ -153,10 +175,10 @@ class Enumerator
     #   #=> [1, 3, 5]
     #
     def reject(&block)
-      Lazy.new(self){|yielder, val|
-        unless block.call(val)
-          yielder << val
-        end
+      __chain {|out|
+        __each_element {|val, packed|
+          out.call(val, packed) unless block.call(val)
+        }
       }
     end
 
@@ -170,10 +192,10 @@ class Enumerator
     #   #=> [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     #
     def grep(pattern)
-      Lazy.new(self){|yielder, val|
-        if pattern === val
-          yielder << val
-        end
+      __chain {|out|
+        __each_element {|val, packed|
+          out.call(val, packed) if pattern === val
+        }
       }
     end
 
@@ -187,10 +209,10 @@ class Enumerator
     #   #=> [1, 5, 6]
     #
     def grep_v(pattern)
-      Lazy.new(self){|yielder, val|
-        unless pattern === val
-          yielder << val
-        end
+      __chain {|out|
+        __each_element {|val, packed|
+          out.call(val, packed) unless pattern === val
+        }
       }
     end
 
@@ -205,12 +227,14 @@ class Enumerator
     #
     def drop(n)
       dropped = 0
-      Lazy.new(self){|yielder, val|
-        if dropped < n
-          dropped += 1
-        else
-          yielder << val
-        end
+      __chain {|out|
+        __each_element {|val, packed|
+          if dropped < n
+            dropped += 1
+          else
+            out.call(val, packed)
+          end
+        }
       }
     end
 
@@ -225,15 +249,17 @@ class Enumerator
     #
     def drop_while(&block)
       dropping = true
-      Lazy.new(self){|yielder, val|
-        if dropping
-          if not block.call(val)
-            yielder << val
-            dropping = false
+      __chain {|out|
+        __each_element {|val, packed|
+          if dropping
+            unless packed ? block.call(*val) : block.call(val)
+              out.call(val, packed)
+              dropping = false
+            end
+          else
+            out.call(val, packed)
           end
-        else
-          yielder << val
-        end
+        }
       }
     end
 
@@ -251,12 +277,14 @@ class Enumerator
         return Lazy.new(self){raise StopIteration}
       end
       taken = 0
-      Lazy.new(self){|yielder, val|
-        yielder << val
-        taken += 1
-        if taken >= n
-          raise StopIteration
-        end
+      __chain {|out|
+        __each_element {|val, packed|
+          out.call(val, packed)
+          taken += 1
+          if taken >= n
+            raise StopIteration
+          end
+        }
       }
     end
 
@@ -270,12 +298,14 @@ class Enumerator
     #   #=> [1, 2, 3]
     #
     def take_while(&block)
-      Lazy.new(self){|yielder, val|
-        if block.call(val)
-          yielder << val
-        else
-          raise StopIteration
-        end
+      __chain {|out|
+        __each_element {|val, packed|
+          if packed ? block.call(*val) : block.call(val)
+            out.call(val, packed)
+          else
+            raise StopIteration
+          end
+        }
       }
     end
 
@@ -292,13 +322,17 @@ class Enumerator
     #   #=> ["f", "o", "o", "b", "a", "r"]
     #
     def flat_map(&block)
-      Lazy.new(self){|yielder, val|
-        result = block.call(val)
-        if Array === result || (result.respond_to?(:each) && result.respond_to?(:force))
-          result.each {|x| yielder << x }
-        else
-          yielder << result
-        end
+      __chain {|out|
+        __each_element {|val, packed|
+          result = packed ? block.call(*val) : block.call(val)
+          if Array === result
+            result.each {|x| out.call(x, false) }
+          elsif result.respond_to?(:each) && result.respond_to?(:force)
+            result.each {|*vals| out.call(vals.__svalue, vals.size > 1) }
+          else
+            out.call(result, false)
+          end
+        }
       }
     end
     alias collect_concat flat_map
@@ -320,10 +354,9 @@ class Enumerator
           raise TypeError, "wrong argument type #{a.class} (must respond to :each)"
         end
       }
-      lz = self
-      Lazy.new(Enumerator.new {|y|
+      __chain {|out|
         enums = args.map {|a| a.to_enum}
-        lz.each {|val|
+        __each_element {|val, packed|
           ary = [val]
           enums.each {|e|
             begin
@@ -333,12 +366,12 @@ class Enumerator
             end
           }
           if block
-            y << block.call(ary)
+            out.call(block.call(ary), false)
           else
-            y << ary
+            out.call(ary, false)
           end
         }
-      })
+      }
     end
 
     #
@@ -353,16 +386,18 @@ class Enumerator
     #
     def uniq(&block)
       hash = {}
-      Lazy.new(self){|yielder, val|
-        if block
-          v = block.call(val)
-        else
-          v = val
-        end
-        unless hash.include?(v)
-          yielder << val
-          hash[v] = val
-        end
+      __chain {|out|
+        __each_element {|val, packed|
+          if block
+            v = block.call(val)
+          else
+            v = val
+          end
+          unless hash.include?(v)
+            out.call(val, packed)
+            hash[v] = val
+          end
+        }
       }
     end
 
@@ -380,9 +415,11 @@ class Enumerator
     #   #=> [2, 4, 6]  (prints "saw: 1", "saw: 2", ... along the way)
     #
     def tap_each(&block)
-      Lazy.new(self){|yielder, val|
-        block.call(val)
-        yielder << val
+      __chain {|out|
+        __each_element {|val, packed|
+          block.call(val)
+          out.call(val, packed)
+        }
       }
     end
 
@@ -399,19 +436,18 @@ class Enumerator
     #
     def with_index(offset=0, &block)
       offset = offset.nil? ? 0 : Integer.__ensure(offset)
-      lz = self
-      Lazy.new(Enumerator.new {|y|
+      __chain {|out|
         n = offset
-        lz.each {|val|
+        __each_element {|val, packed|
           if block
             block.call(val, n)
-            y << val
+            out.call(val, false)
           else
-            y << [val, n]
+            out.call([val, n], false)
           end
           n += 1
         }
-      })
+      }
     end
 
     def each_with_index(&block)
