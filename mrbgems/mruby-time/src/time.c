@@ -647,12 +647,14 @@ mrb_time_at(mrb_state *mrb, time_t sec, time_t usec, enum mrb_timezone zone)
 
 /*
  * call-seq:
+ *   Time.at(time)                   -> time
  *   Time.at(seconds)                -> time
  *   Time.at(seconds, microseconds)  -> time
  *
  * Creates a new Time object representing the specified number of seconds
  * since the Unix epoch (1970-01-01 00:00:00 UTC). The optional second
- * argument specifies additional microseconds.
+ * argument specifies additional microseconds. For a Time object, returns
+ * a new one of the same time and timezone.
  *
  *   Time.at(0)           #=> 1970-01-01 09:00:00 +0900
  *   Time.at(1000000000)  #=> 2001-09-09 10:46:40 +0900
@@ -665,7 +667,10 @@ time_at_m(mrb_state *mrb, mrb_value self)
   mrb_value sec;
   mrb_value usec = mrb_fixnum_value(0);
 
-  mrb_get_args(mrb, "o|o", &sec, &usec);
+  if (mrb_get_args(mrb, "o|o", &sec, &usec) == 1) {
+    struct mrb_time *tm = (struct mrb_time*)mrb_data_check_get_ptr(mrb, sec, &time_type);
+    if (tm) return time_make_time(mrb, mrb_class_ptr(self), tm->sec, tm->nsec, tm->timezone);
+  }
 
   return time_make(mrb, mrb_class_ptr(self), sec, usec, MRB_TIMEZONE_LOCAL);
 }
