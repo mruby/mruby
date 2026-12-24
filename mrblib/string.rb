@@ -95,7 +95,7 @@ class String
     raise ArgumentError, "wrong number of arguments (given #{args.length}, expected 1..2)" unless (1..2).include?(args.length)
 
     pattern, replace = *args
-    plen = pattern.length
+    plen = pattern.bytesize
     if args.length == 2 && block
       block = nil
     end
@@ -110,11 +110,14 @@ class String
         self.__sub_replace(replace, pattern, found)
       end
       if plen == 0
-        result << self.byteslice(offset, 1)
-        offset += 1
+        # step over one character (4 bytes hold any)
+        char = self.byteslice(offset, 4)[0]
+        break unless char
+        result << char
+        offset += char.bytesize
       end
     end
-    result << self.byteslice(offset..-1) if offset < length
+    result << self.byteslice(offset..-1) if offset < bytesize
     result.join
   end
 
@@ -160,16 +163,16 @@ class String
       block = nil
     end
     result = []
-    found = self.index(pattern)
+    found = self.byteindex(pattern)
     return self.dup unless found
     result << self.byteslice(0, found)
-    offset = found + pattern.length
+    offset = found + pattern.bytesize
     result << if block
       yield(pattern).to_s
     else
       self.__sub_replace(replace, pattern, found)
     end
-    result << self.byteslice(offset..-1) if offset < length
+    result << self.byteslice(offset..-1) if offset < bytesize
     result.join
   end
 

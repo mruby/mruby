@@ -912,6 +912,17 @@ assert('String#gsub with backslash') do
   assert_equal 'ab<cdXef>cd<ef>ef', s.gsub('X', '<\\\'>')
 end
 
+assert('String#gsub with multibyte characters') do
+  assert_equal 'xいxう',      'あいあう'.gsub('あ', 'x')
+  assert_equal 'あ×い×う',    'あZいZう'.gsub('Z', '×')
+  assert_equal '<あ>い<あ>',  'あいあ'.gsub('あ') { |w| "<#{w}>" }
+end
+
+assert('String#gsub with an empty pattern steps by character') do
+  assert_equal '.あ.b.い.', 'あbい'.gsub('', '.')
+  assert_equal '.', ''.gsub('', '.')
+end if UTF8STRING
+
 assert('String#gsub!', '15.2.10.5.19') do
   a = 'abcabc'
   a.gsub!('b', 'B')
@@ -1500,6 +1511,15 @@ assert('String#sub with backslash') do
   assert_equal 'ab<X>cdXef',     s.sub('X', '<\\0>')
   assert_equal 'ab<ab>cdXef',    s.sub('X', '<\\`>')
   assert_equal 'ab<cdXef>cdXef', s.sub('X', '<\\\'>')
+end
+
+assert('String#sub with multibyte characters') do
+  assert_equal 'あxう',       'あいう'.sub('い', 'x')
+  assert_equal 'あいx',       'あいう'.sub('う', 'x')
+  assert_equal 'あ×いZ',      'あZいZ'.sub('Z', '×')
+  assert_equal 'あ<い>う',    'あいう'.sub('い') { |w| "<#{w}>" }
+  assert_equal 'あ[あ|い|う]う', 'あいう'.sub('い', '[\\`|\\&|\\\']')
+  assert_equal '.あい',       'あい'.sub('', '.')
 end
 
 assert('String#sub!', '15.2.10.5.37') do
