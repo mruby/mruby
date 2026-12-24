@@ -106,9 +106,10 @@ Toolchain configuration for Android.
 conf.toolchain :android
 ```
 
-Requires the Android NDK, found through `ANDROID_NDK_HOME` or the
-`ndk_home:` parameter. The architecture comes from the `arch:` parameter or
-`ANDROID_ARCH`, and is `armeabi-v7a` by default.
+Requires the Android NDK, found through `ANDROID_NDK_HOME`, the `ndk_home:`
+parameter, or common default install locations (including Android Studio's
+`<sdk>/ndk/<version>` and Homebrew). The architecture comes from the `arch:`
+parameter or `ANDROID_ARCH`, and is `armeabi-v7a` by default.
 
 #### Emscripten
 
