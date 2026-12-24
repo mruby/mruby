@@ -1709,6 +1709,17 @@ assert('String#sub! and #gsub! find what #sub and #gsub find') do
   # a byte string matches inside a character
   assert_equal "あ".sub("\x81".b, "x"), "あ".dup.sub!("\x81".b, "x")
   assert_equal "あ".gsub("\x82".b, "x"), "あ".dup.gsub!("\x82".b, "x")
+  # the rescan after a match inside a character is a walk, not a byte
+  # search the caller asked for, so it does not refuse its own offset
+  assert_equal "あ".sub("\x81".b, "x"), "あ".gsub("\x81".b, "x")
+  assert_equal "あ".sub("\x81".b, "x"), "あ".dup.gsub!("\x81".b, "x")
+  lines = []
+  "あい".each_line("\x81".b) { |l| lines << l }
+  assert_equal ["\xe3\x81".b, "\x82\xe3\x81".b, "\x84".b], lines
+  assert_equal [227, 120, 130, 227, 120, 130], "ああ".gsub("\x81".b, "x").bytes
+  lines = []
+  "あい".each_line("\x81".b, chomp: true) { |l| lines << l }
+  assert_equal ["\xe3".b, "\x82\xe3".b, "\x84".b], lines
 end
 
 assert('String#+@') do

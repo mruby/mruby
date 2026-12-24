@@ -3036,7 +3036,7 @@ mrb_str_check_byte_pos(mrb_state *mrb, mrb_value str, mrb_int pos)
 }
 
 static mrb_value
-mrb_str_byteindex_m(mrb_state *mrb, mrb_value str)
+str_byteindex(mrb_state *mrb, mrb_value str, mrb_bool check_pos)
 {
   mrb_value sub;
   mrb_int pos;
@@ -3051,13 +3051,29 @@ mrb_str_byteindex_m(mrb_state *mrb, mrb_value str)
     }
   }
   if (pos > RSTRING_LEN(str)) return mrb_nil_value();
-  mrb_str_check_byte_pos(mrb, str, pos);
+  if (check_pos) mrb_str_check_byte_pos(mrb, str, pos);
   /* see str_index_str() */
   if (!mrb_str_valid_encoding_p(mrb, sub)) return mrb_nil_value();
   pos = str_index_str(mrb, str, sub, pos);
 
   if (pos == -1) return mrb_nil_value();
   return mrb_int_value(mrb, pos);
+}
+
+static mrb_value
+mrb_str_byteindex_m(mrb_state *mrb, mrb_value str)
+{
+  return str_byteindex(mrb, str, TRUE);
+}
+
+/* The rescan inside String#gsub and String#each_line resumes just past a
+   match, which for a byte-indexed needle can be inside a character. That
+   walk is not asked the boundary question the public byte search refuses
+   over (see mrb_str_check_byte_pos), so it searches unchecked. */
+static mrb_value
+mrb_str_byteindex_unchecked_m(mrb_state *mrb, mrb_value str)
+{
+  return str_byteindex(mrb, str, FALSE);
 }
 
 /* 15.2.10.5.22 */
@@ -4778,6 +4794,7 @@ static const mrb_mt_entry string_rom_entries[] = {
   MRB_MT_ENTRY(mrb_str_getbyte,         MRB_SYM(getbyte),         MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(mrb_str_setbyte,         MRB_SYM(setbyte),         MRB_ARGS_REQ(2)),
   MRB_MT_ENTRY(mrb_str_byteindex_m,     MRB_SYM(byteindex),       MRB_ARGS_ARG(1,1)),
+  MRB_MT_ENTRY(mrb_str_byteindex_unchecked_m, MRB_SYM(__byteindex_unchecked), MRB_ARGS_ARG(1,1)), /* internal */
   MRB_MT_ENTRY(mrb_str_byterindex_m,    MRB_SYM(byterindex),      MRB_ARGS_ARG(1,1)),
   MRB_MT_ENTRY(mrb_str_byteslice,       MRB_SYM(byteslice),       MRB_ARGS_ARG(1,1)),
   MRB_MT_ENTRY(mrb_str_bytesplice,      MRB_SYM(bytesplice),      MRB_ARGS_ANY()),
