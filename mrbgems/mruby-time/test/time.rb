@@ -21,6 +21,30 @@ assert('Time.at', '15.2.19.6.1') do
   assert_raise(FloatDomainError) { Time.at(0, -Float::INFINITY) }
 end
 
+assert('Time.at with a Time') do
+  t = Time.at(1300000000, 123456)
+  u = Time.at(t)
+  assert_equal t, u
+  assert_false t.equal?(u)
+  assert_equal 123456, u.usec
+  assert_false u.utc?
+
+  u = Time.at(t.dup.utc)
+  assert_equal t, u
+  assert_true u.utc?
+  assert_equal 7, u.hour
+
+  c = Class.new(Time)
+  assert_equal c, c.at(t).class
+
+  assert_raise(TypeError) { Time.at(t, 1) }
+  assert_raise(TypeError) { Time.at(1, t) }
+
+  if Object.const_defined?(:Float)
+    assert_equal 1500, Time.at(Time.at(1, 1.5)).nsec
+  end
+end
+
 assert('Time.at with a fractional microsecond argument') do
   skip unless Object.const_defined?(:Float)
   t = Time.at(1, 999999.5)
