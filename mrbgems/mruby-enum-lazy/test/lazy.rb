@@ -169,3 +169,24 @@ assert("Enumerator::Lazy with values yielded together") do
   assert_equal [[2, 1], [nil, 3], [nil, [4, 5]]],
                Enumerator::Lazy.new(c.new) { |y, a, b| y << [b, a] }.force
 end
+
+assert("Enumerator::Lazy enumerated again") do
+  drop = (1..5).lazy.drop(2)
+  drop_while = (1..5).lazy.drop_while { |x| x < 3 }
+  take = (1..5).lazy.take(2)
+  uniq = [1, 1, 2].lazy.uniq
+  uniq_block = (1..5).lazy.uniq { |x| x % 2 }
+  2.times do
+    assert_equal [3, 4, 5], drop.force
+    assert_equal [3, 4, 5], drop_while.force
+    assert_equal [1, 2], take.force
+    assert_equal [1, 2], uniq.force
+    assert_equal [1, 2], uniq_block.force
+  end
+
+  # one enumeration inside another
+  assert_equal [[1, 1], [1, 2], [2, 1], [2, 2]], take.flat_map { |x| take.map { |y| [x, y] } }.force
+  # left before its end
+  assert_equal 3, drop.first
+  assert_equal [3, 4, 5], drop.force
+end

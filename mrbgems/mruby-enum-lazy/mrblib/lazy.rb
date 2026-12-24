@@ -226,8 +226,8 @@ class Enumerator
     #   #=> [4, 5, 6]
     #
     def drop(n)
-      dropped = 0
       __chain {|out|
+        dropped = 0
         __each_element {|val, packed|
           if dropped < n
             dropped += 1
@@ -248,8 +248,8 @@ class Enumerator
     #   #=> [4, 5, 6]
     #
     def drop_while(&block)
-      dropping = true
       __chain {|out|
+        dropping = true
         __each_element {|val, packed|
           if dropping
             unless packed ? block.call(*val) : block.call(val)
@@ -276,8 +276,8 @@ class Enumerator
       if n == 0
         return Lazy.new(self){raise StopIteration}
       end
-      taken = 0
       __chain {|out|
+        taken = 0
         __each_element {|val, packed|
           out.call(val, packed)
           taken += 1
@@ -385,8 +385,8 @@ class Enumerator
     #   #=> [1, 2, 0]
     #
     def uniq(&block)
-      hash = {}
       __chain {|out|
+        hash = {}
         __each_element {|val, packed|
           if block
             v = block.call(val)
