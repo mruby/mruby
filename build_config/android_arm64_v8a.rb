@@ -6,6 +6,7 @@ MRuby::CrossBuild.new('android-arm64-v8a') do |conf|
     :toolchain => :clang
   }
   toolchain :android, params
+  conf.ports :posix
 
   conf.gembox 'default'
 end
