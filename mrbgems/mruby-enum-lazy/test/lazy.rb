@@ -205,3 +205,17 @@ assert("Enumerator::Lazy#grep and #grep_v with a block") do
   assert_equal [1, 2], lz.first(2)
   assert_equal [1, 2], seen
 end
+
+assert("Enumerator::Lazy#take with negative or non-integer size") do
+  assert_raise(ArgumentError) { [1, 2, 3].lazy.take(-1) }
+  assert_raise(TypeError) { [1, 2, 3].lazy.take("2") }
+  assert_equal [1, 2], [1, 2, 3].lazy.take(2).force
+  assert_equal [], [1, 2, 3].lazy.take(0).force
+end
+
+assert("Enumerator::Lazy#drop with negative or non-integer size") do
+  assert_raise(ArgumentError) { [1, 2, 3].lazy.drop(-1) }
+  assert_raise(TypeError) { [1, 2, 3].lazy.drop("2") }
+  assert_equal [3], [1, 2, 3].lazy.drop(2).force
+  assert_equal [1, 2, 3], [1, 2, 3].lazy.drop(0).force
+end

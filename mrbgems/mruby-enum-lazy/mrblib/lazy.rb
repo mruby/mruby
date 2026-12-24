@@ -242,6 +242,8 @@ class Enumerator
     #   #=> [4, 5, 6]
     #
     def drop(n)
+      n = Integer.__ensure(n)
+      raise ArgumentError, "attempt to drop negative size" if n < 0
       __chain {|out|
         dropped = 0
         __each_element {|val, packed|
@@ -289,6 +291,8 @@ class Enumerator
     #   #=> [1, 2, 3]
     #
     def take(n)
+      n = Integer.__ensure(n)
+      raise ArgumentError, "attempt to take negative size" if n < 0
       if n == 0
         return Lazy.new(self){raise StopIteration}
       end
