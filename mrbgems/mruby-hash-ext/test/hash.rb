@@ -470,6 +470,50 @@ assert("Hash#transform_keys") do
   assert_equal({1 => 100, 2 => 200}, h)
 end
 
+assert("Hash#transform_keys with a hash") do
+  h = {a: 1, b: 2, c: 3}
+  assert_equal({x: 1, b: 2, c: 3}, h.transform_keys({a: :x}))
+  assert_equal({x: 1, b: 2, c: 3}, h.transform_keys(a: :x))
+  assert_equal({x: 1, "b" => 2, "c" => 3}, h.transform_keys({a: :x}) {|k| k.to_s})
+  assert_equal({nil => 1, b: 2, c: 3}, h.transform_keys({a: nil}))
+  assert_equal(h, h.transform_keys({}))
+  # the default of the mapping is not used
+  assert_equal(h, h.transform_keys(Hash.new(:x)))
+  assert_equal({a: 1, b: 2, c: 3}, h)
+  assert_raise(TypeError) { h.transform_keys(1) }
+  assert_raise(TypeError) { h.transform_keys(nil) {|k| k} }
+
+  assert_same(h, h.transform_keys!({a: :b, b: :a}))
+  assert_equal({b: 1, a: 2, c: 3}, h)
+  h.transform_keys!({c: :d}) {|k| k.to_s}
+  assert_equal({"b" => 1, "a" => 2, d: 3}, h)
+  assert_raise(TypeError) { h.transform_keys!(nil) }
+  assert_raise(FrozenError) { {a: 1}.freeze.transform_keys!({a: :b}) }
+end
+
+assert("Hash#transform_keys! keeps the default") do
+  h = Hash.new(0)
+  h[:a] = 1
+  h.transform_keys! {|k| k.to_s}
+  assert_equal({"a" => 1}, h)
+  assert_equal(0, h[:b])
+  h.transform_keys!({"a" => :a})
+  assert_equal(0, h[:b])
+
+  h = Hash.new {|_, k| [k]}
+  h[:a] = 1
+  h.transform_keys! {|k| k.to_s}
+  assert_equal({"a" => 1}, h)
+  assert_equal([:b], h[:b])
+
+  # an overridden #default is not called
+  h = Class.new(Hash) { def default(key); key; end }.new
+  h[:a] = 1
+  h.transform_keys! {|k| k.to_s}
+  assert_equal(["a"], h.keys)
+  assert_equal(:b, h[:b])
+end
+
 assert("Hash#transform_values") do
   h = {a: 1, b: 2, c: 3}
   assert_equal({a: 2, b: 5, c: 10},
