@@ -8,6 +8,7 @@ MRuby::CrossBuild.new('android-armeabi-v7a-neon-hard') do |conf|
     :toolchain => :clang
   }
   toolchain :android, params
+  conf.ports :posix
 
   conf.gembox 'default'
 end
