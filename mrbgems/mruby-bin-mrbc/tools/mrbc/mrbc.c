@@ -161,7 +161,7 @@ usage(const char *name)
 static char *
 get_outfilename(mrc_ccontext *c, char *infile, const char *ext)
 {
-  size_t ilen, flen, elen;
+  size_t ilen, flen, elen = 0;
   char *outfile;
   const char *base = infile;
   const char *p, *s;
