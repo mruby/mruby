@@ -15,6 +15,8 @@ class MRuby::Toolchain::Android
     %LOCALAPPDATA%/Android/Sdk/ndk/*
     ~/Library/Android/sdk/ndk-bundle
     ~/Library/Android/ndk
+    /opt/homebrew/share/android-ndk
+    /usr/local/share/android-ndk
     /opt/android-ndk
   }
 
@@ -95,10 +97,8 @@ Set ANDROID_NDK_HOME environment variable or set :ndk_home parameter
           break
         }
         path.basename
-      when /x86_64-darwin/i
-        'darwin-x86_64'
       when /darwin/i
-        'darwin-x86'
+        'darwin-x86_64'
       when /x86_64-linux/i
         'linux-x86_64'
       when /linux/i
