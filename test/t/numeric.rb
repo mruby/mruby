@@ -121,6 +121,27 @@ assert('Numeric#step') do
   assert_step([-inf], -inf, [-inf, -inf])
 end
 
+assert('Numeric#step does not add up errors') do
+  skip unless Object.const_defined?(:Float)
+  assert_step([1.0, 1.1, 1.2, 1.3], 1.0, [1.3, 0.1])
+  assert_step([1.0, 1.1, 1.2, 1.3], 1, [1.3, 0.1])
+  assert_step([1.0, 0.75, 0.5, 0.25, 0.0], 1.0, [0, -0.25])
+
+  a = []
+  0.0.step(1.0, 0.1) { |x| a << x }
+  assert_equal 11, a.size
+  assert_equal 1.0, a.last
+
+  a = []
+  1.step(0, -0.1) { |x| a << x }
+  assert_equal 11, a.size
+  assert_equal 0.0, a.last
+
+  a = []
+  0.0.step(nil, 0.1) { |x| a << x; break if a.size == 11 }
+  assert_equal 1.0, a.last
+end
+
 # A Numeric of its own, which converts to Float with to_f
 class ToFTestFour < Numeric
   def to_f; 4.0; end

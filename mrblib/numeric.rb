@@ -105,6 +105,10 @@ class Integer
     return to_enum(:step, num, step) unless block
 
     i = __coerce_step_counter(step)
+    unless i.equal?(self)
+      i.step(num, step, &block)
+      return self
+    end
     if num == self || step.infinite?
       yield(i) if step > 0 && i <= (num||i) || step < 0 && i >= (num||-i)
     elsif num == nil
@@ -130,29 +134,26 @@ end
 class Float
   ##
   # Calls the given block from `self` to `num`
-  # incremented by `step` (default 1).
+  # incremented by `step` (default 1). Each value is `self + i * step`,
+  # so that errors do not add up.
   #
   def step(num=nil, step=1, &block)
     raise ArgumentError, "step can't be 0" if step == 0
     return to_enum(:step, num, step) unless block
 
-    i = self
     if num == self || step.infinite?
-      yield(i) if step > 0 && i <= (num||i) || step < 0 && i >= (num||-i)
-    elsif num == nil
-      while true
-        yield(i)
-        i += step
-      end
-    elsif step > 0
-      while i <= num
-        yield(i)
-        i += step
-      end
-    else
-      while i >= num
-        yield(i)
-        i += step
+      yield(self) if step > 0 && self <= (num||self) || step < 0 && self >= (num||-self)
+      return self
+    end
+    num = step > 0 ? INFINITY : -INFINITY if num.nil?
+    if step > 0 ? self <= num : self >= num
+      n = __step_count(num, step)
+      i = 0
+      while i <= n
+        v = i * step + self
+        v = num.to_f if step > 0 ? num < v : v < num
+        yield(v)
+        i += 1
       end
     end
     self
