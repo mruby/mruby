@@ -1707,6 +1707,12 @@ final_marking_phase(mrb_state *mrb, mrb_gc *gc)
   mrb_gc_mark(mrb, (struct RBasic*)mrb->bint_temps);
 #endif
 
+  /* Drain what the re-scan above found before deciding whether the
+     pre-allocated exceptions are unreachable: one held only inside a
+     container first reached by that re-scan is still white here, and
+     would have its live backtrace and instance variables wiped. */
+  gc_mark_gray_list(mrb, gc);
+
   /* mark pre-allocated exception */
   clear_error_object(mrb, mrb->nomem_err);
   clear_error_object(mrb, mrb->stack_err);
