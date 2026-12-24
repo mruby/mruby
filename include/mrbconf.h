@@ -230,6 +230,14 @@
 #  define MRB_NO_METHOD_CACHE
 # endif
 
+# ifndef MRB_NO_IV_CACHE
+#  define MRB_NO_IV_CACHE
+# endif
+
+# ifndef MRB_CONST_CACHE_SIZE
+#  define MRB_CONST_CACHE_SIZE 16
+# endif
+
 # ifndef KHASH_INITIAL_SIZE
 #  define KHASH_INITIAL_SIZE 16
 # endif

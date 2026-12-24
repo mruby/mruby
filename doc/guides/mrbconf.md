@@ -372,6 +372,9 @@ end
 `MRB_NO_METHOD_CACHE`
 
 - Disable method cache to save memory.
+- The caches below are arrays in `mrb_state`, so their sizes are a part of
+  what every `mrb_open()` allocates. With the default sizes they take about
+  14 KB on 64-bit and 9 KB on 32-bit.
 
 `MRB_USE_REFINEMENTS`
 
@@ -408,8 +411,35 @@ end
 `MRB_METHOD_CACHE_SIZE`
 
 - Default value is `256`.
-- Ignored if `MRB_NO_METHOD_CACHE` is defined.
+- Turns the method cache on, even if `MRB_NO_METHOD_CACHE` is defined.
 - Need to be the power of 2.
+- An entry takes 32 bytes on 64-bit and 20 bytes on 32-bit.
+
+`MRB_NO_IV_CACHE`
+
+- Disable the instance variable cache to save memory.
+- The cache keeps where an instance variable is in an object that has more
+  than 12 of them. Without it, such an object is searched variable by
+  variable on each access; smaller objects are always searched this way.
+
+`MRB_IV_CACHE_SIZE`
+
+- Default value is `256`.
+- Turns the instance variable cache on, even if `MRB_NO_IV_CACHE` is defined.
+- Need to be the power of 2.
+- An entry takes 16 bytes on 64-bit and 12 bytes on 32-bit.
+
+`MRB_NO_CONST_CACHE`
+
+- Disable the constant cache to save memory. Every constant reference then
+  searches the enclosing scopes and the superclasses.
+
+`MRB_CONST_CACHE_SIZE`
+
+- Default value is `64`.
+- Turns the constant cache on, even if `MRB_NO_CONST_CACHE` is defined.
+- Need to be the power of 2.
+- An entry takes 24 bytes on 64-bit and 12 bytes on 32-bit (word boxing).
 
 `MRB_USE_ALL_SYMBOLS`
 
@@ -479,7 +509,8 @@ deployment targets. Define one of the following:
 `MRB_CONSTRAINED_BASELINE_PROFILE`
 
 - For micro controllers.
-- Enables `MRB_NO_METHOD_CACHE`, reduces `KHASH_INITIAL_SIZE` to `16`,
+- Enables `MRB_NO_METHOD_CACHE` and `MRB_NO_IV_CACHE`, reduces
+  `MRB_CONST_CACHE_SIZE` to `16`, `KHASH_INITIAL_SIZE` to `16`,
   `MRB_HEAP_PAGE_SIZE` to `256` and `MRB_GRAY_STACK_SIZE` to `64`.
 
 `MRB_BASELINE_PROFILE`
