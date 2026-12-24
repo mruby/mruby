@@ -761,6 +761,89 @@ assert("Array#select!") do
   assert_equal [4, 5], a
 end
 
+assert('Array#delete_if and its kin keep what the block does to the receiver') do
+  {delete_if: false, reject!: false, keep_if: true, select!: true, filter!: true}.each do |meth, keep|
+    a = [1, 2, 3]
+    a.__send__(meth) {|x| a.push(9) if x == 1; (x != 2) == keep }
+    assert_equal([1, 3, 9], a, meth.to_s)
+
+    a = [1, 2, 3, 4]
+    seen = []
+    a.__send__(meth) {|x| seen << x; a.clear if x == 2; keep }
+    assert_equal([1, 2], seen, meth.to_s)
+    assert_equal([], a, meth.to_s)
+
+    # The element is kept at its new index, which is past the end by then.
+    a = [1, 2, 3, 4]
+    seen = []
+    a.__send__(meth) {|x| seen << x; a.clear if x == 3; (x != 1) == keep }
+    assert_equal([1, 2, 3], seen, meth.to_s)
+    assert_equal([nil, 3], a, meth.to_s)
+  end
+end
+
+assert('Array#delete_if and its kin, left midway') do
+  {delete_if: false, reject!: false, keep_if: true, select!: true}.each do |meth, keep|
+    a = [1, 2, 3, 4, 5]
+    assert_equal(:out, a.__send__(meth) {|x| break :out if x == 4; (x != 2) == keep }, meth.to_s)
+    assert_equal([1, 3, 4, 5], a, meth.to_s)
+
+    a = [1, 2, 3, 4, 5]
+    assert_raise(RuntimeError) { a.__send__(meth) {|x| raise "out" if x == 4; (x != 2) == keep } }
+    assert_equal([1, 3, 4, 5], a, meth.to_s)
+  end
+end
+
+assert('Array#delete_if and its kin, results') do
+  a = [1, 2]
+  assert_same(a, a.delete_if { false })
+  assert_same(a, a.keep_if { true })
+  assert_nil(a.reject! { nil })
+  assert_nil(a.select! { 1 })
+  assert_same(a, a.reject! {|x| x == 1 })
+  assert_equal([2], a)
+  assert_same(a, a.select! { nil })
+  assert_equal([], a)
+
+  called = false
+  [:delete_if, :reject!, :keep_if, :select!].each do |meth|
+    assert_raise(FrozenError) { [1].freeze.__send__(meth) { called = true } }
+    assert_raise(FrozenError) { [].freeze.__send__(meth) { called = true } }
+  end
+  assert_false(called)
+end
+
+assert('Array#delete_if and its kin on a subclass with its own []') do
+  # What `[]` answers past the end must not keep the walk going.
+  default = Class.new(Array) { def [](i); super || 0; end }
+  strict = Class.new(Array) { def [](i); fetch(i); end }
+  {delete_if: false, reject!: false, keep_if: true, select!: true}.each do |meth, keep|
+    [default, strict].each do |c|
+      [[], [2]].each do |removed|
+        a = c.new([1, 2, 3])
+        seen = []
+        a.__send__(meth) do |x|
+          raise "called past the end" if seen.size == 3
+          seen << x
+          removed.include?(x) != keep
+        end
+        assert_equal([1, 2, 3], seen, meth.to_s)
+        assert_equal([1, 2, 3] - removed, a.to_a, meth.to_s)
+      end
+    end
+  end
+end
+
+assert('Array#delete_if and its kin on a subclass with its own []=') do
+  # The elements kept are moved without going through `[]=`.
+  c = Class.new(Array) { def []=(i, v); super(i, v * 10); end }
+  {delete_if: false, reject!: false, keep_if: true, select!: true}.each do |meth, keep|
+    a = c.new([1, 2, 3])
+    a.__send__(meth) {|x| (x != 2) == keep }
+    assert_equal([1, 3], a.to_a, meth.to_s)
+  end
+end
+
 assert('Array#values_at') do
   a = %w{red green purple white none}
 

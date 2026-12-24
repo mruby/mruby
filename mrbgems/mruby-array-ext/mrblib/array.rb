@@ -203,16 +203,8 @@ class Array
   def delete_if(&block)
     return to_enum(:delete_if) unless block
 
-    result = []
-    idx = 0
-    len = size
-    while idx < len
-      elem = self[idx]
-      result << elem unless block.call(elem)
-      idx += 1
-    end
-
-    self.replace(result)
+    __delete_if(&block)
+    self
   end
 
   ##
@@ -232,25 +224,43 @@ class Array
 
   def reject!(&block)
     return to_enum(:reject!) unless block
-    # Rejecting nothing skips the `replace` below, which is what would
-    # otherwise refuse a frozen receiver.
+
+    __delete_if(&block)
+  end
+
+  # Does the work of delete_if and reject!, and answers nil when nothing is
+  # removed. The elements kept are moved up in place as the walk goes, so what
+  # the block does to the array is not lost, and the elements the walk did not
+  # reach stay when the block leaves by `break` or an exception. The size is
+  # asked before each element is read, since a subclass may define `[]` to
+  # answer something else than nil past the end, or to raise there.
+  def __delete_if
     __check_frozen
 
-    result = []
+    # Nothing moves until the first removal.
     idx = 0
-    len = size
-    while idx < len
-      elem = self[idx]
-      result << elem unless block.call(elem)
+    while true
+      return nil unless idx < size
+      break if yield(self[idx])
       idx += 1
     end
 
-    return nil if len == result.size
-
-    self.replace(result)
+    kept = idx
+    idx += 1
+    begin
+      while idx < size
+        elem = self[idx]
+        unless yield(elem)
+          __store(kept, elem)
+          kept += 1
+        end
+        idx += 1
+      end
+    ensure
+      __remove_range(kept, idx - kept) if kept < size
+    end
+    self
   end
-
-
 
   ##
   #  call-seq:
@@ -379,16 +389,8 @@ class Array
   def keep_if(&block)
     return to_enum(:keep_if) unless block
 
-    result = []
-    idx = 0
-    len = size
-    while idx < len
-      elem = self[idx]
-      result << elem if block.call(elem)
-      idx += 1
-    end
-
-    self.replace(result)
+    __keep_if(&block)
+    self
   end
 
   ##
@@ -407,22 +409,38 @@ class Array
 
   def select!(&block)
     return to_enum(:select!) unless block
-    # Keeping every element skips the `replace` below, which is what would
-    # otherwise refuse a frozen receiver.
+
+    __keep_if(&block)
+  end
+
+  # Does the work of keep_if and select!, as __delete_if does for the opposite
+  # answer of the block.
+  def __keep_if
     __check_frozen
 
-    result = []
+    # Nothing moves until the first removal.
     idx = 0
-    len = size
-    while idx < len
-      elem = self[idx]
-      result << elem if block.call(elem)
+    while true
+      return nil unless idx < size
+      break unless yield(self[idx])
       idx += 1
     end
 
-    return nil if len == result.size
-
-    self.replace(result)
+    kept = idx
+    idx += 1
+    begin
+      while idx < size
+        elem = self[idx]
+        if yield(elem)
+          __store(kept, elem)
+          kept += 1
+        end
+        idx += 1
+      end
+    ensure
+      __remove_range(kept, idx - kept) if kept < size
+    end
+    self
   end
 
   ##
