@@ -56,6 +56,19 @@ struct mrb_irep_catch_handler {
   uint8_t target[4]; /* The address to jump to if a match is made. */
 };
 
+/*
+ * Every live closure holds a reference to its irep.  The wider counter
+ * fills what would be padding on 64-bit; on 32-bit it would enlarge every
+ * irep by a word.
+ */
+#ifdef MRB_64BIT
+typedef uint32_t mrb_irep_refcnt;
+#define MRB_IREP_REFCNT_MAX UINT32_MAX
+#else
+typedef uint16_t mrb_irep_refcnt;
+#define MRB_IREP_REFCNT_MAX UINT16_MAX
+#endif
+
 /* Program data array struct */
 struct mrb_irep {
   uint16_t nlocals; /* Number of local variables */
@@ -81,10 +94,9 @@ struct mrb_irep {
   uint32_t ilen;
   uint16_t plen, slen;
   uint16_t rlen;
-  uint32_t refcnt;
+  mrb_irep_refcnt refcnt;
 };
 
-#define MRB_IREP_REFCNT_MAX UINT32_MAX
 #define MRB_ISEQ_NO_FREE 1
 #define MRB_IREP_NO_FREE 2
 #define MRB_IREP_STATIC (MRB_ISEQ_NO_FREE | MRB_IREP_NO_FREE)

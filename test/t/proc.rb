@@ -202,6 +202,7 @@ assert('Creation of a proc through the block of a method') do
 end
 
 assert('more than 65534 live closures can share one irep') do
+  skip 'irep reference count is 16-bit' unless Mrbtest::IREP_REFCNT_32BIT
   stress
   # MRB_GC_STRESS would rescan the growing array on every allocation.
   was_disabled = GC.disable

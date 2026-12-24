@@ -292,6 +292,10 @@ mrb_init_test_driver(mrb_state *mrb, mrb_bool verbose)
   mrb_define_module_function(mrb, mrbtest, "gem_init_by_name", mrbtest_gem_init_by_name, MRB_ARGS_REQ(1));
   mrb_define_module_function(mrb, mrbtest, "gem_init_by_name_in_frame", mrbtest_gem_init_by_name_in_frame, MRB_ARGS_REQ(1)|MRB_ARGS_REST());
 
+  /* whether more than 65534 closures can share one irep */
+  mrb_define_const(mrb, mrbtest, "IREP_REFCNT_32BIT",
+                   mrb_bool_value(MRB_IREP_REFCNT_MAX > UINT16_MAX));
+
 #ifndef MRB_NO_FLOAT
 #ifdef MRB_USE_FLOAT32
 #ifdef MRB_WORDBOX_NO_INLINE_FLOAT
