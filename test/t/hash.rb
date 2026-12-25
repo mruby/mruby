@@ -1454,6 +1454,29 @@ assert('Hash#== and #eql? with recursive values') do
   end
 end
 
+assert('Hash#hash does not depend on the order of entries') do
+  [ar_entries, ht_entries].each do |entries|
+    h1 = entries.hash_for
+    h2 = entries.dup.reverse!.hash_for
+    assert_operator h1, :eql?, h2
+    assert_equal h1.hash, h2.hash
+    assert_equal [h1].hash, [h2].hash
+  end
+  assert_not_equal({a: 1, b: 2}.hash, {a: 2, b: 1}.hash)
+  assert_not_equal({a: :x, b: :y}.hash, {a: :y, b: :x}.hash)
+  assert_not_equal({a: 1}.hash, {a: 2}.hash)
+  assert_not_equal({1 => 2}.hash, {2 => 1}.hash)
+
+  a = {x: 1}; a[:s] = a
+  b = {}; b[:s] = b; b[:x] = 1
+  assert_equal a.hash, b.hash
+
+  # enough keys for the table to be looked up by hash value
+  h = {}
+  20.times { |i| h[{id: i, name: "x"}] = i }
+  20.times { |i| assert_equal i, h[{name: "x", id: i}] }
+end
+
 assert('Hash#== and #eql? leave the answer to an object that has to_hash') do
   row = Class.new do
     def initialize(hash) = @hash = hash

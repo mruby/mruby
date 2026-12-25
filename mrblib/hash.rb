@@ -281,4 +281,20 @@ class Hash
   def deconstruct_keys(_keys)
     self
   end
+
+  ##
+  # call-seq:
+  #   hash.hash -> integer
+  #
+  # Returns the hash value of `self`. Two hashes with the same content have
+  # the same hash value, in whatever order the entries were added.
+  #
+  # ISO 15.3.1.3.15
+  def hash
+    return 0 if __method_recursive?(:hash)
+
+    h = self.size
+    self.each {|k, v| h ^= __pair_hash(k, v) }
+    h
+  end
 end
