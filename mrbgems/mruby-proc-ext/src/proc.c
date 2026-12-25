@@ -193,6 +193,7 @@ mrb_proc_parameters(mrb_state *mrb, mrb_value self)
     if (!proc) return mrb_ary_new(mrb);
   }
   mrb_aspec aspec;
+  const mrb_irep *irep = NULL;
   const mrb_sym *lv = NULL;
   int nlv = 0;
   if (MRB_PROC_CFUNC_P(proc)) {
@@ -208,7 +209,7 @@ mrb_proc_parameters(mrb_state *mrb, mrb_value self)
     }
   }
   else {
-    const struct mrb_irep *irep = proc->body.irep;
+    irep = proc->body.irep;
     if (!irep || !irep->lv || *irep->iseq != OP_ENTER) {
       return mrb_ary_new(mrb);
     }
@@ -238,7 +239,13 @@ mrb_proc_parameters(mrb_state *mrb, mrb_value self)
   int kidx = (ka || kd) ? i++ : -1;
   int bidx = i++;
   if (ba) i++;
-  for (j = 0; j < ka; j++) param_push(mrb, params, MRB_SYM(key), lv, nlv, i++);
+  /* the required keywords go first, as in CRuby */
+  for (j = 0; j < ka; j++) {
+    if (irep && mrb_irep_keyreq_p(irep, aspec, j)) param_push(mrb, params, MRB_SYM(keyreq), lv, nlv, i+j);
+  }
+  for (j = 0; j < ka; j++) {
+    if (!irep || !mrb_irep_keyreq_p(irep, aspec, j)) param_push(mrb, params, MRB_SYM(key), lv, nlv, i+j);
+  }
   if (kd) {
     /* **nil names its dictionary so, a name no variable can have */
     mrb_int len;

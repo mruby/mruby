@@ -89,7 +89,7 @@ This gem adds the following methods to the `Proc` class:
   puts my_lambda.inspect
   ```
 
-- **`parameters`**: Returns an array of arrays, describing the parameters accepted by the proc. Each inner array contains the parameter type (`:req`, `:opt`, `:rest`, `:key`, `:keyrest`, `:block`) and its name.
+- **`parameters`**: Returns an array of arrays, describing the parameters accepted by the proc. Each inner array contains the parameter type (`:req`, `:opt`, `:rest`, `:keyreq`, `:key`, `:keyrest`, `:block`) and its name.
 
   ```ruby
   prc = ->(a, b=20, *rest, keyparam:, &blk) { }
