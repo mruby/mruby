@@ -637,6 +637,12 @@ assert("Enumerable#chunk") do
   assert_equal [[1, [1]], [1, [3]], [1, [1]]], result
 
 
+  # the keys are compared with ==, not with ===
+  assert_equal [[Integer, [1, 2]]], [1, 2].chunk { Integer }.to_a
+  assert_equal [[1..3, [1, 2]]], [1, 2].chunk { 1..3 }.to_a
+  assert_equal [[Integer, [1]], [5, [2]]], [1, 2].chunk { |x| x == 1 ? Integer : 5 }.to_a
+  assert_equal [[1..3, [1]], [2, [2]]], [1, 2].chunk { |x| x == 1 ? (1..3) : 2 }.to_a
+
   e = [1, 2, 3, 2, 1]
   assert_raise(RuntimeError) { e.chunk { |x| :_arbitrary }.to_a }
 

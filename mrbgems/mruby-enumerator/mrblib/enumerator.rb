@@ -778,12 +778,14 @@ module Enumerable
         when :_separator, nil
           y.yield [last_value, arr] if arr.size > 0
           last_value, arr = nil, []
-        when last_value
-          arr << element
         else
-          raise 'symbols beginning with an underscore are reserved' if Symbol === value && value.to_s[0] == '_'
-          y.yield [last_value, arr] if arr.size > 0
-          last_value, arr = value, [element]
+          if last_value == value
+            arr << element
+          else
+            raise 'symbols beginning with an underscore are reserved' if Symbol === value && value.to_s[0] == '_'
+            y.yield [last_value, arr] if arr.size > 0
+            last_value, arr = value, [element]
+          end
         end
       end
       y.yield [last_value, arr] if arr.size > 0
