@@ -6692,6 +6692,41 @@ mrb_bint_bit_length(mrb_value x)
   return bits;
 }
 
+/* The bit at position `pos` of a Bignum read as a two's complement of
+   unlimited width (Ruby's Integer#[]): 0 or 1. `pos` is 64 bits wide for
+   every mrb_int, since a Bignum can have more bits than a 32-bit mrb_int
+   counts. It reads the limb in place and allocates nothing. */
+int
+mrb_bint_bit_at(mrb_value x, uint64_t pos)
+{
+  mpz_t z;
+  size_t n;
+
+  bint_as_mpz(RBIGINT(x), &z);
+  bint_abs_bit_length(&z, &n);
+  if (n == 0) return 0;
+
+  /* above the magnitude: the sign */
+  if (pos / DIG_SIZE >= n) return z.sn < 0;
+
+  size_t idx = (size_t)(pos / DIG_SIZE);
+  mp_limb limb = z.p[idx];
+  if (z.sn < 0) {
+    /* -|x| is ~(|x| - 1). The 1 borrows from this limb only when every
+       limb below it is zero; a zero limb then wraps and borrows on. */
+    mrb_bool borrow = TRUE;
+    for (size_t i = 0; i < idx; i++) {
+      if (z.p[i] != 0) {
+        borrow = FALSE;
+        break;
+      }
+    }
+    if (borrow) limb--;
+    limb = (mp_limb)~limb;
+  }
+  return (int)((limb >> (pos % DIG_SIZE)) & 1);
+}
+
 mrb_int
 mrb_bint_bytes_size(mrb_state *mrb, mrb_value bint)
 {
