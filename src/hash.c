@@ -2715,6 +2715,31 @@ mrb_hash_equal(mrb_state *mrb, mrb_value hash)
   return hash_equal(mrb, hash, FALSE);
 }
 
+static uint32_t
+elem_hash_code(mrb_state *mrb, mrb_value v)
+{
+  /* Symbol#hash can keep the symbol above the lower 32 bits */
+  if (mrb_symbol_p(v)) return mrb_obj_hash_code(mrb, v);
+  /* eql? compares strings by content, whatever a subclass answers to hash */
+  if (mrb_string_p(v)) return mrb_str_hash(mrb, v);
+  return U32(mrb_as_int(mrb, mrb_funcall_argv(mrb, v, MRB_SYM(hash), 0, NULL)));
+}
+
+/* internal method `__pair_hash(key, value)`: the two are mixed rather than
+   XORed, as Hash#hash XORs the pairs and could not tell {a: 1, b: 2} from
+   {a: 2, b: 1} otherwise */
+static mrb_value
+hash_pair_hash(mrb_state *mrb, mrb_value self)
+{
+  mrb_value key, val;
+  uint32_t codes[2];
+
+  mrb_get_args(mrb, "oo", &key, &val);
+  codes[0] = elem_hash_code(mrb, key);
+  codes[1] = elem_hash_code(mrb, val);
+  return mrb_int_value(mrb, (mrb_int)mrb_byte_hash((const uint8_t*)codes, sizeof(codes)));
+}
+
 /*
  * call-seq:
  *   hash.eql?(other) -> true or false
@@ -2767,6 +2792,7 @@ static const mrb_mt_entry hash_rom_entries[] = {
   MRB_MT_ENTRY(mrb_hash_merge_m,          MRB_SYM(__merge),         MRB_ARGS_ANY()),
   MRB_MT_ENTRY(mrb_hash_compact,          MRB_SYM(__compact),       MRB_ARGS_NONE()),                                    /* implementation of Hash#compact! */
   MRB_MT_ENTRY(mrb_hash_pat_values,       MRB_SYM(__pat_values),    MRB_ARGS_REQ(1)),                                    /* for pattern matching keys */
+  MRB_MT_ENTRY(hash_pair_hash,            MRB_SYM(__pair_hash),     MRB_ARGS_REQ(2)),                                    /* for Hash#hash */
   MRB_MT_ENTRY(mrb_hash_except_keys,      MRB_SYM(__except),        MRB_ARGS_REQ(1)),                                    /* for pattern matching **rest */
 };
 
