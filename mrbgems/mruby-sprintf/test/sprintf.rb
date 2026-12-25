@@ -549,3 +549,14 @@ assert('sprintf encoding across stack and heap spill') do
   assert_equal Encoding::UTF_8, s4.encoding
   assert_equal 120, s4.length
 end
+
+assert("sprintf with a name that the hash lacks") do
+  h = {a: 1}
+  [["%{sprintf_none}", "key{sprintf_none} not found"],
+   ["%<sprintf_none>d", "key<sprintf_none> not found"]].each do |f, msg|
+    e = assert_raise(KeyError) { sprintf(f, h) }
+    assert_equal msg, e.message
+    assert_same h, e.receiver
+    assert_equal :sprintf_none, e.key
+  end
+end

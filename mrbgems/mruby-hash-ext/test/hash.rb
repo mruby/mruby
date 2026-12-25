@@ -132,9 +132,11 @@ assert('Hash#fetch') do
   assert_equal "mickey", h.fetch("mouse", "mickey")
   assert_equal "minny", h.fetch("mouse"){"minny"}
   assert_equal "mouse", h.fetch("mouse"){|k| k}
-  assert_raise(KeyError) do
+  e = assert_raise(KeyError) do
     h.fetch("gnu")
   end
+  assert_same h, e.receiver
+  assert_equal "gnu", e.key
 end
 
 assert("Hash - a frozen receiver of a call that writes nothing") do

@@ -8,6 +8,9 @@
 #include <mruby/string.h>
 #include <mruby/hash.h>
 #include <mruby/numeric.h>
+#include <mruby/error.h>
+#include <mruby/variable.h>
+#include <mruby/presym.h>
 #include <mruby/internal.h>
 #include <string.h>
 #include <ctype.h>
@@ -376,6 +379,20 @@ get_hash(mrb_state *mrb, mrb_value *hash, mrb_int argc, const mrb_value *argv)
   *hash = tmp;
 }
 
+/* Raises the KeyError of a name that `hash` lacks. `name` is spelled with the
+   brackets around it, as the message has it. */
+static mrb_noreturn void
+raise_key_error(mrb_state *mrb, mrb_value hash, const char *name, size_t len)
+{
+  mrb_value msg = mrb_format(mrb, "key%l not found", name, len);
+  mrb_value exc = mrb_exc_new_str(mrb, E_KEY_ERROR, msg);
+
+  /* for KeyError#receiver and #key */
+  mrb_iv_set(mrb, exc, MRB_IVSYM(receiver), hash);
+  mrb_iv_set(mrb, exc, MRB_IVSYM(key), mrb_symbol_value(mrb_intern(mrb, name + 1, len - 2)));
+  mrb_exc_raise(mrb, exc);
+}
+
 /* Bytes that were read as bytes and go above ASCII spell no character in the
    string they are written into, so they hand it the byte reading along with
    themselves, the same as an append through mrb_str_cat_str(). ASCII bytes
@@ -519,7 +536,7 @@ retry:
             nextvalue = mrb_hash_fetch(mrb, hash, mrb_symbol_value(id), mrb_undef_value());
           }
           if (!id || mrb_undef_p(nextvalue)) {
-            mrb_raisef(mrb, E_KEY_ERROR, "key%l not found", start, p - start + 1);
+            raise_key_error(mrb, hash, start, p - start + 1);
           }
           if (term == '}') goto format_s;
           p++;

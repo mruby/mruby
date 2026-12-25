@@ -1011,7 +1011,7 @@ class Thread
     return locals[k] if locals.key?(k)
     return yield(key) if block_given?
     return default[0] unless default.empty?
-    Kernel.raise KeyError, "key not found: #{key.inspect}"
+    Kernel.raise KeyError.new("key not found: #{key.inspect}", receiver: self, key: key)
   end
 
   def thread_variable_get(key)
