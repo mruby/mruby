@@ -538,7 +538,7 @@ method_source_location(mrb_state *mrb, mrb_value self)
  *     def foo(bar, baz, *qux); end
  *     method(:foo).parameters #=> [[:req, :bar], [:req, :baz], [:rest, :qux]]
  *
- *     def foo(bar, baz, qux: 42); end
+ *     def foo(bar, baz, qux:); end
  *     method(:foo).parameters #=> [[:req, :bar], [:req, :baz], [:keyreq, :qux]]
  */
 

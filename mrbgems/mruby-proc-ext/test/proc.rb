@@ -97,6 +97,17 @@ assert('Proc#parameters') do
   assert_equal([[:nokey], [:noblock]], ->(**nil, &nil){}.parameters)
 end
 
+assert('Proc#parameters with required keywords') do
+  assert_equal([[:keyreq, :k]], ->(k:){}.parameters)
+  assert_equal([[:keyreq, :k]], proc{|k:|}.parameters)
+  # the required ones first, each group in the order it was written
+  assert_equal([[:req, :a], [:keyreq, :x], [:keyreq, :z], [:key, :w], [:key, :y], [:keyrest, :o], [:block, :b]],
+               ->(a, w: 1, x:, y: a ? 2 : 3, z:, **o, &b){}.parameters)
+  # the defaults of the positional parameters come before the keywords
+  assert_equal([[:opt, :a], [:opt, :b], [:keyreq, :k], [:key, :l]],
+               ->(a = 1, b = [a].map {|v| v }, l: {a: 1}, k:){}.parameters)
+end
+
 assert('&nil gets no name from the code around it') do
   # the offset of `&` was read as the name, any symbol or none the compiler
   # had, which aborted it
