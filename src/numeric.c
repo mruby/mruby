@@ -2948,9 +2948,11 @@ mrb_cmp(mrb_state *mrb, mrb_value obj1, mrb_value obj2)
   case MRB_TT_BIGINT:
     return cmpnum_total(mrb, obj1, obj2);
   case MRB_TT_STRING:
-    if (!mrb_string_p(obj2))
-      return -2;
-    return mrb_str_cmp(mrb, obj1, obj2);
+    if (mrb_string_p(obj2)) {
+      return mrb_str_cmp(mrb, obj1, obj2);
+    }
+    /* String#<=> may ask obj2 */
+    /* fall through */
   default:
     v = mrb_funcall_argv(mrb, obj1, MRB_OPSYM(cmp), 1, &obj2);
     if (mrb_nil_p(v) || !mrb_integer_p(v))

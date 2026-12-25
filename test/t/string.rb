@@ -27,6 +27,34 @@ assert('String#<=>', '15.2.10.5.1') do
   assert_nil 'a' <=> 1024
 end
 
+assert('String#<=> with an object that is not a string') do
+  c = Class.new do
+    def initialize(v); @v = v; end
+    def <=>(o); @v; end
+  end
+  assert_equal(-1, 'a' <=> c.new(1))
+  assert_equal(-1, 'a' <=> c.new(5))
+  assert_equal 1, 'a' <=> c.new(-7)
+  assert_equal 0, 'a' <=> c.new(0)
+  assert_nil 'a' <=> c.new(nil)
+  assert_raise(ArgumentError) { 'a' <=> c.new('x') }
+  assert_nil 'a' <=> nil
+  assert_nil 'a' <=> :a
+
+  assert_true 'a' < c.new(1)
+  assert_false 'a' > c.new(1)
+  assert_raise(ArgumentError) { 'a' < c.new(nil) }
+  z = c.new(1)
+  assert_equal ['a', z], [z, 'a'].sort
+
+  back = Class.new { def <=>(o); o <=> self; end }
+  assert_nil 'a' <=> back.new
+
+  s = Class.new { def to_str; 'b'; end }
+  assert_equal(-1, 'a' <=> s.new)
+  assert_equal 1, 'c' <=> s.new
+end
+
 assert('String#==', '15.2.10.5.2') do
   assert_equal 'abc', 'abc'
   assert_not_equal 'abc', 'cba'
