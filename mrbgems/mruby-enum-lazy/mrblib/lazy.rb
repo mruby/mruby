@@ -120,6 +120,23 @@ class Enumerator
       }
       lz
     end
+
+    #
+    # call-seq:
+    #   lazy.compact -> lazy_enumerator
+    #
+    # Like Enumerable#compact, but chains operation to be lazy-evaluated.
+    #
+    #   [1, nil, 2].lazy.compact.map {|i| i * 2 }.force
+    #   #=> [2, 4]
+    #
+    def compact
+      __chain {|out|
+        __each_element {|val, packed|
+          out.call(val, packed) unless val.nil?
+        }
+      }
+    end
     alias enum_for to_enum
 
     #

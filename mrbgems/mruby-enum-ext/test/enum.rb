@@ -243,6 +243,20 @@ assert("Enumerable#to_h with a multi-value yield") do
   assert_equal({0=>1, 1=>2}, [1, 2].each_with_index.to_h{|x,i|[i,x]})
 end
 
+assert("Enumerable#compact") do
+  e = Object.new
+  e.extend(Enumerable)
+  def e.each
+    yield 1
+    yield nil
+    yield false
+    yield
+    yield nil, nil
+  end
+  assert_equal [1, false, [nil, nil]], e.compact
+  assert_equal [1, 2, 3], (1..3).compact
+end
+
 assert("Enumerable#filter_map") do
   assert_equal [4, 8, 12, 16, 20], (1..10).filter_map{|i| i * 2 if i%2==0}
 end
