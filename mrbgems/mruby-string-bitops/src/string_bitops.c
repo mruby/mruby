@@ -286,12 +286,14 @@ bitop_lsb_first(mrb_state *mrb, mrb_value kw)
 }
 
 /*
- * Scans the positional arguments described by fmt, one into a or two
- * into a and b when b is given, and the optional "lsb_first" keyword
- * argument.  Returns the number of positional arguments given.
+ * Scans the positional arguments described by fmt into a, b and c, and
+ * the optional "lsb_first" keyword argument.  c, or both b and c, are
+ * NULL when fmt describes fewer than three.  Returns the number of
+ * positional arguments given.
  */
 static mrb_int
-bitop_scan_args(mrb_state *mrb, const char *fmt, mrb_value *a, mrb_value *b, mrb_bool *lsb_first)
+bitop_scan_args(mrb_state *mrb, const char *fmt, mrb_value *a, mrb_value *b, mrb_value *c,
+                mrb_bool *lsb_first)
 {
   mrb_int argc;
   mrb_sym kw_names[1];
@@ -304,7 +306,9 @@ bitop_scan_args(mrb_state *mrb, const char *fmt, mrb_value *a, mrb_value *b, mrb
   kwargs.table = kw_names;
   kwargs.values = kw_values;
   kwargs.rest = NULL;
-  argc = b ? mrb_get_args(mrb, fmt, a, b, &kwargs) : mrb_get_args(mrb, fmt, a, &kwargs);
+  argc = c ? mrb_get_args(mrb, fmt, a, b, c, &kwargs) :
+         b ? mrb_get_args(mrb, fmt, a, b, &kwargs) :
+             mrb_get_args(mrb, fmt, a, &kwargs);
   *lsb_first = bitop_lsb_first(mrb, kw_values[0]);
   return argc;
 }
@@ -390,19 +394,12 @@ bitop_byte_mask(unsigned int lo, unsigned int hi, mrb_bool lsb_first)
   return (unsigned char)(((1u << hi) - 1) & ~((1u << lo) - 1));
 }
 
-/* Returns 0 or 1, or -1 when offset is beyond the end of str. */
+/* Returns 0 or 1, or -1 when index is beyond the end of str. */
 static int
-bitop_get_bit(mrb_state *mrb, mrb_value str)
+bitop_get_bit(mrb_state *mrb, mrb_value str, mrb_value index, mrb_bool lsb_first)
 {
-  mrb_value index;
-  mrb_int offset, physical;
-  mrb_bool lsb_first;
+  mrb_int offset = (mrb_int)bitop_offset(mrb, index), physical;
 
-  bitop_scan_args(mrb, "o:", &index, NULL, &lsb_first);
-  offset = bitop_offset_from_index(mrb, index);
-  if (offset < 0) {
-    mrb_raise(mrb, E_INDEX_ERROR, "bit index out of range");
-  }
   /* Compare byte indexes to avoid overflowing len * 8. */
   if (offset / 8 >= RSTRING_LEN(str)) {
     return -1;
@@ -411,17 +408,126 @@ bitop_get_bit(mrb_state *mrb, mrb_value str)
   return (((unsigned char)RSTRING_PTR(str)[physical / 8]) >> (physical % 8)) & 1;
 }
 
+/*
+ * The bits that one byte of the string and the value of a region have
+ * in common.  Both numberings keep a run contiguous within its byte, so
+ * n bits starting at physical bit phys of the byte are n bits starting
+ * at bit shift of the value.
+ */
+struct bitop_chunk {
+  mrb_int byte;
+  unsigned int phys;
+  unsigned int n;
+  uint64_t shift;
+};
+
+/*
+ * The chunk at logical bit pos of the region [start, end), up to the
+ * end of its byte or of the region.  With lsb_first the first bit of
+ * the region is the least significant bit of the value; otherwise it is
+ * the most significant one.
+ */
+static struct bitop_chunk
+bitop_chunk_at(uint64_t pos, uint64_t start, uint64_t end, mrb_bool lsb_first)
+{
+  struct bitop_chunk c;
+  unsigned int lo = (unsigned int)(pos % 8);
+
+  c.byte = (mrb_int)(pos / 8);
+  c.n = 8 - lo;
+  if (end - pos < c.n) c.n = (unsigned int)(end - pos);
+  if (lsb_first) {
+    c.phys = lo;
+    c.shift = pos - start;
+  }
+  else {
+    c.phys = 8 - lo - c.n;
+    c.shift = end - pos - c.n;
+  }
+  return c;
+}
+
+/*
+ * Reads the bit region [start, end), which lies within the buffer, as a
+ * non-negative Integer.  Up to 64 bits are gathered in a uint64_t.  A
+ * wider region goes through a big-endian byte buffer into a Bignum;
+ * without mruby-bigint it is still readable as long as its value fits
+ * an mrb_int, and raises RangeError otherwise.
+ */
+static mrb_value
+bitop_read_region(mrb_state *mrb, const unsigned char *ptr, uint64_t start, uint64_t end,
+                  mrb_bool lsb_first)
+{
+  uint64_t pos, word = 0;
+  struct bitop_chunk c;
+
+#ifdef MRB_USE_BIGINT
+  if (end - start > 64) {
+    mrb_int len = (mrb_int)((end - start + 7) / 8);
+    mrb_value tmp = mrb_str_new(mrb, NULL, len);
+    uint8_t *buf = (uint8_t*)RSTRING_PTR(tmp);
+
+    memset(buf, 0, (size_t)len);
+    for (pos = start; pos < end; pos += c.n) {
+      unsigned int bits, off;
+      mrb_int i;
+
+      c = bitop_chunk_at(pos, start, end, lsb_first);
+      bits = (ptr[c.byte] >> c.phys) & ((1u << c.n) - 1);
+      off = (unsigned int)(c.shift % 8);
+      i = len - 1 - (mrb_int)(c.shift / 8);
+      buf[i] |= (uint8_t)(bits << off);
+      if (off + c.n > 8) buf[i-1] |= (uint8_t)(bits >> (8 - off));
+    }
+    return mrb_integer_from_bytes(mrb, buf, (size_t)len, 1);
+  }
+#endif
+  for (pos = start; pos < end; pos += c.n) {
+    uint64_t bits;
+
+    c = bitop_chunk_at(pos, start, end, lsb_first);
+    bits = (ptr[c.byte] >> c.phys) & ((1u << c.n) - 1);
+    if (bits == 0) continue;
+    if (c.shift >= 64 || (bits << c.shift) >> c.shift != bits) {
+      mrb_int_overflow(mrb, "bit_get");
+    }
+    word |= bits << c.shift;
+  }
+  return mrb_uint64_value(mrb, word);
+}
+
+/*
+ * bit_get(offset), bit_get(offset, length) and bit_get(range).  Unlike
+ * bit_count a region read does not clamp: a truncated value would be
+ * silently wrong, so a region that does not fit is nil, as one bit
+ * beyond the end is.
+ */
 static mrb_value
 mrb_str_bit_get(mrb_state *mrb, mrb_value str)
 {
-  int bit = bitop_get_bit(mrb, str);
-  return bit < 0 ? mrb_nil_value() : mrb_fixnum_value(bit);
+  mrb_value a, b = mrb_nil_value();
+  mrb_bool lsb_first;
+  uint64_t start, end, bit_size = (uint64_t)RSTRING_LEN(str) * 8;
+  mrb_int argc = bitop_scan_args(mrb, "o|o:", &a, &b, NULL, &lsb_first);
+
+  if (argc == 1 && !mrb_range_p(a)) {
+    int bit = bitop_get_bit(mrb, str, a, lsb_first);
+    return bit < 0 ? mrb_nil_value() : mrb_fixnum_value(bit);
+  }
+  bitop_scan_region(mrb, argc, a, b, bit_size, &start, &end);
+  if (start > bit_size || end > bit_size) return mrb_nil_value();
+  return bitop_read_region(mrb, (const unsigned char*)RSTRING_PTR(str), start, end, lsb_first);
 }
 
 static mrb_value
 mrb_str_bit_set_p(mrb_state *mrb, mrb_value str)
 {
-  int bit = bitop_get_bit(mrb, str);
+  mrb_value index;
+  mrb_bool lsb_first;
+  int bit;
+
+  bitop_scan_args(mrb, "o:", &index, NULL, NULL, &lsb_first);
+  bit = bitop_get_bit(mrb, str, index, lsb_first);
   return bit < 0 ? mrb_nil_value() : mrb_bool_value(bit != 0);
 }
 
@@ -495,10 +601,10 @@ bitop_mutate_region(unsigned char *ptr, uint64_t start, uint64_t end,
 static mrb_value
 bitop_mutate(mrb_state *mrb, mrb_value str, enum bitop_mutation mutation)
 {
-  mrb_value a, b;
+  mrb_value a, b = mrb_nil_value();
   mrb_bool lsb_first;
   uint64_t start, end, bit_size = (uint64_t)RSTRING_LEN(str) * 8;
-  mrb_int argc = bitop_scan_args(mrb, "o|o:", &a, &b, &lsb_first);
+  mrb_int argc = bitop_scan_args(mrb, "o|o:", &a, &b, NULL, &lsb_first);
 
   if (argc == 1 && !mrb_range_p(a)) {
     start = bitop_offset(mrb, a);
@@ -534,6 +640,108 @@ mrb_str_bit_flip(mrb_state *mrb, mrb_value str)
   return bitop_mutate(mrb, str, BITOP_MUT_FLIP);
 }
 
+/*
+ * Writes the big-endian magnitude buf of len bytes into the bit region
+ * [start, end), which lies within the buffer ptr.  This is the inverse
+ * of bitop_read_region.  Bits of the region above the magnitude are
+ * cleared.
+ */
+static void
+bitop_write_region(unsigned char *ptr, uint64_t start, uint64_t end, mrb_bool lsb_first,
+                   const uint8_t *buf, size_t len)
+{
+  struct bitop_chunk c;
+  uint64_t pos;
+
+  for (pos = start; pos < end; pos += c.n) {
+    unsigned int mask, off, bits = 0;
+    uint64_t i;
+
+    c = bitop_chunk_at(pos, start, end, lsb_first);
+    mask = (1u << c.n) - 1;
+    off = (unsigned int)(c.shift % 8);
+    i = c.shift / 8;
+    if (i < len) bits = (unsigned int)buf[len - 1 - i] >> off;
+    if (off + c.n > 8 && i + 1 < len) bits |= (unsigned int)buf[len - 2 - i] << (8 - off);
+    ptr[c.byte] = (unsigned char)((ptr[c.byte] & ~(mask << c.phys)) | ((bits & mask) << c.phys));
+  }
+}
+
+/*
+ * bit_put(offset, value), bit_put(offset, length, value) and
+ * bit_put(range, value).  The region follows the rules of bitop_mutate.
+ * A value that is negative or needs more bits than the region has is a
+ * RangeError rather than being truncated, and leaves the bits alone; an
+ * empty region therefore takes only 0.
+ */
+static mrb_value
+mrb_str_bit_put(mrb_state *mrb, mrb_value str)
+{
+  mrb_value a, b, c, value;
+  mrb_bool lsb_first;
+  uint64_t start, end, width, bit_size = (uint64_t)RSTRING_LEN(str) * 8;
+  uint8_t word[sizeof(mrb_int)];
+  const uint8_t *buf = word;
+  size_t len = sizeof(word);
+  mrb_int argc = bitop_scan_args(mrb, "oo|o:", &a, &b, &c, &lsb_first);
+
+  if (argc == 2 && !mrb_range_p(a)) {
+    start = bitop_offset(mrb, a);
+    end = start + 1;
+  }
+  else {
+    bitop_scan_region(mrb, argc - 1, a, b, bit_size, &start, &end);
+  }
+  value = mrb_ensure_integer_type(mrb, argc == 3 ? c : b);
+  if (start > bit_size || end > bit_size) {
+    mrb_raise(mrb, E_INDEX_ERROR, "bit index out of range");
+  }
+  mrb_str_modify(mrb, mrb_str_ptr(str));
+
+  /* Spell the magnitude of value as big-endian bytes. */
+#ifdef MRB_USE_BIGINT
+  if (mrb_bigint_p(value)) {
+    int sign;
+    mrb_value tmp;
+
+    len = mrb_integer_to_bytes(mrb, value, NULL, 0, &sign);
+    /* Refuse before allocating a buffer for a value that cannot fit. */
+    if (sign < 0 || len > (end - start + 7) / 8) goto out_of_range;
+    tmp = mrb_str_new(mrb, NULL, (mrb_int)len);
+    mrb_integer_to_bytes(mrb, value, (uint8_t*)RSTRING_PTR(tmp), len, NULL);
+    buf = (const uint8_t*)RSTRING_PTR(tmp);
+  }
+  else
+#endif
+  {
+    mrb_int n = mrb_integer(value);
+    size_t i;
+
+    if (n < 0) goto out_of_range;
+    for (i = len; i > 0; i--) {
+      word[i-1] = (uint8_t)(n & 0xFF);
+      n >>= 8;
+    }
+  }
+
+  while (len > 0 && *buf == 0) {
+    buf++;
+    len--;
+  }
+  width = (uint64_t)len * 8;
+  if (len > 0) {
+    unsigned int top;
+    for (top = *buf; !(top & 0x80); top <<= 1) width--;
+  }
+  if (width > end - start) goto out_of_range;
+
+  bitop_write_region((unsigned char*)RSTRING_PTR(str), start, end, lsb_first, buf, len);
+  return str;
+
+out_of_range:
+  mrb_raise(mrb, E_RANGE_ERROR, "value does not fit in the bit region");
+}
+
 /* Counts the set bits of the non-empty region [start, end) within the buffer. */
 static uint64_t
 bitop_count_region(const unsigned char *ptr, uint64_t start, uint64_t end, mrb_bool lsb_first)
@@ -562,11 +770,11 @@ bitop_count_region(const unsigned char *ptr, uint64_t start, uint64_t end, mrb_b
 static mrb_value
 mrb_str_bit_count(mrb_state *mrb, mrb_value str)
 {
-  mrb_value a, b;
+  mrb_value a, b = mrb_nil_value();
   mrb_bool lsb_first;
   uint64_t start, end, bit_size = (uint64_t)RSTRING_LEN(str) * 8;
   const unsigned char *ptr = (const unsigned char*)RSTRING_PTR(str);
-  mrb_int argc = bitop_scan_args(mrb, "|oo:", &a, &b, &lsb_first);
+  mrb_int argc = bitop_scan_args(mrb, "|oo:", &a, &b, NULL, &lsb_first);
 
   if (argc == 0) {
     return mrb_uint64_value(mrb, bitop_count_bits(ptr, RSTRING_LEN(str)));
@@ -578,6 +786,90 @@ mrb_str_bit_count(mrb_state *mrb, mrb_value str)
   if (end > bit_size) end = bit_size;
   if (start >= end) return mrb_fixnum_value(0);
   return mrb_uint64_value(mrb, bitop_count_region(ptr, start, end, lsb_first));
+}
+
+/*
+ * Advances off over the whole words before last that equal skip.  On
+ * GNU-compatible compilers only an aligned position is read; the byte
+ * loop of the caller gets there within a word.
+ */
+static mrb_int
+bitop_skip_words(const unsigned char *ptr, mrb_int off, mrb_int last, bitop_word skip)
+{
+#if defined(__GNUC__)
+  if (!BITOP_ALIGNED((uintptr_t)(ptr + off))) return off;
+  while (last - off >= BITOP_WORD_SIZE && *(const bitop_word_alias*)(ptr + off) == skip) {
+    off += BITOP_WORD_SIZE;
+  }
+#else
+  while (last - off >= BITOP_WORD_SIZE) {
+    bitop_word w;
+    memcpy(&w, ptr + off, BITOP_WORD_SIZE);
+    if (w != skip) break;
+    off += BITOP_WORD_SIZE;
+  }
+#endif
+  return off;
+}
+
+/*
+ * The logical offset of the first bit equal to bit in the non-empty
+ * region [start, end) within the buffer, or UINT64_MAX when there is
+ * none.
+ */
+static uint64_t
+bitop_find_bit(const unsigned char *ptr, uint64_t start, uint64_t end, int bit, mrb_bool lsb_first)
+{
+  mrb_int off = (mrb_int)(start / 8), last = (mrb_int)((end - 1) / 8);
+  unsigned int lo = (unsigned int)(start % 8);
+  unsigned char invert = bit ? 0 : 0xFF;
+  bitop_word skip = bit ? 0 : (bitop_word)~(bitop_word)0;
+
+  for (; off <= last; off++, lo = 0) {
+    unsigned int hi, i;
+    unsigned char match;
+
+    if (lo == 0) off = bitop_skip_words(ptr, off, last, skip);
+    match = (unsigned char)(ptr[off] ^ invert);
+    if (match == 0) continue;
+    hi = off == last ? (unsigned int)((end - 1) % 8) + 1 : 8;
+    for (i = lo; i < hi; i++) {
+      if (match & bitop_byte_mask(i, i + 1, lsb_first)) return (uint64_t)off * 8 + i;
+    }
+  }
+  return UINT64_MAX;
+}
+
+/*
+ * bit_index(bit), bit_index(bit, offset), bit_index(bit, offset, length)
+ * and bit_index(bit, range).  The region clamps as that of bit_count
+ * does, except that a lone offset is a position to search from, as it
+ * is for String#index.  The answer counts from the start of the string.
+ */
+static mrb_value
+mrb_str_bit_index(mrb_state *mrb, mrb_value str)
+{
+  mrb_value bit, a, b = mrb_nil_value();
+  mrb_bool lsb_first;
+  uint64_t start = 0, end, found, bit_size = (uint64_t)RSTRING_LEN(str) * 8;
+  mrb_int argc = bitop_scan_args(mrb, "o|oo:", &bit, &a, &b, &lsb_first);
+
+  bit = mrb_ensure_integer_type(mrb, bit);
+  if (!mrb_integer_p(bit) || (mrb_integer(bit) != 0 && mrb_integer(bit) != 1)) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "bit must be 0 or 1");
+  }
+  end = bit_size;
+  if (argc == 2 && !mrb_range_p(a)) {
+    start = bitop_offset(mrb, a);
+  }
+  else if (argc > 1) {
+    bitop_scan_region(mrb, argc - 1, a, b, bit_size, &start, &end);
+    if (end > bit_size) end = bit_size;
+  }
+  if (start >= end) return mrb_nil_value();
+  found = bitop_find_bit((const unsigned char*)RSTRING_PTR(str), start, end,
+                         (int)mrb_integer(bit), lsb_first);
+  return found == UINT64_MAX ? mrb_nil_value() : mrb_uint64_value(mrb, found);
 }
 
 /*
@@ -722,12 +1014,14 @@ mrb_mruby_string_bitops_gem_init(mrb_state *mrb)
 {
   struct RClass *s = mrb->string_class;
 
-  mrb_define_method_id(mrb, s, MRB_SYM(bit_get), mrb_str_bit_get, MRB_ARGS_REQ(1)|MRB_ARGS_KEY(1, 0));
+  mrb_define_method_id(mrb, s, MRB_SYM(bit_get), mrb_str_bit_get, MRB_ARGS_ARG(1,1)|MRB_ARGS_KEY(1, 0));
   mrb_define_method_id(mrb, s, MRB_SYM_Q(bit_set), mrb_str_bit_set_p, MRB_ARGS_REQ(1)|MRB_ARGS_KEY(1, 0));
   mrb_define_method_id(mrb, s, MRB_SYM(bit_set), mrb_str_bit_set, MRB_ARGS_ARG(1,1)|MRB_ARGS_KEY(1, 0));
   mrb_define_method_id(mrb, s, MRB_SYM(bit_clear), mrb_str_bit_clear, MRB_ARGS_ARG(1,1)|MRB_ARGS_KEY(1, 0));
   mrb_define_method_id(mrb, s, MRB_SYM(bit_flip), mrb_str_bit_flip, MRB_ARGS_ARG(1,1)|MRB_ARGS_KEY(1, 0));
+  mrb_define_method_id(mrb, s, MRB_SYM(bit_put), mrb_str_bit_put, MRB_ARGS_ARG(2,1)|MRB_ARGS_KEY(1, 0));
   mrb_define_method_id(mrb, s, MRB_SYM(bit_count), mrb_str_bit_count, MRB_ARGS_OPT(2)|MRB_ARGS_KEY(1, 0));
+  mrb_define_method_id(mrb, s, MRB_SYM(bit_index), mrb_str_bit_index, MRB_ARGS_ARG(1,2)|MRB_ARGS_KEY(1, 0));
   mrb_define_method_id(mrb, s, MRB_SYM(bitwise_not), mrb_str_bitwise_not, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, s, MRB_SYM_B(bitwise_not), mrb_str_bitwise_not_bang, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, s, MRB_SYM(bitwise_and), mrb_str_bitwise_and, MRB_ARGS_REQ(1));
