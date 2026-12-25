@@ -1070,3 +1070,17 @@ assert('Exception#dup and #clone keep the message and the backtrace') do
   assert_equal "set", e2.dup.message
   assert_equal ["a:1"], e2.dup.backtrace
 end
+
+assert('Exception with nil for the message') do
+  assert_equal 'StandardError', StandardError.new(nil).message
+  assert_equal 'StandardError', StandardError.new('a').exception(nil).message
+  assert_equal 'NameError', NameError.new.message
+  assert_equal 'NoMethodError', NoMethodError.new.message
+  e = assert_raise(NameError) { raise NameError }
+  assert_equal 'NameError', e.message
+  e = assert_raise(RuntimeError) { raise RuntimeError, nil }
+  assert_equal 'RuntimeError', e.message
+
+  assert_equal '', StandardError.new('').message
+  assert_equal 'false', StandardError.new(false).message
+end

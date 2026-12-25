@@ -20,6 +20,11 @@
 void
 mrb_exc_mesg_set(mrb_state *mrb, struct RException *exc, mrb_value mesg)
 {
+  if (mrb_nil_p(mesg)) {
+    /* no message; #message answers the name of the class */
+    exc->mesg = NULL;
+    return;
+  }
   if (!mrb_string_p(mesg)) {
     mesg = mrb_obj_as_string(mrb, mesg);
   }
