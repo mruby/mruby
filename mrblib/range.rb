@@ -62,7 +62,8 @@ class Range
 
     if String === val && String === last # strings are special
       if val.respond_to? :upto
-        return val.upto(last, exclude_end?, &block)
+        val.upto(last, exclude_end?, &block)
+        return self
       else
         str_each = true
       end

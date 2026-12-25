@@ -1984,3 +1984,9 @@ assert('String#ljust, #rjust, #center - padding of any length') do
   end
   assert_equal 1_000_000, "s".ljust(1_000_000).size
 end
+
+assert('Range#each of strings returns the range') do
+  ['a'..'c', 'a'...'a'].each do |r|
+    assert_same r, r.each {}
+  end
+end

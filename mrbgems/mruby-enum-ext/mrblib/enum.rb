@@ -96,7 +96,7 @@ module Enumerable
   # Iterates the given block for each array of consecutive <n>
   # elements.
   #
-  # @return [nil]
+  # @return [self]
   #
   # @example
   #     (1..10).each_cons(3) {|a| p a}
@@ -122,13 +122,13 @@ module Enumerable
       ary << val.__svalue
       block.call(ary.dup) if ary.size == n
     end
-    nil
+    self
   end
 
   ##
   # Iterates the given block for each slice of <n> elements.
   #
-  # @return [nil]
+  # @return [self]
   #
   # @example
   #     (1..10).each_slice(3) {|a| p a}
@@ -153,7 +153,7 @@ module Enumerable
       end
     end
     block.call(ary) unless ary.empty?
-    nil
+    self
   end
 
   ##
