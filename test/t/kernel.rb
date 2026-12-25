@@ -899,6 +899,19 @@ assert('Kernel#to_s', '15.3.1.3.46') do
   assert_equal to_s.class, String
 end
 
+module KernelToSTestLongName
+  class Middle
+    class Inner; end
+  end
+end
+
+assert('Kernel#to_s with a class inside the class') do
+  s = KernelToSTestLongName::Middle.new.to_s
+  assert_equal '#<KernelToSTestLongName::Middle:0x', s[0, 34]
+  s = KernelToSTestLongName::Middle::Inner.new.to_s
+  assert_equal '#<KernelToSTestLongName::Middle::Inner:0x', s[0, 41]
+end
+
 assert('Kernel#!=') do
   str1 = "hello"
   str2 = str1
