@@ -82,7 +82,7 @@ Add the line below to your build configuration.
 | IO#readlines               | o        |          |
 | IO#readpartial             | o        |          |
 | IO#ready?                  | o        | io/wait  |
-| IO#reopen                  |          |          |
+| IO#reopen                  | o        |          |
 | IO#rewind                  |          |          |
 | IO#seek                    | o        |          |
 | IO#set_encoding            | o        |          |

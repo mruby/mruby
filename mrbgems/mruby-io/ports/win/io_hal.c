@@ -590,6 +590,20 @@ mrb_hal_io_dup(mrb_state *mrb, int fd)
 }
 
 int
+mrb_hal_io_dup2(mrb_state *mrb, int fd, int new_fd)
+{
+  (void)mrb;
+
+  if (_dup2(fd, new_fd) != 0) return -1;
+
+  /* Set close-on-exec */
+  if (new_fd > 2) {
+    SetHandleInformation((HANDLE)_get_osfhandle(new_fd), HANDLE_FLAG_INHERIT, 0);
+  }
+  return 0;
+}
+
+int
 mrb_hal_io_fcntl(mrb_state *mrb, int fd, int cmd, int arg)
 {
   /* Windows has limited fcntl support */
