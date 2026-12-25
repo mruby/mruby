@@ -643,6 +643,15 @@ assert("Enumerable#chunk") do
   assert_equal [[Integer, [1]], [5, [2]]], [1, 2].chunk { |x| x == 1 ? Integer : 5 }.to_a
   assert_equal [[1..3, [1]], [2, [2]]], [1, 2].chunk { |x| x == 1 ? (1..3) : 2 }.to_a
 
+  # the same object is the same key, whatever its == answers
+  key = Object.new
+  def key.==(other) = false
+  assert_equal [[1, 2]], [1, 2].chunk { key }.map(&:last)
+  if Object.const_defined?(:Float)
+    nan = Float::NAN
+    assert_equal [[1, 2]], [1, 2].chunk { nan }.map(&:last)
+  end
+
   e = [1, 2, 3, 2, 1]
   assert_raise(RuntimeError) { e.chunk { |x| :_arbitrary }.to_a }
 
