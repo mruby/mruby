@@ -1467,8 +1467,12 @@ assert('Hash#== and #eql? leave the answer to an object that has to_hash') do
     assert_false({a: 1}.__send__(op, row.new({a: 2})), op.to_s)
     assert_true({}.__send__(op, row.new({})), op.to_s)
   end
-  assert_true({a: 1} == row.new({a: 1.0}))
-  assert_false({a: 1}.eql?(row.new({a: 1.0})))
+  loose = Class.new do
+    def ==(other) = true
+    def eql?(other) = false
+  end.new
+  assert_true({a: 1} == row.new({a: loose}))
+  assert_false({a: 1}.eql?(row.new({a: loose})))
   assert_false({a: 1} != row.new({a: 1}))
   assert_true([{a: 1}] == [row.new({a: 1})])
 
@@ -1478,6 +1482,13 @@ assert('Hash#== and #eql? leave the answer to an object that has to_hash') do
     def ==(other) = :yes
   end
   assert_same(true, {}.__send__(:==, truthy.new))
+
+  # the method of a String is called as well
+  str = Class.new(String) do
+    def to_hash; end
+    def eql?(other) = true
+  end
+  assert_true({}.eql?(str.new))
 
   # without to_hash the object is not asked
   always = Class.new do

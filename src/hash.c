@@ -2658,14 +2658,14 @@ hash_equal(mrb_state *mrb, mrb_value hash, mrb_bool eql)
   if (!mrb_hash_p(hash2)) {
     /* an object that has `to_hash` is asked instead, as in CRuby;
        `to_hash` itself is not called */
-    if (mrb_immediate_p(hash2) || !mrb_respond_to(mrb, hash2, MRB_SYM(to_hash))) {
-      return mrb_false_value();
-    }
+    if (!mrb_convertible_p(mrb, hash2, MRB_SYM(to_hash))) return mrb_false_value();
     /* when that method asks the hash back, the pair is not equal */
     if (MRB_RECURSIVE_BINARY_FUNC_P(mrb, eql ? MRB_SYM_Q(eql) : MRB_OPSYM(eq), hash, hash2)) {
       return mrb_false_value();
     }
-    return mrb_bool_value(eql ? mrb_eql(mrb, hash2, hash) : mrb_equal(mrb, hash2, hash));
+    /* sent, as mrb_eql() answers for a String without calling its `eql?` */
+    if (eql) return mrb_bool_value(mrb_test(mrb_funcall_argv1(mrb, hash2, MRB_SYM_Q(eql), hash)));
+    return mrb_bool_value(mrb_equal(mrb, hash2, hash));
   }
   if (mrb_hash_size(mrb, hash) != mrb_hash_size(mrb, hash2)) {
     return mrb_false_value();
