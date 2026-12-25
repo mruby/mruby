@@ -1913,6 +1913,14 @@ vis_error(mrb_state *mrb, mrb_sym mid, mrb_value args, mrb_value recv, mrb_bool 
   mrb_no_method_error_recv(mrb, mid, recv, args, "%s method '%n' called for %T", (priv ? "private" : "protected"), mid, recv);
 }
 
+/* Has `recv` a `method_missing` of its own?  It is given the calls that the
+   visibility of a method rejects, as well as those that find no method. */
+static mrb_bool
+own_missing_p(mrb_state *mrb, mrb_value recv)
+{
+  return !mrb_func_basic_p(mrb, recv, MRB_SYM(method_missing), mrb_obj_missing);
+}
+
 /* is the method `send`, `__send__` or `public_send`? */
 static mrb_bool
 send_method_p(mrb_method_t m)
@@ -1971,7 +1979,8 @@ send_method(mrb_state *mrb, mrb_value self, mrb_bool pub)
 #else
   m = mrb_vm_find_method(mrb, c, &c, name);
 #endif
-  if (MRB_METHOD_UNDEF_P(m)) {
+  if (MRB_METHOD_UNDEF_P(m) ||
+      (pub && MRB_METHOD_VISIBILITY(m) != MRB_METHOD_PUBLIC_FL && own_missing_p(mrb, self))) {
     /* call `method_missing` in this frame: the arguments are laid out as
        it takes them, the name first, and keep their keyword hash, which a
        funcall would pass as a positional hash.  It is looked up in the
@@ -4263,6 +4272,10 @@ RETRY_TRY_BLOCK:
             mrb_bool priv = TRUE;
             if (m.flags & MRB_METHOD_PRIVATE_FL) {
             vis_err:;
+              if (own_missing_p(mrb, recv)) {
+                m = prepare_missing(mrb, ci, recv, mid, FALSE);
+                goto vis_done;
+              }
               mrb_value args = (ci->n == 15) ? regs[1] : mrb_ary_new_from_values(mrb, ci->n, regs+1);
               vis_error(mrb, mid, args, recv, priv);
             }
@@ -4282,6 +4295,7 @@ RETRY_TRY_BLOCK:
           }
         }
       }
+    vis_done:
       ci->cci = CINFO_NONE;
 
       if (MRB_METHOD_PROC_P(m)) {

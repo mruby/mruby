@@ -680,6 +680,21 @@ assert('Object#public_send visibility') do
   assert_equal [:nope, [1]], mm.public_send(:nope, 1)
 end
 
+assert('Object#public_send gives method_missing what visibility rejects') do
+  c = Class.new do
+    def method_missing(name, *args, **opts, &blk)
+      [name, args, opts, blk ? blk.call : nil]
+    end
+    protected def prot; end
+    private def priv(*a); :priv; end
+  end
+  o = c.new
+  assert_equal [:priv, [1], {a: 2}, 3], o.public_send(:priv, 1, a: 2) { 3 }
+  assert_equal [:priv, (1..20).to_a, {}, nil], o.public_send(:priv, *(1..20))
+  assert_equal [:prot, [], {}, nil], o.public_send('prot')
+  assert_equal :priv, o.send(:priv)
+end
+
 assert('Kernel#send and #public_send to method_missing pass keywords') do
   mm = Class.new do
     def method_missing(name, *args, **opts, &blk)
