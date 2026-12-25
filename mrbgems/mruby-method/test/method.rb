@@ -604,7 +604,7 @@ assert 'Method/UnboundMethod on C-defined (native) methods' do
   assert_nil String.instance_method(:upcase).source_location
 
   # arity: documented values for these core C methods.
-  assert_equal 0,  "x".method(:upcase).arity   # no args
+  assert_equal 0,  "x".method(:length).arity   # no args
   assert_equal 1,  1.method(:+).arity          # one required
   assert_equal(-1, [].method(:push).arity)     # variadic (rest)
   assert_equal(-1, [].method(:first).arity)    # optional
@@ -614,7 +614,7 @@ assert 'Method/UnboundMethod on C-defined (native) methods' do
   # and required args surface as :opt for non-strict procs), so we assert the
   # stable shape rather than pinning exact kind labels -- except :rest, which is
   # meaningful: a variadic C method must expose a rest parameter.
-  assert_equal [], "x".method(:upcase).parameters
+  assert_equal [], "x".method(:length).parameters
   [1.method(:+), [].method(:push), {}.method(:[]), [].method(:first)].each do |m|
     ps = m.parameters
     assert_true ps.is_a?(Array)

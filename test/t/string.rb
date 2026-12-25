@@ -753,6 +753,40 @@ assert('String case conversion - ASCII only') do
   assert_equal [195, 65, 66, 67], "\xC3ABC".upcase.bytes
 end unless UNICODECASE
 
+assert('String case conversion - :ascii') do
+  # Asked for ASCII, every build answers the same: the characters above it
+  # stand as they were, whatever case Unicode gives them.
+  assert_equal 'Äb', 'ÄB'.downcase(:ascii)
+  assert_equal 'äßB', 'äßb'.upcase(:ascii)
+  assert_equal 'äÖb', 'äÖB'.capitalize(:ascii)
+  assert_equal 'AbÖ', 'aBÖ'.capitalize(:ascii)
+  assert_equal 'abc', 'ABC'.downcase(:ascii)
+  assert_equal '', ''.upcase(:ascii)
+
+  s = 'ÄB'
+  assert_same s, s.downcase!(:ascii)
+  assert_equal 'Äb', s
+  assert_nil s.downcase!(:ascii)
+  assert_nil 'ä'.upcase!(:ascii)
+  assert_nil 'äÖ'.capitalize!(:ascii)
+
+  # No character is read, so bytes that spell none are handed back.
+  assert_equal [195, 97, 98, 99], "\xC3ABC".downcase(:ascii).bytes
+  assert_equal [195, 65, 66, 67], "\xC3abc".upcase(:ascii).bytes
+
+  assert_raise(FrozenError) { 'AB'.freeze.downcase!(:ascii) }
+end
+
+assert('String case conversion - an option that is not :ascii') do
+  [:upcase, :downcase, :capitalize, :upcase!, :downcase!, :capitalize!].each do |m|
+    [:bogus, 'ascii', nil].each do |opt|
+      assert_raise_with_message(ArgumentError, 'invalid option') { 'aB'.__send__(m, opt) }
+    end
+    assert_raise(ArgumentError) { 'aB'.__send__(m, :ascii, :ascii) }
+    assert_raise(ArgumentError) { 'aB'.__send__(m, ascii: true) }
+  end
+end
+
 assert('String#chomp', '15.2.10.5.9') do
   a = 'abc'.chomp
   b = ''.chomp

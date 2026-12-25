@@ -39,6 +39,16 @@ assert("Symbol#upcase") do
   assert_equal :HELLO, :HELLO.upcase
 end
 
+assert("Symbol#capitalize, #downcase, #upcase - :ascii") do
+  assert_equal :"Äb", :"ÄB".downcase(:ascii)
+  assert_equal :"äB", :"äb".upcase(:ascii)
+  assert_equal :"AÖb", :"aÖB".capitalize(:ascii)
+  [:downcase, :upcase, :capitalize].each do |m|
+    assert_raise(ArgumentError) { :a.__send__(m, :bogus) }
+    assert_raise(ArgumentError) { :a.__send__(m, :ascii, :ascii) }
+  end
+end
+
 assert("Symbol#casecmp") do
   assert_equal 0, :HELLO.casecmp(:hEllO)
   assert_equal 1, :HELLO.casecmp(:hEllN)

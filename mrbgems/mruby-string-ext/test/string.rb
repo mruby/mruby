@@ -180,6 +180,17 @@ assert('String#swapcase!') do
   assert_equal s.swapcase, t
 end
 
+assert('String#swapcase - :ascii') do
+  assert_equal "äßB", "äßb".swapcase(:ascii)
+  t = "Äb"
+  assert_same t, t.swapcase!(:ascii)
+  assert_equal "ÄB", t
+  assert_nil "Ä".swapcase!(:ascii)
+  assert_raise_with_message(ArgumentError, 'invalid option') { "a".swapcase(:bogus) }
+  assert_raise_with_message(ArgumentError, 'invalid option') { "a".swapcase!(nil) }
+  assert_raise(ArgumentError) { "a".swapcase(:ascii, :ascii) }
+end
+
 assert('String#swapcase - Unicode') do
   skip unless UNICODECASE
   assert_equal "äÖ", "Äö".swapcase

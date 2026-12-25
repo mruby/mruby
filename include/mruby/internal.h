@@ -825,6 +825,13 @@ int mrb_str_case_convert_unicode(mrb_state *mrb, mrb_value str, enum mrb_case_mo
 #define mrb_str_case_convert_unicode(mrb, str, mode) (-1)
 #endif
 
+/* Read the one optional argument a case method takes: TRUE for `:ascii`, which
+   leaves the walk above out and the caller's ASCII loop as the whole answer,
+   FALSE for none, and `ArgumentError` for anything else. The arguments are
+   those of the method being called, so a method that converts through its bang
+   form reads its own there. */
+mrb_bool mrb_str_case_ascii_opt_p(mrb_state *mrb);
+
 #if defined(MRB_UTF8_STRING) && !defined(MRB_USE_ASCII_CTYPE)
 /* What case a character has, from the tables in unicase.c. A string is
    converted through mrb_str_case_convert_unicode() above; these are for a

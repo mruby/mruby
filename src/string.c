@@ -2601,10 +2601,24 @@ mrb_str_case_convert_unicode(mrb_state *mrb, mrb_value str, enum mrb_case_mode m
 
 #endif  /* MRB_UTF8_STRING && !MRB_USE_ASCII_CTYPE */
 
+mrb_bool
+mrb_str_case_ascii_opt_p(mrb_state *mrb)
+{
+  mrb_value opt;
+
+  if (mrb_get_argc(mrb) == 0 && !mrb->c->ci->kw) return FALSE;
+  if (mrb_get_args(mrb, "|o", &opt) == 0) return FALSE;
+  if (!mrb_symbol_p(opt) || mrb_symbol(opt) != MRB_SYM(ascii)) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "invalid option");
+  }
+  return TRUE;
+}
+
 /* 15.2.10.5.8  */
 /*
  *  call-seq:
  *     str.capitalize!   => str or nil
+ *     str.capitalize!(:ascii)   => str or nil
  *
  *  Modifies *str* by converting the first character to uppercase and the
  *  remainder to lowercase. Returns `nil` if no changes are made.
@@ -2617,7 +2631,7 @@ mrb_str_case_convert_unicode(mrb_state *mrb, mrb_value str, enum mrb_case_mode m
 static mrb_value
 mrb_str_capitalize_bang(mrb_state *mrb, mrb_value str)
 {
-  int uc = mrb_str_case_convert_unicode(mrb, str, MRB_CASE_CAPITALIZE);
+  int uc = mrb_str_case_ascii_opt_p(mrb) ? -1 : mrb_str_case_convert_unicode(mrb, str, MRB_CASE_CAPITALIZE);
   if (uc >= 0) return uc ? str : mrb_nil_value();
 
   mrb_bool modify = FALSE;
@@ -2646,10 +2660,12 @@ mrb_str_capitalize_bang(mrb_state *mrb, mrb_value str)
 /*
  *  call-seq:
  *     str.capitalize   => new_str
+ *     str.capitalize(:ascii)   => new_str
  *
  *  Returns a copy of *str* with the first character converted to uppercase
  *  and the remainder to lowercase. Where a character has a title case apart
  *  from its upper case, the first one takes that ("ǳ" to "ǲ").
+ *  With `:ascii`, only ASCII letters are converted.
  *
  *     "hello".capitalize    #=> "Hello"
  *     "HELLO".capitalize    #=> "Hello"
@@ -2861,6 +2877,7 @@ mrb_str_chop(mrb_state *mrb, mrb_value self)
 /*
  *  call-seq:
  *     str.downcase!   => str or nil
+ *     str.downcase!(:ascii)   => str or nil
  *
  *  Downcases the contents of *str*, returning `nil` if no
  *  changes were made.
@@ -2868,7 +2885,7 @@ mrb_str_chop(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_str_downcase_bang(mrb_state *mrb, mrb_value str)
 {
-  int uc = mrb_str_case_convert_unicode(mrb, str, MRB_CASE_DOWN);
+  int uc = mrb_str_case_ascii_opt_p(mrb) ? -1 : mrb_str_case_convert_unicode(mrb, str, MRB_CASE_DOWN);
   if (uc >= 0) return uc ? str : mrb_nil_value();
 
   char *p, *pend;
@@ -2894,11 +2911,13 @@ mrb_str_downcase_bang(mrb_state *mrb, mrb_value str)
 /*
  *  call-seq:
  *     str.downcase   => new_str
+ *     str.downcase(:ascii)   => new_str
  *
  *  Returns a copy of *str* with all uppercase letters replaced with their
  *  lowercase counterparts. The operation is locale insensitive. A build that
  *  reads a string as characters maps every character Unicode gives a lower
  *  case; one that reads it as bytes maps 'A' to 'Z' alone.
+ *  With `:ascii`, every build maps those alone.
  *
  *     "hEllO".downcase   #=> "hello"
  */
@@ -4187,6 +4206,7 @@ mrb_str_to_s(mrb_state *mrb, mrb_value self)
 /*
  *  call-seq:
  *     str.upcase!   => str or nil
+ *     str.upcase!(:ascii)   => str or nil
  *
  *  Upcases the contents of *str*, returning `nil` if no changes
  *  were made.
@@ -4194,7 +4214,7 @@ mrb_str_to_s(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_str_upcase_bang(mrb_state *mrb, mrb_value str)
 {
-  int uc = mrb_str_case_convert_unicode(mrb, str, MRB_CASE_UP);
+  int uc = mrb_str_case_ascii_opt_p(mrb) ? -1 : mrb_str_case_convert_unicode(mrb, str, MRB_CASE_UP);
   if (uc >= 0) return uc ? str : mrb_nil_value();
 
   struct RString *s = mrb_str_ptr(str);
@@ -4220,12 +4240,14 @@ mrb_str_upcase_bang(mrb_state *mrb, mrb_value str)
 /*
  *  call-seq:
  *     str.upcase   => new_str
+ *     str.upcase(:ascii)   => new_str
  *
  *  Returns a copy of *str* with all lowercase letters replaced with their
  *  uppercase counterparts. The operation is locale insensitive. A build that
  *  reads a string as characters maps every character Unicode gives an upper
  *  case, which can spell more characters than it was handed ("ß" to "SS"); one
  *  that reads it as bytes maps 'a' to 'z' alone.
+ *  With `:ascii`, every build maps those alone.
  *
  *     "hEllO".upcase   #=> "HELLO"
  */
@@ -4798,14 +4820,14 @@ static const mrb_mt_entry string_rom_entries[] = {
   MRB_MT_ENTRY(mrb_str_times,           MRB_OPSYM(mul),           MRB_ARGS_REQ(1)),                   /* 15.2.10.5.5  */
   MRB_MT_ENTRY(mrb_str_aref_m,          MRB_OPSYM(aref),          MRB_ARGS_ANY()),                    /* 15.2.10.5.6  */
   MRB_MT_ENTRY(mrb_str_aset_m,          MRB_OPSYM(aset),          MRB_ARGS_ANY()),
-  MRB_MT_ENTRY(mrb_str_capitalize,      MRB_SYM(capitalize),      MRB_ARGS_NONE()),                   /* 15.2.10.5.7  */
-  MRB_MT_ENTRY(mrb_str_capitalize_bang, MRB_SYM_B(capitalize),    MRB_ARGS_NONE()),                   /* 15.2.10.5.8  */
+  MRB_MT_ENTRY(mrb_str_capitalize,      MRB_SYM(capitalize),      MRB_ARGS_OPT(1)),                   /* 15.2.10.5.7  */
+  MRB_MT_ENTRY(mrb_str_capitalize_bang, MRB_SYM_B(capitalize),    MRB_ARGS_OPT(1)),                   /* 15.2.10.5.8  */
   MRB_MT_ENTRY(mrb_str_chomp,           MRB_SYM(chomp),           MRB_ARGS_ANY()),                    /* 15.2.10.5.9  */
   MRB_MT_ENTRY(mrb_str_chomp_bang,      MRB_SYM_B(chomp),         MRB_ARGS_ANY()),                    /* 15.2.10.5.10 */
   MRB_MT_ENTRY(mrb_str_chop,            MRB_SYM(chop),            MRB_ARGS_NONE()),                   /* 15.2.10.5.11 */
   MRB_MT_ENTRY(mrb_str_chop_bang,       MRB_SYM_B(chop),          MRB_ARGS_NONE()),                   /* 15.2.10.5.12 */
-  MRB_MT_ENTRY(mrb_str_downcase,        MRB_SYM(downcase),        MRB_ARGS_NONE()),                   /* 15.2.10.5.13 */
-  MRB_MT_ENTRY(mrb_str_downcase_bang,   MRB_SYM_B(downcase),      MRB_ARGS_NONE()),                   /* 15.2.10.5.14 */
+  MRB_MT_ENTRY(mrb_str_downcase,        MRB_SYM(downcase),        MRB_ARGS_OPT(1)),                   /* 15.2.10.5.13 */
+  MRB_MT_ENTRY(mrb_str_downcase_bang,   MRB_SYM_B(downcase),      MRB_ARGS_OPT(1)),                   /* 15.2.10.5.14 */
   MRB_MT_ENTRY(mrb_str_empty_p,         MRB_SYM_Q(empty),         MRB_ARGS_NONE()),                   /* 15.2.10.5.16 */
   MRB_MT_ENTRY(mrb_str_eql,             MRB_SYM_Q(eql),           MRB_ARGS_REQ(1)),                   /* 15.2.10.5.17 */
   MRB_MT_ENTRY(mrb_str_hash_m,          MRB_SYM(hash),            MRB_ARGS_NONE()),                   /* 15.2.10.5.20 */
@@ -4826,8 +4848,8 @@ static const mrb_mt_entry string_rom_entries[] = {
   MRB_MT_ENTRY(mrb_str_to_s,            MRB_SYM(to_s),            MRB_ARGS_NONE()),                   /* 15.2.10.5.40 */
   MRB_MT_ENTRY(mrb_str_to_s,            MRB_SYM(to_str),          MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_str_intern,          MRB_SYM(to_sym),          MRB_ARGS_NONE()),                   /* 15.2.10.5.41 */
-  MRB_MT_ENTRY(mrb_str_upcase,          MRB_SYM(upcase),          MRB_ARGS_NONE()),                   /* 15.2.10.5.42 */
-  MRB_MT_ENTRY(mrb_str_upcase_bang,     MRB_SYM_B(upcase),        MRB_ARGS_NONE()),                   /* 15.2.10.5.43 */
+  MRB_MT_ENTRY(mrb_str_upcase,          MRB_SYM(upcase),          MRB_ARGS_OPT(1)),                   /* 15.2.10.5.42 */
+  MRB_MT_ENTRY(mrb_str_upcase_bang,     MRB_SYM_B(upcase),        MRB_ARGS_OPT(1)),                   /* 15.2.10.5.43 */
   MRB_MT_ENTRY(mrb_str_inspect,         MRB_SYM(inspect),         MRB_ARGS_NONE()),                   /* 15.2.10.5.46(x) */
   MRB_MT_ENTRY(mrb_str_bytes,           MRB_SYM(bytes),           MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_str_getbyte,         MRB_SYM(getbyte),         MRB_ARGS_REQ(1)),

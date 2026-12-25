@@ -11,31 +11,34 @@ class Symbol
   ##
   # call-seq:
   #   sym.capitalize  -> symbol
+  #   sym.capitalize(:ascii)  -> symbol
   #
   # Same as `sym.to_s.capitalize.intern`.
 
-  def capitalize
-    name.capitalize.to_sym
+  def capitalize(*opt)
+    name.capitalize(*opt).to_sym
   end
 
   ##
   # call-seq:
   #   sym.downcase  -> symbol
+  #   sym.downcase(:ascii)  -> symbol
   #
   # Same as `sym.to_s.downcase.intern`.
 
-  def downcase
-    name.downcase.to_sym
+  def downcase(*opt)
+    name.downcase(*opt).to_sym
   end
 
   ##
   # call-seq:
   #   sym.upcase    -> symbol
+  #   sym.upcase(:ascii)  -> symbol
   #
   # Same as `sym.to_s.upcase.intern`.
 
-  def upcase
-    name.upcase.to_sym
+  def upcase(*opt)
+    name.upcase(*opt).to_sym
   end
 
   ##
