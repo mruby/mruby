@@ -1148,6 +1148,7 @@ size_t mrb_bint_memsize(mrb_value x);
 size_t mrb_bint_abs_bytes(mrb_value x);
 size_t mrb_bint_abs_bit_length(mrb_value x);
 size_t mrb_bint_bit_length(mrb_value x);
+int mrb_bint_bit_at(mrb_value x, mrb_int pos);
 mrb_value mrb_bint_hash(mrb_state *mrb, mrb_value x);
 mrb_value mrb_bint_sqrt(mrb_state *mrb, mrb_value x);
 /* The bytes mrb_bint_new_bytes() takes to build a Bignum the size of this

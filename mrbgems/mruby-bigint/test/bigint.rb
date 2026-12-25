@@ -1072,6 +1072,27 @@ assert('Integer#[] with a Bignum holding a small value') do
   end
 end
 
+assert('Integer#[] of a Bignum agrees with a shift') do
+  # zero limbs below the lowest set bit make a negative value borrow
+  # through them, for limbs of 16 and of 32 bits
+  vals = [
+    1 << 64, (1 << 64) + 1, (1 << 64) - 1,
+    1 << 128, (1 << 128) + (1 << 64), (1 << 128) - (1 << 64),
+    3 << 95, (1 << 200) + (1 << 32), (1 << 200) + (1 << 16),
+    0x123456789abcdef0 << 96 | 0xfedcba98,
+  ]
+  vals.each do |v|
+    [v, v + 1, -v, -v - 1, -v + 1].each do |x|
+      bad = (0..260).reject {|n| x[n] == (x >> n) & 1 }
+      assert_equal [], bad, x.to_s
+    end
+  end
+  x = -(1 << 200)
+  assert_equal 0, x[-1]
+  assert_equal 1, x[100_000]
+  assert_equal 0, (-x)[100_000]
+end
+
 assert('64-bit conversion of a Bignum holding zero') do
   zero = BigintTest.unnormalized(0)
   assert_equal 0, BigintTest.int64_roundtrip(zero)

@@ -84,14 +84,7 @@ int_aref(mrb_state *mrb, mrb_value self)
 
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(self)) {
-    /* bit_length counts the bits of ~self for a negative self, so the
-       bits from there up are the sign for both signs */
-    if ((uint64_t)n >= (uint64_t)mrb_bint_bit_length(self)) {
-      return mrb_fixnum_value(mrb_bint_sign(mrb, self) < 0);
-    }
-    mrb_value v = mrb_bint_rshift(mrb, self, n);
-    if (mrb_bigint_p(v)) v = mrb_bint_and(mrb, v, mrb_fixnum_value(1));
-    return mrb_fixnum_value((mrb_int)((mrb_uint)mrb_integer(v) & 1));
+    return mrb_fixnum_value(mrb_bint_bit_at(self, n));
   }
 #endif
   mrb_int x = mrb_integer(self);
