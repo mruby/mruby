@@ -1899,6 +1899,24 @@ mrb_str_cmp(mrb_state *mrb, mrb_value str1, mrb_value str2)
 
 /* 15.2.10.5.3  */
 
+/* `str <=> other` where `other` is not a String: the reverse of what
+   `other <=> str` answers */
+static mrb_value
+str_cmp_other(mrb_state *mrb, mrb_value str, mrb_value other)
+{
+  if (!mrb_convertible_p(mrb, other, MRB_OPSYM(cmp))) return mrb_nil_value();
+  /* when that `<=>` asks the string back, neither has an answer */
+  if (MRB_RECURSIVE_BINARY_FUNC_P(mrb, MRB_OPSYM(cmp), str, other)) {
+    return mrb_nil_value();
+  }
+
+  mrb_value v = mrb_funcall_argv(mrb, other, MRB_OPSYM(cmp), 1, &str);
+  if (mrb_nil_p(v)) return v;
+
+  mrb_int n = mrb_cmpint(mrb, v, other, str);
+  return mrb_fixnum_value(n > 0 ? -1 : n < 0 ? 1 : 0);
+}
+
 /*
  *  call-seq:
  *     str <=> other_str   => -1, 0, +1
@@ -1921,6 +1939,9 @@ mrb_str_cmp(mrb_state *mrb, mrb_value str1, mrb_value str2)
  *     "abcdef" <=> "abcdef"    #=> 0
  *     "abcdef" <=> "abcdefg"   #=> -1
  *     "abcdef" <=> "ABCDEF"    #=> 1
+ *
+ *  An `other_str` that is not a string is converted with `to_str` if it can
+ *  be. Otherwise its own `<=>` is asked, and the answer is reversed.
  */
 static mrb_value
 mrb_str_cmp_m(mrb_state *mrb, mrb_value str1)
@@ -1928,7 +1949,12 @@ mrb_str_cmp_m(mrb_state *mrb, mrb_value str1)
   mrb_value str2 = mrb_get_arg1(mrb);
 
   if (!mrb_string_p(str2)) {
-    return mrb_nil_value();
+    mrb_value conv = mrb_nil_value();
+    if (mrb_convertible_p(mrb, str2, MRB_SYM(to_str))) {
+      conv = mrb_type_convert_check(mrb, str2, MRB_TT_STRING, MRB_SYM(to_str));
+    }
+    if (mrb_nil_p(conv)) return str_cmp_other(mrb, str1, str2);
+    str2 = conv;
   }
 
   mrb_int result = mrb_str_cmp(mrb, str1, str2);

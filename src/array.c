@@ -2418,8 +2418,8 @@ insertion_sort_str(mrb_state *mrb, mrb_value *a, mrb_int size)
    already read their own block through. It calls back into the VM, which is
    the price of ordering by an object that answers only to sends; the Integer
    arm ahead of it takes every block that returns `a <=> b`. */
-static mrb_int
-cmpint(mrb_state *mrb, mrb_value c, mrb_value a, mrb_value b)
+mrb_int
+mrb_cmpint(mrb_state *mrb, mrb_value c, mrb_value a, mrb_value b)
 {
   if (mrb_fixnum_p(c)) {
     return mrb_fixnum(c);
@@ -2500,12 +2500,12 @@ sort_cmp(mrb_state *mrb, mrb_value ary, mrb_value a_val, mrb_value b_val, mrb_va
   else {
     mrb_value args[2] = {a_val, b_val};
     mrb_value c = mrb_yield_argv(mrb, blk, 2, args);
-    /* The pair goes to `cmpint()` out of `args`, which the yield leaves as it
+    /* The pair goes to `mrb_cmpint()` out of `args`, which the yield leaves as it
        found it, rather than out of the parameters: one arm of the map calls
        Ruby, and holding the two in registers across the yield so that arm can
        reach them costs every comparison the sort makes, Integer answers
        included. */
-    cmp = cmpint(mrb, c, args[0], args[1]);
+    cmp = mrb_cmpint(mrb, c, args[0], args[1]);
   }
   mrb_gc_arena_restore(mrb, ai);
   if (RARRAY_PTR(ary) != p || RARRAY_LEN(ary) != n) {

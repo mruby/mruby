@@ -71,8 +71,8 @@ mrb_obj_equal(mrb_state *mrb, mrb_value v1, mrb_value v2)
   return mrb_obj_eq(mrb, v1, v2);
 }
 
-/* Whether `obj`, compared by `==` with a String or a Hash, has the method
-   `conv` and is to be asked instead. A method that is not there is searched
+/* Whether `obj`, compared with a String or a Hash, has the method `conv` and
+   is to be asked instead. A method that is not there is searched
    for every time, so the values that stand for neither are told by their type
    first, however the build boxes them: `str == nil` stays cheap. */
 mrb_bool

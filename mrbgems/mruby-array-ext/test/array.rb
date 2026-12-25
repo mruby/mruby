@@ -1479,3 +1479,15 @@ assert('Array.try_convert') do
   def obj.to_ary; raise "not to be called"; end
   assert_nil Array.try_convert(obj)
 end
+
+assert('Array#max and #min with <=> that answers other than -1, 0 and 1') do
+  c = Class.new do
+    attr_reader :v
+    def initialize(v); @v = v; end
+    def <=>(o); (v - o.v) * 2; end
+  end
+  a = [3, 1, 4, 2].map { |v| c.new(v) }
+  assert_equal 4, a.max.v
+  assert_equal 1, a.min.v
+  assert_equal [1, 2, 3, 4], a.sort.map(&:v)
+end

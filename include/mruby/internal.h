@@ -145,6 +145,7 @@ struct mrb_backtrace_location {
 size_t mrb_gc_mark_mt(mrb_state*, struct RClass*);
 int mrb_equal_in_c(mrb_state*, mrb_value, mrb_value);
 mrb_bool mrb_convertible_p(mrb_state *mrb, mrb_value obj, mrb_sym conv);
+mrb_int mrb_cmpint(mrb_state *mrb, mrb_value c, mrb_value a, mrb_value b);
 mrb_value mrb_obj_clone_m(mrb_state *mrb, mrb_value self);
 void mrb_clone_freeze_check(mrb_state *mrb, mrb_value freeze);
 mrb_value mrb_funcall_kw(mrb_state *mrb, mrb_value self, mrb_sym mid, mrb_int argc, const mrb_value *argv, mrb_value kdict);
