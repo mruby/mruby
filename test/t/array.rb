@@ -265,6 +265,13 @@ assert('Array#concat', '15.2.12.5.8') do
   a = [1,2,3]
   a.concat(a)
   assert_equal([1,2,3,1,2,3], a)
+
+  assert_equal([1,2,3,4,5], [1].concat([2, 3], [4, 5]))
+  assert_equal([1], [1].concat)
+  a = [1]
+  assert_equal([1,1,1], a.concat(a, a))
+  assert_raise(TypeError) { [1].concat([2], 3) }
+  assert_raise(FrozenError) { [1].freeze.concat }
 end
 
 assert('Array#delete_at', '15.2.12.5.9') do
