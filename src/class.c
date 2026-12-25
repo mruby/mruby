@@ -5283,9 +5283,10 @@ copy_class(mrb_state *mrb, mrb_value dst, mrb_value src)
 /* 15.3.1.3.16 */
 mrb_value mrb_obj_init_copy(mrb_state *mrb, mrb_value self);
 mrb_value mrb_obj_init_dup(mrb_state *mrb, mrb_value self);
+mrb_value mrb_obj_init_clone(mrb_state *mrb, mrb_value self);
 
 static void
-init_copy(mrb_state *mrb, mrb_value dest, mrb_value obj, mrb_sym hook)
+init_copy(mrb_state *mrb, mrb_value dest, mrb_value obj, mrb_sym hook, mrb_func_t basic, mrb_value freeze)
 {
   mrb_assert((mrb_type(dest) == mrb_type(obj)));
   switch (mrb_unboxed_type(obj)) {
@@ -5346,9 +5347,17 @@ init_copy(mrb_state *mrb, mrb_value dest, mrb_value obj, mrb_sym hook)
     mrb_iv_copy(mrb, dest, obj);
   }
   /* `hook` is initialize_dup or initialize_clone. Kernel's calls
-     initialize_copy; it is passed over when nothing overrides it. */
-  if (!mrb_func_basic_p(mrb, dest, hook, mrb_obj_init_dup)) {
-    mrb_funcall_argv(mrb, dest, hook, 1, &obj);
+     initialize_copy; it is passed over when nothing overrides it. `freeze`
+     is the keyword to hand to the hook, or nil for none. */
+  if (!mrb_func_basic_p(mrb, dest, hook, basic)) {
+    if (mrb_nil_p(freeze)) {
+      mrb_funcall_argv(mrb, dest, hook, 1, &obj);
+    }
+    else {
+      mrb_value kdict = mrb_hash_new_capa(mrb, 1);
+      mrb_hash_set(mrb, kdict, mrb_symbol_value(MRB_SYM(freeze)), freeze);
+      mrb_funcall_kw(mrb, dest, hook, 1, &obj, kdict);
+    }
   }
   else if (!mrb_func_basic_p(mrb, dest, MRB_SYM(initialize_copy), mrb_obj_init_copy)) {
     mrb_funcall_argv(mrb, dest, MRB_SYM(initialize_copy), 1, &obj);
@@ -5382,14 +5391,63 @@ mrb_mod_init_copy(mrb_state *mrb, mrb_value self)
   return self;
 }
 
+/* A bigint, a Rational or a Complex is copied, but is as frozen as an Integer. */
+static mrb_bool
+always_frozen_p(mrb_value obj)
+{
+  switch (mrb_type(obj)) {
+  case MRB_TT_BIGINT:
+  case MRB_TT_RATIONAL:
+  case MRB_TT_COMPLEX:
+    return TRUE;
+  default:
+    return copy_is_self_p(obj);
+  }
+}
+
+static mrb_value
+obj_clone(mrb_state *mrb, mrb_value self, mrb_value freeze)
+{
+  if (mrb_false_p(freeze) && always_frozen_p(self)) {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "can't unfreeze %T", self);
+  }
+  if (copy_is_self_p(self)) {
+    return self;
+  }
+  if (mrb_sclass_p(self)) {
+    mrb_raise(mrb, E_TYPE_ERROR, "can't clone singleton class");
+  }
+  struct RObject *p = (struct RObject*)mrb_obj_alloc(mrb, mrb_unboxed_type(self), mrb_obj_class(mrb, self));
+  p->c = mrb_singleton_class_clone(mrb, self, mrb_obj_value(p));
+  mrb_field_write_barrier(mrb, (struct RBasic*)p, (struct RBasic*)p->c);
+
+  mrb_value clone = mrb_obj_value(p);
+  init_copy(mrb, clone, self, MRB_SYM(initialize_clone), mrb_obj_init_clone, freeze);
+  /* the hook may have frozen the copy itself */
+  if (mrb_nil_p(freeze) ? mrb_obj_ptr(self)->frozen : mrb_true_p(freeze)) {
+    p->frozen = 1;
+  }
+
+  return clone;
+}
+
+/* `freeze:` of clone and initialize_clone is true, false or nil, or not given */
+void
+mrb_clone_freeze_check(mrb_state *mrb, mrb_value freeze)
+{
+  if (mrb_undef_p(freeze) || mrb_nil_p(freeze) || mrb_true_p(freeze) || mrb_false_p(freeze)) return;
+  mrb_raisef(mrb, E_ARGUMENT_ERROR, "unexpected value for freeze: %T", freeze);
+}
+
 /* 15.3.1.3.8  */
 /*
  *  call-seq:
- *     obj.clone -> an_object
+ *     obj.clone(freeze: nil) -> an_object
  *
  *  Produces a shallow copy of *obj*---the instance variables of
  *  *obj* are copied, but not the objects they reference. Copies
- *  the frozen state of *obj*. See also the discussion
+ *  the frozen state of *obj*, unless `freeze:` is true or false,
+ *  which makes a copy that is frozen or not. See also the discussion
  *  under `Object#dup`.
  *
  *     class Klass
@@ -5408,6 +5466,20 @@ mrb_mod_init_copy(mrb_state *mrb, mrb_value self)
  *
  *  Some Class(True False Nil Symbol Integer Float) Object  cannot clone.
  */
+mrb_value
+mrb_obj_clone_m(mrb_state *mrb, mrb_value self)
+{
+  mrb_value freeze = mrb_nil_value();
+  if (mrb->c->ci->kw || mrb_get_argc(mrb) > 0) {
+    mrb_sym name = MRB_SYM(freeze);
+    const mrb_kwargs kw = {1, 0, &name, &freeze, NULL};
+    mrb_get_args(mrb, ":", &kw);
+    mrb_clone_freeze_check(mrb, freeze);
+    if (mrb_undef_p(freeze)) freeze = mrb_nil_value();
+  }
+  return obj_clone(mrb, self, freeze);
+}
+
 /*
  * Creates a shallow copy of the given object `self`.
  *
@@ -5437,24 +5509,7 @@ mrb_mod_init_copy(mrb_state *mrb, mrb_value self)
 MRB_API mrb_value
 mrb_obj_clone(mrb_state *mrb, mrb_value self)
 {
-  if (copy_is_self_p(self)) {
-    return self;
-  }
-  if (mrb_sclass_p(self)) {
-    mrb_raise(mrb, E_TYPE_ERROR, "can't clone singleton class");
-  }
-  struct RObject *p = (struct RObject*)mrb_obj_alloc(mrb, mrb_unboxed_type(self), mrb_obj_class(mrb, self));
-  p->c = mrb_singleton_class_clone(mrb, self, mrb_obj_value(p));
-  mrb_field_write_barrier(mrb, (struct RBasic*)p, (struct RBasic*)p->c);
-
-  mrb_value clone = mrb_obj_value(p);
-  init_copy(mrb, clone, self, MRB_SYM(initialize_clone));
-  /* the hook may have frozen the copy itself */
-  if (mrb_obj_ptr(self)->frozen) {
-    p->frozen = 1;
-  }
-
-  return clone;
+  return obj_clone(mrb, self, mrb_nil_value());
 }
 
 /* 15.3.1.3.9  */
@@ -5512,7 +5567,7 @@ mrb_obj_dup(mrb_state *mrb, mrb_value obj)
 
   struct RBasic *p = mrb_obj_alloc(mrb, mrb_type(obj), mrb_obj_class(mrb, obj));
   mrb_value dup = mrb_obj_value(p);
-  init_copy(mrb, dup, obj, MRB_SYM(initialize_dup));
+  init_copy(mrb, dup, obj, MRB_SYM(initialize_dup), mrb_obj_init_dup, mrb_nil_value());
 
   return dup;
 }
