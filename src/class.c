@@ -4201,7 +4201,12 @@ mrb_class_name(mrb_state *mrb, struct RClass* c)
 {
   if (c == NULL) return NULL;
 
+  /* the name may share the buffer of a longer one, that of a class inside `c`,
+     and is then not terminated where it ends */
   mrb_value name = class_name_str(mrb, c);
+  if (RSTR_SHARED_P(mrb_str_ptr(name))) {
+    name = mrb_str_new(mrb, RSTRING_PTR(name), RSTRING_LEN(name));
+  }
   return RSTRING_PTR(name);
 }
 
