@@ -75,6 +75,10 @@ assert('Symbol#to_proc calls public methods only') do
   assert_raise(NoMethodError) { o.prot_of(c.new) }
   assert_raise(NoMethodError) { [o, 1].inject(:priv) }
   assert_equal 6, [1, 2, 3].inject(:+)
+  e = assert_raise(NoMethodError) { :priv.to_proc.call(o, 1, 2) }
+  assert_equal [1, 2], e.args
+  e = assert_raise(NoMethodError) { :priv.to_proc.call(o, 1, a: 2) }
+  assert_equal [1, {a: 2}], e.args
 
   c.define_method(:method_missing) { |name, *args| [name, args] }
   assert_equal [[:priv, []]], [o].map(&:priv)
