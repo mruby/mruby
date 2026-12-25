@@ -145,6 +145,7 @@ struct mrb_backtrace_location {
 size_t mrb_gc_mark_mt(mrb_state*, struct RClass*);
 int mrb_equal_in_c(mrb_state*, mrb_value, mrb_value);
 mrb_bool mrb_convertible_p(mrb_state *mrb, mrb_value obj, mrb_sym conv);
+mrb_int mrb_cmpint(mrb_state *mrb, mrb_value c, mrb_value a, mrb_value b);
 void mrb_gc_each_live_object(mrb_state*, int (*)(mrb_state*, struct RBasic*, void*), void*);
 void mrb_gc_free_mt(mrb_state*, struct RClass*);
 #ifdef MRB_USE_REDUCTION

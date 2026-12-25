@@ -47,6 +47,13 @@ assert('String#<=> with an object that is not a string') do
   z = c.new(1)
   assert_equal ['a', z], [z, 'a'].sort
 
+  # only the sign counts
+  z = c.new(-2)
+  assert_equal [z, 'a'], ['a', z].sort
+  assert_equal [z, 'a'], [z, 'a'].sort
+  sign = Class.new { def >(o); true; end; def <(o); false; end }
+  assert_equal(-1, 'a' <=> c.new(sign.new))
+
   back = Class.new { def <=>(o); o <=> self; end }
   assert_nil 'a' <=> back.new
 

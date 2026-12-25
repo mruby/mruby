@@ -1913,10 +1913,7 @@ str_cmp_other(mrb_state *mrb, mrb_value str, mrb_value other)
   mrb_value v = mrb_funcall_argv(mrb, other, MRB_OPSYM(cmp), 1, &str);
   if (mrb_nil_p(v)) return v;
 
-  mrb_int n = mrb_cmp(mrb, v, mrb_fixnum_value(0));
-  if (n == -2) {
-    mrb_raisef(mrb, E_ARGUMENT_ERROR, "comparison of %T with 0 failed", v);
-  }
+  mrb_int n = mrb_cmpint(mrb, v, other, str);
   return mrb_fixnum_value(n > 0 ? -1 : n < 0 ? 1 : 0);
 }
 

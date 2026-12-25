@@ -2957,7 +2957,9 @@ mrb_cmp(mrb_state *mrb, mrb_value obj1, mrb_value obj2)
     v = mrb_funcall_argv(mrb, obj1, MRB_OPSYM(cmp), 1, &obj2);
     if (mrb_nil_p(v) || !mrb_integer_p(v))
       return -2;
-    return mrb_integer(v);
+    /* only the sign counts, and -2 is taken */
+    mrb_int n = mrb_integer(v);
+    return (n > 0) - (n < 0);
   }
 }
 
