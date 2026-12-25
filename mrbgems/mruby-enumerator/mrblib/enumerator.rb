@@ -779,7 +779,7 @@ module Enumerable
           y.yield [last_value, arr] if arr.size > 0
           last_value, arr = nil, []
         else
-          if last_value == value
+          if last_value.equal?(value) || last_value == value
             arr << element
           else
             raise 'symbols beginning with an underscore are reserved' if Symbol === value && value.to_s[0] == '_'
