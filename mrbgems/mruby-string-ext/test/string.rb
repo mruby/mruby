@@ -460,6 +460,54 @@ assert('String#count') do
   assert_equal 4, s.count("a0-9")
 end
 
+assert('String#sum') do
+  assert_equal 0, "".sum
+  assert_equal 294, "abc".sum
+  assert_equal 38, "abc".sum(8)
+  assert_equal 0, "abc".sum(1)
+  assert_equal 2, "abc".sum(2)
+
+  # 16 bits by default; no mask with zero or less
+  s = "\xff".b * 1000
+  assert_equal 58392, s.sum
+  assert_equal 58392, s.sum(16)
+  assert_equal 255000, s.sum(0)
+  assert_equal 255000, s.sum(-1)
+  assert_equal 255000, s.sum(18)
+  assert_equal 255000, s.sum(64)
+  assert_equal 255000, s.sum(100)
+
+  # the bytes, not the characters
+  assert_equal 0xe3 + 0x81 + 0x82, "\xe3\x81\x82".sum
+
+  assert_raise(TypeError) { "abc".sum("8") }
+  assert_raise(TypeError) { "abc".sum(nil) }
+  assert_raise(ArgumentError) { "abc".sum(1, 2) }
+
+  if Object.const_defined?(:Float)
+    assert_equal 38, "abc".sum(8.9)
+  end
+
+  # a sum past a 32-bit mrb_int
+  s = begin
+    "\xff".b * 8_500_000
+  rescue ArgumentError
+    nil   # longer than MRB_STR_LENGTH_MAX, which keeps the sum in mrb_int
+  end
+  if s
+    assert_equal 27872, s.sum   # 255 * 8_500_000 % 65536
+    begin
+      total = 255 * 8_500_000
+    rescue RangeError
+      # a 32-bit mrb_int with no mruby-bigint
+      assert_raise(RangeError) { s.sum(0) }
+    else
+      assert_equal total, s.sum(0)
+      assert_equal total, s.sum(40)
+    end
+  end
+end
+
 assert('String#tr') do
   assert_equal "ABC", "abc".tr('a-z', 'A-Z')
   assert_equal "hippo", "hello".tr('el', 'ip')

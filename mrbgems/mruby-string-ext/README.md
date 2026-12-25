@@ -588,6 +588,23 @@ Example:
 "hello world".count("^l")            #=> 8 (all chars except 'l')
 ```
 
+### `String#sum`
+
+Returns a basic checksum of `str`: the sum of its bytes, modulo `2**bits`. With `bits` of zero or less, returns the sum as it is.
+
+```ruby
+str.sum(bits = 16)   #=> integer
+```
+
+Example:
+
+```ruby
+"abc".sum                #=> 294
+"abc".sum(8)             #=> 38
+("\xff" * 1000).sum      #=> 58392
+("\xff" * 1000).sum(0)   #=> 255000
+```
+
 ### `String#hex`
 
 Treats leading characters of `str` as a string of hexadecimal digits (with an optional sign and an optional `0x`) and returns the corresponding number.
