@@ -1595,15 +1595,16 @@ mrb_args_pack_positional(mrb_state *mrb)
 }
 
 static void
-funcall_args_capture(mrb_state *mrb, int stoff, mrb_value self, mrb_int argc, const mrb_value *argv, mrb_value block, mrb_callinfo *ci)
+funcall_args_capture(mrb_state *mrb, int stoff, mrb_value self, mrb_int argc, const mrb_value *argv, mrb_value kdict, mrb_value block, mrb_callinfo *ci)
 {
   if (argc < 0 || argc > INT32_MAX) {
     mrb_raisef(mrb, E_ARGUMENT_ERROR, "negative or too big argc for funcall (%i)", argc);
   }
 
-  ci->kw = FALSE;               /* funcall does not support keyword arguments */
+  int kw = !mrb_nil_p(kdict);   /* keyword arguments go before the block */
+  ci->kw = kw;
   if (argc < CALL_MAXARGS) {
-    mrb_int extends = stoff + argc + 2 /* self + block */;
+    mrb_int extends = stoff + argc + kw + 2 /* self + block */;
     stack_extend_adjust(mrb, extends, &argv);
     /* The receiver goes on the stack first, where the GC sees it: the caller
        may hold it nowhere else, and what comes next allocates (the splat
@@ -1612,17 +1613,19 @@ funcall_args_capture(mrb_state *mrb, int stoff, mrb_value self, mrb_int argc, co
 
     mrb_value *args = mrb->c->ci->stack + stoff + 1 /* self */;
     stack_copy(args, argv, argc);
-    args[argc] = block;
+    if (kw) args[argc] = kdict;
+    args[argc+kw] = block;
     ci->n = (uint8_t)argc;
   }
   else {
-    int extends = stoff + 3 /* self + splat + block */;
+    int extends = stoff + kw + 3 /* self + splat + block */;
     stack_extend_adjust(mrb, extends, &argv);
     mrb->c->ci->stack[stoff] = self;
 
     mrb_value *args = mrb->c->ci->stack + stoff + 1 /* self */;
     args[0] = mrb_ary_new_from_values(mrb, argc, argv);
-    args[1] = block;
+    if (kw) args[1] = kdict;
+    args[1+kw] = block;
     ci->n = CALL_MAXARGS;
   }
 }
@@ -1637,26 +1640,11 @@ ensure_block(mrb_state *mrb, mrb_value blk)
   return blk;
 }
 
-/**
- * @brief Calls a method on an object with a block.
- *
- * This function invokes a method identified by its symbol ID (`mid`) on
- * the `self` object, passing the given arguments (`argv`) and a block (`blk`).
- *
- * @param mrb The mruby state.
- * @param self The receiver object of the method call.
- * @param mid The symbol ID of the method to call.
- * @param argc The number of arguments in `argv`.
- * @param argv A pointer to an array of `mrb_value` arguments.
- * @param blk The block to pass to the method. If no block is to be passed,
- *            use `mrb_nil_value()`. If `blk` is not nil and not a proc,
- *            it will be converted to a proc using `to_proc`.
- * @return The result of the method call.
- * @raise E_ARGUMENT_ERROR if `argc` is negative or too large.
- * @raise E_STACK_ERROR if the call level exceeds `MRB_CALL_LEVEL_MAX`.
- */
-MRB_API mrb_value
-mrb_funcall_with_block(mrb_state *mrb, mrb_value self, mrb_sym mid, mrb_int argc, const mrb_value *argv, mrb_value blk)
+static void check_argument_count(mrb_state *mrb, const mrb_callinfo *ci, mrb_aspec aspec);
+static void cfunc_proc_check_args(mrb_state *mrb, const mrb_callinfo *ci, const struct RProc *p);
+
+static mrb_value
+funcall_kw_with_block(mrb_state *mrb, mrb_value self, mrb_sym mid, mrb_int argc, const mrb_value *argv, mrb_value kdict, mrb_value blk)
 {
   mrb_value val;
   int ai = mrb_gc_arena_save(mrb);
@@ -1668,7 +1656,7 @@ mrb_funcall_with_block(mrb_state *mrb, mrb_value self, mrb_sym mid, mrb_int argc
     MRB_TRY(&c_jmp) {
       mrb->jmp = &c_jmp;
       /* recursive call */
-      val = mrb_funcall_with_block(mrb, self, mid, argc, argv, blk);
+      val = funcall_kw_with_block(mrb, self, mid, argc, argv, kdict, blk);
       mrb->jmp = NULL;
     }
     MRB_CATCH(&c_jmp) { /* error */
@@ -1695,7 +1683,7 @@ mrb_funcall_with_block(mrb_state *mrb, mrb_value self, mrb_sym mid, mrb_int argc
     c_stack_check(mrb);
     blk = ensure_block(mrb, blk);
     ci = cipush(mrb, n, CINFO_DIRECT, NULL, NULL, BLK_PTR(blk), 0, 0);
-    funcall_args_capture(mrb, 0, self, argc, argv, blk, ci);
+    funcall_args_capture(mrb, 0, self, argc, argv, kdict, blk, ci);
     ci->u.target_class = mrb_class(mrb, self);
     m = mrb_vm_find_method(mrb, ci->u.target_class, &ci->u.target_class, mid);
     if (MRB_METHOD_UNDEF_P(m)) {
@@ -1709,6 +1697,15 @@ mrb_funcall_with_block(mrb_state *mrb, mrb_value self, mrb_sym mid, mrb_int argc
     if (MRB_METHOD_CFUNC_P(m)) {
       mrb->exc = NULL;
       ci->stack[0] = self;
+      if (ci->kw) {
+        /* one that takes no keywords would not notice them */
+        if (MRB_METHOD_FUNC_P(m)) {
+          check_argument_count(mrb, ci, MRB_MT_ASPEC(m.flags));
+        }
+        else {
+          cfunc_proc_check_args(mrb, ci, MRB_METHOD_PROC(m));
+        }
+      }
       val = MRB_METHOD_CFUNC(m)(mrb, self);
       cipop(mrb);
       if (mrb->exc != NULL) {
@@ -1725,6 +1722,39 @@ mrb_funcall_with_block(mrb_state *mrb, mrb_value self, mrb_sym mid, mrb_int argc
   mrb_gc_arena_restore(mrb, ai);
   mrb_gc_protect(mrb, val);
   return val;
+}
+
+/**
+ * @brief Calls a method on an object with a block.
+ *
+ * This function invokes a method identified by its symbol ID (`mid`) on
+ * the `self` object, passing the given arguments (`argv`) and a block (`blk`).
+ *
+ * @param mrb The mruby state.
+ * @param self The receiver object of the method call.
+ * @param mid The symbol ID of the method to call.
+ * @param argc The number of arguments in `argv`.
+ * @param argv A pointer to an array of `mrb_value` arguments.
+ * @param blk The block to pass to the method. If no block is to be passed,
+ *            use `mrb_nil_value()`. If `blk` is not nil and not a proc,
+ *            it will be converted to a proc using `to_proc`.
+ * @return The result of the method call.
+ * @raise E_ARGUMENT_ERROR if `argc` is negative or too large.
+ * @raise E_STACK_ERROR if the call level exceeds `MRB_CALL_LEVEL_MAX`.
+ */
+MRB_API mrb_value
+mrb_funcall_with_block(mrb_state *mrb, mrb_value self, mrb_sym mid, mrb_int argc, const mrb_value *argv, mrb_value blk)
+{
+  return funcall_kw_with_block(mrb, self, mid, argc, argv, mrb_nil_value(), blk);
+}
+
+/* Calls a method with the keyword arguments in the hash `kdict`. The method
+   may take keywords out of the hash, so it must not be used elsewhere. */
+mrb_value
+mrb_funcall_kw(mrb_state *mrb, mrb_value self, mrb_sym mid, mrb_int argc, const mrb_value *argv, mrb_value kdict)
+{
+  mrb_assert(mrb_hash_p(kdict));
+  return funcall_kw_with_block(mrb, self, mid, argc, argv, kdict, mrb_nil_value());
 }
 
 /**
@@ -2178,7 +2208,7 @@ yield_with_attr(mrb_state *mrb, mrb_value b, mrb_int argc, const mrb_value *argv
   }
   c_stack_check(mrb);
   ci = cipush(mrb, n, CINFO_DIRECT, NULL, NULL, NULL, mid, 0);
-  funcall_args_capture(mrb, 0, self, argc, argv, mrb_nil_value(), ci);
+  funcall_args_capture(mrb, 0, self, argc, argv, mrb_nil_value(), mrb_nil_value(), ci);
   ci->u.target_class = c;
   ci->proc = p;
   if (given_class) {

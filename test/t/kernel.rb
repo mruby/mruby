@@ -1073,6 +1073,65 @@ assert('initialize_dup and initialize_clone may freeze the copy') do
   assert_true Module.new.freeze.clone.frozen?
 end
 
+assert('Kernel#clone with freeze:') do
+  o = Object.new
+  def o.x; 1; end
+  f = o.clone(freeze: true)
+  assert_true f.frozen?
+  assert_equal 1, f.x
+  assert_false o.frozen?
+  assert_true f.clone(freeze: nil).frozen?
+  assert_false o.clone(freeze: nil).frozen?
+  assert_false f.clone(freeze: false).frozen?
+  assert_equal 1, f.clone(freeze: false).x
+  # the singleton class of the copy is as frozen as the copy
+  assert_raise(FrozenError) { def f.y; end }
+  g = f.clone
+  assert_raise(FrozenError) { def g.y; end }
+  g = f.clone(freeze: false)
+  def g.y; 2; end
+  assert_equal 2, g.y
+
+  a = [1].freeze.clone(freeze: false)
+  a << 2
+  assert_equal [1, 2], a
+  assert_false "a".freeze.clone(freeze: false).frozen?
+  assert_true a.clone(freeze: true).frozen?
+  assert_true Class.new.clone(freeze: true).frozen?
+  assert_false Module.new.freeze.clone(freeze: false).frozen?
+
+  [1, :a, nil, true].each do |v|
+    assert_same v, v.clone(freeze: true)
+    assert_raise(ArgumentError) { v.clone(freeze: false) }
+  end
+  assert_raise(ArgumentError) { o.clone(freeze: 1) }
+  assert_raise(ArgumentError) { o.clone(frozen: true) }
+  assert_raise(ArgumentError) { o.clone(true) }
+  assert_raise(ArgumentError) { o.dup(freeze: true) }
+end
+
+assert('Kernel#clone passes freeze: to initialize_clone') do
+  c = Class.new do
+    attr_reader :log
+    def initialize_copy(o); @copied = true; end
+    def initialize_clone(o, **kw)
+      super
+      @log = [kw, @copied]
+    end
+  end
+  assert_equal [{}, true], c.new.clone.log
+  assert_equal [{}, true], c.new.clone(freeze: nil).log
+  assert_equal [{freeze: true}, true], c.new.clone(freeze: true).log
+  assert_equal [{freeze: false}, true], c.new.freeze.clone(freeze: false).log
+
+  d = Class.new { def initialize_clone(o); super; end }
+  assert_false d.new.clone.frozen?
+  assert_raise(ArgumentError) { d.new.clone(freeze: true) }
+  # a method in C that takes no keywords
+  e = Class.new { alias_method :initialize_clone, :initialize_copy }
+  assert_raise(ArgumentError) { e.new.clone(freeze: true) }
+end
+
 assert('Kernel#inspect overridden with super') do
   c = Class.new do
     attr_writer :a

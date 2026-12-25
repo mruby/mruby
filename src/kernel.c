@@ -446,11 +446,30 @@ mrb_obj_init_copy(mrb_state *mrb, mrb_value self)
 }
 
 /* Kernel#initialize_dup and Kernel#initialize_clone: what dup and clone call
-   on the copy, for a class to tell the two apart. Both call initialize_copy. */
+   on the copy, for a class to tell the two apart. Both call initialize_copy.
+   initialize_clone also takes the `freeze:` given to clone, and ignores it. */
 mrb_value
 mrb_obj_init_dup(mrb_state *mrb, mrb_value self)
 {
   mrb_value orig = mrb_get_arg1(mrb);
+  mrb_funcall_argv(mrb, self, MRB_SYM(initialize_copy), 1, &orig);
+  return self;
+}
+
+mrb_value
+mrb_obj_init_clone(mrb_state *mrb, mrb_value self)
+{
+  mrb_value orig;
+  if (mrb->c->ci->kw) {
+    mrb_sym name = MRB_SYM(freeze);
+    mrb_value freeze;
+    const mrb_kwargs kw = {1, 0, &name, &freeze, NULL};
+    mrb_get_args(mrb, "o:", &orig, &kw);
+    mrb_clone_freeze_check(mrb, freeze);
+  }
+  else {
+    orig = mrb_get_arg1(mrb);
+  }
   mrb_funcall_argv(mrb, self, MRB_SYM(initialize_copy), 1, &orig);
   return self;
 }
@@ -1051,7 +1070,7 @@ static const mrb_mt_entry kernel_rom_entries[] = {
   MRB_MT_ENTRY(mrb_f_autoload_p,                 MRB_SYM_Q(autoload),                MRB_ARGS_ARG(1,1) | MRB_MT_PRIVATE),
   MRB_MT_ENTRY(mrb_f_block_given_p_m,    MRB_SYM_Q(block_given),                           MRB_ARGS_NONE() | MRB_MT_PRIVATE),  /* 15.3.1.3.6  */
   MRB_MT_ENTRY(mrb_obj_class_m,                  MRB_SYM(class),                     MRB_ARGS_NONE()),  /* 15.3.1.3.7  */
-  MRB_MT_ENTRY(mrb_obj_clone,                    MRB_SYM(clone),                     MRB_ARGS_NONE()),  /* 15.3.1.3.8  */
+  MRB_MT_ENTRY(mrb_obj_clone_m,                  MRB_SYM(clone),                     MRB_ARGS_KEY(1,0)),  /* 15.3.1.3.8  */
   MRB_MT_ENTRY(mrb_obj_dup,                      MRB_SYM(dup),                       MRB_ARGS_NONE()),  /* 15.3.1.3.9  */
   MRB_MT_ENTRY(mrb_obj_equal_m,                  MRB_SYM_Q(eql),          MRB_ARGS_REQ(1)),  /* 15.3.1.3.10 */
   MRB_MT_ENTRY(mrb_obj_freeze,                   MRB_SYM(freeze),                    MRB_ARGS_NONE()),
@@ -1059,7 +1078,7 @@ static const mrb_mt_entry kernel_rom_entries[] = {
   MRB_MT_ENTRY(mrb_obj_extend,                   MRB_SYM(extend),          MRB_ARGS_ANY()),  /* 15.3.1.3.13 */
   MRB_MT_ENTRY(mrb_obj_hash,                     MRB_SYM(hash),                      MRB_ARGS_NONE()),  /* 15.3.1.3.15 */
   MRB_MT_ENTRY(mrb_obj_init_copy,        MRB_SYM(initialize_copy),             MRB_ARGS_REQ(1) | MRB_MT_PRIVATE),  /* 15.3.1.3.16 */
-  MRB_MT_ENTRY(mrb_obj_init_dup,         MRB_SYM(initialize_clone),            MRB_ARGS_REQ(1) | MRB_MT_PRIVATE),
+  MRB_MT_ENTRY(mrb_obj_init_clone,       MRB_SYM(initialize_clone),            MRB_ARGS_REQ(1) | MRB_ARGS_KEY(1,0) | MRB_MT_PRIVATE),
   MRB_MT_ENTRY(mrb_obj_init_dup,         MRB_SYM(initialize_dup),              MRB_ARGS_REQ(1) | MRB_MT_PRIVATE),
   MRB_MT_ENTRY(mrb_obj_inspect,                  MRB_SYM(inspect),                   MRB_ARGS_NONE()),  /* 15.3.1.3.17 */
   MRB_MT_ENTRY(obj_is_instance_of,               MRB_SYM_Q(instance_of),  MRB_ARGS_REQ(1)),  /* 15.3.1.3.19 */
