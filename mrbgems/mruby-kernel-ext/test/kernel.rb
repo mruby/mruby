@@ -205,6 +205,16 @@ assert('Exception#backtrace_locations') do
   # the locations stay once the backtrace is read
   assert_same e.backtrace, e.backtrace
   assert_equal e.backtrace, e.backtrace_locations.map { |l| l.to_s }
+
+  # the array is the same one each time, as that of backtrace is
+  assert_same locs, e.backtrace_locations
+  loc = e.backtrace_locations.shift
+  assert_not_same loc, e.backtrace_locations.first
+  assert_equal e.backtrace.size - 1, e.backtrace_locations.size
+  (raise e) rescue nil
+  assert_same locs, e.backtrace_locations
+  e.set_backtrace(["a"])
+  assert_nil e.backtrace_locations
 end
 
 assert('Kernel#__method__') do

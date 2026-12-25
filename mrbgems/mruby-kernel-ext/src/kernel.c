@@ -206,7 +206,7 @@ thread_s_caller_location_range(mrb_state *mrb, mrb_value self)
  *
  * Returns the backtrace of the exception as Thread::Backtrace::Location
  * objects; nil before the exception is raised, or once its backtrace has
- * been set with set_backtrace.
+ * been set with set_backtrace. The array is the same one each time.
  */
 static mrb_value
 mrb_exc_backtrace_locations(mrb_state *mrb, mrb_value exc)
@@ -214,7 +214,14 @@ mrb_exc_backtrace_locations(mrb_state *mrb, mrb_value exc)
   mrb_value bt = mrb_exc_packed_backtrace(mrb, exc);
 
   if (mrb_nil_p(bt)) return bt;
-  return locations_new(mrb, bt, 0, mrb_backtrace_len(bt));
+
+  /* kept as mrb_exc_backtrace() keeps its strings, frozen exception or not */
+  struct RObject *e = mrb_obj_ptr(exc);
+  mrb_value locs = mrb_obj_iv_get(mrb, e, MRB_SYM(__backtrace_locations__));
+  if (mrb_array_p(locs)) return locs;
+  locs = locations_new(mrb, bt, 0, mrb_backtrace_len(bt));
+  mrb_obj_iv_set_force(mrb, e, MRB_SYM(__backtrace_locations__), locs);
+  return locs;
 }
 
 static mrb_bool
