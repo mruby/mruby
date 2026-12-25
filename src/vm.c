@@ -5216,9 +5216,11 @@ RETRY_TRY_BLOCK:
       mrb_value hash = regs[a];
 
       mrb_ensure_hash_type(mrb, hash);
-      mrb_hash_merge(mrb, hash, regs[a+1]);
-      ci = mrb->c->ci;
-      mrb_gc_arena_restore(mrb, ai);
+      if (!mrb_nil_p(regs[a+1])) {   /* `**nil` adds nothing */
+        mrb_hash_merge(mrb, hash, regs[a+1]);
+        ci = mrb->c->ci;
+        mrb_gc_arena_restore(mrb, ai);
+      }
       NEXT;
     }
 

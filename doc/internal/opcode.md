@@ -121,7 +121,7 @@ See also `OP_EXT1`, `OP_EXT2` and `OP_EXT3`.
 |  93 | `OP_STRCAT`      | `B`          | `str_cat(R[a],R[a+1])`                                            |
 |  94 | `OP_HASH`        | `BB`         | `R[a] = hash_new(R[a],R[a+1]..R[a+b*2-1])`                        |
 |  95 | `OP_HASHADD`     | `BB`         | `hash_push(R[a],R[a+1]..R[a+b*2])`                                |
-|  96 | `OP_HASHCAT`     | `B`          | `R[a] = hash_cat(R[a],R[a+1])`                                    |
+|  96 | `OP_HASHCAT`     | `B`          | `R[a] = hash_cat(R[a],R[a+1])`; adds nothing for nil              |
 |  97 | `OP_LAMBDA`      | `BB`         | `R[a] = lambda(Irep[b],L_LAMBDA)`                                 |
 |  98 | `OP_BLOCK`       | `BB`         | `R[a] = lambda(Irep[b],L_BLOCK)`                                  |
 |  99 | `OP_METHOD`      | `BB`         | `R[a] = lambda(Irep[b],L_METHOD)`                                 |
