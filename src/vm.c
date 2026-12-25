@@ -1918,12 +1918,19 @@ vis_error(mrb_state *mrb, mrb_sym mid, mrb_value args, mrb_value recv, mrb_bool 
 static mrb_bool
 own_missing_p(mrb_state *mrb, mrb_value recv)
 {
-  return !mrb_func_basic_p(mrb, recv, MRB_SYM(method_missing), mrb_obj_missing);
+  mrb_sym missing = MRB_SYM(method_missing);
+  struct RClass *c = mrb_class(mrb, recv);
+
+  /* one that is undefined is not basic either */
+  return !mrb_func_basic_p(mrb, recv, missing, mrb_obj_missing) &&
+         !MRB_METHOD_UNDEF_P(mrb_vm_find_method(mrb, c, &c, missing));
 }
 
-/* is the method `send`, `__send__` or `public_send`? */
+/* Does the method, called as `method_missing`, look the name up again without
+   end?  `public_send` does, and so do `send` and `__send__` unless the name is
+   `found`, which they call whatever its visibility. */
 static mrb_bool
-send_method_p(mrb_method_t m)
+endless_missing_p(mrb_method_t m, mrb_bool found)
 {
   mrb_func_t f;
 
@@ -1938,7 +1945,7 @@ send_method_p(mrb_method_t m)
     if (!MRB_PROC_CFUNC_P(p)) return FALSE;
     f = MRB_PROC_CFUNC(p);
   }
-  return f == mrb_f_send || f == mrb_f_public_send;
+  return (f == mrb_f_send && !found) || f == mrb_f_public_send;
 }
 
 static mrb_value
@@ -1985,6 +1992,7 @@ send_method(mrb_state *mrb, mrb_value self, mrb_bool pub)
        it takes them, the name first, and keep their keyword hash, which a
        funcall would pass as a positional hash.  It is looked up in the
        caller's scope, as the name was. */
+    mrb_bool found = !MRB_METHOD_UNDEF_P(m);
     c = mrb_class(mrb, self);
 #ifdef MRB_USE_REFINEMENTS
     m = mrb_vm_find_method_in_scope(mrb, scope, c, &c, MRB_SYM(method_missing));
@@ -1992,7 +2000,7 @@ send_method(mrb_state *mrb, mrb_value self, mrb_bool pub)
     m = mrb_vm_find_method(mrb, c, &c, MRB_SYM(method_missing));
 #endif
     if (MRB_METHOD_UNDEF_P(m)) goto funcall;    /* just in case */
-    if (send_method_p(m)) {
+    if (endless_missing_p(m, found)) {
       /* `method_missing` is `send` itself: it would look the name up
          again in this frame, without end */
       mrb_exc_raise(mrb, mrb_obj_value(mrb->stack_err));
