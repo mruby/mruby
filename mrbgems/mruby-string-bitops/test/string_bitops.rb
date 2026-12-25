@@ -219,6 +219,328 @@ assert('String#bit_count (region)') do
   assert_raise(ArgumentError) { "\xFF".bit_count(0, 1, lsb_first: nil) }
 end
 
+# A region wider than an mrb_int reads as a Bignum, which needs
+# mruby-bigint.  The probe is nil in a build without it.
+bitops_test_bigint = begin
+  1 << 87
+rescue RangeError
+  nil
+end
+
+assert('String#bit_get (region)') do
+  # [Feature #22483]
+  s = "\xF0\xAA"
+  assert_equal 0xF0, s.bit_get(0, 8)
+  assert_equal 0xAA, s.bit_get(8, 8)
+  assert_equal 0, s.bit_get(0, 4)
+  assert_equal 0xF, s.bit_get(4, 4)
+  assert_equal 0xAF, s.bit_get(4, 8)
+  assert_equal 0xAF, s.bit_get(4..11)
+  assert_equal 0xAF, s.bit_get(4...12)
+  assert_equal 0xAAF0, s.bit_get(0, 16)
+  assert_equal 0xAA, s.bit_get(8..)
+  assert_equal 0xF0, s.bit_get(..7)
+  assert_equal 0xAAF0, s.bit_get(nil..nil)
+  assert_equal 0xAF, "\xF0\xAA".freeze.bit_get(4, 8)
+
+  # lsb_first: false also makes the first bit the most significant one.
+  hdr = "\x12\x34\x81\x80"
+  assert_equal 0x1234, hdr.bit_get(0, 16, lsb_first: false)
+  assert_equal 0x3412, hdr.bit_get(0, 16)
+  assert_equal 0x234, hdr.bit_get(4, 12, lsb_first: false)
+  assert_equal 1, hdr.bit_get(16, 1, lsb_first: false)
+
+  # A read does not clamp: a region that does not fit is nil.
+  assert_nil s.bit_get(8, 9)
+  assert_nil s.bit_get(8..16)
+  assert_nil s.bit_get(16, 1)
+  assert_nil s.bit_get(17, 0)
+  assert_nil s.bit_get(17..)
+  assert_equal 0, s.bit_get(16, 0)
+  assert_equal 0, s.bit_get(16..)
+  assert_equal 0, s.bit_get(5..2)
+  assert_equal 0, "".bit_get(0, 0)
+  assert_nil "".bit_get(0, 1)
+
+  assert_raise(IndexError) { s.bit_get(-1, 4) }
+  assert_raise(IndexError) { s.bit_get(-1..3) }
+  assert_raise(IndexError) { s.bit_get(0..-1) }
+  assert_raise(ArgumentError) { s.bit_get(0, -1) }
+  assert_raise(ArgumentError) { s.bit_get(0..3, 4) }
+  assert_raise(ArgumentError) { s.bit_get(0, 4, 1) }
+  assert_raise(ArgumentError) { s.bit_get(0, 4, lsb_first: nil) }
+  assert_raise(TypeError) { s.bit_get(0, nil) }
+  # bit_set? has no region form.
+  assert_raise(ArgumentError) { s.bit_set?(0, 4) }
+
+  # Agrees with the one-bit form at every offset and length.
+  s = "\x5A\xC3\x3C"
+  [true, false].each do |order|
+    (0..24).each do |off|
+      (0..(24 - off)).each do |len|
+        expected = 0
+        len.times do |i|
+          bit = s.bit_get(off + i, lsb_first: order)
+          expected |= bit << (order ? i : len - 1 - i)
+        end
+        assert_equal expected, s.bit_get(off, len, lsb_first: order)
+      end
+    end
+  end
+
+  # What limits a read is the value, not the width of the region.
+  assert_equal 5, ("\x05" + "\x00" * 15).bit_get(0..)
+  assert_equal 5, ("\x00" * 15 + "\x05").bit_get(0.., lsb_first: false)
+end
+
+assert('String#bit_put') do
+  # [Feature #22549]
+  s = "\x00"
+  assert_equal s.object_id, s.bit_put(1, 1).object_id
+  assert_equal "\x02", s
+  assert_equal "\x00", s.bit_put(1, 0)
+  assert_equal "\x40", s.bit_put(1, 1, lsb_first: false)
+  assert_equal "\x00\x80", "\x00\x00".bit_put(8, 1, lsb_first: false)
+
+  s = "\x00"
+  assert_raise(RangeError) { s.bit_put(0, 2) }
+  assert_raise(RangeError) { s.bit_put(0, -1) }
+  assert_raise(TypeError) { s.bit_put(0, true) }
+  assert_raise(TypeError) { s.bit_put(0, nil) }
+  assert_raise(IndexError) { s.bit_put(8, 1) }
+  assert_raise(IndexError) { s.bit_put(-1, 1) }
+  assert_raise(IndexError) { "".bit_put(0, 0) }
+  assert_raise(ArgumentError) { s.bit_put(0) }
+  assert_raise(ArgumentError) { s.bit_put(0, 1, 1, 1) }
+  assert_raise(ArgumentError) { s.bit_put(0, 1, lsb_first: nil) }
+  assert_equal "\x00", s
+  assert_raise(FrozenError) { "\x00".freeze.bit_put(0, 1) }
+
+  shared = "fooXbar".split("X").last
+  shared.bit_put(0, 1)
+  assert_equal "car", shared
+end
+
+assert('String#bit_put (region)') do
+  s = "\x00\x00"
+  assert_equal s.object_id, s.bit_put(4, 8, 0xAF).object_id
+  assert_equal "\xF0\x0A", s
+  assert_equal "\xF0\x0A", "\x00\x00".bit_put(4..11, 0xAF)
+  assert_equal "\x00\xAA", "\x00\x00".bit_put(8.., 0xAA)
+  assert_equal "\x0F\x00", "\x00\x00".bit_put(...4, 0xF)
+  assert_equal "\x34\x12", "\x00\x00".bit_put(nil..nil, 0x1234)
+
+  # The bits outside the region do not change.
+  assert_equal "\x0F\xF0", "\xFF\xFF".bit_put(4, 8, 0)
+  assert_equal "\xEF", "\xFF".bit_put(3, 2, 0b01)
+  assert_equal "\xEF", "\xFF".bit_put(3, 2, 0b01, lsb_first: false)
+
+  # lsb_first: false gives the first bit the most significant one.
+  hdr = "\x00\x00\x00\x00"
+  hdr.bit_put(0, 16, 0x1234, lsb_first: false)
+  hdr.bit_put(16, 16, 0x8180, lsb_first: false)
+  assert_equal "\x12\x34\x81\x80", hdr
+  hdr.bit_put(4, 12, 0xABC, lsb_first: false)
+  assert_equal "\x1A\xBC\x81\x80", hdr
+
+  # A value that does not fit is refused before any bit changes.
+  s = "\xA5\xA5"
+  assert_raise(RangeError) { s.bit_put(0, 4, 0x10) }
+  assert_raise(RangeError) { s.bit_put(4, 8, 0x100) }
+  assert_raise(RangeError) { s.bit_put(0.., 0x10000) }
+  assert_raise(RangeError) { s.bit_put(0, 4, 0x10, lsb_first: false) }
+  assert_raise(RangeError) { s.bit_put(0, 16, -1) }
+  assert_equal "\xA5\xA5", s
+  assert_equal "\xFF\xFF", s.bit_put(0, 16, 0xFFFF)
+  assert_equal "\xFE", "\x00".bit_put(0, 8, -2 & 0xFF)
+
+  # An empty region takes only 0.
+  s = "\xA5"
+  assert_equal s.object_id, s.bit_put(0, 0, 0).object_id
+  s.bit_put(8, 0, 0)
+  s.bit_put(5..2, 0)
+  s.bit_put(8.., 0)
+  assert_raise(RangeError) { s.bit_put(0, 0, 1) }
+  assert_raise(RangeError) { s.bit_put(0, 0, -1) }
+  assert_equal "\xA5", s
+
+  # The region neither clamps nor extends the string, and is checked
+  # before the value is.
+  assert_raise(IndexError) { "\x00".bit_put(0, 9, 0) }
+  assert_raise(IndexError) { "\x00".bit_put(0..8, 0) }
+  assert_raise(IndexError) { "\x00".bit_put(9, 0, 0) }
+  assert_raise(IndexError) { "\x00".bit_put(9.., 0) }
+  assert_raise(IndexError) { "\x00".bit_put(-1, 4, 0) }
+  assert_raise(IndexError) { "\x00".bit_put(0..-1, 0) }
+  assert_raise(IndexError) { "\x00".bit_put(4, 8, 0x1FF) }
+
+  assert_raise(ArgumentError) { "\x00".bit_put(0, -1, 0) }
+  assert_raise(ArgumentError) { "\x00".bit_put(0..3, 4, 0) }
+  assert_raise(ArgumentError) { "\x00".bit_put(0, 4, 0, lsb_first: nil) }
+  assert_raise(TypeError) { "\x00".bit_put(0, nil, 0) }
+  assert_raise(TypeError) { "\x00".bit_put(0, 4, nil) }
+  assert_raise(TypeError) { "\x00".bit_put(0..3, "1") }
+  assert_raise(FrozenError) { "\x00".freeze.bit_put(0..3, 0) }
+  assert_raise(FrozenError) { "\x00".freeze.bit_put(0, 0, 0) }
+
+  shared = "fooXbar".split("X").last
+  shared.bit_put(0..7, 0x63)
+  assert_equal "car", shared
+
+  # Reads back at every offset and length, with the rest unchanged.
+  base = "\x5A\xC3\x3C"
+  [true, false].each do |order|
+    (0..24).each do |off|
+      (0..(24 - off)).each do |len|
+        value = 0xA5C33C & ((1 << len) - 1)
+        s = base.dup.bit_put(off, len, value, lsb_first: order)
+        assert_equal value, s.bit_get(off, len, lsb_first: order)
+        assert_equal base.bit_get(0, off, lsb_first: order), s.bit_get(0, off, lsb_first: order)
+        assert_equal base.bit_get((off + len).., lsb_first: order), s.bit_get((off + len).., lsb_first: order)
+      end
+    end
+  end
+
+  # A small value in a region wider than any mrb_int clears the rest.
+  assert_equal "\x05" + "\x00" * 15, ("\xFF" * 16).bit_put(0.., 5)
+  assert_equal "\x00" * 15 + "\x05", ("\xFF" * 16).bit_put(0.., 5, lsb_first: false)
+end
+
+# A test of its own: a skip after an assertion would hide its failure.
+assert('String#bit_get (values past mrb_int without mruby-bigint)') do
+  skip 'mruby-bigint is present' if bitops_test_bigint
+
+  assert_raise(RangeError) { ("\x01" + "\x00" * 9 + "\x80").bit_get(0, 88) }
+  # A region of a machine word or less, whose value is past mrb_int.
+  ones = "\xFF" * 8
+  assert_raise(RangeError) { ones.bit_get(0, 64) }
+  assert_raise(RangeError) { ones.bit_get(0, 64, lsb_first: false) }
+  int32 = begin
+    1 << 40
+    false
+  rescue RangeError
+    true
+  end
+  if int32
+    assert_raise(RangeError) { ones.bit_get(0, 32) }
+    assert_equal 0x7FFFFFFF, ones.bit_get(0, 31)
+  else
+    assert_equal (1 << 32) - 1, ones.bit_get(0, 32)
+    assert_equal (1 << 62) - 1 + (1 << 62), ones.bit_get(0, 63)
+  end
+end
+
+assert('String#bit_get and #bit_put (wide values)') do
+  skip 'requires mruby-bigint' unless bitops_test_bigint
+
+  wide = "\x01" + "\x00" * 9 + "\x80"
+
+  # A Bignum that does not fit is refused before any bit changes.  Without
+  # mruby-bigint 2 ** 100 itself raises, so this belongs here.
+  s = "\xA5\xA5"
+  assert_raise(RangeError) { s.bit_put(0, 2 ** 100) }
+  assert_raise(RangeError) { s.bit_put(0, 16, 2 ** 100) }
+  assert_raise(RangeError) { s.bit_put(0, 16, -(2 ** 100)) }
+  assert_raise(RangeError) { s.bit_put(0, 0, 2 ** 100) }
+  assert_equal "\xA5\xA5", s
+
+  assert_equal bitops_test_bigint | 1, wide.bit_get(0, 88)
+  assert_equal (1 << 80) | (1 << 7), wide.bit_get(0, 88, lsb_first: false)
+  assert_equal wide, ("\x00" * 11).bit_put(0, 88, bitops_test_bigint | 1)
+  assert_equal wide, ("\xFF" * 11).bit_put(0, 88, (1 << 80) | (1 << 7), lsb_first: false)
+
+  # Around the widths where the value stops fitting a machine word.
+  [31, 32, 33, 62, 63, 64, 65].each do |len|
+    ones = (1 << len) - 1
+    [true, false].each do |order|
+      assert_equal ones, ("\xFF" * 16).bit_get(5, len, lsb_first: order)
+      s = "\x00" * 16
+      s.bit_put(5, len, ones, lsb_first: order)
+      assert_equal ones, s.bit_get(5, len, lsb_first: order)
+      assert_equal len, s.bit_count
+      assert_raise(RangeError) { s.bit_put(5, len, ones + 1, lsb_first: order) }
+      assert_raise(RangeError) { s.bit_put(5, len, -ones, lsb_first: order) }
+      assert_equal len, s.bit_count
+    end
+  end
+end
+
+assert('String#bit_index') do
+  # [Feature #22482]
+  s = "\xF0"
+  assert_equal 4, s.bit_index(1)
+  assert_equal 0, s.bit_index(0)
+  assert_nil "\x00".bit_index(1)
+  assert_nil "\xFF".bit_index(0)
+  assert_nil "".bit_index(1)
+  assert_equal 0, s.bit_index(1, lsb_first: false)
+  assert_equal 4, s.bit_index(0, lsb_first: false)
+
+  # The search begins at offset; the answer stays absolute.
+  assert_equal 5, s.bit_index(1, 5)
+  assert_nil s.bit_index(0, 4)
+  assert_nil s.bit_index(1, 8)
+  assert_nil s.bit_index(1, 100)
+
+  # A region clamps to the end of the string; an empty one is nil.
+  assert_equal 4, s.bit_index(1, 0, 5)
+  assert_nil s.bit_index(1, 0, 4)
+  assert_nil s.bit_index(1, 4, 0)
+  assert_equal 7, s.bit_index(1, 7, 100)
+  assert_nil s.bit_index(1, 8, 100)
+  assert_equal 4, s.bit_index(1, 0..4)
+  assert_nil s.bit_index(1, 0...4)
+  assert_nil s.bit_index(1, 5..4)
+  assert_equal 7, s.bit_index(1, 7..100)
+  assert_equal 4, s.bit_index(1, nil..nil)
+  assert_equal 10, "\xFD\x03".bit_index(0, 2..)
+  assert_nil "\xFD\x03".bit_index(0, 2...10)
+  assert_equal 4, s.bit_index(0, 0..4, lsb_first: false)
+
+  # Agrees with a scan of the one-bit form for every region.
+  s = "\x5A\x00\xFF\x3C"
+  [true, false].each do |order|
+    bits = (0...32).map { |i| s.bit_get(i, lsb_first: order) }
+    [0, 1].each do |bit|
+      (0..32).each do |off|
+        (0..(32 - off)).each do |len|
+          expected = (off...(off + len)).find { |i| bits[i] == bit }
+          assert_equal expected, s.bit_index(bit, off, len, lsb_first: order)
+        end
+      end
+    end
+  end
+
+  # Whole words without a match are skipped, from any alignment.
+  [0, 1].each do |bit|
+    fill, hit = bit == 1 ? ["\x00", "\x40"] : ["\xFF", "\xBF"]
+    (0..20).each do |n|
+      s = fill * n + hit + fill * 20
+      assert_equal n * 8 + 6, s.bit_index(bit)
+      assert_equal n * 8 + 1, s.bit_index(bit, lsb_first: false)
+      assert_equal n * 8 + 6, s.bit_index(bit, n)
+      assert_nil s.bit_index(bit, 0, n * 8 + 6)
+      assert_nil s.bit_index(bit, n * 8 + 7)
+    end
+  end
+
+  s = "\xF0"
+  assert_raise(ArgumentError) { s.bit_index }
+  assert_raise(ArgumentError) { s.bit_index(2) }
+  assert_raise(ArgumentError) { s.bit_index(-1) }
+  assert_raise(TypeError) { s.bit_index(nil) }
+  assert_raise(TypeError) { s.bit_index(true) }
+  assert_raise(TypeError) { s.bit_index("1") }
+  assert_raise(IndexError) { s.bit_index(1, -1) }
+  assert_raise(IndexError) { s.bit_index(1, -1..3) }
+  assert_raise(IndexError) { s.bit_index(1, 0..-1) }
+  assert_raise(ArgumentError) { s.bit_index(1, 0, -1) }
+  assert_raise(ArgumentError) { s.bit_index(1, 0..4, 1) }
+  assert_raise(ArgumentError) { s.bit_index(1, 0, 0, 0) }
+  assert_raise(ArgumentError) { s.bit_index(1, lsb_first: nil) }
+  assert_raise(TypeError) { s.bit_index(1, 0, nil) }
+end
+
 assert('String#bit_count (long strings)') do
   # Exercise the word-at-a-time and unrolled paths.
   assert_equal 0, ("\x00" * 100).bit_count

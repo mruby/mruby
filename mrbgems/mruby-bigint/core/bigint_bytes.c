@@ -4,11 +4,12 @@
 ** See Copyright Notice in mruby.h
 */
 
-/* Nothing in mruby calls what is here.  It is a translation unit of its own
-   so that a program links it only where it calls it: an encoder for a wire
-   format that carries arbitrary-precision integers, CBOR's bignum tags or
-   ASN.1's INTEGER, which has to write the value in an order the format
-   spells rather than the one this machine happens to store limbs in. */
+/* Of what comes with mruby only mruby-string-bitops calls what is here.  It is
+   a translation unit of its own so that a program links it only where it calls
+   it: an encoder for a wire format that carries arbitrary-precision integers,
+   CBOR's bignum tags or ASN.1's INTEGER, which has to write the value in an
+   order the format spells rather than the one this machine happens to store
+   limbs in. */
 
 #include <mruby.h>
 #include <mruby/numeric.h>
