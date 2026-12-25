@@ -1454,6 +1454,47 @@ assert('Hash#== and #eql? with recursive values') do
   end
 end
 
+assert('Hash#== and #eql? leave the answer to an object that has to_hash') do
+  row = Class.new do
+    def initialize(hash) = @hash = hash
+    def to_hash = raise("not to be called")
+    def ==(other) = @hash == other
+    def eql?(other) = @hash.eql?(other)
+  end
+
+  [:==, :eql?].each do |op|
+    assert_true({a: 1}.__send__(op, row.new({a: 1})), op.to_s)
+    assert_false({a: 1}.__send__(op, row.new({a: 2})), op.to_s)
+    assert_true({}.__send__(op, row.new({})), op.to_s)
+  end
+  assert_true({a: 1} == row.new({a: 1.0}))
+  assert_false({a: 1}.eql?(row.new({a: 1.0})))
+  assert_false({a: 1} != row.new({a: 1}))
+  assert_true([{a: 1}] == [row.new({a: 1})])
+
+  # the answer is true or false, whatever the method gives
+  truthy = Class.new do
+    def to_hash; end
+    def ==(other) = :yes
+  end
+  assert_same(true, {}.__send__(:==, truthy.new))
+
+  # without to_hash the object is not asked
+  always = Class.new do
+    def ==(other) = true
+    def eql?(other) = true
+  end
+  assert_false({} == always.new)
+  assert_false({}.eql?(always.new))
+
+  # an object that asks the hash back does not recurse without end
+  back = Class.new do
+    def to_hash; end
+    def ==(other) = other == self
+  end
+  assert_false({} == back.new)
+end
+
 assert('Hash#compare_by_identity') do
   a = "k"
   h = {}

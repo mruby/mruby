@@ -1966,7 +1966,8 @@ mrb_str_equal(mrb_state *mrb, mrb_value str1, mrb_value str2)
  *     str == obj   => true or false
  *
  *  Equality---
- *  If `obj` is not a `String`, returns `false`.
+ *  If `obj` is not a `String`, returns `false`, unless it has `to_str`:
+ *  then it is asked `obj == str` instead; `to_str` itself is not called.
  *  Otherwise, returns `false` or `true`
  *
  *   caution:if `str` `<=>` `obj` returns zero.
@@ -1976,6 +1977,18 @@ mrb_str_equal_m(mrb_state *mrb, mrb_value str1)
 {
   mrb_value str2 = mrb_get_arg1(mrb);
 
+  if (!mrb_string_p(str2)) {
+    /* a method that is not there is searched for every time, so the values
+       that never have `to_str` (nil, Symbol, the numbers) are told first */
+    if (mrb_immediate_p(str2) || !mrb_respond_to(mrb, str2, MRB_SYM(to_str))) {
+      return mrb_false_value();
+    }
+    /* when that `==` asks the string back, the pair is not equal */
+    if (MRB_RECURSIVE_BINARY_FUNC_P(mrb, MRB_OPSYM(eq), str1, str2)) {
+      return mrb_false_value();
+    }
+    return mrb_bool_value(mrb_equal(mrb, str2, str1));
+  }
   return mrb_bool_value(mrb_str_equal(mrb, str1, str2));
 }
 /* ---------------------------------- */

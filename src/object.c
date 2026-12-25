@@ -117,13 +117,14 @@ mrb_equal_in_c(mrb_state *mrb, mrb_value obj1, mrb_value obj2)
      while `String#==` is the builtin: a subclass or a singleton may
      override `==`, and the slot is NULL while `String#==` is redefined,
      so one compare rejects all three (see `OP_ADD` for `String#+`).
-     The builtin answers false for a non-String `obj2`, as
-     `mrb_str_equal()` does. This saves `Array#include?`, `Array#index`,
-     `Array#delete` and their kin a method search, and the call frame,
-     for every String element they compare. */
+     The builtin answers false for an `obj2` that is not a String and has
+     no `to_str`; one that has it is left to the call below. This saves
+     `Array#include?`, `Array#index`, `Array#delete` and their kin a method
+     search, and the call frame, for every String element they compare. */
   else if (mrb_string_p(obj1) &&
            mrb_str_ptr(obj1)->c == mrb->idx_class[MRB_IDX_OP_STR_EQ]) {
-    return mrb_str_equal(mrb, obj1, obj2);
+    if (mrb_string_p(obj2)) return mrb_str_equal(mrb, obj1, obj2);
+    if (mrb_immediate_p(obj2) || !mrb_respond_to(mrb, obj2, MRB_SYM(to_str))) return FALSE;
   }
   struct RClass *c = mrb_class(mrb, obj1);
   mrb_method_t m = mrb_method_search_vm(mrb, &c, MRB_OPSYM(eq));

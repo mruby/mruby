@@ -32,6 +32,45 @@ assert('String#==', '15.2.10.5.2') do
   assert_not_equal 'abc', 'cba'
 end
 
+assert('String#== leaves the answer to an object that has to_str') do
+  name = Class.new do
+    def initialize(str) = @str = str
+    def to_str = raise("not to be called")
+    def ==(other) = @str == other
+  end
+
+  assert_true('a' == name.new('a'))
+  assert_false('a' == name.new('b'))
+  assert_false('a' != name.new('a'))
+  assert_true('a' === name.new('a'))
+  assert_true(Class.new(String).new('a') == name.new('a'))
+  assert_true([['a']] == [[name.new('a')]])
+  assert_equal(1, ['b', 'a'].index(name.new('a')))
+  assert_false('a'.eql?(name.new('a')))
+
+  # the answer is true or false, whatever the method gives
+  truthy = Class.new do
+    def to_str; end
+    def ==(other) = :yes
+  end
+  assert_same(true, 'a'.__send__(:==, truthy.new))
+
+  # without to_str the object is not asked
+  always = Class.new do
+    def ==(other) = true
+  end
+  assert_false('a' == always.new)
+  assert_nil(['a'].index(always.new))
+
+  # an object that asks the string back does not recurse without end
+  back = Class.new do
+    def to_str; end
+    def ==(other) = other == self
+  end
+  assert_false('a' == back.new)
+  assert_nil(['a'].index(back.new))
+end
+
 # 'String#=~', '15.2.10.5.3' will be tested in mrbgems.
 
 assert('String#+', '15.2.10.5.4') do
