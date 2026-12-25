@@ -4523,7 +4523,9 @@ gen_rescue(mrc_codegen_scope *s, mrc_node *tree, uint32_t *pos1, int *exc, uint3
   genop_2(s, OP_SETGV, *exc, new_sym(s, MRC_SYM_2(errinfo)));
   /* exc_var: `=> e` */
   if (rescue->reference) {
+    push();   /* keep the exception: the receiver of `=> a.b` goes above it */
     gen_assignment(s, rescue->reference, NULL, *exc, NOVAL);
+    pop();
   }
   /* handle body */
   codegen(s, (mrc_node *)rescue->statements, val);

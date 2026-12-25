@@ -1084,3 +1084,19 @@ assert('Exception with nil for the message') do
   assert_equal '', StandardError.new('').message
   assert_equal 'false', StandardError.new(false).message
 end
+
+assert('rescue => attribute or element') do
+  o = Class.new do
+    attr_accessor :e
+    def run; begin; raise 'self'; rescue => self.e; end; end
+  end.new
+  begin; raise 'attribute'; rescue => o.e; end
+  assert_equal 'attribute', o.e.message
+  o.run
+  assert_equal 'self', o.e.message
+
+  h = {}
+  begin; raise 'element'; rescue => h[:a]; end
+  begin; raise 'splat'; rescue TypeError; rescue => h[*[:b]]; end
+  assert_equal ['element', 'splat'], h.values.map(&:message)
+end
