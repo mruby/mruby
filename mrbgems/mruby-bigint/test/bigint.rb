@@ -2397,6 +2397,7 @@ end
 
 assert('Bigint#dup and #clone') do
   n = 2**200
+  assert_true n.frozen?
   assert_same n, n.dup
   assert_same n, n.clone
   assert_same n, n.clone(freeze: true)

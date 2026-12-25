@@ -5380,9 +5380,17 @@ bint_set(mpz_ctx_t *ctx, struct RBigint *b, mpz_t *x)
 }
 
 static struct RBigint*
+bint_alloc(mrb_state *mrb)
+{
+  struct RBigint *b = MRB_OBJ_ALLOC(mrb, MRB_TT_BIGINT, mrb->integer_class);
+  b->frozen = 1;                /* as every Integer is */
+  return b;
+}
+
+static struct RBigint*
 bint_new(mpz_ctx_t *ctx, mpz_t *x)
 {
-  struct RBigint *b = MRB_OBJ_ALLOC(MPZ_MRB(ctx), MRB_TT_BIGINT, MPZ_MRB(ctx)->integer_class);
+  struct RBigint *b = bint_alloc(MPZ_MRB(ctx));
   bint_set(ctx, b, x);
   return b;
 }
@@ -5396,7 +5404,7 @@ bint_new_uint64(mrb_state *mrb, uint64_t u, short sn)
   mpz_from_uint64(&z, buf, u, sn);
   if (MPZ_INT_LIMBS <= RBIGINT_EMBED_SIZE_MAX ||
       z.sz <= RBIGINT_EMBED_SIZE_MAX) {
-    struct RBigint *b = MRB_OBJ_ALLOC(mrb, MRB_TT_BIGINT, mrb->integer_class);
+    struct RBigint *b = bint_alloc(mrb);
     RBIGINT_SET_EMBED_SIZE(b, z.sz);
     RBIGINT_SET_EMBED_SIGN(b, z.sn);
     if (z.sz > 0) {
@@ -5536,7 +5544,7 @@ mrb_bint_new_float(mrb_state *mrb, mrb_float x)
   size_t digs = shift / DIG_SIZE;
   unsigned int bs = (unsigned int)(shift % DIG_SIZE);
 
-  struct RBigint *b = MRB_OBJ_ALLOC(mrb, MRB_TT_BIGINT, mrb->integer_class);
+  struct RBigint *b = bint_alloc(mrb);
   mp_limb *p;
   if (sz <= RBIGINT_EMBED_SIZE_MAX) {
     RBIGINT_SET_EMBED_SIZE(b, sz);

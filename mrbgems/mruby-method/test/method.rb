@@ -880,3 +880,11 @@ assert('UnboundMethod#bind_call of a module method goes on from where it was tak
   assert_equal [:n, :d], e.instance_method(:n).bind_call(e.new)
   assert_equal [:n, :d], n.instance_method(:n).bind_call(e.new)
 end
+
+assert('Kernel#clone with freeze: and an initialize_clone defined from a method in C') do
+  c = Class.new do
+    define_method(:initialize_clone, instance_method(:initialize_copy))
+  end
+  assert_kind_of c, c.new.clone
+  assert_raise(ArgumentError) { c.new.clone(freeze: true) }
+end
