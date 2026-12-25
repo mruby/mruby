@@ -1433,6 +1433,11 @@ static const mrb_mt_entry socket_option_rom_entries[] = {
   MRB_MT_ENTRY(mrb_notimplement_m,    MRB_SYM(unpack), MRB_ARGS_REQ(1)),
 };
 
+/* TCPServer and UNIXServer listen with it */
+#ifndef SOMAXCONN
+#define SOMAXCONN 5
+#endif
+
 /* Socket::Constants as a table of symbols and values, which is a fraction
    of the code a call for each takes. The values all fit in an int. The
    last entry ends the table, which is never empty in C. */

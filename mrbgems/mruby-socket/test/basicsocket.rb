@@ -128,3 +128,16 @@ assert('Socket file descriptor and option arguments past C int') do
     s.close
   end
 end
+
+# connect(2) is answered by the backlog, before the server accepts
+assert('a server lets clients wait for accept') do
+  srv = TCPServer.new("127.0.0.1", 0)
+  socks = [srv]
+  begin
+    port = srv.local_address.ip_port
+    10.times { socks << TCPSocket.new("127.0.0.1", port) }
+    assert_equal 11, socks.size
+  ensure
+    socks.each(&:close)
+  end
+end

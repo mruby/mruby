@@ -421,6 +421,9 @@
 #if defined(SOL_TCP)
   define_const(SOL_TCP, MRB_SYM(SOL_TCP))
 #endif
+#if defined(SOMAXCONN)
+  define_const(SOMAXCONN, MRB_SYM(SOMAXCONN))
+#endif
 #if defined(TCP_CONGCTL)
   define_const(TCP_CONGCTL, MRB_SYM(TCP_CONGCTL))
 #endif
