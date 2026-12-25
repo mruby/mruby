@@ -704,6 +704,7 @@ assert('String#chomp and String#chomp! leave the newline for a nil separator') d
   assert_not_same str, copy
   assert_nil str.chomp!(nil)
   assert_equal "abc\n", str
+  assert_raise(FrozenError) { str.freeze.chomp!(nil) }
 end
 
 assert('String#chomp does not cut inside a character') do
