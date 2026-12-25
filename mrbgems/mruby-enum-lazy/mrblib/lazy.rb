@@ -133,7 +133,7 @@ class Enumerator
     def compact
       __chain {|out|
         __each_element {|val, packed|
-          out.call(val, packed) unless val.nil?
+          out.call(val, packed) unless nil.equal?(val)
         }
       }
     end

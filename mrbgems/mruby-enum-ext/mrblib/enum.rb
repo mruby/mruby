@@ -895,7 +895,7 @@ module Enumerable
     ary = []
     self.each do |*val|
       val = val.__svalue
-      ary << val unless val.nil?
+      ary << val unless nil.equal?(val)
     end
     ary
   end
