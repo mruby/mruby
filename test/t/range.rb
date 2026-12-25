@@ -152,6 +152,16 @@ assert('Range#last', '15.2.14.4.10') do
   assert_nil (1..).last
 end
 
+assert('Range#include? of single characters') do
+  assert_true ('a'..'z').include?('b')
+  assert_true ('a'..'z').member?('z')
+  assert_false ('a'...'z').include?('z')
+  assert_false ('a'..'z').include?('bb')
+  assert_false ('a'..'z').member?('')
+  assert_false ('a'..'z').include?(1)
+  assert_true ('a'..'z') === 'bb'
+end
+
 assert('Range#member?', '15.2.14.4.11') do
   a = (1..10)
   b = (1..)

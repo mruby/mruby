@@ -160,6 +160,12 @@ class String
     self
   end
 
+  # internal: is `str` one of the strings that #upto yields?
+  def __upto_include?(max, exclusive, str)
+    upto(max, exclusive) {|s| return true if s == str }
+    false
+  end
+
   def __upto_endless(&block)
     len = self.length
     # both edges are all digits

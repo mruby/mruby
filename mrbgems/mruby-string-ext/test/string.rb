@@ -1995,3 +1995,16 @@ assert('String#ljust, #rjust, #center - padding of any length') do
   end
   assert_equal 1_000_000, "s".ljust(1_000_000).size
 end
+
+assert('Range#include? of strings') do
+  assert_true ('1'..'10').include?('2')
+  assert_true ('a'..'bb').member?('z')
+  assert_true ('aa'..'zz').include?('zz')
+  assert_false ('aa'...'zz').include?('zz')
+  assert_false ('aa'..'zz').include?('b')
+  assert_false ('aa'..'zz').include?('abc')
+  assert_false ('b'..'aa').include?('a')
+  assert_false ('zz'..'aa').include?('bb')
+  assert_false ('aa'..'zz').include?(nil)
+  assert_true ('aa'..'zz') === 'b'
+end
