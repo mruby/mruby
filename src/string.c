@@ -2649,9 +2649,13 @@ static mrb_value
 mrb_str_chomp_bang(mrb_state *mrb, mrb_value str)
 {
   mrb_value rs;
-  mrb_int argc = mrb_get_args(mrb, "|S", &rs);
+  mrb_int argc = mrb_get_args(mrb, "|S!", &rs);
   struct RString *s = mrb_str_ptr(str);
 
+  if (argc > 0 && mrb_nil_p(rs)) {
+    mrb_check_frozen(mrb, s);
+    return mrb_nil_value();
+  }
   mrb_str_modify_keep_cr(mrb, s);
   mrb_int len = RSTR_LEN(s);
   if (argc == 0) {
@@ -2674,7 +2678,7 @@ mrb_str_chomp_bang(mrb_state *mrb, mrb_value str)
     return str;
   }
 
-  if (len == 0 || mrb_nil_p(rs)) return mrb_nil_value();
+  if (len == 0) return mrb_nil_value();
   /* see str_index_str(): a separator that spells no character ends nothing */
   if (!mrb_str_valid_encoding_p(mrb, rs)) return mrb_nil_value();
   char *p = RSTR_PTR(s);
