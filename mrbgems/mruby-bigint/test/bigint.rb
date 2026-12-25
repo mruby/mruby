@@ -1050,6 +1050,28 @@ assert('Integer#bit_length of a Bignum holding a small value') do
   end
 end
 
+assert('Integer#[] with a Bignum holding a small value') do
+  u = ->(i) { BigintTest.unnormalized(i) }
+
+  # as the position
+  assert_equal 1, 1[u.(0)]
+  assert_equal 0, 1[u.(1)]
+  assert_equal 0, (-2)[u.(0)]
+  assert_equal 1, (-2)[u.(1)]
+  assert_equal 0, 1[u.(-1)]
+  assert_equal 0, (-1)[u.(-1)]
+  assert_equal 1, (1 << 1000)[u.(1000)]
+  assert_equal 0, (1 << 1000)[u.(999)]
+
+  # as the receiver
+  [0, 1, -1, -2, 5, 255, -256, 1 << 20, -(1 << 20)].each do |i|
+    [0, 1, 2, 7, 8, 20, 21, 100].each do |n|
+      assert_equal i[n], u.(i)[n], "#{i}[#{n}]"
+      assert_equal i[n], u.(i)[u.(n)], "#{i}[#{n}] with both"
+    end
+  end
+end
+
 assert('64-bit conversion of a Bignum holding zero') do
   zero = BigintTest.unnormalized(0)
   assert_equal 0, BigintTest.int64_roundtrip(zero)
