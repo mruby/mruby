@@ -1145,6 +1145,25 @@ assert('Kernel#clone passes freeze: to initialize_clone') do
   assert_raise(ArgumentError) { e.new.clone(freeze: true) }
 end
 
+assert('Kernel#inspect with instance_variables_to_inspect') do
+  c = Class.new do
+    def initialize(names); @names = names; @a = 1; @b = 2; end
+    private
+    def instance_variables_to_inspect; @names; end
+  end
+  vars = ->(names) { s = c.new(names).inspect; (i = s.index(' ')) ? s[i..] : '' }
+  assert_equal ' @a=1>', vars[[:@a]]
+  assert_equal ' @a=1, @b=2>', vars[[:@b, :@none, :@a]]
+  assert_equal '', vars[[]]
+  assert_equal '', vars[['@a']]
+  assert_include vars[nil], '@names=nil'
+  assert_raise(TypeError) { vars[:@a] }
+
+  o = Object.new
+  assert_nil o.__send__(:instance_variables_to_inspect)
+  assert_raise(NoMethodError) { o.instance_variables_to_inspect }
+end
+
 assert('Kernel#inspect overridden with super') do
   c = Class.new do
     attr_writer :a
