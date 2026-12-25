@@ -1159,10 +1159,9 @@ flo_rounding_int(mrb_state *mrb, mrb_float f)
 }
 
 static mrb_value flo_to_i(mrb_state *mrb, mrb_value num);
-static mrb_value int_rounding_unit(mrb_state *mrb, mrb_value x, mrb_int nd);
-static mrb_value int_ceil_by(mrb_state *mrb, mrb_value x, mrb_value f);
-static mrb_value int_floor_by(mrb_state *mrb, mrb_value x, mrb_value f);
-static mrb_value int_round_by(mrb_state *mrb, mrb_value x, mrb_value f);
+static mrb_value int_ceil_by(mrb_state *mrb, mrb_value x, mrb_int nd);
+static mrb_value int_floor_by(mrb_state *mrb, mrb_value x, mrb_int nd);
+static mrb_value int_round_by(mrb_state *mrb, mrb_value x, mrb_int nd);
 
 static inline mrb_bool
 no_args_p(mrb_state *mrb)
@@ -1186,7 +1185,7 @@ flo_no_digits_p(mrb_float f, mrb_int ndigits)
 
 static mrb_value
 flo_rounding(mrb_state *mrb, mrb_value num, double (*func)(double),
-             mrb_value (*int_func)(mrb_state*, mrb_value, mrb_value), mrb_bool is_floor)
+             mrb_value (*int_func)(mrb_state*, mrb_value, mrb_int), mrb_bool is_floor)
 {
   mrb_float f = mrb_float(num);
 #ifdef MRB_USE_FLOAT32
@@ -1227,17 +1226,17 @@ flo_rounding(mrb_state *mrb, mrb_value num, double (*func)(double),
 #endif
       {
         /* round the integer part, as CRuby does, so the result is exact */
-        mrb_value i = flo_rounding_int(mrb, t);
-        mrb_value unit = int_rounding_unit(mrb, i, ndigits);
-        if (!mrb_undef_p(unit)) return int_func(mrb, i, unit);
+        return int_func(mrb, flo_rounding_int(mrb, t), ndigits);
       }
+#ifndef MRB_USE_BIGINT
       mrb_float d = pow(10, -(double)ndigits);
       f = func(f / d) * d;
-      goto finish;
+      mrb_check_num_exact(mrb, f);
+      return flo_rounding_int(mrb, f);
+#endif
     }
   }
   f = func(f);
-finish:
   mrb_check_num_exact(mrb, f);
   return flo_rounding_int(mrb, f);
 }
@@ -1393,9 +1392,7 @@ flo_round(mrb_state *mrb, mrb_value num)
 #endif
     {
       /* round the truncated value, as CRuby does, so the result is exact */
-      mrb_value i = flo_to_i(mrb, num);
-      mrb_value unit = int_rounding_unit(mrb, i, ndigits);
-      if (!mrb_undef_p(unit)) return int_round_by(mrb, i, unit);
+      return int_round_by(mrb, flo_to_i(mrb, num), ndigits);
     }
 
     f = 1.0;
@@ -2083,6 +2080,16 @@ int_rshift(mrb_state *mrb, mrb_value x)
   return mrb_int_value(mrb, val);
 }
 
+/* 10**-nd */
+static mrb_value
+int_power_of_ten(mrb_state *mrb, mrb_int nd)
+{
+  if (nd == MRB_INT_MIN) mrb_int_overflow(mrb, "rounding");
+  return mrb_int_pow(mrb, mrb_fixnum_value(10), mrb_int_value(mrb, -nd));
+}
+
+/* the unit to round x to: 10**-nd, nil when there is nothing to round, or undef
+   when it is too large to divide x by */
 static mrb_value
 int_rounding_unit(mrb_state *mrb, mrb_value x, mrb_int nd)
 {
@@ -2099,16 +2106,25 @@ int_rounding_unit(mrb_state *mrb, mrb_value x, mrb_int nd)
   if (-0.415241 * nd > bytes) {
     return mrb_undef_value();
   }
-  return mrb_int_pow(mrb, mrb_fixnum_value(10), mrb_fixnum_value(-nd));
+  return int_power_of_ten(mrb, nd);
 }
 
-static mrb_value
-prepare_int_rounding(mrb_state *mrb, mrb_value x)
+static mrb_int
+int_rounding_digits(mrb_state *mrb)
 {
   mrb_int nd = 0;
 
   mrb_get_args(mrb, "|i", &nd);
-  return int_rounding_unit(mrb, x, nd);
+  return nd;
+}
+
+static mrb_bool
+int_negative_p(mrb_state *mrb, mrb_value x)
+{
+#ifdef MRB_USE_BIGINT
+  if (mrb_bigint_p(x)) return mrb_bint_sign(mrb, x) < 0;
+#endif
+  return mrb_integer(x) < 0;
 }
 
 /* 15.2.8.3.14 Integer#ceil */
@@ -2123,9 +2139,14 @@ prepare_int_rounding(mrb_state *mrb, mrb_value x)
  *  with at least `ndigits.abs` trailing zeros.
  */
 static mrb_value
-int_ceil_by(mrb_state *mrb, mrb_value x, mrb_value f)
+int_ceil_by(mrb_state *mrb, mrb_value x, mrb_int nd)
 {
-  if (mrb_undef_p(f)) return mrb_fixnum_value(0);
+  mrb_value f = int_rounding_unit(mrb, x, nd);
+  if (mrb_undef_p(f)) {
+    /* the next multiple up is 0, or 10**-nd itself */
+    if (int_negative_p(mrb, x) || (mrb_integer_p(x) && mrb_integer(x) == 0)) return mrb_fixnum_value(0);
+    return int_power_of_ten(mrb, nd);
+  }
   if (mrb_nil_p(f)) return x;
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(x)) {
@@ -2157,7 +2178,7 @@ int_ceil_by(mrb_state *mrb, mrb_value x, mrb_value f)
 static mrb_value
 int_ceil(mrb_state *mrb, mrb_value x)
 {
-  return int_ceil_by(mrb, x, prepare_int_rounding(mrb, x));
+  return int_ceil_by(mrb, x, int_rounding_digits(mrb));
 }
 
 /* 15.2.8.3.17 Integer#floor */
@@ -2172,9 +2193,14 @@ int_ceil(mrb_state *mrb, mrb_value x)
  *  with at least `ndigits.abs` trailing zeros.
  */
 static mrb_value
-int_floor_by(mrb_state *mrb, mrb_value x, mrb_value f)
+int_floor_by(mrb_state *mrb, mrb_value x, mrb_int nd)
 {
-  if (mrb_undef_p(f)) return mrb_fixnum_value(0);
+  mrb_value f = int_rounding_unit(mrb, x, nd);
+  if (mrb_undef_p(f)) {
+    /* the next multiple down is 0, or -10**-nd */
+    if (!int_negative_p(mrb, x)) return mrb_fixnum_value(0);
+    return mrb_num_sub(mrb, mrb_fixnum_value(0), int_power_of_ten(mrb, nd));
+  }
   if (mrb_nil_p(f)) return x;
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(x)) {
@@ -2203,7 +2229,7 @@ int_floor_by(mrb_state *mrb, mrb_value x, mrb_value f)
 static mrb_value
 int_floor(mrb_state *mrb, mrb_value x)
 {
-  return int_floor_by(mrb, x, prepare_int_rounding(mrb, x));
+  return int_floor_by(mrb, x, int_rounding_digits(mrb));
 }
 
 /* 15.2.8.3.20 Integer#round */
@@ -2218,9 +2244,20 @@ int_floor(mrb_state *mrb, mrb_value x)
  *  with at least `ndigits.abs` trailing zeros.
  */
 static mrb_value
-int_round_by(mrb_state *mrb, mrb_value x, mrb_value f)
+int_round_by(mrb_state *mrb, mrb_value x, mrb_int nd)
 {
-  if (mrb_undef_p(f)) return mrb_fixnum_value(0);
+  mrb_value f = int_rounding_unit(mrb, x, nd);
+  if (mrb_undef_p(f)) {
+    /* 10**-nd may not fit in mrb_int while half of it does */
+    mrb_int half = 5;
+    if (!mrb_integer_p(x)) return mrb_fixnum_value(0);
+    for (mrb_int i = nd + 1; i < 0; i++) {
+      if (mrb_int_mul_overflow(half, 10, &half)) return mrb_fixnum_value(0);
+    }
+    if (mrb_integer(x) >= half) return int_power_of_ten(mrb, nd);
+    if (mrb_integer(x) > -half) return mrb_fixnum_value(0);
+    return mrb_num_sub(mrb, mrb_fixnum_value(0), int_power_of_ten(mrb, nd));
+  }
   if (mrb_nil_p(f)) return x;
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(x)) {
@@ -2266,7 +2303,7 @@ int_round_by(mrb_state *mrb, mrb_value x, mrb_value f)
 static mrb_value
 int_round(mrb_state *mrb, mrb_value x)
 {
-  return int_round_by(mrb, x, prepare_int_rounding(mrb, x));
+  return int_round_by(mrb, x, int_rounding_digits(mrb));
 }
 
 /* 15.2.8.3.26 Integer#truncate */
@@ -2283,7 +2320,7 @@ int_round(mrb_state *mrb, mrb_value x)
 static mrb_value
 int_truncate(mrb_state *mrb, mrb_value x)
 {
-  mrb_value f = prepare_int_rounding(mrb, x);
+  mrb_value f = int_rounding_unit(mrb, x, int_rounding_digits(mrb));
   if (mrb_undef_p(f)) return mrb_fixnum_value(0);
   if (mrb_nil_p(f)) return x;
 #ifdef MRB_USE_BIGINT

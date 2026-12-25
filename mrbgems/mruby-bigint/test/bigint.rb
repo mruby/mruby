@@ -873,6 +873,40 @@ assert('Bigint Integer#ceil keeps a value that is already a multiple') do
   assert_equal(-big, (-big - 4).ceil(-1))
 end
 
+assert('Integer#ceil, #floor and #round to more digits than the integer has') do
+  # The unit is larger than the receiver, but the next multiple away from zero
+  # is still 10**n, not 0.
+  max = 2**63 - 1
+  [1, max, 2**64, 2**70].each do |n|
+    [25, 30, 40].each do |d|
+      assert_equal 10**d, n.ceil(-d)
+      assert_equal 0, (-n).ceil(-d)
+      assert_equal 0, n.floor(-d)
+      assert_equal(-(10**d), (-n).floor(-d))
+    end
+    assert_equal 0, n.round(-40)
+    assert_equal 0, (-n).round(-40)
+    assert_equal 0, n.truncate(-40)
+  end
+  assert_equal 10**19, 1.ceil(-19)
+  assert_equal(-(10**19), (-1).floor(-19))
+  assert_equal 0, 0.ceil(-40)
+  assert_equal 0, 0.floor(-40)
+
+  # 10**19 does not fit in a 64-bit integer, half of it does.
+  half = 5 * 10**18
+  assert_equal 10**19, half.round(-19)
+  assert_equal 0, (half - 1).round(-19)
+  assert_equal(-(10**19), (-half).round(-19))
+  assert_equal 0, (1 - half).round(-19)
+  assert_equal 10**19, max.round(-19)
+
+  skip unless Object.const_defined?(:Float)
+  assert_equal 10**25, 1.0.ceil(-25)
+  assert_equal(-(10**25), -1.0.floor(-25))
+  assert_equal 10**400, 1.5.ceil(-400)
+end
+
 assert('Bigint Integer#floor keeps a value that is already a multiple') do
   big = 10 ** 25
   assert_equal(-big, (-big).floor(-1))
