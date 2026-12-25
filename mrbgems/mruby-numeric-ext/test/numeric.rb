@@ -298,3 +298,72 @@ assert('Integer#bit_length') do
     end
   end
 end
+
+assert('Integer#[]') do
+  n = 0b1010
+  assert_equal [0, 1, 0, 1, 0], [n[0], n[1], n[2], n[3], n[4]]
+  assert_equal 0, n[100]
+  assert_equal 0, n[-1]
+  assert_equal 0, 0[0]
+
+  # a negative integer is a two's complement of unlimited width
+  m = -6   # ...11111010
+  assert_equal [0, 1, 0, 1, 1], [m[0], m[1], m[2], m[3], m[4]]
+  assert_equal 1, m[100]
+  assert_equal 0, m[-1]
+  assert_equal 1, (-1)[0]
+
+  # the highest bits of mrb_int
+  bits = 1.size * 8
+  assert_equal 1, (1 << (bits - 2))[bits - 2]
+  assert_equal 0, (1 << (bits - 2))[bits - 1]
+  assert_equal 0, (-1 << (bits - 2))[bits - 3]
+  assert_equal 1, (-1 << (bits - 2))[bits - 2]
+  assert_equal 1, (-1 << (bits - 2))[bits - 1]
+  assert_equal 1, (-1 << (bits - 2))[bits]
+
+  assert_raise(TypeError) { 1["0"] }
+  assert_raise(TypeError) { 1[nil] }
+  assert_raise(ArgumentError) { 1[] }
+  assert_raise(ArgumentError) { 1[0, 1] }
+
+  if Object.const_defined?(:Float)
+    assert_equal 1, 5[0.9]
+    assert_equal 0, 5[1.9]
+  end
+
+  # bigint cases when mruby-bigint is enabled
+  begin
+    1 << bits   # probe: a value past mrb_int needs mruby-bigint
+  rescue RangeError
+    # mruby-bigint is not enabled
+  else
+    [62, 63, 64, 128, 1000].each do |k|
+      p = 1 << k
+      assert_equal 1, p[k]
+      assert_equal 0, p[k - 1]
+      assert_equal 0, p[k + 1]
+      assert_equal 0, p[0]
+      assert_equal 0, p[-1]
+      assert_equal 1, (p - 1)[k - 1]
+      assert_equal 0, (p - 1)[k]
+      assert_equal 1, (p + 1)[0]
+      # -p is ...1110000: zeros below k, ones from k up
+      assert_equal 0, (-p)[k - 1]
+      assert_equal 1, (-p)[k]
+      assert_equal 1, (-p)[k + 1]
+      assert_equal 1, (-p - 1)[k - 1]
+      assert_equal 0, (-p - 1)[k]
+      assert_equal 1, (-p - 1)[k + 1]
+    end
+    # a position past mrb_int
+    big = 1 << 100
+    assert_equal 0, 5[big]
+    assert_equal 1, (-5)[big]
+    assert_equal 0, 5[-big]
+    assert_equal 0, (-5)[-big]
+    assert_equal 0, big[big]
+    assert_equal 1, (-big)[big]
+    assert_equal 0, (-big)[-big]
+  end
+end

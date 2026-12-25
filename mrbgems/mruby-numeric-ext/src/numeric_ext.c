@@ -44,6 +44,55 @@ int_bit_length(mrb_state *mrb, mrb_value self)
 
 /*
  *  call-seq:
+ *     int[n] -> 0 or 1
+ *
+ *  Returns the bit of self at position `n`; position 0 is the least
+ *  significant bit. A negative integer is read as a two's complement of
+ *  unlimited width, so its bits at position bit_length and up are all 1.
+ *  Returns 0 for a negative `n`.
+ *
+ *     0b1010[0]    # => 0
+ *     0b1010[1]    # => 1
+ *     0b1010[100]  # => 0
+ *     (-1)[100]    # => 1
+ *     0b1010[-1]   # => 0
+ */
+static mrb_value
+int_aref(mrb_state *mrb, mrb_value self)
+{
+  mrb_value pos = mrb_ensure_integer_type(mrb, mrb_get_arg1(mrb));
+  mrb_int n;
+
+#ifdef MRB_USE_BIGINT
+  if (mrb_bigint_p(pos)) {
+    if (mrb_bint_sign(mrb, pos) < 0) return mrb_fixnum_value(0);
+    /* above every bit that an integer in memory has: its sign */
+    n = MRB_INT_MAX;
+  }
+  else
+#endif
+  n = mrb_integer(pos);
+  if (n < 0) return mrb_fixnum_value(0);
+
+#ifdef MRB_USE_BIGINT
+  if (mrb_bigint_p(self)) {
+    /* bit_length counts the bits of ~self for a negative self, so the
+       bits from there up are the sign for both signs */
+    if ((uint64_t)n >= (uint64_t)mrb_bint_bit_length(self)) {
+      return mrb_fixnum_value(mrb_bint_sign(mrb, self) < 0);
+    }
+    mrb_value v = mrb_bint_rshift(mrb, self, n);
+    if (mrb_bigint_p(v)) v = mrb_bint_and(mrb, v, mrb_fixnum_value(1));
+    return mrb_fixnum_value((mrb_int)((mrb_uint)mrb_integer(v) & 1));
+  }
+#endif
+  mrb_int x = mrb_integer(self);
+  if (n >= MRB_INT_BIT) return mrb_fixnum_value(x < 0);
+  return mrb_fixnum_value((mrb_int)(((mrb_uint)x >> n) & 1));
+}
+
+/*
+ *  call-seq:
  *     num.remainder(numeric)  ->  real
  *
  *  `x.remainder(y)` means `x-y*(x/y).truncate`.
@@ -497,6 +546,7 @@ static const mrb_mt_entry integer_ext_rom_entries[] = {
   MRB_MT_ENTRY(int_digits,     MRB_SYM(digits), MRB_ARGS_OPT(1)),
   MRB_MT_ENTRY(int_size,       MRB_SYM(size),    MRB_ARGS_NONE()),
   MRB_MT_ENTRY(int_bit_length, MRB_SYM(bit_length), MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(int_aref,       MRB_OPSYM(aref),  MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(int_odd,        MRB_SYM_Q(odd),   MRB_ARGS_NONE()),
   MRB_MT_ENTRY(int_even,       MRB_SYM_Q(even),  MRB_ARGS_NONE()),
   MRB_MT_ENTRY(int_gcd,        MRB_SYM(gcd), MRB_ARGS_REQ(1)),
