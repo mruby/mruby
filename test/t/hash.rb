@@ -1471,6 +1471,18 @@ assert('Hash#hash does not depend on the order of entries') do
   b = {}; b[:s] = b; b[:x] = 1
   assert_equal a.hash, b.hash
 
+  # a value that answers eql? and hash as a Hash does
+  row = Class.new do
+    def to_hash; {}; end
+    def eql?(other); {}.eql?(other); end
+    def hash; {}.hash; end
+  end.new
+  assert_operator({a: row}, :eql?, {a: {}})
+  assert_equal({a: row}.hash, {a: {}}.hash)
+
+  bad = Class.new { def hash; "x"; end }.new
+  assert_raise(TypeError) { {a: bad}.hash }
+
   # enough keys for the table to be looked up by hash value
   h = {}
   20.times { |i| h[{id: i, name: "x"}] = i }

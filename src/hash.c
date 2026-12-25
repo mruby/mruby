@@ -2715,6 +2715,14 @@ mrb_hash_equal(mrb_state *mrb, mrb_value hash)
   return hash_equal(mrb, hash, FALSE);
 }
 
+static uint32_t
+elem_hash_code(mrb_state *mrb, mrb_value v)
+{
+  /* Symbol#hash can keep the symbol above the lower 32 bits */
+  if (mrb_symbol_p(v)) return mrb_obj_hash_code(mrb, v);
+  return U32(mrb_as_int(mrb, mrb_funcall_argv(mrb, v, MRB_SYM(hash), 0, NULL)));
+}
+
 /* internal method `__pair_hash(key, value)`: the two are mixed rather than
    XORed, as Hash#hash XORs the pairs and could not tell {a: 1, b: 2} from
    {a: 2, b: 1} otherwise */
@@ -2725,8 +2733,8 @@ hash_pair_hash(mrb_state *mrb, mrb_value self)
   uint32_t codes[2];
 
   mrb_get_args(mrb, "oo", &key, &val);
-  codes[0] = mrb_obj_hash_code(mrb, key);
-  codes[1] = mrb_obj_hash_code(mrb, val);
+  codes[0] = elem_hash_code(mrb, key);
+  codes[1] = elem_hash_code(mrb, val);
   return mrb_int_value(mrb, (mrb_int)mrb_byte_hash((const uint8_t*)codes, sizeof(codes)));
 }
 
