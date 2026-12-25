@@ -429,6 +429,8 @@ random_m_bytes(mrb_state *mrb, mrb_value self)
   mrb_int i = mrb_as_int(mrb, mrb_get_arg1(mrb));
   if (i < 0) mrb_raise(mrb, E_ARGUMENT_ERROR, "negative string size");
   mrb_value bytes = mrb_str_new(mrb, NULL, i);
+  /* bytes, not the UTF-8 characters they might form */
+  RSTR_ENCODING_SET(mrb_str_ptr(bytes), MRB_STR_ENCODING_BINARY);
   uint8_t *p = (uint8_t*)RSTRING_PTR(bytes);
 
   /* write 4 bytes per PRNG call */

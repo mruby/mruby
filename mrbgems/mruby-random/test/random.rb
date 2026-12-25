@@ -49,6 +49,15 @@ assert("Random#bytes") do
   assert_equal num / 2, b.bytesize
 end
 
+assert("Random#bytes gives bytes, not characters") do
+  # 200 bytes of this seed have UTF-8 characters of several bytes in them
+  [Random.new(10).bytes(200), Random.bytes(200)].each do |s|
+    assert_equal 200, s.size
+    assert_equal 12, s[0, 12].bytesize
+    assert_equal "ASCII-8BIT", s.encoding.to_s if s.respond_to?(:encoding)
+  end
+end
+
 assert("return class of Kernel#rand") do
   assert_kind_of(Integer, rand(3))
   assert_kind_of(Integer, rand(1.5))
