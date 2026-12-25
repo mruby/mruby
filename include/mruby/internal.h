@@ -146,6 +146,9 @@ size_t mrb_gc_mark_mt(mrb_state*, struct RClass*);
 int mrb_equal_in_c(mrb_state*, mrb_value, mrb_value);
 mrb_bool mrb_convertible_p(mrb_state *mrb, mrb_value obj, mrb_sym conv);
 mrb_int mrb_cmpint(mrb_state *mrb, mrb_value c, mrb_value a, mrb_value b);
+mrb_value mrb_obj_clone_m(mrb_state *mrb, mrb_value self);
+void mrb_clone_freeze_check(mrb_state *mrb, mrb_value freeze);
+mrb_value mrb_funcall_kw(mrb_state *mrb, mrb_value self, mrb_sym mid, mrb_int argc, const mrb_value *argv, mrb_value kdict);
 void mrb_gc_each_live_object(mrb_state*, int (*)(mrb_state*, struct RBasic*, void*), void*);
 void mrb_gc_free_mt(mrb_state*, struct RClass*);
 #ifdef MRB_USE_REDUCTION
@@ -236,7 +239,6 @@ mrb_value mrb_complex_add(mrb_state *mrb, mrb_value x, mrb_value y);
 mrb_value mrb_complex_sub(mrb_state *mrb, mrb_value x, mrb_value y);
 mrb_value mrb_complex_mul(mrb_state *mrb, mrb_value x, mrb_value y);
 mrb_value mrb_complex_div(mrb_state *mrb, mrb_value x, mrb_value y);
-void mrb_complex_copy(mrb_state *mrb, mrb_value x, mrb_value y);
 #ifndef MRB_COMPLEX_FLOAT_ONLY
 mrb_value mrb_complex_new_value(mrb_state *mrb, mrb_value real, mrb_value imaginary);
 int mrb_complex_mark(mrb_state *mrb, struct RBasic *comp);
@@ -253,7 +255,6 @@ mrb_value mrb_as_rational(mrb_state *mrb, mrb_value x);
 mrb_value mrb_rational_canonicalize(mrb_state *mrb, mrb_value x);
 mrb_bool mrb_rational_eq(mrb_state *mrb, mrb_value x, mrb_value y);
 mrb_value mrb_rational_hash(mrb_state *mrb, mrb_value rat);
-void mrb_rational_copy(mrb_state *mrb, mrb_value x, mrb_value y);
 int mrb_rational_mark(mrb_state *mrb, struct RBasic *rat);
 #endif
 #ifdef MRB_USE_COERCE
@@ -1145,7 +1146,6 @@ int64_t mrb_bint_as_int64(mrb_state *mrb, mrb_value x);
 uint64_t mrb_bint_as_uint64(mrb_state *mrb, mrb_value x);
 mrb_int mrb_bint_cmp(mrb_state *mrb, mrb_value x, mrb_value y);
 void mrb_gc_free_bint(mrb_state *mrb, struct RBasic *x);
-void mrb_bint_copy(mrb_state *mrb, mrb_value x, mrb_value y);
 size_t mrb_bint_memsize(mrb_value x);
 size_t mrb_bint_abs_bytes(mrb_value x);
 size_t mrb_bint_abs_bit_length(mrb_value x);

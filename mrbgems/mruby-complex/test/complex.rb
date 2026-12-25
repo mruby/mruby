@@ -358,3 +358,11 @@ assert 'Complex#** with exact parts stops where Integer#** does' do
   # float parts do not grow
   assert_kind_of Complex, Complex(1.0, 2) ** 1_000_000_000
 end
+
+assert('Complex#dup and #clone') do
+  n = Complex(1, 2)
+  assert_same n, n.dup
+  assert_same n, n.clone
+  assert_same n, n.clone(freeze: true)
+  assert_raise(ArgumentError) { n.clone(freeze: false) }
+end

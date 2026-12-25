@@ -915,3 +915,11 @@ assert 'Rational arithmetic when a product overflows mrb_int but neither side is
     assert_raise(ZeroDivisionError) { Rational(h, 3) / Rational(0, 5) }
   end
 end
+
+assert('Rational#dup and #clone') do
+  n = 3r
+  assert_same n, n.dup
+  assert_same n, n.clone
+  assert_same n, n.clone(freeze: true)
+  assert_raise(ArgumentError) { n.clone(freeze: false) }
+end
