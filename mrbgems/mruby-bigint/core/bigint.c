@@ -1329,19 +1329,21 @@ mpn_divexact_3(mp_limb *rp, const mp_limb *ap, size_t n)
    * Division by 3 using multiplicative inverse.
    * For mod 2^32: inverse of 3 is 0xAAAAAAAB
    * For mod 2^64: inverse of 3 is 0xAAAAAAAAAAAAAAAB
+   * For mod 2^16: inverse of 3 is 0xAAAB (the 64-bit value truncated)
    * x / 3 = x * inverse (mod 2^bits), with borrow propagation
    */
 #if DIG_SIZE == 32
   const mp_limb inv3 = 0xAAAAAAABUL;
 #else
-  const mp_limb inv3 = 0xAAAAAAAAAAAAAAABULL;
+  const mp_limb inv3 = (mp_limb)0xAAAAAAAAAAAAAAABULL;
 #endif
 
   mp_limb borrow = 0;
   for (size_t i = 0; i < n; i++) {
     mp_limb old_a = ap[i];  /* save before potential in-place overwrite */
     mp_limb a = old_a - borrow;
-    mp_limb q = a * inv3;
+    /* a 16-bit mp_limb promotes to int, where the product can overflow */
+    mp_limb q = (mp_limb)((mp_dbl_limb)a * inv3);
     rp[i] = q;
     /* borrow = (q * 3 > a) ? ceil((q*3 - a) / 2^DIG_SIZE) : 0 */
     /* Simplified: borrow for next iteration */
@@ -5101,7 +5103,7 @@ mpz_sqrt(mpz_ctx_t *ctx, mpz_t *z, mpz_t *x)
  */
 
 /*
- * Compute rho = -n[0]^(-1) mod 2^64 using Newton's method.
+ * Compute rho = -n[0]^(-1) mod 2^DIG_SIZE using Newton's method.
  * This is the Montgomery constant needed for reduction.
  */
 static mp_limb
@@ -5119,12 +5121,15 @@ montgomery_setup(mp_limb n0)
    */
   mp_limb x = 1;
 
-  /* 6 iterations: 1 -> 2 -> 4 -> 8 -> 16 -> 32 -> 64 bits */
+  /* 6 iterations: 1 -> 2 -> 4 -> 8 -> 16 -> 32 -> 64 bits,
+     enough for any DIG_SIZE */
   for (int i = 0; i < 6; i++) {
-    x = x * (2 - n0 * x);  /* Implicit mod 2^64 via overflow */
+    /* mod 2^DIG_SIZE by truncation; mp_dbl_limb keeps a 16-bit mp_limb
+       from promoting to int, where the products can overflow */
+    x = (mp_limb)(x * (2 - (mp_dbl_limb)n0 * x));
   }
 
-  /* Return -x mod 2^64 = negation of modular inverse */
+  /* Return -x mod 2^DIG_SIZE = negation of modular inverse */
   return (mp_limb)0 - x;
 }
 
@@ -5147,7 +5152,7 @@ mpn_montgomery_reduce_inplace(mp_limb *rp, mp_limb *work,
    * Since T < R*n and sum(m_i * B^i * n) < R*n, the total stays < 2*R*n < 2*B^(2k),
    * so carries never exceed work[2k] (at most 1). */
   for (size_t i = 0; i < k; i++) {
-    mp_limb m = work[i] * rho;
+    mp_limb m = (mp_limb)((mp_dbl_limb)work[i] * rho);
     mp_limb carry = mpn_addmul_1(work + i, np, k, m);
 
     for (size_t j = i + k; carry && j <= 2 * k; j++) {
