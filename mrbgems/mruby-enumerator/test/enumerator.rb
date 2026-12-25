@@ -663,6 +663,48 @@ assert("Enumerable#chunk_while") do
   assert_equal [[7, 5, 9], [2, 0], [7, 9], [4, 2, 0]], a.chunk_while {|i, j| i % 2 == j % 2 }.to_a
 end
 
+assert("Enumerable#slice_when") do
+  a = [1, 2, 4, 5, 7]
+  e = a.slice_when {|i, j| i + 1 != j }
+  assert_equal [[1, 2], [4, 5], [7]], e.to_a
+  assert_equal [[1, 2], [4, 5], [7]], e.to_a
+  assert_equal [[1]], [1].slice_when { true }.to_a
+  assert_equal [], [].slice_when { true }.to_a
+  assert_raise(ArgumentError) { a.slice_when }
+end
+
+assert("Enumerable#slice_before") do
+  a = [1, 2, 4, 5, 7]
+  e = a.slice_before {|i| i % 2 == 0 }
+  assert_equal [[1], [2], [4, 5, 7]], e.to_a
+  assert_equal [[1], [2], [4, 5, 7]], e.to_a
+  assert_equal [[1, 2], [4], [5], [7]], a.slice_before(4..7).to_a
+  assert_equal [[1, 2, 4, 5, 7]], a.slice_before(1).to_a
+  assert_equal [], [].slice_before(1).to_a
+  assert_raise(ArgumentError) { a.slice_before }
+  assert_raise(ArgumentError) { a.slice_before(1, 2) }
+  assert_raise(ArgumentError) { a.slice_before(1) { true } }
+end
+
+assert("Enumerable#slice_after") do
+  a = [1, 2, 4, 5, 7]
+  e = a.slice_after {|i| i % 2 == 0 }
+  assert_equal [[1, 2], [4], [5, 7]], e.to_a
+  assert_equal [[1, 2], [4], [5, 7]], e.to_a
+  assert_equal [[1, 2, 4], [5], [7]], a.slice_after(4..7).to_a
+  assert_equal [], [].slice_after(1).to_a
+  assert_raise(ArgumentError) { a.slice_after }
+  assert_raise(ArgumentError) { a.slice_after(1, 2) }
+  assert_raise(ArgumentError) { a.slice_after(1) { true } }
+end
+
+assert("Enumerable#slice_when, #slice_before and #slice_after with values yielded together") do
+  e = Enumerator.new {|y| y.yield 1, 2; y.yield 3, 4; y.yield 5, 6 }
+  assert_equal [[[1, 2]], [[3, 4], [5, 6]]], e.slice_when {|a, b| a == [1, 2] && b == [3, 4] }.to_a
+  assert_equal [[[1, 2]], [[3, 4], [5, 6]]], e.slice_before([3, 4]).to_a
+  assert_equal [[[1, 2], [3, 4]], [[5, 6]]], e.slice_after {|a, b| b == 4 }.to_a
+end
+
 assert('Enumerable#chunk, #chunk_while and Enumerator#with_object with values yielded together') do
   c = Class.new do
     include Enumerable
