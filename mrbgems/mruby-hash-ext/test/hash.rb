@@ -660,3 +660,10 @@ assert('Hash.try_convert') do
   def obj.to_hash; raise "not to be called"; end
   assert_nil Hash.try_convert(obj)
 end
+
+assert('Hash#keep_if calls the block with two arguments') do
+  assert_equal({b: 2}, {a: 1, b: 2}.keep_if(&->(k, v) { v == 2 }))
+  arg = nil
+  {a: 1}.keep_if { |x| arg = x }
+  assert_equal :a, arg
+end

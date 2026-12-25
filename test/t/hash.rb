@@ -836,7 +836,7 @@ end
     cls = Class.new(Hash){attr_accessor :foo}
     [ar_entries, ht_entries].each do |entries|
       params = nil
-      filter = ->((k, v)) do
+      filter = Proc.new do |k, v|
         params << [k, v]
         String === k
       end
@@ -862,7 +862,7 @@ end
   assert("Hash##{meth}") do
     [ar_entries, ht_entries].each do |entries|
       params = nil
-      filter = ->((k, v)) do
+      filter = Proc.new do |k, v|
         params << [k, v]
         String === k
       end
@@ -1619,4 +1619,21 @@ assert('Hash#== and #eql? overridden twice with super') do
   b[1] = 2
   assert_false a == b
   assert_false a.eql?(b)
+end
+
+assert('Hash#select and Hash#reject call the block with two arguments') do
+  pair = ->(k, v) { v == [2] }
+  h = {a: [1], b: [2]}
+  assert_equal({b: [2]}, h.select(&pair))
+  assert_equal({a: [1]}, h.reject(&pair))
+  assert_equal({b: [2]}, h.dup.select!(&pair))
+  assert_equal({a: [1]}, h.dup.reject!(&pair))
+
+  %i[select reject select! reject!].each do |m|
+    args = nil
+    {a: [1]}.__send__(m) { |*x| args = x }
+    assert_equal [:a, [1]], args, m.to_s
+    {a: [1]}.__send__(m) { |x| args = x }
+    assert_equal :a, args, m.to_s
+  end
 end
