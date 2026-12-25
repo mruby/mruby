@@ -694,14 +694,14 @@ str_delete_bang(mrb_state *mrb, mrb_value str)
 
 /*
  * call_seq:
- *   str.count([other_str])   -> integer
+ *   str.count(other_str)   -> integer
  *
- * Each other_str parameter defines a set of characters to count.  The
- * intersection of these sets defines the characters to count in str.  Any
- * other_str that starts with a caret ^ is negated.  The sequence c1-c2
- * means all characters between c1 and c2.  The backslash character \ can
- * be used to escape ^ or - and is otherwise ignored unless it appears at
- * the end of a sequence or the end of a other_str.
+ * The other_str parameter defines the set of characters to count in str.
+ * Unlike CRuby, this method accepts only one set.  An other_str that
+ * starts with a caret ^ is negated.  The sequence c1-c2 means all
+ * characters between c1 and c2.  The backslash character \ can be used to
+ * escape ^ or - and is otherwise ignored unless it appears at the end of a
+ * sequence or the end of other_str.
  */
 static mrb_value
 str_count(mrb_state *mrb, mrb_value str)
