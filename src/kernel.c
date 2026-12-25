@@ -43,6 +43,7 @@ mrb_obj_basic_to_s_p(mrb_state *mrb, mrb_value obj)
 
 struct inspect_i {
   mrb_value obj, str;
+  mrb_value ivars;              /* the names to show, or nil for all */
 };
 
 static int
@@ -53,6 +54,15 @@ inspect_i(mrb_state *mrb, mrb_sym sym, mrb_value v, void *p)
      internal state, not part of the object's picture: instance_variables
      leaves it out, and so does inspect. */
   if (!mrb_iv_name_sym_p(mrb, sym)) return 0;
+  if (!mrb_nil_p(a->ivars)) {
+    mrb_int i = 0;
+    for (;; i++) {
+      /* read afresh, as the inspect of a value may change the array */
+      if (i >= RARRAY_LEN(a->ivars)) return 0;
+      mrb_value name = RARRAY_PTR(a->ivars)[i];
+      if (mrb_symbol_p(name) && mrb_symbol(name) == sym) break;
+    }
+  }
   if (mrb_nil_p(a->str)) {
     const char *cn = mrb_obj_classname(mrb, a->obj);
     a->str = mrb_str_new_capa(mrb, 30);
@@ -93,6 +103,29 @@ inspect_i(mrb_state *mrb, mrb_sym sym, mrb_value v, void *p)
   return 0;
 }
 
+/* Kernel#instance_variables_to_inspect: all of them */
+static mrb_value
+obj_ivars_to_inspect(mrb_state *mrb, mrb_value self)
+{
+  return mrb_nil_value();
+}
+
+/* the names `obj` wants to be inspected with, or nil for all */
+static mrb_value
+ivars_to_inspect(mrb_state *mrb, mrb_value obj)
+{
+  mrb_sym mid = MRB_SYM(instance_variables_to_inspect);
+
+  if (mrb_func_basic_p(mrb, obj, mid, obj_ivars_to_inspect) || !mrb_respond_to(mrb, obj, mid)) {
+    return mrb_nil_value();
+  }
+  mrb_value ivars = mrb_funcall_argv(mrb, obj, mid, 0, NULL);
+  if (!mrb_nil_p(ivars) && !mrb_array_p(ivars)) {
+    mrb_raisef(mrb, E_TYPE_ERROR, "Expected #instance_variables_to_inspect to return an Array or nil, but it returned %T", ivars);
+  }
+  return ivars;
+}
+
 /* 15.3.1.3.17 */
 /*
  *  call-seq:
@@ -106,12 +139,25 @@ inspect_i(mrb_state *mrb, mrb_sym sym, mrb_value v, void *p)
  *
  *     [ 1, 2, 3..4, 'five' ].inspect   #=> "[1, 2, 3..4, \"five\"]"
  *     Time.new.inspect                 #=> "2008-03-08 19:43:39 +0900"
+ *
+ *  If the private method `instance_variables_to_inspect` returns an array of
+ *  names, only those of the instance variables are shown.
+ *
+ *     class DatabaseConfig
+ *       def initialize(host, password)
+ *         @host, @password = host, password
+ *       end
+ *
+ *       private def instance_variables_to_inspect = [:@host]
+ *     end
+ *     DatabaseConfig.new("localhost", "hunter2").inspect
+ *                                      #=> #<DatabaseConfig:0x300c868 @host="localhost">
  */
 MRB_API mrb_value
 mrb_obj_inspect(mrb_state *mrb, mrb_value obj)
 {
   if (mrb_object_p(obj) && mrb_obj_basic_to_s_p(mrb, obj)) {
-    struct inspect_i a = { obj, mrb_nil_value() };
+    struct inspect_i a = { obj, mrb_nil_value(), ivars_to_inspect(mrb, obj) };
     mrb_iv_foreach(mrb, obj, inspect_i, &a);
     if (!mrb_nil_p(a.str)) {
       mrb_assert(mrb_string_p(a.str));
@@ -1081,6 +1127,7 @@ static const mrb_mt_entry kernel_rom_entries[] = {
   MRB_MT_ENTRY(mrb_obj_init_clone,       MRB_SYM(initialize_clone),            MRB_ARGS_REQ(1) | MRB_ARGS_KEY(1,0) | MRB_MT_PRIVATE),
   MRB_MT_ENTRY(mrb_obj_init_dup,         MRB_SYM(initialize_dup),              MRB_ARGS_REQ(1) | MRB_MT_PRIVATE),
   MRB_MT_ENTRY(mrb_obj_inspect,                  MRB_SYM(inspect),                   MRB_ARGS_NONE()),  /* 15.3.1.3.17 */
+  MRB_MT_ENTRY(obj_ivars_to_inspect,             MRB_SYM(instance_variables_to_inspect), MRB_ARGS_NONE() | MRB_MT_PRIVATE),
   MRB_MT_ENTRY(obj_is_instance_of,               MRB_SYM_Q(instance_of),  MRB_ARGS_REQ(1)),  /* 15.3.1.3.19 */
   MRB_MT_ENTRY(mrb_obj_is_kind_of_m,             MRB_SYM_Q(is_a),         MRB_ARGS_REQ(1)),  /* 15.3.1.3.24 */
   MRB_MT_ENTRY(mrb_f_block_given_p_m,    MRB_SYM_Q(iterator),                               MRB_ARGS_NONE() | MRB_MT_PRIVATE),  /* 15.3.1.3.25 */
