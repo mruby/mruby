@@ -2640,7 +2640,7 @@ static mrb_value
 mrb_str_chomp_bang(mrb_state *mrb, mrb_value str)
 {
   mrb_value rs;
-  mrb_int argc = mrb_get_args(mrb, "|S", &rs);
+  mrb_int argc = mrb_get_args(mrb, "|S!", &rs);
   struct RString *s = mrb_str_ptr(str);
 
   mrb_str_modify_keep_cr(mrb, s);
