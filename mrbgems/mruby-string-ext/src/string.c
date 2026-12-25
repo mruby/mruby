@@ -719,6 +719,45 @@ str_count(mrb_state *mrb, mrb_value str)
   return mrb_fixnum_value(count);
 }
 
+/*
+ * call-seq:
+ *   str.sum(bits = 16)   -> integer
+ *
+ * Returns a basic checksum of str: the sum of its bytes, modulo
+ * 2**bits. With bits of zero or less, returns the sum as it is.
+ *
+ *   "abc".sum                #=> 294
+ *   "abc".sum(8)             #=> 38
+ *   ("\xff" * 1000).sum      #=> 58392
+ *   ("\xff" * 1000).sum(0)   #=> 255000
+ */
+static mrb_value
+str_sum(mrb_state *mrb, mrb_value str)
+{
+  mrb_int bits = 16;
+
+  mrb_get_args(mrb, "|i", &bits);
+
+  const unsigned char *p = (const unsigned char*)RSTRING_PTR(str);
+  const unsigned char *end = p + RSTRING_LEN(str);
+  /* 64 bits hold the sum of a string of up to 2**56 bytes, and past
+     that still hold it modulo 2**64 */
+  uint64_t sum = 0;
+
+  while (p < end) sum += *p++;
+  if (0 < bits && bits < 64) {
+    sum &= ((uint64_t)1 << bits) - 1;
+  }
+  if (sum > (uint64_t)MRB_INT_MAX) {
+#ifdef MRB_USE_BIGINT
+    return mrb_bint_new_uint64(mrb, sum);
+#else
+    mrb_int_overflow(mrb, "sum");
+#endif
+  }
+  return mrb_int_value(mrb, (mrb_int)sum);
+}
+
 /* Internal helper for String#hex - converts hex string to integer */
 static mrb_value
 str_hex(mrb_state *mrb, mrb_value self)
@@ -2533,6 +2572,7 @@ static const mrb_mt_entry string_ext_rom_entries[] = {
   MRB_MT_ENTRY(str_concat_m,        MRB_SYM(concat),          MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(str_append_as_bytes, MRB_SYM(append_as_bytes), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(str_count,           MRB_SYM(count),           MRB_ARGS_REQ(1)),
+  MRB_MT_ENTRY(str_sum,             MRB_SYM(sum),             MRB_ARGS_OPT(1)),
   MRB_MT_ENTRY(str_tr_m,            MRB_SYM(tr),              MRB_ARGS_REQ(2)),
   MRB_MT_ENTRY(str_partition,       MRB_SYM(partition),       MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(str_rpartition,      MRB_SYM(rpartition),      MRB_ARGS_REQ(1)),
