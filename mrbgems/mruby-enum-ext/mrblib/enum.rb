@@ -883,6 +883,23 @@ module Enumerable
     ary
   end
 
+  ##
+  #  call-seq:
+  #     enum.compact -> array
+  #
+  #  Returns an array of the elements other than `nil`.
+  #
+  #     {a: 1, b: nil}.each_value.compact   #=> [1]
+  #
+  def compact
+    ary = []
+    self.each do |*val|
+      val = val.__svalue
+      ary << val unless nil.equal?(val)
+    end
+    ary
+  end
+
   alias filter select
 
   def grep_v(pattern, &block)

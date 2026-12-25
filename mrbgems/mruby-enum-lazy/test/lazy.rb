@@ -220,6 +220,13 @@ assert("Enumerator::Lazy#drop with negative or non-integer size") do
   assert_equal [1, 2, 3], [1, 2, 3].lazy.drop(0).force
 end
 
+assert("Enumerator::Lazy#compact") do
+  # raises when more elements are taken than the result needs
+  src = Enumerator.new {|y| y << 1; y << nil; y << false; y.yield 2, nil; raise "ran too far" }
+  assert_equal [1, false, [2, nil]], src.lazy.compact.first(3)
+  assert_equal [2, 4], [1, nil, 2].lazy.compact.map {|i| i * 2 }.force
+end
+
 assert("Enumerator::Lazy methods that stay lazy") do
   # raises when more elements are taken than the result needs
   src = Enumerator.new {|y|
