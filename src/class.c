@@ -5608,7 +5608,17 @@ mrb_obj_missing(mrb_state *mrb, mrb_value mod)
 
   mrb->c->ci->mid = 0;
   mrb_get_args(mrb, "n*!", &name, &a, &alen);
-  mrb_method_missing(mrb, name, mod, mrb_ary_new_from_values(mrb, alen, a));
+  mrb_value args = mrb_ary_new_from_values(mrb, alen, a);
+
+  /* A `method_missing` that calls `super` may have been given a method that
+     is there, but that its visibility keeps out of reach. */
+  struct RClass *c = mrb_class(mrb, mod);
+  mrb_method_t m = mrb_vm_find_method(mrb, c, &c, name);
+  if (!MRB_METHOD_UNDEF_P(m) && MRB_METHOD_VISIBILITY(m) != MRB_METHOD_PUBLIC_FL) {
+    mrb_no_method_error_recv(mrb, name, mod, args, "%s method '%n' called for %T",
+                             (m.flags & MRB_METHOD_PRIVATE_FL) ? "private" : "protected", name, mod);
+  }
+  mrb_method_missing(mrb, name, mod, args);
   /* not reached */
   return mrb_nil_value();
 }

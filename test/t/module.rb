@@ -1449,8 +1449,46 @@ assert('method_missing is dispatched regardless of its visibility') do
   end
   assert_equal [:baz, [3]], ProtMissingTest.new.baz(3)
 
-  # an explicit call to `method_missing` itself is still checked
-  assert_raise(NoMethodError) { PrivMissingTest.new.method_missing(:x) }
+  # an explicit call to `method_missing` is itself out of reach, and is handed to it
+  assert_equal [:method_missing, [:x]], PrivMissingTest.new.method_missing(:x)
+end
+
+assert('method_missing is given a call that visibility rejects') do
+  class VisMissingTest
+    def method_missing(name, *args, **opts, &blk)
+      [name, args, opts, blk ? blk.call : nil]
+    end
+
+    def own; [priv, self.priv]; end
+    def prot_of(o); o.prot; end
+
+    protected def prot; :prot; end
+    private def priv(*a); :priv; end
+    private def +(o); :plus; end
+    private def []=(i, v); :aset; end
+  end
+
+  o = VisMissingTest.new
+  assert_equal [:priv, [1], {a: 2}, 3], o.priv(1, a: 2) { 3 }
+  assert_equal [:priv, (1..20).to_a, {}, nil], o.priv(*(1..20))
+  assert_equal [:prot, [], {}, nil], o.prot
+  assert_equal [:+, [1], {}, nil], o + 1
+  assert_equal 2, (o[1] = 2)
+
+  # one that is within reach is called
+  assert_equal [:priv, :priv], o.own
+  assert_equal :prot, o.prot_of(VisMissingTest.new)
+  assert_equal :priv, o.__send__(:priv)
+
+  class VisMissingSuperTest
+    def method_missing(name, *args); super; end
+    protected def prot; end
+    private def priv; end
+  end
+  o = VisMissingSuperTest.new
+  assert_raise_with_message(NoMethodError, "private method 'priv' called for VisMissingSuperTest") { o.priv }
+  assert_raise_with_message(NoMethodError, "protected method 'prot' called for VisMissingSuperTest") { o.prot }
+  assert_raise_with_message(NoMethodError, "undefined method 'none' for VisMissingSuperTest") { o.none }
 end
 
 assert('method visibility with meta programming') do

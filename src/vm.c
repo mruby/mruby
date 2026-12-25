@@ -1913,9 +1913,24 @@ vis_error(mrb_state *mrb, mrb_sym mid, mrb_value args, mrb_value recv, mrb_bool 
   mrb_no_method_error_recv(mrb, mid, recv, args, "%s method '%n' called for %T", (priv ? "private" : "protected"), mid, recv);
 }
 
-/* is the method `send`, `__send__` or `public_send`? */
+/* Has `recv` a `method_missing` of its own?  It is given the calls that the
+   visibility of a method rejects, as well as those that find no method. */
 static mrb_bool
-send_method_p(mrb_method_t m)
+own_missing_p(mrb_state *mrb, mrb_value recv)
+{
+  mrb_sym missing = MRB_SYM(method_missing);
+  struct RClass *c = mrb_class(mrb, recv);
+
+  /* one that is undefined is not basic either */
+  return !mrb_func_basic_p(mrb, recv, missing, mrb_obj_missing) &&
+         !MRB_METHOD_UNDEF_P(mrb_vm_find_method(mrb, c, &c, missing));
+}
+
+/* Does the method, called as `method_missing`, look the name up again without
+   end?  `public_send` does, and so do `send` and `__send__` unless the name is
+   `found`, which they call whatever its visibility. */
+static mrb_bool
+endless_missing_p(mrb_method_t m, mrb_bool found)
 {
   mrb_func_t f;
 
@@ -1930,7 +1945,7 @@ send_method_p(mrb_method_t m)
     if (!MRB_PROC_CFUNC_P(p)) return FALSE;
     f = MRB_PROC_CFUNC(p);
   }
-  return f == mrb_f_send || f == mrb_f_public_send;
+  return (f == mrb_f_send && !found) || f == mrb_f_public_send;
 }
 
 static mrb_value
@@ -1971,11 +1986,13 @@ send_method(mrb_state *mrb, mrb_value self, mrb_bool pub)
 #else
   m = mrb_vm_find_method(mrb, c, &c, name);
 #endif
-  if (MRB_METHOD_UNDEF_P(m)) {
+  if (MRB_METHOD_UNDEF_P(m) ||
+      (pub && MRB_METHOD_VISIBILITY(m) != MRB_METHOD_PUBLIC_FL && own_missing_p(mrb, self))) {
     /* call `method_missing` in this frame: the arguments are laid out as
        it takes them, the name first, and keep their keyword hash, which a
        funcall would pass as a positional hash.  It is looked up in the
        caller's scope, as the name was. */
+    mrb_bool found = !MRB_METHOD_UNDEF_P(m);
     c = mrb_class(mrb, self);
 #ifdef MRB_USE_REFINEMENTS
     m = mrb_vm_find_method_in_scope(mrb, scope, c, &c, MRB_SYM(method_missing));
@@ -1983,7 +2000,7 @@ send_method(mrb_state *mrb, mrb_value self, mrb_bool pub)
     m = mrb_vm_find_method(mrb, c, &c, MRB_SYM(method_missing));
 #endif
     if (MRB_METHOD_UNDEF_P(m)) goto funcall;    /* just in case */
-    if (send_method_p(m)) {
+    if (endless_missing_p(m, found)) {
       /* `method_missing` is `send` itself: it would look the name up
          again in this frame, without end */
       mrb_exc_raise(mrb, mrb_obj_value(mrb->stack_err));
@@ -4263,6 +4280,10 @@ RETRY_TRY_BLOCK:
             mrb_bool priv = TRUE;
             if (m.flags & MRB_METHOD_PRIVATE_FL) {
             vis_err:;
+              if (own_missing_p(mrb, recv)) {
+                m = prepare_missing(mrb, ci, recv, mid, FALSE);
+                goto vis_done;
+              }
               mrb_value args = (ci->n == 15) ? regs[1] : mrb_ary_new_from_values(mrb, ci->n, regs+1);
               vis_error(mrb, mid, args, recv, priv);
             }
@@ -4282,6 +4303,7 @@ RETRY_TRY_BLOCK:
           }
         }
       }
+    vis_done:
       ci->cci = CINFO_NONE;
 
       if (MRB_METHOD_PROC_P(m)) {
