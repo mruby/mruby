@@ -1480,6 +1480,11 @@ assert('Hash#hash does not depend on the order of entries') do
   assert_operator({a: row}, :eql?, {a: {}})
   assert_equal({a: row}.hash, {a: {}}.hash)
 
+  # strings are eql? by content, even if a subclass has its own hash
+  str = Class.new(String) { def hash; 1; end }.new("x")
+  assert_operator({a: str}, :eql?, {a: "x"})
+  assert_equal({a: str}.hash, {a: "x"}.hash)
+
   bad = Class.new { def hash; "x"; end }.new
   assert_raise(TypeError) { {a: bad}.hash }
 

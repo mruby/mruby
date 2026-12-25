@@ -2720,6 +2720,8 @@ elem_hash_code(mrb_state *mrb, mrb_value v)
 {
   /* Symbol#hash can keep the symbol above the lower 32 bits */
   if (mrb_symbol_p(v)) return mrb_obj_hash_code(mrb, v);
+  /* eql? compares strings by content, whatever a subclass answers to hash */
+  if (mrb_string_p(v)) return mrb_str_hash(mrb, v);
   return U32(mrb_as_int(mrb, mrb_funcall_argv(mrb, v, MRB_SYM(hash), 0, NULL)));
 }
 
