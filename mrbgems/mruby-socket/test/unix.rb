@@ -51,6 +51,18 @@ assert('UNIXServer.new') do
   end
 end
 
+assert('UNIXServer lets clients wait for accept') do
+  with_unix_server do |path, server|
+    socks = []
+    begin
+      10.times { socks << UNIXSocket.new(path) }
+      assert_equal 10, socks.size
+    ensure
+      socks.each(&:close)
+    end
+  end
+end
+
 # assert('UNIXServer#accept_nonblock') - would block if fails
 
 assert('UNIXServer#addr') do

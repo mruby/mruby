@@ -574,7 +574,7 @@ class TCPServer < TCPSocket
       self.setsockopt(Socket::SOL_SOCKET, Socket::SO_REUSEADDR, true)
     end
     Socket._bind(self.fileno, ai.to_sockaddr)
-    listen(5)
+    listen(Socket::SOMAXCONN)
     self
   end
 
@@ -1046,7 +1046,7 @@ class UNIXServer < UNIXSocket
     begin
       super(fd)
       Socket._bind(fd, Socket.pack_sockaddr_un(path))
-      self.listen(5)
+      self.listen(Socket::SOMAXCONN)
     rescue => e
       IO._sysclose(fd) rescue nil
       raise e
