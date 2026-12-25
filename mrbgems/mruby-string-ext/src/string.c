@@ -63,6 +63,7 @@ int_chr_utf8(mrb_state *mrb, mrb_value num)
 /*
  *  call-seq:
  *     str.swapcase!   -> str or nil
+ *     str.swapcase!(:ascii)   -> str or nil
  *
  *  Equivalent to `String#swapcase`, but modifies the receiver in
  *  place, returning *str*, or `nil` if no changes were made.
@@ -70,7 +71,7 @@ int_chr_utf8(mrb_state *mrb, mrb_value num)
 static mrb_value
 str_swapcase_bang(mrb_state *mrb, mrb_value str)
 {
-  int uc = mrb_str_case_convert_unicode(mrb, str, MRB_CASE_SWAP);
+  int uc = mrb_str_case_ascii_opt_p(mrb) ? -1 : mrb_str_case_convert_unicode(mrb, str, MRB_CASE_SWAP);
   if (uc >= 0) return uc ? str : mrb_nil_value();
 
   int modify = 0;
@@ -102,12 +103,14 @@ str_swapcase_bang(mrb_state *mrb, mrb_value str)
 /*
  *  call-seq:
  *     str.swapcase   -> new_str
+ *     str.swapcase(:ascii)   -> new_str
  *
  *  Returns a copy of *str* with uppercase alphabetic characters converted
  *  to lowercase and lowercase characters converted to uppercase. A build that
  *  reads a string as characters swaps every character Unicode gives a case,
  *  which can spell more characters than it was handed ("ß" to "SS"); one that
  *  reads it as bytes swaps ASCII letters alone.
+ *  With `:ascii`, every build swaps those alone.
  *
  *     "Hello".swapcase          #=> "hELLO"
  *     "cYbEr_PuNk11".swapcase   #=> "CyBeR_pUnK11"
@@ -2564,9 +2567,9 @@ str_prepend(mrb_state *mrb, mrb_value self)
 /* ---------------------------*/
 static const mrb_mt_entry string_ext_rom_entries[] = {
   MRB_MT_ENTRY(mrb_str_dump,        MRB_SYM(dump),            MRB_ARGS_NONE()),
-  MRB_MT_ENTRY(str_swapcase_bang,   MRB_SYM_B(swapcase),      MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(str_swapcase_bang,   MRB_SYM_B(swapcase),      MRB_ARGS_OPT(1)),
   MRB_MT_ENTRY(mrb_str_slice_bang,  MRB_SYM_B(slice),         MRB_ARGS_ARG(1,1)),
-  MRB_MT_ENTRY(str_swapcase,        MRB_SYM(swapcase),        MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(str_swapcase,        MRB_SYM(swapcase),        MRB_ARGS_OPT(1)),
   MRB_MT_ENTRY(str_clear,           MRB_SYM(clear),           MRB_ARGS_NONE()),
   MRB_MT_ENTRY(str_concat_m,        MRB_OPSYM(lshift),        MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(str_concat_m,        MRB_SYM(concat),          MRB_ARGS_REQ(1)),

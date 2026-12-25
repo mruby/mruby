@@ -172,6 +172,10 @@ narrows that half back without giving up the indexing. A Unicode conversion
 refuses bytes that spell no character with `ArgumentError`; one narrowed to
 ASCII reads no characters and hands those bytes back untouched.
 
+`upcase`, `downcase`, `capitalize` and `swapcase` take `:ascii`, which narrows
+that one call to ASCII on every build. The other options of CRuby (`:turkic`,
+`:lithuanian` and `:fold`) raise `ArgumentError`.
+
 ## Integer Precision Varies by Boxing Mode
 
 Integer size depends on the value boxing configuration:

@@ -9,17 +9,17 @@ Here are the methods added to the `Symbol` class:
 ### `capitalize`
 
 - **call-seq:** `sym.capitalize  -> symbol`
-- Returns a new symbol with the first character converted to uppercase and the remainder to lowercase. Equivalent to `sym.to_s.capitalize.intern`.
+- Returns a new symbol with the first character converted to uppercase and the remainder to lowercase. Equivalent to `sym.to_s.capitalize.intern`. With `:ascii`, only ASCII letters are converted.
 
 ### `downcase`
 
 - **call-seq:** `sym.downcase  -> symbol`
-- Returns a new symbol with all characters converted to lowercase. Equivalent to `sym.to_s.downcase.intern`.
+- Returns a new symbol with all characters converted to lowercase. Equivalent to `sym.to_s.downcase.intern`. With `:ascii`, only ASCII letters are converted.
 
 ### `upcase`
 
 - **call-seq:** `sym.upcase    -> symbol`
-- Returns a new symbol with all characters converted to uppercase. Equivalent to `sym.to_s.upcase.intern`.
+- Returns a new symbol with all characters converted to uppercase. Equivalent to `sym.to_s.upcase.intern`. With `:ascii`, only ASCII letters are converted.
 
 ### `casecmp(other_symbol)`
 

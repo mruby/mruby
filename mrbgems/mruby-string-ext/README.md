@@ -334,10 +334,11 @@ Example:
 
 ### `String#swapcase`
 
-Returns a copy of `str` with uppercase alphabetic characters converted to lowercase and lowercase characters converted to uppercase. On a build defining `MRB_UTF8_STRING` every character Unicode gives a case is swapped, and a swap may spell a character as several (`"ß".swapcase` is `"SS"`); otherwise, and for a string read as bytes, only the ASCII region is affected.
+Returns a copy of `str` with uppercase alphabetic characters converted to lowercase and lowercase characters converted to uppercase. On a build defining `MRB_UTF8_STRING` every character Unicode gives a case is swapped, and a swap may spell a character as several (`"ß".swapcase` is `"SS"`); otherwise, and for a string read as bytes, only the ASCII region is affected. With `:ascii`, only the ASCII region is affected on every build.
 
 ```ruby
-str.swapcase   #=> new_str
+str.swapcase           #=> new_str
+str.swapcase(:ascii)   #=> new_str
 ```
 
 Example:
@@ -352,7 +353,8 @@ Example:
 Equivalent to `String#swapcase`, but modifies the receiver in place. Returns `str`, or `nil` if no changes were made.
 
 ```ruby
-str.swapcase!   #=> str or nil
+str.swapcase!           #=> str or nil
+str.swapcase!(:ascii)   #=> str or nil
 ```
 
 Example:
