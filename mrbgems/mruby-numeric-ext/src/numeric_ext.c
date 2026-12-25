@@ -61,26 +61,34 @@ static mrb_value
 int_aref(mrb_state *mrb, mrb_value self)
 {
   mrb_value pos = mrb_ensure_integer_type(mrb, mrb_get_arg1(mrb));
-  mrb_int n;
+  /* 64 bits for every mrb_int: a bigint can have more bits than a
+     32-bit mrb_int counts */
+  uint64_t n;
 
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(pos)) {
-    if (mrb_bint_bit_length(pos) < MRB_INT_BIT) {
-      /* C code can make a bigint of a value that mrb_int holds */
-      n = mrb_bint_as_int(mrb, pos);
+    size_t bits = mrb_bint_bit_length(pos);
+
+    if (mrb_bint_sign(mrb, pos) < 0) return mrb_fixnum_value(0);
+    if (bits > 64) {
+      /* past uint64_t, so above every bit that an integer can have:
+         the sign of the receiver */
+      if (mrb_bigint_p(self)) {
+        return mrb_fixnum_value(mrb_bint_sign(mrb, self) < 0);
+      }
+      return mrb_fixnum_value(mrb_integer(self) < 0);
     }
-    else if (mrb_bint_sign(mrb, pos) < 0) {
-      return mrb_fixnum_value(0);
-    }
-    else {
-      /* above every bit that an integer in memory has: its sign */
-      n = MRB_INT_MAX;
-    }
+    /* C code can make a bigint of a value that mrb_int holds */
+    n = mrb_bint_as_uint64(mrb, pos);
   }
   else
 #endif
-  n = mrb_integer(pos);
-  if (n < 0) return mrb_fixnum_value(0);
+  {
+    mrb_int i = mrb_integer(pos);
+
+    if (i < 0) return mrb_fixnum_value(0);
+    n = (uint64_t)i;
+  }
 
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(self)) {

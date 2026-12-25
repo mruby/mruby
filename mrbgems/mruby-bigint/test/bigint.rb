@@ -1091,6 +1091,17 @@ assert('Integer#[] of a Bignum agrees with a shift') do
   assert_equal 0, x[-1]
   assert_equal 1, x[100_000]
   assert_equal 0, (-x)[100_000]
+
+  # positions around the ends of a 32-bit and a 64-bit mrb_int, and past
+  # 64 bits
+  [(1 << 31) - 1, 1 << 31, (1 << 32) - 1, 1 << 32,
+   (1 << 63) - 1, 1 << 63, (1 << 64) - 1, 1 << 64, 1 << 100].each do |n|
+    assert_equal 0, 5[n], "5[#{n}]"
+    assert_equal 1, (-5)[n], "-5[#{n}]"
+    assert_equal 0, (-x)[n], "2**200[#{n}]"
+    assert_equal 1, x[n], "-(2**200)[#{n}]"
+    assert_equal 0, x[-n], "-(2**200)[-#{n}]"
+  end
 end
 
 assert('64-bit conversion of a Bignum holding zero') do
