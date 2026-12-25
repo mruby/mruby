@@ -538,10 +538,10 @@ b.squeeze!                 #=> nil
 
 ### `String#delete`
 
-Returns a copy of `str` with all characters in the intersection of its arguments removed. Arguments are selectors like for `String#count`.
+Returns a copy of `str` without the characters that `other_str` selects. The `other_str` parameter is a selector like the one for `String#count`. Unlike CRuby, this method accepts only one selector.
 
 ```ruby
-str.delete([other_str]+)    #=> new_str
+str.delete(other_str)      #=> new_str
 ```
 
 Example:
@@ -549,7 +549,6 @@ Example:
 ```ruby
 "hello".delete "l"         #=> "heo"
 "hello".delete "aeiou"     #=> "hll"
-"hello".delete "aeiou", "^l" #=> "l" (deletes vowels, but not 'l')
 ```
 
 ### `String#delete!`
@@ -557,7 +556,7 @@ Example:
 Performs a `delete` operation in place, returning `str`, or `nil` if `str` was not modified.
 
 ```ruby
-str.delete!([other_str]+)   #=> str or nil
+str.delete!(other_str)     #=> str or nil
 ```
 
 Example:
@@ -572,19 +571,18 @@ b.delete!("xyz")           #=> nil
 
 ### `String#count`
 
-Each `other_str` parameter defines a set of characters to count. The intersection of these sets defines the characters to count in `str`.
+The `other_str` parameter defines the set of characters to count in `str`. Unlike CRuby, this method accepts only one set.
 
 ```ruby
-str.count([other_str]+)   #=> integer
+str.count(other_str)   #=> integer
 ```
 
 Example:
 
 ```ruby
 "hello world".count("lo")            #=> 5
-"hello world".count("lo", "o")       #=> 2 (chars 'l' and 'o', but only 'o' is in both sets)
 "hello world".count("h")             #=> 1
-"hello world".count("a-e", "h-l")    #=> 3 (chars 'h', 'e', 'l')
+"hello world".count("a-e")           #=> 2 (chars 'e' and 'd')
 "hello world".count("^l")            #=> 8 (all chars except 'l')
 ```
 

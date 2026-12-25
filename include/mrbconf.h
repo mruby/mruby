@@ -106,7 +106,8 @@
 //#define MRB_UTF8_STRING
 
 /* maximum length of strings */
-/* the default value is 1MB */
+/* the default value is zero on Linux, macOS, FreeBSD and OpenBSD, */
+/* and 1MB on all other platforms */
 /* set this value to zero to skip the check */
 //#define MRB_STR_LENGTH_MAX 1048576
 

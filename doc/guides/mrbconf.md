@@ -349,7 +349,9 @@ end
 
 `MRB_STR_LENGTH_MAX`
 
-- The maximum length of strings (default 1048576).
+- The maximum length of strings.
+- The default value is zero (no check) on Linux, macOS, FreeBSD, and OpenBSD.
+- The default value is 1048576 on all other platforms.
 - Set this value to zero to skip the check.
 
 `MRB_ARY_LENGTH_MAX`

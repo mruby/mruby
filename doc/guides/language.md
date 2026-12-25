@@ -424,7 +424,7 @@ Key compile-time macros that affect language behavior:
 | `MRB_USE_ASCII_CTYPE` | Keep UTF-8, convert case by ASCII  |
 | `MRB_INT32`           | Force 32-bit integer               |
 | `MRB_INT64`           | Force 64-bit integer               |
-| `MRB_STR_LENGTH_MAX`  | Max string length (default 1MB)    |
+| `MRB_STR_LENGTH_MAX`  | Max string length (see mrbconf.md) |
 | `MRB_ARY_LENGTH_MAX`  | Max array length (default 2^17)    |
 
 See [mrbconf.md](mrbconf.md) for the complete list of configuration
