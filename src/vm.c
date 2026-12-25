@@ -1640,6 +1640,8 @@ ensure_block(mrb_state *mrb, mrb_value blk)
   return blk;
 }
 
+static void check_argument_count(mrb_state *mrb, const mrb_callinfo *ci, mrb_aspec aspec);
+
 static mrb_value
 funcall_kw_with_block(mrb_state *mrb, mrb_value self, mrb_sym mid, mrb_int argc, const mrb_value *argv, mrb_value kdict, mrb_value blk)
 {
@@ -1694,6 +1696,10 @@ funcall_kw_with_block(mrb_state *mrb, mrb_value self, mrb_sym mid, mrb_int argc,
     if (MRB_METHOD_CFUNC_P(m)) {
       mrb->exc = NULL;
       ci->stack[0] = self;
+      if (ci->kw && MRB_METHOD_FUNC_P(m)) {
+        /* one that takes no keywords would not notice them */
+        check_argument_count(mrb, ci, MRB_MT_ASPEC(m.flags));
+      }
       val = MRB_METHOD_CFUNC(m)(mrb, self);
       cipop(mrb);
       if (mrb->exc != NULL) {

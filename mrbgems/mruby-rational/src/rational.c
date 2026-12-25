@@ -207,25 +207,6 @@ rat_type_error(mrb_state *mrb, mrb_value x)
 #define RAT_COERCE(mrb, x, y, op) (void)0
 #endif
 
-void
-mrb_rational_copy(mrb_state *mrb, mrb_value x, mrb_value y)
-{
-  struct mrb_rational *p1 = rat_ptr(mrb, x);
-  struct mrb_rational *p2 = rat_ptr(mrb, y);
-#ifdef RAT_BIGINT
- struct RRational *r = (struct RRational*)mrb_obj_ptr(x);
-  if (RAT_BIGINT_P(y)) {
-    p1->b.num = p2->b.num;
-    p1->b.den = p2->b.den;
-    r->flags |= RAT_BIGINT;
-    return;
-  }
-  r->flags &= ~RAT_BIGINT;
-#endif
-  p1->numerator = p2->numerator;
-  p1->denominator = p2->denominator;
-}
-
 inline static mrb_int
 i_gcd(mrb_int x, mrb_int y)
 {

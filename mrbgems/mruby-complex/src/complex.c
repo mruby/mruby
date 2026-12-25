@@ -250,25 +250,6 @@ part_eq(mrb_state *mrb, mrb_value a, mrb_value b)
 
 #endif /* MRB_COMPLEX_FLOAT_ONLY */
 
-void
-mrb_complex_copy(mrb_state *mrb, mrb_value x, mrb_value y)
-{
-  struct mrb_complex *p1 = complex_ptr(mrb, x);
-  struct mrb_complex *p2 = complex_ptr(mrb, y);
-#ifndef MRB_COMPLEX_FLOAT_ONLY
-  struct RBasic *b1 = (struct RBasic*)mrb_obj_ptr(x);
-  if (COMP_VALUE_P(y)) {
-    p1->v.real = p2->v.real;
-    p1->v.imaginary = p2->v.imaginary;
-    b1->flags |= COMP_VALUE;
-    return;
-  }
-  b1->flags &= ~COMP_VALUE;
-#endif
-  p1->f.real = p2->f.real;
-  p1->f.imaginary = p2->f.imaginary;
-}
-
 /*
  * call-seq:
  *   complex.real -> numeric

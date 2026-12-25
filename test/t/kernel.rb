@@ -1084,6 +1084,13 @@ assert('Kernel#clone with freeze:') do
   assert_false o.clone(freeze: nil).frozen?
   assert_false f.clone(freeze: false).frozen?
   assert_equal 1, f.clone(freeze: false).x
+  # the singleton class of the copy is as frozen as the copy
+  assert_raise(FrozenError) { def f.y; end }
+  g = f.clone
+  assert_raise(FrozenError) { def g.y; end }
+  g = f.clone(freeze: false)
+  def g.y; 2; end
+  assert_equal 2, g.y
 
   a = [1].freeze.clone(freeze: false)
   a << 2
@@ -1120,6 +1127,9 @@ assert('Kernel#clone passes freeze: to initialize_clone') do
   d = Class.new { def initialize_clone(o); super; end }
   assert_false d.new.clone.frozen?
   assert_raise(ArgumentError) { d.new.clone(freeze: true) }
+  # a method in C that takes no keywords
+  e = Class.new { alias_method :initialize_clone, :initialize_copy }
+  assert_raise(ArgumentError) { e.new.clone(freeze: true) }
 end
 
 assert('Kernel#inspect overridden with super') do

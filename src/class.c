@@ -5322,22 +5322,6 @@ init_copy(mrb_state *mrb, mrb_value dest, mrb_value obj, mrb_sym hook, mrb_func_
     case MRB_TT_ISTRUCT:
       mrb_istruct_copy(dest, obj);
       break;
-#ifdef MRB_USE_BIGINT
-    case MRB_TT_BIGINT:
-      mrb_bint_copy(mrb, dest, obj);
-      break;
-#endif
-#ifdef MRB_USE_RATIONAL
-    case MRB_TT_RATIONAL:
-      mrb_rational_copy(mrb, dest, obj);
-      break;
-#endif
-#ifdef MRB_USE_COMPLEX
-    case MRB_TT_COMPLEX:
-      mrb_complex_copy(mrb, dest, obj);
-      break;
-#endif
-
     default:
       break;
   }
@@ -5364,12 +5348,21 @@ init_copy(mrb_state *mrb, mrb_value dest, mrb_value obj, mrb_sym hook, mrb_func_
   }
 }
 
-/* An Integer or a Float is its own copy. One that does not fit in an mrb_value
-   is boxed in an object, but that must not make a difference. */
+/* A number is its own copy. One that does not fit in an mrb_value is boxed in
+   an object, but that must not make a difference. */
 static mrb_bool
 copy_is_self_p(mrb_value obj)
 {
-  return mrb_immediate_p(obj) || mrb_integer_p(obj) || mrb_float_p(obj);
+  switch (mrb_type(obj)) {
+  case MRB_TT_INTEGER:
+  case MRB_TT_FLOAT:
+  case MRB_TT_BIGINT:
+  case MRB_TT_RATIONAL:
+  case MRB_TT_COMPLEX:
+    return TRUE;
+  default:
+    return mrb_immediate_p(obj);
+  }
 }
 
 /* A module's dup keeps its singleton methods, as clone does. They are given
@@ -5391,27 +5384,13 @@ mrb_mod_init_copy(mrb_state *mrb, mrb_value self)
   return self;
 }
 
-/* A bigint, a Rational or a Complex is copied, but is as frozen as an Integer. */
-static mrb_bool
-always_frozen_p(mrb_value obj)
-{
-  switch (mrb_type(obj)) {
-  case MRB_TT_BIGINT:
-  case MRB_TT_RATIONAL:
-  case MRB_TT_COMPLEX:
-    return TRUE;
-  default:
-    return copy_is_self_p(obj);
-  }
-}
-
 static mrb_value
 obj_clone(mrb_state *mrb, mrb_value self, mrb_value freeze)
 {
-  if (mrb_false_p(freeze) && always_frozen_p(self)) {
-    mrb_raisef(mrb, E_ARGUMENT_ERROR, "can't unfreeze %T", self);
-  }
   if (copy_is_self_p(self)) {
+    if (mrb_false_p(freeze)) {
+      mrb_raisef(mrb, E_ARGUMENT_ERROR, "can't unfreeze %T", self);
+    }
     return self;
   }
   if (mrb_sclass_p(self)) {
@@ -5425,7 +5404,8 @@ obj_clone(mrb_state *mrb, mrb_value self, mrb_value freeze)
   init_copy(mrb, clone, self, MRB_SYM(initialize_clone), mrb_obj_init_clone, freeze);
   /* the hook may have frozen the copy itself */
   if (mrb_nil_p(freeze) ? mrb_obj_ptr(self)->frozen : mrb_true_p(freeze)) {
-    p->frozen = 1;
+    /* with its singleton class */
+    mrb_obj_freeze(mrb, clone);
   }
 
   return clone;

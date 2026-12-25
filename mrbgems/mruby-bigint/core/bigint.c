@@ -6578,17 +6578,6 @@ mrb_bint_rshift(mrb_state *mrb, mrb_value x, mrb_int width)
   return bint_shift(mrb, x, FALSE, (mrb_uint)width);
 }
 
-void
-mrb_bint_copy(mrb_state *mrb, mrb_value x, mrb_value y)
-{
-  mpz_t b, temp;
-  MPZ_CTX_INIT(mrb, ctx, pool);
-
-  bint_as_mpz(RBIGINT(y), &b);
-  mpz_init_set(ctx, &temp, &b);
-  bint_set(ctx, RBIGINT(x), &temp);
-}
-
 size_t
 mrb_bint_memsize(mrb_value x)
 {
