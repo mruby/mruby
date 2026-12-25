@@ -49,6 +49,89 @@ assert("Task.new raises without block") do
   assert_raise(ArgumentError) { Task.new }
 end
 
+# self in the block of a task
+
+class TaskSelfTest
+  attr_reader :seen, :count
+
+  def initialize
+    @count = 1
+    @seen = []
+  end
+
+  def start
+    Task.new do
+      @seen << self
+      @count += 1
+      bump
+      [10].each { |n| @count += n }
+    end
+  end
+
+  def start_with(&block)
+    Task.new(&block)
+  end
+
+  def start_nested
+    Task.new { Task.new { @seen << self }.join }
+  end
+
+  def start_counter
+    Task.new { sleep 0; @count }
+  end
+
+  def start_fiber
+    Task.new { Fiber.new { @seen << self }.resume }
+  end
+
+  private
+
+  def bump
+    @count += 100
+  end
+end
+
+assert("Task.new - self is that of the block") do
+  obj = TaskSelfTest.new
+  obj.start
+  Task.run
+  assert_equal 1, obj.seen.size
+  assert_same obj, obj.seen[0]
+  assert_equal 112, obj.count
+end
+
+assert("Task.new - self of a block made elsewhere") do
+  seen = nil
+  here = self
+  TaskSelfTest.new.start_with { seen = self }
+  Task.run
+  assert_same here, seen
+
+  obj = Object.new
+  obj.instance_eval { Task.new { seen = self } }
+  Task.run
+  assert_same obj, seen
+end
+
+assert("Task.new - self in a task and in a fiber of a task") do
+  skip unless Object.const_defined?(:Fiber)
+  obj = TaskSelfTest.new
+  obj.start_nested
+  obj.start_fiber
+  Task.run
+  assert_equal 2, obj.seen.size
+  assert_same obj, obj.seen[0]
+  assert_same obj, obj.seen[1]
+end
+
+assert("Task.new - self outlives the method that made the block") do
+  tasks = []
+  5.times { tasks << TaskSelfTest.new.start_counter }
+  GC.start
+  Task.run
+  assert_equal [1] * 5, tasks.map { |t| t.value }
+end
+
 # Task state tests
 
 assert("Task#status returns symbol") do

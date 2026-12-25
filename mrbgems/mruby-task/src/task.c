@@ -421,8 +421,12 @@ task_init_context(mrb_state *mrb, mrb_task *t, const struct RProc *proc)
     }
   }
 
-  /* Set receiver to top self */
-  c->stbase[0] = mrb_top_self(mrb);
+  /* The receiver is the one the block was made with, read off the block's
+     own env: the running context is not asked, as a task can be made where
+     it has no frame. A proc without an env is a program or its like, and
+     runs with top self. */
+  const struct REnv *env = MRB_PROC_ENV(proc);
+  c->stbase[0] = (env && env->stack) ? env->stack[0] : mrb_top_self(mrb);
 
   /* Initialize callinfo stack (allocated above) */
   static const mrb_callinfo ci_zero = { 0 };
