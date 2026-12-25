@@ -3428,3 +3428,23 @@ assert('super(...)') do
   end
   assert_equal [:kept, [[1], {}, nil]], c.new.f(1)
 end
+
+assert('empty double splat to a method with only required arguments') do
+  h = {}
+  o = Class.new do
+    def zero; block_given? ? yield : 0; end
+    def one(a); block_given? ? yield(a) : a; end
+    def two(a, b) = [a, b]
+  end.new
+  assert_equal 0, o.zero(**h)
+  assert_equal :b, o.zero(**h) { :b }
+  assert_equal 1, o.one(1, **h)
+  assert_equal [1], o.one(1, **h) { |x| [x] }
+  assert_equal [1, 2], o.two(1, 2, **h)
+  assert_equal 1, ->(a) { a }.call(1, **h)
+  assert_raise(ArgumentError) { o.one(**h) }
+
+  # a hash with keys is still the last argument
+  assert_equal [1, {k: 2}], o.two(1, **{k: 2})
+  assert_raise(ArgumentError) { o.one(1, **{k: 2}) }
+end
