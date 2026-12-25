@@ -404,7 +404,7 @@ report its byte lifetime with `mrb_gc_adjust_memory_usage(mrb, diff)`
 (`#include <mruby/gc.h>`):
 
 1. Call `mrb_gc_adjust_memory_usage(mrb, (ptrdiff_t)bytes)` (for
-   `bytes <= PTRDIFF_MAX`) *before* allocating the external resource so
+   `bytes <= PTRDIFF_MAX`) _before_ allocating the external resource so
    unreachable objects can be reclaimed first (`GC.malloc_threshold = 0`
    disables allocation-path collections here while still counting bytes).
 2. Because this is a scheduling signal rather than an out-of-memory
