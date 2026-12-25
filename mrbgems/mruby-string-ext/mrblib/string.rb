@@ -123,20 +123,22 @@ class String
       end
       return self
     end
-    # both edges are all digits
-    bi = self.to_i(10)
-    ei = max.to_i(10)
-    # to_i also reads "1a" and "1.9": all digits only when the number
-    # spells the string back, leading zeros and all
-    if bi >= 0 and ei >= 0 and
-       bi.to_s.rjust(len, "0") == self and ei.to_s.rjust(maxlen, "0") == max
-      while bi <= ei
-        break if exclusive and bi == ei
-        s = bi.to_s
-        s = s.rjust(len, "0") if s.length < len
+    # both edges are all digits: succ counts them up, and no Integer is needed,
+    # which could be too small for them. The last one is the number of max in
+    # the width of self.
+    if len > 0 and maxlen > 0 and
+       self.count("0-9") == len and max.count("0-9") == maxlen
+      zeros = 0
+      zeros += 1 while zeros < maxlen - 1 and max[zeros] == "0"
+      last = max[zeros..-1].rjust(len, "0")
+      return self if last.length == len and self > last
+      s = self.dup
+      until s == last
+        succ = s.succ
         yield s
-        bi += 1
+        s = succ
       end
+      yield s unless exclusive
       return self
     end
     # step by succ up to max, which a shorter string reaches past others
