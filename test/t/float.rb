@@ -629,6 +629,11 @@ assert('Float#round, #floor, #ceil, #truncate keep a value with no more digits')
   end
 end
 
+assert('Float#floor and #ceil toward 0 with a power of ten beyond Float') do
+  assert_equal(0, 1e30.floor(-400))
+  assert_equal(0, -1e30.ceil(-400))
+end
+
 assert('Float#round, #floor, #ceil, #truncate, #to_i edge cases') do
   # Halfway ties round away from zero; signed zero and small fractions
   assert_equal( 0,  0.0.round)

@@ -900,7 +900,9 @@ assert('Integer#ceil, #floor and #round to more digits than the integer has') do
   assert_equal(-(10**19), (-half).round(-19))
   assert_equal 0, (1 - half).round(-19)
   assert_equal 10**19, max.round(-19)
+end
 
+assert('Float#ceil and #floor to more digits than the float has') do
   skip unless Object.const_defined?(:Float)
   assert_equal 10**25, 1.0.ceil(-25)
   assert_equal(-(10**25), -1.0.floor(-25))

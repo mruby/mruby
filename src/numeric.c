@@ -1230,6 +1230,8 @@ flo_rounding(mrb_state *mrb, mrb_value num, double (*func)(double),
       }
 #ifndef MRB_USE_BIGINT
       mrb_float d = pow(10, -(double)ndigits);
+      /* 0 * d below is NaN when the power of ten is infinite */
+      if (isinf(d) && (is_floor ? f > 0 : f < 0)) return mrb_fixnum_value(0);
       f = func(f / d) * d;
       mrb_check_num_exact(mrb, f);
       return flo_rounding_int(mrb, f);
