@@ -860,4 +860,92 @@ module Enumerable
       y.yield arr if arr.size > 0
     end
   end
+
+  ##
+  #  call-seq:
+  #     enum.slice_when {|elt_before, elt_after| bool } -> an_enumerator
+  #
+  # Creates an enumerator for each chunked elements, like #chunk_while, but
+  # splits between _elt_before_ and _elt_after_ where the block returns
+  # `true`.
+  #
+  #   a = [1,2,4,9,10,11,12,15,16,19,20,21]
+  #   p a.slice_when {|i, j| i+1 != j }.to_a
+  #   #=> [[1, 2], [4], [9, 10, 11, 12], [15, 16], [19, 20, 21]]
+  #
+  def slice_when(&block)
+    raise ArgumentError, "tried to create Proc object without a block" unless block
+    chunk_while {|before, after| !block.call(before, after) }
+  end
+
+  ##
+  #  call-seq:
+  #     enum.slice_before(pattern)       -> an_enumerator
+  #     enum.slice_before {|elt| bool }  -> an_enumerator
+  #
+  # Creates an enumerator for each chunked elements. A chunk begins with each
+  # element that `pattern === elt` or the block returns true for.
+  #
+  #   p (1..7).slice_before {|i| i % 3 == 0 }.to_a
+  #   #=> [[1, 2], [3, 4, 5], [6, 7]]
+  #
+  def slice_before(*args, &block)
+    test = __slice_test(args, block)
+    enum = self
+    Enumerator.new do |y|
+      arr = nil
+      enum.each do |*element|
+        element = element.__svalue
+        if test.call(element) && arr
+          y.yield arr
+          arr = nil
+        end
+        arr ||= []
+        arr << element
+      end
+      y.yield arr if arr
+    end
+  end
+
+  ##
+  #  call-seq:
+  #     enum.slice_after(pattern)       -> an_enumerator
+  #     enum.slice_after {|elt| bool }  -> an_enumerator
+  #
+  # Creates an enumerator for each chunked elements. A chunk ends with each
+  # element that `pattern === elt` or the block returns true for.
+  #
+  #   p (1..7).slice_after {|i| i % 3 == 0 }.to_a
+  #   #=> [[1, 2, 3], [4, 5, 6], [7]]
+  #
+  def slice_after(*args, &block)
+    test = __slice_test(args, block)
+    enum = self
+    Enumerator.new do |y|
+      arr = nil
+      enum.each do |*element|
+        element = element.__svalue
+        arr ||= []
+        arr << element
+        if test.call(element)
+          y.yield arr
+          arr = nil
+        end
+      end
+      y.yield arr if arr
+    end
+  end
+
+  # internal method: what #slice_before and #slice_after test an element with
+  def __slice_test(args, block)
+    if block
+      raise ArgumentError, "both pattern and block are given" unless args.empty?
+      return block
+    end
+    if args.size != 1
+      raise ArgumentError, "wrong number of arguments (given #{args.size}, expected 1)"
+    end
+    pattern = args[0]
+    ->(element) { pattern === element }
+  end
 end

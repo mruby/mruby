@@ -437,6 +437,34 @@ class Enumerator
 
     #
     # call-seq:
+    #   lazy.slice_before(pattern) -> lazy_enumerator
+    #   lazy.slice_before {|obj| block } -> lazy_enumerator
+    #
+    # Like Enumerable#slice_before, but the result is lazy as well.
+    #
+    #   (1..Float::INFINITY).lazy.slice_before {|i| i % 3 == 0 }.map {|a| a.sum }.first(2)
+    #   #=> [3, 12]
+    #
+    def slice_before(*args, &block)
+      super.lazy
+    end
+
+    #
+    # call-seq:
+    #   lazy.slice_after(pattern) -> lazy_enumerator
+    #   lazy.slice_after {|obj| block } -> lazy_enumerator
+    #
+    # Like Enumerable#slice_after, but the result is lazy as well.
+    #
+    #   (1..Float::INFINITY).lazy.slice_after {|i| i % 3 == 0 }.map {|a| a.sum }.first(2)
+    #   #=> [6, 15]
+    #
+    def slice_after(*args, &block)
+      super.lazy
+    end
+
+    #
+    # call-seq:
     #   lazy.uniq -> lazy_enumerator
     #   lazy.uniq {|item| block } -> lazy_enumerator
     #

@@ -236,6 +236,9 @@ assert("Enumerator::Lazy methods that stay lazy") do
   assert_equal [[0, [1, 2]], [1, [3, 4, 5]]], src.chunk {|i| i.div(3) }.first(2)
   assert_equal [[1, 2], [3, 4, 5]], src.chunk {|i| i.div(3) }.map {|_, a| a }.first(2)
   assert_equal [3, 12], src.chunk_while {|_, i| i % 3 != 0 }.map {|a| a.sum }.first(2)
+  assert_equal [3, 12], src.slice_when {|_, i| i % 3 == 0 }.map {|a| a.sum }.first(2)
+  assert_equal [3, 12], src.slice_before {|i| i % 3 == 0 }.map {|a| a.sum }.first(2)
+  assert_equal [6, 15], src.slice_after {|i| i % 3 == 0 }.map {|a| a.sum }.first(2)
 
   # the block of filter_map is given values yielded together one by one
   pairs = Enumerator.new {|y| y.yield 1, 2; y.yield 3, 4 }.lazy
