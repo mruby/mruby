@@ -223,6 +223,9 @@ range_include(mrb_state *mrb, mrb_value range)
   beg = RANGE_BEG(r);
   end = RANGE_END(r);
   if (mrb_nil_p(beg)) {
+    if (mrb_nil_p(end)) {
+      return mrb_true_value();
+    }
     if (RANGE_EXCL(r) ? r_gt(mrb, end, val)    /* end >  val */
                       : r_ge(mrb, end, val)) { /* end >= val */
       return mrb_true_value();
