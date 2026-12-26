@@ -372,6 +372,10 @@ assert('Module#const_get', '15.2.2.4.21') do
     assert_wrong_const_name{ Object.const_get(path) }
   end
 
+  # refused before the name in front of the "::" is looked up
+  c = Class.new { def self.const_missing(name) = raise("looked up #{name}") }
+  assert_wrong_const_name{ c.const_get("NotExisting::") }
+
   # shared empty iv_tbl (include)
   m = Module.new
   c = Class.new{include m}
