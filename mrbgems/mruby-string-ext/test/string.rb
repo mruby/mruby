@@ -2018,6 +2018,18 @@ assert('Range#include? of strings') do
   assert_false ('zz'..'aa').include?('bb')
   assert_false ('aa'..'zz').include?(nil)
   assert_true ('aa'..'zz') === 'b'
+
+  # digits are not stepped through
+  r = '08'..'1' + '0' * 30
+  assert_true r.include?('08')
+  assert_true r.include?('1' + '0' * 30)
+  assert_false ('08'...'1' + '0' * 30).include?('1' + '0' * 30)
+  assert_true r.include?('123456789')
+  assert_false r.include?('07')
+  assert_false r.include?('8')
+  assert_false r.include?('010')
+  assert_false r.include?('1' + '0' * 29 + '1')
+  assert_false r.include?('1x')
 end
 
 assert('Range#each of strings returns the range') do

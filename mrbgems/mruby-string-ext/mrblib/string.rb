@@ -124,12 +124,8 @@ class String
       return self
     end
     # both edges are all digits: succ counts them up, and no Integer is needed,
-    # which could be too small for them. The last one is the number of max in
-    # the width of self.
-    if self.__digits? and max.__digits?
-      zeros = 0
-      zeros += 1 while zeros < maxlen - 1 and max[zeros] == "0"
-      last = max[zeros..-1].rjust(len, "0")
+    # which could be too small for them
+    if last = __upto_last_digits(max)
       return self if last.length == len and self > last
       s = self.dup
       until s == last
@@ -173,8 +169,27 @@ class String
     size > 0
   end
 
+  # internal: the number of `max` in the width of self, which is where #upto
+  # ends when both are all digits; nil when they are not
+  def __upto_last_digits(max)
+    return nil unless self.__digits? and max.__digits?
+    size = max.length
+    zeros = 0
+    zeros += 1 while zeros < size - 1 and max[zeros] == "0"
+    max[zeros..-1].rjust(self.length, "0")
+  end
+
   # internal: is `str` one of the strings that #upto yields?
   def __upto_include?(max, exclusive, str)
+    if last = __upto_last_digits(max)
+      # the longer one is the greater, as only the width of self has zeros
+      len = self.length
+      size = str.length
+      return false unless str.__digits? and size >= len
+      return false if size > len ? str[0] == "0" : str < self
+      return size < last.length if size != last.length
+      return exclusive ? str < last : str <= last
+    end
     upto(max, exclusive) {|s| return true if s == str }
     false
   end
