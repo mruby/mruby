@@ -153,14 +153,18 @@ mrb_hal_task_final(mrb_state *mrb)
     }
   }
 
-  /* Stop timer if last VM */
   if (vm_count == 0) {
-    if (timer_id != 0) {
-      timeKillEvent(timer_id);
-      timeEndPeriod(1);
-      timer_id = 0;
-    }
+    MMRESULT id = timer_id;
+
+    timer_id = 0;
     LeaveCriticalSection(&irq_lock);
+    /* Stop timer if last VM. With TIME_KILL_SYNCHRONOUS this waits for a
+       callback that is running, and the callback takes the lock: held here,
+       neither would go on. */
+    if (id != 0) {
+      timeKillEvent(id);
+      timeEndPeriod(1);
+    }
     DeleteCriticalSection(&irq_lock);
   }
   else {
