@@ -177,6 +177,14 @@ assert('pack("A")') do
 
   assert_equal ["abc"], "abc\0".unpack("A4")
   assert_equal ["abc"], "abc ".unpack("A4")
+  assert_equal ["abc"], "abc \0 ".unpack("A*")
+end
+
+assert('unpack("A") keeps whitespace other than spaces') do
+  ["\t", "\n", "\v", "\f", "\r"].each do |c|
+    assert_equal ["abc" + c], ("abc" + c).unpack("A*")
+    assert_equal ["abc" + c, "d"], ("abc" + c + " d").unpack("A5A")
+  end
 end
 
 assert('pack with too few arguments') do

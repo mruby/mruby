@@ -209,23 +209,6 @@ unpack_8_bits_lsb(uint8_t byte, char *dst)
   dst[7] = bit_to_char[(byte >> 7) & 1];
 }
 
-/* character classification for string format optimization */
-#define CHAR_NULL    0x01
-#define CHAR_SPACE   0x02
-
-/* Character classification function */
-static inline uint8_t char_class(unsigned char c) {
-  switch (c) {
-    case '\0': return CHAR_NULL;
-    case ' ':
-    case '\t':
-    case '\n':
-    case '\v':
-    case '\f':
-    case '\r': return CHAR_SPACE;
-    default: return 0;
-  }
-}
 /* Quoted-printable optimization lookup table */
 /* 0=literal, 1=encode, 2=special (newline) */
 static const uint8_t qprint_encode_type[256] = {
@@ -327,8 +310,6 @@ static inline format_info_t pack_format_info(unsigned char c) {
 }
 
 
-#define IS_PADDING_CHAR_A(c) (char_class((unsigned char)(c)) & (CHAR_NULL | CHAR_SPACE))
-#define IS_PADDING_CHAR_Z(c) (char_class((unsigned char)(c)) & CHAR_NULL)
 
 static int
 hex2int(unsigned char ch)
@@ -1002,8 +983,7 @@ unpack_str(mrb_state *mrb, const void *src, mrb_int slen, mrb_value ary, int cou
     }
   }
   else if (!(flags & PACK_FLAG_a)) {  /* "A" format - trim spaces and nulls */
-    /* optimized reverse trimming using lookup table */
-    while (copylen > 0 && IS_PADDING_CHAR_A(sptr[copylen - 1])) {
+    while (copylen > 0 && (sptr[copylen - 1] == ' ' || sptr[copylen - 1] == '\0')) {
       copylen--;
     }
   }
