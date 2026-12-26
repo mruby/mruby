@@ -201,6 +201,15 @@ assert('an autoload whose file only autoloads the name anew') do
   assert_equal "al/again2", AutoloadTest.autoload?(:Again)
 end
 
+assert("autoload registered again by its file, in a class with a prepended module") do
+  autoload_file("al/pre") { AutoloadTest::Pre.autoload(:Again, "al/pre2") }
+  autoload_file("al/pre2") { AutoloadTest::Pre.const_set(:Again, 2) }
+  AutoloadTest.const_set(:Pre, Class.new { prepend Module.new })
+  AutoloadTest::Pre.autoload(:Again, "al/pre")
+  assert_raise(NameError) { AutoloadTest::Pre::Again }
+  assert_equal "al/pre2", AutoloadTest::Pre.autoload?(:Again)
+end
+
 assert('an autoload with no Kernel#require to load it') do
   class << self
     alias __autoload_test_require require

@@ -1597,10 +1597,12 @@ mrb_autoload_define(mrb_state *mrb, struct RClass *c, mrb_sym sym, mrb_value pat
 mrb_value
 mrb_autoload_path(mrb_state *mrb, struct RClass *c, mrb_sym sym, mrb_bool inherit)
 {
+  struct RClass *base = c;
   mrb_value v;
 
   for (; c; c = c->super) {
-    if (MRB_FLAG_TEST(c, MRB_FL_CLASS_IS_PREPENDED)) continue;
+    /* as const_get_nohook() goes */
+    if (c != base && MRB_FLAG_TEST(c, MRB_FL_CLASS_IS_PREPENDED)) continue;
     if (iv_get(mrb, class_iv_ptr(c), sym, &v)) {
       struct autoload *al = autoload_check(v);
       if (!al || al->loading) break;
@@ -1722,7 +1724,7 @@ const_warn_deprecated(mrb_state *mrb, struct RClass *c, mrb_sym sym, mrb_value v
 static mrb_value
 const_get_nohook(mrb_state *mrb, struct RClass *base, mrb_sym sym, mrb_bool skip, mrb_bool load, struct RClass **ownerp)
 {
-  struct RClass *c = base;
+  struct RClass *c = base, *start = skip ? NULL : base;
   mrb_value v;
   mrb_bool retry = FALSE;
 
@@ -1730,7 +1732,11 @@ const_get_nohook(mrb_state *mrb, struct RClass *base, mrb_sym sym, mrb_bool skip
   if (skip) c = c->super;
 L_RETRY:
   while (c) {
-    if (!MRB_FLAG_TEST(c, MRB_FL_CLASS_IS_PREPENDED) && const_lookup(mrb, c, sym, &v, load)) {
+    /* The constants of the class the search starts from come before the
+       ones of the modules prepended to it, and are not looked at again at
+       its origin. For a class further up they come after, at its origin. */
+    if ((c == start || (!MRB_FLAG_TEST(c, MRB_FL_CLASS_IS_PREPENDED) && const_owner(c) != start)) &&
+        const_lookup(mrb, c, sym, &v, load)) {
       if (ownerp) *ownerp = c;
       return v;
     }
@@ -1738,7 +1744,7 @@ L_RETRY:
     if (!skip && c == mrb->object_class) break;
   }
   if (!retry && base->tt == MRB_TT_MODULE && skip) {
-    c = mrb->object_class;
+    c = start = mrb->object_class;
     retry = TRUE;
     goto L_RETRY;
   }
