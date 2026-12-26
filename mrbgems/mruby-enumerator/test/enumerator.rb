@@ -764,4 +764,9 @@ assert("Enumerator#size of the enumerators of Integer and String") do
   assert_equal 0, 5.downto(6).size
   assert_equal 5, 5.times.with_index.size
   assert_equal 3, "abc".each_byte.size
+  if Object.const_defined?(:Float)
+    assert_equal Float::INFINITY, 1.upto(Float::INFINITY).size
+    assert_equal Float::INFINITY, 1.downto(-Float::INFINITY).size
+    assert_equal 0, 1.upto(-Float::INFINITY).size
+  end
 end

@@ -116,6 +116,7 @@ class Enumerator
   # instead.
   def initialize(obj=NONE, meth=:each, *args, **kwd, &block)
     @size = NONE
+    @sized_by_args = false
     if block
       @size = obj
       obj = Generator.new(&block)

@@ -553,6 +553,7 @@ assert("Enumerable#each_slice, #each_cons and #cycle without a block have a size
   a = [1, 2, 3]
   assert_equal 2, a.each_slice(2).size
   assert_equal 1, a.each_slice(3).size
+  assert_equal 0, [].each_slice(3).size
   assert_equal 2, a.each_cons(2).size
   assert_equal 0, a.each_cons(4).size
   assert_equal 6, a.cycle(2).size

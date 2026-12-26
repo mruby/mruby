@@ -150,7 +150,7 @@ module Enumerable
     unless block
       return to_enum(:each_slice, n) {
         len = size if respond_to?(:size)
-        Integer === len ? (len + n - 1).div(n) : len
+        Integer === len ? (len - 1).div(n) + 1 : len
       }
     end
     ary = []
