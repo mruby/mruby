@@ -20,9 +20,7 @@ class Proc
   #   end
   #   #=> "correct"
   #
-  def ===(*args)
-    call(*args)
-  end
+  alias === call
 
   #
   # call-seq:
@@ -34,9 +32,7 @@ class Proc
   #   prc = proc { |x| x * 2 }
   #   prc.yield(5)   #=> 10
   #
-  def yield(*args)
-    call(*args)
-  end
+  alias yield call
 
   #
   # call-seq:

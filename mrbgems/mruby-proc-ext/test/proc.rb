@@ -41,11 +41,19 @@ end
 assert('Proc#===') do
   proc = Proc.new {|a| a * 2}
   assert_equal 20, (proc === 10)
+
+  proc = Proc.new {|a, k: 1, &b| [a, k, b && b.call]}
+  assert_equal [10, 2, 3], proc.===(10, k: 2) { 3 }
+  assert_equal 4, lambda {|k:| k}.===(k: 4)
 end
 
 assert('Proc#yield') do
   proc = Proc.new {|a| a * 2}
   assert_equal 20, proc.yield(10)
+
+  proc = Proc.new {|a, k: 1, &b| [a, k, b && b.call]}
+  assert_equal [10, 2, 3], proc.yield(10, k: 2) { 3 }
+  assert_equal 4, lambda {|k:| k}.yield(k: 4)
 end
 
 assert('Proc#curry') do
