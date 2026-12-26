@@ -115,7 +115,9 @@ class Enumerator
   # Use of this form is discouraged. Use Kernel#enum_for or Kernel#to_enum
   # instead.
   def initialize(obj=NONE, meth=:each, *args, **kwd, &block)
+    @size = NONE
     if block
+      @size = obj
       obj = Generator.new(&block)
     elsif NONE.equal?(obj)
       raise ArgumentError, "wrong number of arguments (given 0, expected 1+)"
@@ -135,14 +137,18 @@ class Enumerator
   private def initialize_copy(obj)
     raise TypeError, "can't copy type #{obj.class}" unless Enumerator === obj
     raise TypeError, "can't copy execution context" if obj.instance_eval{@fib}
-    meth = args = kwd = fib = nil
+    meth = args = kwd = fib = size = by_args = nil
     obj.instance_eval {
       obj = @obj
       meth = @meth
       args = @args
       kwd = @kwd
+      size = @size
+      by_args = @sized_by_args
     }
     @obj = obj
+    @size = size
+    @sized_by_args = by_args
     @meth = meth
     @args = args
     @kwd = kwd
@@ -252,16 +258,23 @@ class Enumerator
   #   enum.size -> int, float, or nil
   #
   # Returns the size of the enumerator, or nil if it cannot be calculated lazily.
+  # It is what the block given to Kernel#to_enum returns, or the size given to
+  # Enumerator.new. Without either it is the size of the Enumerable object the
+  # enumerator was made from.
   #
   #   [1, 2, 3].each.size    #=> 3
   #   (1..100).each.size     #=> 100
   #   loop.size              #=> nil
   #
   def size
-    if @size
+    if NONE.equal?(@size)
+      @obj.size if Enumerable === @obj && @obj.respond_to?(:size)
+    elsif @sized_by_args
+      @size.call(*@args, **@kwd)
+    elsif @size.respond_to?(:call)
+      @size.call
+    else
       @size
-    elsif @obj.respond_to?(:size)
-      @obj.size
     end
   end
 
@@ -312,7 +325,12 @@ class Enumerator
       else
         args = argv.dup
       end
-      obj.instance_eval{@args = args}
+      obj.instance_eval {
+        @args = args
+        # the size was for the arguments without `argv`
+        @size = nil
+        @sized_by_args = false
+      }
     end
     return obj unless block
     __enumerator_block_call(&block)
@@ -636,9 +654,12 @@ module Kernel
   # call-seq:
   #   obj.to_enum(method = :each, *args)                 -> enum
   #   obj.enum_for(method = :each, *args)                -> enum
+  #   obj.to_enum(method = :each, *args) { |*args| size }  -> enum
+  #   obj.enum_for(method = :each, *args) { |*args| size } -> enum
   #
   # Creates a new Enumerator which will enumerate by calling `method` on
-  # `obj`, passing `args` if any.
+  # `obj`, passing `args` if any. A block is called with `args` by
+  # Enumerator#size, to calculate the size without iterating.
   #
   # === Examples
   #
@@ -665,6 +686,8 @@ module Kernel
   #         raise ArgumentError, "#{n} is negative!" if n < 0
   #         unless block_given?
   #           return to_enum(__callee__, n) do # __callee__ is :repeat here
+  #             size * n if respond_to?(:size)
+  #           end
   #         end
   #         each do |*val|
   #           n.times { yield *val }
@@ -678,8 +701,15 @@ module Kernel
   #       # => returns an Enumerator when called without a block
   #     enum.first(4) # => [1, 1, 1, 2]
   #
-  def to_enum(meth=:each, *args, **kwd)
-    Enumerator.new self, meth, *args, **kwd
+  def to_enum(meth=:each, *args, **kwd, &size)
+    enum = Enumerator.new self, meth, *args, **kwd
+    if size
+      enum.instance_eval {
+        @size = size
+        @sized_by_args = true
+      }
+    end
+    enum
   end
   alias enum_for to_enum
 end

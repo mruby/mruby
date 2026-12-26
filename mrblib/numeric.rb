@@ -45,7 +45,7 @@ class Integer
   #
   # ISO 15.2.8.3.15
   def downto(num, &block)
-    return to_enum(:downto, num) unless block
+    return to_enum(:downto, num) { num > self ? 0 : (self - num).floor + 1 } unless block
 
     i = self.to_i
     while i >= num
@@ -70,7 +70,7 @@ class Integer
   #
   # ISO 15.2.8.3.22
   def times(&block)
-    return to_enum(:times) unless block
+    return to_enum(:times) { self < 0 ? 0 : self } unless block
 
     i = 0
     while i < self
@@ -86,7 +86,7 @@ class Integer
   #
   # ISO 15.2.8.3.27
   def upto(num, &block)
-    return to_enum(:upto, num) unless block
+    return to_enum(:upto, num) { num < self ? 0 : (num - self).floor + 1 } unless block
 
     i = self.to_i
     while i <= num

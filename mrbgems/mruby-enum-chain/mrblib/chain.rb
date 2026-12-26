@@ -91,7 +91,9 @@ class Enumerator
     def size
       @enums.reduce(0) do |a, e|
         return nil unless e.respond_to?(:size)
-        a + e.size
+        size = e.size
+        return nil unless size
+        a + size
       end
     end
 

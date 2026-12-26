@@ -177,7 +177,7 @@ class Range
       raise TypeError, "#{n.class} can't be coerced into #{(b || e).class}" unless Numeric === n
       raise ArgumentError, "step can't be 0" if n == 0
     end
-    return to_enum(:step, n) unless block
+    return to_enum(:step, n) { nil } unless block
     raise ArgumentError, "#step iteration for beginless ranges is meaningless" if b.nil?
 
     if Numeric === b && (e.nil? || Numeric === e)

@@ -73,7 +73,7 @@ module Enumerable
   #
   # ISO 15.3.2.2.4
   def detect(ifnone=nil, &block)
-    return to_enum(:detect, ifnone) unless block
+    return to_enum(:detect, ifnone) { nil } unless block
 
     self.each {|*val|
       if yield(*val.__svalue_args(block))
