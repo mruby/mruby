@@ -172,6 +172,20 @@ assert("Task::Queue pop returns nil after timeout") do
   assert_nil result
 end
 
+assert("Task::Queue pop does not time out early") do
+  q = Task::Queue.new
+  ticks = []
+  Task.new do
+    10.times do
+      start = Task.tick
+      q.pop(timeout_ms: 8)
+      ticks << Task.tick - start
+    end
+  end
+  Task.run
+  assert_operator ticks.min, :>, 8
+end
+
 assert("Task::Queue pop wakes on push before timeout") do
   q = Task::Queue.new
   result = nil

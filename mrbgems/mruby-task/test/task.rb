@@ -491,6 +491,21 @@ assert("a switch pending inside a fiber is honored once the fiber returns") do
   assert_equal [:second_task, :first_task], order
 end
 
+assert("sleep in a task does not end early") do
+  # part of the tick the sleep starts in has passed already, so as many ticks
+  # as fit in the time are not enough. A tick that comes late can hide that.
+  ticks = []
+  Task.new do
+    10.times do
+      start = Task.tick
+      sleep_ms 8
+      ticks << Task.tick - start
+    end
+  end
+  Task.run
+  assert_operator ticks.min, :>, 8
+end
+
 assert("sleep inside a fiber parks the task and lets the others run") do
   skip unless Object.const_defined?(:Fiber)
   order = []
