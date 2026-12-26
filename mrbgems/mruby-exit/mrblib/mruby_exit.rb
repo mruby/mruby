@@ -13,6 +13,7 @@ class SystemExit
   #
   def initialize(*args)
     raise ArgumentError, "wrong number of arguments (given #{args.size}, expected 0..2)" if args.size > 2
+    __exit
     status = args[0]
     if status == true
       @status = 0
@@ -26,6 +27,12 @@ class SystemExit
       return super
     end
     args.size == 2 ? super(args[1]) : super()
+  end
+
+  # a copy, as `raise exc, "message"` makes one, ends the program too
+  def initialize_copy(orig)
+    __exit
+    super
   end
 
   ##
