@@ -1057,8 +1057,8 @@ mrb_print_error(mrb_state *mrb)
  *
  * It is asked for once the program has ended, with nothing left to rescue an
  * error, so it does not raise: a status that is missing, as in a subclass
- * whose `initialize` does not call `super`, or that is no Integer an
- * `mrb_int` holds, means failure.
+ * whose `initialize` does not call `super`, or that is no Integer an `int`
+ * holds, means failure.
  *
  * mrb: The mruby state.
  * exc: The exception, one MRB_EXC_EXIT_P() is true for.
@@ -1068,7 +1068,12 @@ mrb_exc_exit_status(mrb_state *mrb, struct RObject *exc)
 {
   mrb_value status = mrb_obj_iv_get(mrb, exc, MRB_IVSYM(status));
 
-  return mrb_integer_p(status) ? (int)mrb_integer(status) : EXIT_FAILURE;
+  if (!mrb_integer_p(status)) return EXIT_FAILURE;
+  mrb_int n = mrb_integer(status);
+#if MRB_INT_MAX > INT_MAX
+  if (n < INT_MIN || n > INT_MAX) return EXIT_FAILURE;
+#endif
+  return (int)n;
 }
 
 /*

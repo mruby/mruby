@@ -25,4 +25,5 @@ assert('a SystemExit without a usable status ends the program in failure') do
   assert_equal ["bye\n", "", 1], system_exit_run(bye + 'e = SystemExit.new; e.instance_variable_set(:@status, "x"); raise e')
   assert_equal ["bye\n", "", 1], system_exit_run(bye + 'class Quit < SystemExit; def initialize; end; end; raise Quit.new, "x"')
   assert_equal ["bye\n", "", 1], system_exit_run(bye + 'raise SystemExit.new((1 << 100 rescue false))')
+  assert_equal ["bye\n", "", 1], system_exit_run(bye + 'raise SystemExit.new((1 << 40 rescue false))')
 end
