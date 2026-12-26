@@ -3042,6 +3042,14 @@ vm_op_enter(mrb_state *mrb, uint32_t a)
 
   /* no other args */
   if ((a & ~0x7c0001) == 0 && argc < 15 && MRB_PROC_STRICT_P(ci->proc)) {
+    if (mrb_unlikely(ci->kw)) {
+      mrb_value kdict = regs[mrb_ci_kidx(ci)];
+      if (mrb_hash_p(kdict) && mrb_hash_empty_p(mrb, kdict)) {
+        /* an empty `**h` passes nothing; the block takes its place */
+        regs[mrb_ci_kidx(ci)] = regs[ci_bidx(ci)];
+        ci->kw = FALSE;
+      }
+    }
     if (mrb_unlikely(argc+ci->kw != m1)) { /* count kdict too */
       argnum_error(mrb, m1, m1);
       return VM_RAISE;
