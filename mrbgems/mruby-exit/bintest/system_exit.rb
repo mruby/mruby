@@ -17,3 +17,24 @@ assert('raising a SystemExit ends the program as exit does') do
   assert_equal ["", "", 6], system_exit_run('begin; exit 6; rescue SystemExit => e; raise e; end')
   assert_equal ["", "", 7], system_exit_run('raise SystemExit.new(7), "bye"')
 end
+
+assert('raising a SystemExit without a usable status ends the program in failure') do
+  skip "no mruby command" unless File.exist?(cmd_bin("mruby"))
+  # an initialize that skips super leaves no status, in a copy as well
+  quit = 'class Quit < SystemExit; def initialize; end; end; at_exit { puts "cleanup" }; '
+  codes = {
+    quit + 'raise Quit' => 'Quit',
+    quit + 'raise Quit.new, "bye"' => 'bye (Quit)',
+    quit + 'raise Quit.new.dup' => 'Quit',
+  }
+  %w[2**40 2**100].each do |status|
+    # not every build has an Integer for it
+    next unless system_exit_run(status)[2] == 0
+    codes["at_exit { puts \"cleanup\" }; raise SystemExit.new(#{status})"] = 'SystemExit'
+  end
+  codes.each do |code, report|
+    out, err, status = system_exit_run(code)
+    assert_equal ["cleanup", 1], [out.chomp, status], code
+    assert_include err, report, code
+  end
+end

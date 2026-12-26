@@ -285,12 +285,28 @@ f_at_exit(mrb_state *mrb, mrb_value self)
   return blk;
 }
 
-/* SystemExit#__exit: marks the exception as the end of the program, which
-   the C side tells by the flag and not by the class */
+/* SystemExit#__exit(orig = nil): marks the exception as the end of the
+   program, which the C side tells by the flag and not by the class. A copy
+   is marked if the original is. Otherwise the status has to fit an int, as
+   the one exit() takes: it is converted where no exception can be rescued.
+   Without the mark, the exception ends the program as any error does. */
 static mrb_value
 system_exit_mark(mrb_state *mrb, mrb_value self)
 {
-  mrb_exc_ptr(self)->flags |= MRB_EXC_EXIT;
+  mrb_value orig;
+  mrb_bool mark;
+
+  if (mrb_get_args(mrb, "|o", &orig) == 1) {
+    mark = mrb_exception_p(orig) && MRB_EXC_EXIT_P(mrb_exc_ptr(orig));
+  }
+  else {
+    mrb_value status = mrb_iv_get(mrb, self, MRB_IVSYM(status));
+    mark = mrb_integer_p(status);
+#if MRB_INT_MAX > INT_MAX
+    if (mark && (mrb_integer(status) < INT_MIN || mrb_integer(status) > INT_MAX)) mark = FALSE;
+#endif
+  }
+  if (mark) mrb_exc_ptr(self)->flags |= MRB_EXC_EXIT;
   return self;
 }
 
@@ -298,7 +314,7 @@ void
 mrb_mruby_exit_gem_init(mrb_state* mrb)
 {
   struct RClass *system_exit = mrb_define_class_id(mrb, MRB_SYM(SystemExit), E_EXCEPTION);
-  mrb_define_private_method_id(mrb, system_exit, MRB_SYM(__exit), system_exit_mark, MRB_ARGS_NONE());
+  mrb_define_private_method_id(mrb, system_exit, MRB_SYM(__exit), system_exit_mark, MRB_ARGS_OPT(1));
   mrb_define_module_function_id(mrb, mrb->kernel_module, MRB_SYM(exit), f_exit, MRB_ARGS_OPT(1));
   mrb_define_module_function_id(mrb, mrb->kernel_module, MRB_SYM_B(exit), f_exit_bang, MRB_ARGS_OPT(1));
   mrb_define_module_function_id(mrb, mrb->kernel_module, MRB_SYM(abort), f_abort, MRB_ARGS_OPT(1));
