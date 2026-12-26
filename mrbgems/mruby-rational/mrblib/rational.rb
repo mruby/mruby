@@ -127,6 +127,67 @@ class Rational < Numeric
     __rounding(ndigits, mode)
   end
 
+  #
+  # call-seq:
+  #   rat.div(numeric) -> integer
+  #
+  # Returns the quotient of rat and numeric, rounded down to an Integer.
+  #
+  #   Rational(7, 2).div(Rational(2, 3))   #=> 5
+  #   Rational(-7, 2).div(2)               #=> -2
+  #
+  def div(other)
+    raise ZeroDivisionError, "divided by 0" if other == 0
+    (self / other).floor
+  end
+
+  #
+  # call-seq:
+  #   rat % numeric       -> rational or float
+  #   rat.modulo(numeric) -> rational or float
+  #
+  # Returns rat - numeric * rat.div(numeric), which has the sign of numeric.
+  #
+  #   Rational(7, 2) % Rational(2, 3)   #=> (1/6)
+  #   Rational(-7, 2) % 2               #=> (1/2)
+  #   Rational(7, 2) % 0.75             #=> 0.5
+  #
+  def %(other)
+    self - other * div(other)
+  end
+  alias modulo %
+
+  #
+  # call-seq:
+  #   rat.divmod(numeric) -> array
+  #
+  # Returns [rat.div(numeric), rat % numeric].
+  #
+  #   Rational(7, 2).divmod(Rational(2, 3))   #=> [5, (1/6)]
+  #   Rational(-7, 2).divmod(2)               #=> [-2, (1/2)]
+  #
+  def divmod(other)
+    q = div(other)
+    [q, self - other * q]
+  end
+
+  #
+  # call-seq:
+  #   rat.remainder(numeric) -> rational or float
+  #
+  # Returns what is left of rat divided by numeric with the quotient
+  # truncated, which has the sign of rat.
+  #
+  #   Rational(-7, 2).remainder(2)   #=> (-3/2)
+  #   Rational(-7, 2) % 2            #=> (1/2)
+  #
+  def remainder(other)
+    r = self % other
+    return r if r == 0 || negative? == (other < 0)
+    # NaN is what `%` gives for an infinite numeric
+    r == r ? r - other : self
+  end
+
   private
 
   # Scales rat by 10**ndigits and rounds it to an Integer by mode, in

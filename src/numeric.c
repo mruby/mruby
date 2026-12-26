@@ -20,6 +20,19 @@
 #endif
 #endif
 
+/* `x op y` of an Integer x and a Rational y, for the divisions that Rational
+   has in Ruby; y read as an Integer or a Float would lose its fraction */
+#ifdef MRB_USE_RATIONAL
+#define INT_RATIONAL_OP(mrb, x, y, op) do {\
+  mrb_value rat_ = (y);\
+  if (mrb_type(rat_) == MRB_TT_RATIONAL) {\
+    return mrb_funcall_argv(mrb, mrb_as_rational(mrb, x), op, 1, &rat_);\
+  }\
+} while (0)
+#else
+#define INT_RATIONAL_OP(mrb, x, y, op) (void)0
+#endif
+
 #ifdef MRB_USE_COERCE
 /* `x op y` for a `y` of no numeric type of mruby's own that answers coerce,
    as `a op b` from `y.coerce(x)`; an operator asks it only where it would
@@ -448,6 +461,7 @@ int_idiv(mrb_state *mrb, mrb_value x)
     return flo_floor_div(mrb, mrb_as_float(mrb, x), mrb_float(mrb_get_arg1(mrb)));
   }
 #endif
+  INT_RATIONAL_OP(mrb, x, mrb_get_arg1(mrb), MRB_SYM(div));
   NUM_COERCE(mrb, x, mrb_get_arg1(mrb), MRB_SYM(div));
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(x) || mrb_bigint_p(mrb_get_arg1(mrb))) {
@@ -1634,6 +1648,7 @@ int_mod(mrb_state *mrb, mrb_value x)
   mrb_value y = mrb_get_arg1(mrb);
   mrb_int a, b;
 
+  INT_RATIONAL_OP(mrb, x, y, MRB_OPSYM(mod));
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(x)) {
 #ifndef MRB_NO_FLOAT
@@ -1688,6 +1703,7 @@ int_divmod(mrb_state *mrb, mrb_value x)
 {
   mrb_value y = mrb_get_arg1(mrb);
 
+  INT_RATIONAL_OP(mrb, x, y, MRB_SYM(divmod));
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(x)) {
 #ifndef MRB_NO_FLOAT

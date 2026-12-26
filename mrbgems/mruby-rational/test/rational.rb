@@ -923,3 +923,84 @@ assert('Rational#dup and #clone') do
   assert_same n, n.clone(freeze: true)
   assert_raise(ArgumentError) { n.clone(freeze: false) }
 end
+
+assert('Rational#div, #%, #divmod and #remainder') do
+  # x, y, x.div(y), x % y, x.remainder(y)
+  [
+    [Rational(7, 2),  Rational(2, 3),  5,  Rational(1, 6),  Rational(1, 6)],
+    [Rational(7, 2),  Rational(-2, 3), -6, Rational(-1, 2), Rational(1, 6)],
+    [Rational(-7, 2), Rational(2, 3),  -6, Rational(1, 2),  Rational(-1, 6)],
+    [Rational(-7, 2), Rational(-2, 3), 5,  Rational(-1, 6), Rational(-1, 6)],
+    [Rational(7, 2),  2,               1,  Rational(3, 2),  Rational(3, 2)],
+    [Rational(-7, 2), 2,               -2, Rational(1, 2),  Rational(-3, 2)],
+    [Rational(4, 3),  Rational(2, 3),  2,  Rational(0),     Rational(0)],
+    [Rational(4, 3),  Rational(-2, 3), -2, Rational(0),     Rational(0)],
+  ].each do |x, y, div, mod, rem|
+    assert_equal div, x.div(y)
+    assert_rational mod, x % y
+    assert_rational mod, x.modulo(y)
+    q, r = x.divmod(y)
+    assert_equal div, q
+    assert_rational mod, r
+    assert_rational rem, x.remainder(y)
+  end
+
+  [0, Rational(0)].each do |zero|
+    assert_raise(ZeroDivisionError) { Rational(7, 2).div(zero) }
+    assert_raise(ZeroDivisionError) { Rational(7, 2) % zero }
+    assert_raise(ZeroDivisionError) { Rational(7, 2).divmod(zero) }
+    assert_raise(ZeroDivisionError) { Rational(7, 2).remainder(zero) }
+  end
+  assert_raise(TypeError) { Rational(7, 2) % nil }
+  assert_raise(TypeError) { Rational(7, 2).divmod("a") }
+end
+
+assert('Rational#div, #%, #divmod and #remainder with a Float') do
+  skip unless Object.const_defined?(:Float)
+  x = Rational(7, 2)
+  assert_equal 4, x.div(0.75)
+  assert_equal 0.5, x % 0.75
+  assert_equal [4, 0.5], x.divmod(0.75)
+  assert_equal(-0.5, (-x).remainder(0.75))
+  inf = 1.0 / 0.0
+  assert_rational(-x, (-x).remainder(inf))
+  assert_rational x, x.remainder(-inf)
+  assert_raise(ZeroDivisionError) { x.div(0.0) }
+  assert_raise(ZeroDivisionError) { x % 0.0 }
+end
+
+assert('Integer#div, #%, #divmod and #remainder with a Rational') do
+  # x, y, x.div(y), x % y, x.remainder(y)
+  [
+    [7,  Rational(2, 3),  10,  Rational(1, 3),  Rational(1, 3)],
+    [7,  Rational(-2, 3), -11, Rational(-1, 3), Rational(1, 3)],
+    [-7, Rational(2, 3),  -11, Rational(1, 3),  Rational(-1, 3)],
+    [-7, Rational(-2, 3), 10,  Rational(-1, 3), Rational(-1, 3)],
+  ].each do |x, y, div, mod, rem|
+    assert_equal div, x.div(y)
+    assert_rational mod, x % y
+    q, r = x.divmod(y)
+    assert_equal div, q
+    assert_rational mod, r
+    assert_rational rem, x.remainder(y)
+  end
+  assert_raise(ZeroDivisionError) { 7.div(Rational(0)) }
+  assert_raise(ZeroDivisionError) { 7 % Rational(0) }
+end
+
+assert('Bigint#div, #%, #divmod and #remainder with a Rational') do
+  # a variable, as a constant shift wider than mrb_int is folded
+  k = 70
+  begin
+    x = 1 << k
+  rescue RangeError
+    skip 'requires mruby-bigint'
+  end
+  y = Rational(2, 3)
+  assert_equal x * 3 / 2, x.div(y)
+  assert_rational Rational(0), x % y
+  assert_equal(-(x * 3 / 2), x.div(-y))
+  assert_rational Rational(1, 3), (x + 1) % y
+  assert_rational Rational(1, 3), (x + 1).remainder(y)
+  assert_rational Rational(-1, 3), (-x - 1).remainder(y)
+end

@@ -114,6 +114,11 @@ int_remainder(mrb_state *mrb, mrb_value x)
   mrb_value y = mrb_get_arg1(mrb);
   mrb_int a, b;
 
+#ifdef MRB_USE_RATIONAL
+  if (mrb_type(y) == MRB_TT_RATIONAL) {
+    return mrb_funcall_argv(mrb, mrb_as_rational(mrb, x), MRB_SYM(remainder), 1, &y);
+  }
+#endif
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(x)) {
     if (mrb_integer_p(y) || mrb_bigint_p(y)) {

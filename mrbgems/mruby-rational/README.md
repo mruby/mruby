@@ -44,6 +44,8 @@ The `Rational` class provides the following important methods:
 - `to_i`: Converts the rational number to an `Integer` (truncates towards zero).
 - `to_s`: Returns a string representation of the rational number (e.g., "1/2").
 - `inspect`: Returns a string representation suitable for debugging (e.g., "(1/2)").
+- `div`, `%` (`modulo`), `divmod`: Divide by another number, with the quotient rounded down to an `Integer`.
+- `remainder`: Returns what is left of the division with the quotient truncated.
 - `==`: Checks for equality with another number.
 - `<=>`: Compares the rational number with another number.
 - `positive?`: Returns `true` if the rational number is greater than zero.
