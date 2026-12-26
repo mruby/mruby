@@ -620,3 +620,34 @@ assert('Enumerable#max_by and #min_by with a number') do
   assert_raise(ArgumentError) { a.max_by(-1) { |x| x.size } }
   assert_raise(ArgumentError) { a.min_by(-1) { |x| x.size } }
 end
+
+assert('Enumerable#sum') do
+  assert_equal 0, [].sum
+  assert_equal 6, [1, 2, 3].sum
+  assert_equal 16, [1, 2, 3].sum(10)
+  assert_equal 12, (1..3).sum { |i| i * 2 }
+  assert_equal "abc", ["b", "c"].sum("a")
+  assert_equal [1, 2], [[1], [2]].sum([])
+  assert_raise(TypeError) { ["a"].sum }
+end
+
+assert('Enumerable#sum of Floats') do
+  skip unless Object.const_defined?(:Float)
+  # `==` of what is off by a bit is false, where assert_equal allows for it
+  assert_true [0.1, 0.2, 0.3].sum == 0.6
+  assert_true [0.1, 0.2, 0.3].sum(0.0) == 0.6
+  assert_true [3, 0.1, 0.2].sum == 3.3
+  assert_true (1..3).sum { |i| i / 10.0 } == 0.6
+  assert_true [1e30, 1.0, -1e30].sum == 1.0
+  assert_true [0.1, 0.2, 0.3].sum(1) == 1.6
+
+  inf = 1.0 / 0.0
+  assert_equal inf, [1.0, inf, 1].sum
+  assert_true [inf, 1.0, -inf].sum.nan?
+  assert_true [1.0, 0.0 / 0.0, 1.0].sum.nan?
+
+  assert_raise(TypeError) { [0.1, nil].sum }
+  assert_raise(TypeError) { [0.1, "a"].sum }
+  # what is no number is added by its own `+`
+  assert_equal [0.1, 1], [0.1].sum([]) { |x| [x, 1] }
+end

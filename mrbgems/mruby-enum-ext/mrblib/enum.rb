@@ -1040,18 +1040,35 @@ module Enumerable
   # processed by the block, e.g [e1, e2, e3].sum{_1.m} gives
   # e1.m + e2.m + e3.m.
   #
+  # The rounding errors of Floats are added up on the side and taken into
+  # the result, so [0.1, 0.2, 0.3].sum is 0.6.
+  #
   def sum(init=0,&block)
-    result=init
+    # the sum so far, and what the additions of Floats have lost of it
+    state = [init, nil]
+    add = ->(x) {
+      state[0] = state.__sum_value + x
+      state[1] = nil
+    }
     if block
       self.each do |*e|
-        result += block.call(*e.__svalue_args(block))
+        x = block.call(*e.__svalue_args(block))
+        state.__sum_add(x) || add.(x)
+      end
+    elsif Array === self
+      i = 0
+      while i < self.length
+        x = self[i]
+        state.__sum_add(x) || add.(x)
+        i += 1
       end
     else
       self.each do |*e|
-        result += e.__svalue
+        x = e.__svalue
+        state.__sum_add(x) || add.(x)
       end
     end
-    result
+    state.__sum_value
   end
 
   ##
