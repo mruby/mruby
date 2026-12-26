@@ -1036,6 +1036,28 @@ end
     assert_equal(expected, obj.m1)
   end
 
+  assert('Module#prepend and constants') do
+    m = Module.new
+    m.const_set(:X, :m)
+    m.const_set(:Y, :m)
+    c = Class.new { prepend m }
+    c.const_set(:X, :c)
+    # the constants of the class itself come first
+    assert_equal :c, c::X
+    assert_equal :c, c.const_get(:X)
+    assert_equal :m, c::Y
+    # from a subclass the ones of the prepended module do
+    assert_equal :m, Class.new(c)::X
+
+    n = Module.new { prepend m }
+    n.const_set(:X, :n)
+    assert_equal :n, n::X
+    assert_equal :m, Class.new { include n }::X
+
+    c.__send__(:remove_const, :X)
+    assert_equal :m, c::X
+  end
+
   assert('Module#prepend result') do
     module TestPrepended; end
     module TestPrependResult
