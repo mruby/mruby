@@ -124,6 +124,19 @@ assert('Struct#each_pair', '15.2.18.4.5') do
   assert_equal [[:m1, 1], [:m2, 2]], a
 end
 
+assert('Struct#each_pair passes the name and the value as one array') do
+  s = Struct.new(:a, :b).new(1, 2)
+  one = []
+  s.each_pair { |pair| one << pair }
+  assert_equal [[:a, 1], [:b, 2]], one
+  two = []
+  s.each_pair { |k, v| two << v << k }
+  assert_equal [1, :a, 2, :b], two
+  rest = []
+  s.each_pair { |*args| rest << args }
+  assert_equal [[[:a, 1]], [[:b, 2]]], rest
+end
+
 assert('Struct#members', '15.2.18.4.6') do
   c = Struct.new(:m1, :m2)
   assert_equal [:m1, :m2], c.new(1,2).members
@@ -688,6 +701,7 @@ assert("Struct#each, #each_pair and #select return an Enumerator without a block
   s = Struct.new(:a, :b).new(1, 2)
   assert_equal [1, 2], s.each.to_a
   assert_equal [[:a, 1], [:b, 2]], s.each_pair.to_a
+  assert_equal [[:a, 1], [:b, 2]], s.each_pair.map { |pair| pair }
   assert_equal [2], s.select.each { |v| v > 1 }
 end
 

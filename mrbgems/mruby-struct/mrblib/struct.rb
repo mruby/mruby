@@ -21,13 +21,13 @@ class Struct
   ##
   # Calls the given block for each element of `self`
   # and pass the name and value of the respective
-  # element.
+  # element, as an array of the two.
   #
   # ISO 15.2.18.4.5
   def each_pair(&block)
     return to_enum(:each_pair) unless block
     self.class.members.each {|field|
-      block.call(field.to_sym, self[field])
+      block.call([field.to_sym, self[field]])
     }
     self
   end
