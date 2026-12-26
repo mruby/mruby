@@ -768,5 +768,11 @@ assert("Enumerator#size of the enumerators of Integer and String") do
     assert_equal Float::INFINITY, 1.upto(Float::INFINITY).size
     assert_equal Float::INFINITY, 1.downto(-Float::INFINITY).size
     assert_equal 0, 1.upto(-Float::INFINITY).size
+    assert_equal 0, 1.upto(Float::NAN).size
+    assert_equal 0, 1.downto(Float::NAN).size
+    assert_equal 3, 1.upto(3.5).size
+    assert_equal 4, 5.downto(1.5).size
+    e = 5.downto(1.0000000000000002)
+    assert_equal e.to_a.size, e.size
   end
 end
