@@ -52,11 +52,13 @@ class Integer
       }
     end
 
+    # no step past num, which may be the least Integer there is
     i = self.to_i
-    while i >= num
+    while i > num
       yield i
       i -= 1
     end
+    yield i if i >= num
     self
   end
 
@@ -98,11 +100,13 @@ class Integer
       }
     end
 
+    # no step past num, which may be the greatest Integer there is
     i = self.to_i
-    while i <= num
+    while i < num
       yield i
       i += 1
     end
+    yield i if i <= num
     self
   end
 

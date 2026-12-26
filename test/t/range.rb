@@ -72,6 +72,27 @@ assert('Range#each', '15.2.14.4.4') do
   assert_equal [1, 2, 3, 4, 5, 6, 7, 8 ,9, 10], c
 end
 
+assert('Range#each up to the greatest Integer') do
+  # the greatest mrb_int of 32 and of 64 bits; a step past it overflows in a
+  # build without mruby-bigint, as the second does where mrb_int has 32
+  his = [0x7fffffff]
+  begin
+    his << (his[0] * 0x10000 + 0xffff) * 0x10000 + 0xffff
+  rescue RangeError
+  end
+  his.each do |hi|
+    a = []
+    (hi - 1..hi).each { |i| a << i }
+    assert_equal [hi - 1, hi], a
+    a = []
+    (hi..hi).each { |i| a << i }
+    (hi...hi).each { |i| a << i }
+    (hi..hi - 1).each { |i| a << i }
+    assert_equal [hi], a
+    assert_equal 0, (0..hi).each { |i| break i }
+  end
+end
+
 assert('Range#end', '15.2.14.4.5') do
   assert_equal 10, (1..10).end
   assert_nil (1..).end

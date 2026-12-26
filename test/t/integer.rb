@@ -750,3 +750,37 @@ assert('Integer#dup and #clone') do
     end
   end
 end
+
+assert('Integer#upto and #downto as far as an Integer goes') do
+  # the greatest mrb_int of 32 and of 64 bits; a step past it overflows in a
+  # build without mruby-bigint, as the second does where mrb_int has 32
+  his = [0x7fffffff]
+  begin
+    his << (his[0] * 0x10000 + 0xffff) * 0x10000 + 0xffff
+  rescue RangeError
+  end
+  his.each do |hi|
+    a = []
+    assert_equal hi - 1, (hi - 1).upto(hi) { |i| a << i }
+    hi.upto(hi) { |i| a << i }
+    hi.upto(hi - 1) { |i| a << i }
+    assert_equal [hi - 1, hi, hi], a
+
+    lo = -hi - 1
+    a = []
+    assert_equal lo + 1, (lo + 1).downto(lo) { |i| a << i }
+    lo.downto(lo) { |i| a << i }
+    lo.downto(lo + 1) { |i| a << i }
+    assert_equal [lo + 1, lo, lo], a
+  end
+end
+
+assert('Integer#upto and #downto with a Float') do
+  skip unless Object.const_defined?(:Float)
+  a = []
+  1.upto(3.0) { |i| a << i }
+  1.upto(2.5) { |i| a << i }
+  3.downto(1.0) { |i| a << i }
+  2.downto(0.5) { |i| a << i }
+  assert_equal [1, 2, 3, 1, 2, 3, 2, 1, 2, 1], a
+end

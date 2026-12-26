@@ -50,13 +50,13 @@ class Range
     end
 
     if Integer === val && Integer === last # integers are special
-      lim = last
-      lim += 1 unless exclude_end?
+      # no step past last, which may be the greatest Integer there is
       i = val
-      while i < lim
+      while i < last
         yield(i)
         i += 1
       end
+      yield(i) if i == last && !exclude_end?
       return self
     end
 
