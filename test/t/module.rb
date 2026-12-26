@@ -363,6 +363,19 @@ assert('Module#const_get', '15.2.2.4.21') do
   assert_uninitialized_const{ Test4ConstGet.const_get("I_DO_NOT_EXIST::ME_NEITHER") }
   assert_wrong_const_name{ Test4ConstGet.const_get(:wrong_name) }
 
+  # from Object, whatever the receiver
+  assert_equal 42, Object.const_get("::Test4ConstGet::Const4Test4ConstGet")
+  assert_same Test4ConstGet, Test4ConstGet.const_get("::Test4ConstGet")
+  assert_uninitialized_const{ Test4ConstGet.const_get("::Const4Test4ConstGet") }
+
+  ["", "::", "::Test4ConstGet::", ":::Test4ConstGet"].each do |path|
+    assert_wrong_const_name{ Object.const_get(path) }
+  end
+
+  # refused before the name in front of the "::" is looked up
+  c = Class.new { def self.const_missing(name) = raise("looked up #{name}") }
+  assert_wrong_const_name{ c.const_get("NotExisting::") }
+
   # shared empty iv_tbl (include)
   m = Module.new
   c = Class.new{include m}

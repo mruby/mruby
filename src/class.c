@@ -4859,6 +4859,14 @@ mrb_mod_const_get(mrb_state *mrb, mrb_value mod)
   mrb_int len = RSTRING_LEN(path);
   mrb_int off = 0;
 
+  if (len >= 2 && ptr[0] == ':' && ptr[1] == ':') {
+    mod = mrb_obj_value(mrb->object_class);
+    off = 2;
+  }
+  if (off == len) {
+    mrb_name_error(mrb, mrb_intern_str(mrb, path), "wrong constant name '%v'", path);
+  }
+
   /* each step's module is held here alone once a hook drops the constant
      that named it: kept on the arena while the next step runs Ruby */
   int ai = mrb_gc_arena_save(mrb);
@@ -4866,6 +4874,9 @@ mrb_mod_const_get(mrb_state *mrb, mrb_value mod)
     mrb_int end = mrb_str_index_lit(mrb, path, "::", off);
     if (end == -1) end = len;
     mrb_sym id = mrb_intern(mrb, ptr+off, end-off);
+    if (end != len && end + 2 == len) { /* trailing "::" */
+      mrb_name_error(mrb, id, "wrong constant name '%v'", path);
+    }
     mod = const_get_sym(mrb, mod, id, inherit, off == 0);
     mrb_gc_arena_restore(mrb, ai);
     mrb_gc_protect(mrb, mod);
@@ -4873,9 +4884,6 @@ mrb_mod_const_get(mrb_state *mrb, mrb_value mod)
       off = end;
     else {
       off = end + 2;
-      if (off == len) {         /* trailing "::" */
-        mrb_name_error(mrb, id, "wrong constant name '%v'", path);
-      }
       if (!mrb_class_p(mod) && !mrb_module_p(mod) && !mrb_sclass_p(mod)) {
         mrb_raisef(mrb, E_TYPE_ERROR, "%v does not refer to class/module", path);
       }
