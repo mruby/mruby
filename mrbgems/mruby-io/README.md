@@ -115,7 +115,7 @@ Add the line below to your build configuration.
 | File.blockdev?              |          | FileTest |
 | File.chardev?               |          | FileTest |
 | File.chmod                  | o        |          |
-| File.chown                  |          |          |
+| File.chown                  | o        |          |
 | File.ctime                  | o        |          |
 | File.delete, File.unlink    | o        |          |
 | File.directory?             | o        | FileTest |
@@ -166,8 +166,8 @@ Add the line below to your build configuration.
 | File.zero?                  | o        | FileTest |
 | File#atime                  | o        |          |
 | File#birthtime              | o        |          |
-| File#chmod                  |          |          |
-| File#chown                  |          |          |
+| File#chmod                  | o        |          |
+| File#chown                  | o        |          |
 | File#ctime                  | o        |          |
 | File#flock                  | o        |          |
 | File#lstat                  |          | io-stat  |
@@ -246,6 +246,7 @@ implement fails to link.
 | `MRB_HAL_IO_HAS_STAT_SOCKET`   | `FileTest.socket?`              | o                 |     |
 | `MRB_HAL_IO_HAS_STAT_INODE`    | `FileTest.identical?`           | o                 |     |
 | `MRB_HAL_IO_HAS_OWNER`         | `FileTest.owned?`, `grpowned?`  | o                 |     |
+| `MRB_HAL_IO_HAS_CHOWN`         | `File.chown`, `File#chown`      | o                 |     |
 | `MRB_HAL_IO_HAS_SPAWN_PROCESS` | `IO.popen`                      | o, not on iOS     | o   |
 
 `MRB_HAL_IO_HAS_OWNER` guards `mrb_hal_io_owner()`, which answers whether
@@ -256,6 +257,10 @@ methods these two serve, and `FileTest.identical?`, are mruby-io-ftype's.
 `MRB_IO_OWNER_SUPER` in its answer says the effective user is not bound by
 permission bits (root), for `File::Stat#readable?` and the others of
 mruby-io-stat; a port with no such user never sets it.
+
+`MRB_HAL_IO_HAS_FCHMOD` guards `mrb_hal_io_fchmod()`. `File#chmod` is there
+either way: a port without it, as win, changes the mode by the path the file was
+opened with.
 
 The `STAT` macros name no port function. They say which file kinds the
 `st_mode` from `mrb_hal_io_stat()` can hold, and the predicate each guards

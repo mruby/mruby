@@ -901,6 +901,18 @@ mrb_file_s_utime(mrb_state *mrb, mrb_value klass)
   return mrb_fixnum_value(argc);
 }
 
+static void
+file_chmod_path(mrb_state *mrb, mrb_value name, mrb_int mode)
+{
+  const char *utf8_path = RSTRING_CSTR(mrb, mrb_io_path(mrb, name));
+  char *path = mrb_locale_from_utf8(utf8_path, -1);
+  int ret = mrb_hal_io_chmod(mrb, path, mode);
+  mrb_locale_free(path);
+  if (ret == -1) {
+    mrb_sys_fail(mrb, utf8_path);
+  }
+}
+
 /*
  * call-seq:
  *   File.chmod(mode_int, file_name, ...) -> integer
@@ -920,18 +932,118 @@ mrb_file_s_chmod(mrb_state *mrb, mrb_value klass)
 
   mrb_get_args(mrb, "i*", &mode, &filenames, &argc);
   for (int i = 0; i < argc; i++) {
-    const char *utf8_path = RSTRING_CSTR(mrb, mrb_io_path(mrb, filenames[i]));
-    char *path = mrb_locale_from_utf8(utf8_path, -1);
-    if (mrb_hal_io_chmod(mrb, path, mode) == -1) {
-      mrb_locale_free(path);
-      mrb_sys_fail(mrb, utf8_path);
-    }
-    mrb_locale_free(path);
+    file_chmod_path(mrb, filenames[i], mode);
     mrb_gc_arena_restore(mrb, ai);
   }
 
   return mrb_fixnum_value(argc);
 }
+
+/*
+ * call-seq:
+ *   file.chmod(mode_int) -> 0
+ *
+ * Changes the permission bits of the open `file` to the bit pattern
+ * represented by `mode_int`.
+ *
+ *   File.open("testfile", "w") { |f| f.chmod(0600) } #=> 0
+ */
+static mrb_value
+mrb_file_chmod(mrb_state *mrb, mrb_value self)
+{
+  mrb_int mode;
+
+  mrb_get_args(mrb, "i", &mode);
+  int fd = mrb_io_fileno(mrb, self);
+#ifdef MRB_HAL_IO_HAS_FCHMOD
+  if (mrb_hal_io_fchmod(mrb, fd, mode) == -1) {
+    mrb_sys_fail(mrb, "fchmod");
+  }
+#else
+  (void)fd;                     /* read for the check that it is open */
+  mrb_value name = mrb_funcall_id(mrb, self, MRB_SYM(path), 0);
+  file_chmod_path(mrb, name, mode);
+#endif
+  return mrb_fixnum_value(0);
+}
+
+#ifndef MRB_HAL_IO_HAS_CHOWN
+/* this port's files have no owner to change: unimplemented, and named as
+   such so `respond_to?` can answer false */
+# define mrb_file_s_chown mrb_notimplement_m
+# define mrb_file_chown mrb_notimplement_m
+#else
+/* A user or group ID; nil is -1, which leaves the owner or the group as it
+   is. The range is what CRuby takes for an unsigned 32-bit ID. */
+static uint32_t
+owner_id(mrb_state *mrb, mrb_value id)
+{
+  if (mrb_nil_p(id)) return UINT32_MAX;
+
+  int64_t n = (int64_t)mrb_as_int(mrb, id);
+  if (n < INT32_MIN || n > (int64_t)UINT32_MAX) {
+    mrb_raisef(mrb, E_RANGE_ERROR, "%v is out of range for a user or group ID", id);
+  }
+  return (uint32_t)n;
+}
+
+/*
+ * call-seq:
+ *   File.chown(owner_int, group_int, file_name, ...) -> integer
+ *
+ * Changes the owner and the group of the named file(s) to the given IDs, and
+ * returns the number of files. An ID of `nil` or -1 is left as it is.
+ *
+ *   File.chown(nil, 100, "testfile") #=> 1
+ */
+static mrb_value
+mrb_file_s_chown(mrb_state *mrb, mrb_value klass)
+{
+  mrb_value owner, group;
+  mrb_int argc;
+  const mrb_value *filenames;
+  int ai = mrb_gc_arena_save(mrb);
+
+  mrb_get_args(mrb, "oo*", &owner, &group, &filenames, &argc);
+  uint32_t uid = owner_id(mrb, owner);
+  uint32_t gid = owner_id(mrb, group);
+  for (mrb_int i = 0; i < argc; i++) {
+    const char *utf8_path = RSTRING_CSTR(mrb, mrb_io_path(mrb, filenames[i]));
+    char *path = mrb_locale_from_utf8(utf8_path, -1);
+    int ret = mrb_hal_io_chown(mrb, path, -1, uid, gid);
+    mrb_locale_free(path);
+    if (ret == -1) {
+      mrb_sys_fail(mrb, utf8_path);
+    }
+    mrb_gc_arena_restore(mrb, ai);
+  }
+
+  return mrb_int_value(mrb, argc);
+}
+
+/*
+ * call-seq:
+ *   file.chown(owner_int, group_int) -> 0
+ *
+ * Changes the owner and the group of the open `file` to the given IDs. An ID
+ * of `nil` or -1 is left as it is.
+ *
+ *   File.open("testfile") { |f| f.chown(nil, 100) } #=> 0
+ */
+static mrb_value
+mrb_file_chown(mrb_state *mrb, mrb_value self)
+{
+  mrb_value owner, group;
+
+  mrb_get_args(mrb, "oo", &owner, &group);
+  uint32_t uid = owner_id(mrb, owner);
+  uint32_t gid = owner_id(mrb, group);
+  if (mrb_hal_io_chown(mrb, NULL, mrb_io_fileno(mrb, self), uid, gid) == -1) {
+    mrb_sys_fail(mrb, "fchown");
+  }
+  return mrb_fixnum_value(0);
+}
+#endif
 
 #ifndef PATH_MAX
 #define PATH_MAX 4096
@@ -1188,6 +1300,8 @@ static const mrb_mt_entry file_rom_entries[] = {
      false; mrblib defines the Time-returning one only over _birthtime */
   MRB_MT_ENTRY(mrb_file_birthtime, MRB_SYM(birthtime), MRB_ARGS_NONE()),
 #endif
+  MRB_MT_ENTRY(mrb_file_chmod,    MRB_SYM(chmod), MRB_ARGS_REQ(1)),
+  MRB_MT_ENTRY(mrb_file_chown,    MRB_SYM(chown), MRB_ARGS_REQ(2)),
   MRB_MT_ENTRY(mrb_file_size,     MRB_SYM(size),  MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_file_truncate, MRB_SYM(truncate), MRB_ARGS_REQ(1)),
 };
@@ -1234,6 +1348,7 @@ mrb_init_file(mrb_state *mrb)
   mrb_define_class_method_id(mrb, file, MRB_SYM(rename), mrb_file_s_rename, MRB_ARGS_REQ(2));
   mrb_define_class_method_id(mrb, file, MRB_SYM(symlink), mrb_file_s_symlink, MRB_ARGS_REQ(2));
   mrb_define_class_method_id(mrb, file, MRB_SYM(chmod), mrb_file_s_chmod, MRB_ARGS_REQ(1) | MRB_ARGS_REST());
+  mrb_define_class_method_id(mrb, file, MRB_SYM(chown), mrb_file_s_chown, MRB_ARGS_REQ(2) | MRB_ARGS_REST());
   mrb_define_class_method_id(mrb, file, MRB_SYM(__utime), mrb_file_s_utime, MRB_ARGS_REQ(2) | MRB_ARGS_REST());
   mrb_define_class_method_id(mrb, file, MRB_SYM(readlink), mrb_file_s_readlink, MRB_ARGS_REQ(1));
 

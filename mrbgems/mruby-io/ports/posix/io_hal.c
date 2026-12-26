@@ -284,6 +284,28 @@ mrb_hal_io_chmod(mrb_state *mrb, const char *path, mrb_int mode)
   return chmod(path, perm_from_hal(mode));
 }
 
+#ifdef MRB_HAL_IO_HAS_FCHMOD
+int
+mrb_hal_io_fchmod(mrb_state *mrb, int fd, mrb_int mode)
+{
+  (void)mrb;
+  return fchmod(fd, perm_from_hal(mode));
+}
+#endif /* MRB_HAL_IO_HAS_FCHMOD */
+
+#ifdef MRB_HAL_IO_HAS_CHOWN
+int
+mrb_hal_io_chown(mrb_state *mrb, const char *path, int fd, uint32_t uid, uint32_t gid)
+{
+  (void)mrb;
+  /* an ID of all ones is chown(2)'s own "leave it", whatever the width of
+     uid_t */
+  uid_t u = uid == UINT32_MAX ? (uid_t)-1 : (uid_t)uid;
+  gid_t g = gid == UINT32_MAX ? (gid_t)-1 : (gid_t)gid;
+  return path ? chown(path, u, g) : fchown(fd, u, g);
+}
+#endif /* MRB_HAL_IO_HAS_CHOWN */
+
 int
 mrb_hal_io_access(mrb_state *mrb, const char *path, int mode)
 {

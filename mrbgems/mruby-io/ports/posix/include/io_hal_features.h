@@ -42,6 +42,11 @@
 /* geteuid(2), getegid(2) and getgroups(2): mrb_hal_io_owner(), for
    `File.owned?` and `File.grpowned?`. */
 #define MRB_HAL_IO_HAS_OWNER
+/* chown(2) and fchown(2): `File.chown` and `File#chown`. */
+#define MRB_HAL_IO_HAS_CHOWN
+/* fchmod(2): `File#chmod` by the descriptor.  Without it the method
+   changes the mode by the path the file was opened with. */
+#define MRB_HAL_IO_HAS_FCHMOD
 
 /* fork(2) and execl(3), and waitpid(2) for the child: `IO.popen`.  iOS
    lets no process run another, whatever the configuration asks for. */
