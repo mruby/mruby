@@ -1399,6 +1399,17 @@ assert('String#upto') do
   assert_upto %w(1.9 2.0 2.1), "1.9", "2.1"
   assert_upto %w(1y 1z 2a), "1y", "2a"
   assert_upto %w(00 01 02), "00", "02"
+  assert_upto %w(9 10 11), "9", "0011"
+  assert_upto %w(099 100), "099", "101", true
+  assert_upto %w(000), "000", "0"
+  assert_upto [], "6", "0005"
+  # not valid as UTF-8
+  assert_upto ["aa\xff"], "aa\xff", "aa\xff"
+  # digits past what an Integer holds without mruby-bigint
+  n = "9" * 30
+  assert_upto [n + "8", n + "9"], n + "8", n + "9"
+  assert_upto ["9223372036854775807"], "9223372036854775807", "9223372036854775807"
+  assert_upto [n + "a", n + "b"], n + "a", n + "b"
 
   if UTF8STRING
     assert_upto %w(あ ぃ い ぅ う ぇ え ぉ お), "あ", "お"
@@ -1994,6 +2005,31 @@ assert('String#ljust, #rjust, #center - padding of any length') do
     end
   end
   assert_equal 1_000_000, "s".ljust(1_000_000).size
+end
+
+assert('Range#include? of strings') do
+  assert_true ('1'..'10').include?('2')
+  assert_true ('a'..'bb').member?('z')
+  assert_true ('aa'..'zz').include?('zz')
+  assert_false ('aa'...'zz').include?('zz')
+  assert_false ('aa'..'zz').include?('b')
+  assert_false ('aa'..'zz').include?('abc')
+  assert_false ('b'..'aa').include?('a')
+  assert_false ('zz'..'aa').include?('bb')
+  assert_false ('aa'..'zz').include?(nil)
+  assert_true ('aa'..'zz') === 'b'
+
+  # digits are not stepped through
+  r = '08'..'1' + '0' * 30
+  assert_true r.include?('08')
+  assert_true r.include?('1' + '0' * 30)
+  assert_false ('08'...'1' + '0' * 30).include?('1' + '0' * 30)
+  assert_true r.include?('123456789')
+  assert_false r.include?('07')
+  assert_false r.include?('8')
+  assert_false r.include?('010')
+  assert_false r.include?('1' + '0' * 29 + '1')
+  assert_false r.include?('1x')
 end
 
 assert('Range#each of strings returns the range') do
