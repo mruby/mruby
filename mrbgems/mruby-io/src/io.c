@@ -59,6 +59,7 @@ struct mrb_data_type mrb_io_type = { "IO", io_free };
 static int io_modestr_to_flags(mrb_state *mrb, const char *modestr);
 static int io_mode_to_flags(mrb_state *mrb, mrb_value mode);
 static int io_fill_buf_comp(mrb_state *mrb, struct mrb_io *fptr);
+static void io_buf_reset(struct mrb_io_buf *buf);
 static void io_buf_shift(struct mrb_io_buf *buf, mrb_int n);
 static void fptr_finalize(mrb_state *mrb, struct mrb_io *fptr, int quiet);
 
@@ -375,6 +376,31 @@ io_init_buf(mrb_state *mrb, struct mrb_io *fptr)
   }
 }
 
+/* What the open flags say of the stream: its access, and what else opens a
+   file the same way again. */
+static void
+io_set_flags(struct mrb_io *fptr, int flags)
+{
+  fptr->readable = OPEN_READABLE_P(flags);
+  fptr->writable = OPEN_WRITABLE_P(flags);
+  fptr->append = (flags & O_APPEND) != 0;
+  fptr->creat = (flags & O_CREAT) != 0;
+  fptr->trunc = (flags & O_TRUNC) != 0;
+  fptr->excl = (flags & O_EXCL) != 0;
+}
+
+static int
+io_flags(const struct mrb_io *fptr)
+{
+  int flags = fptr->writable ? (fptr->readable ? O_RDWR : O_WRONLY) : O_RDONLY;
+
+  if (fptr->append) flags |= O_APPEND;
+  if (fptr->creat) flags |= O_CREAT;
+  if (fptr->trunc) flags |= O_TRUNC;
+  if (fptr->excl) flags |= O_EXCL;
+  return flags;
+}
+
 static struct mrb_io *
 io_alloc(mrb_state *mrb)
 {
@@ -392,6 +418,10 @@ io_alloc(mrb_state *mrb)
   fptr->close_fd2 = 1;
   fptr->binmode = 0;
   fptr->enc_named = 0;
+  fptr->append = 0;
+  fptr->creat = 0;
+  fptr->trunc = 0;
+  fptr->excl = 0;
   return fptr;
 }
 
@@ -568,8 +598,7 @@ io_s_popen(mrb_state *mrb, mrb_value klass)
   }
 
   fptr->pid = pid;
-  fptr->readable = readable;
-  fptr->writable = writable;
+  io_set_flags(fptr, p.flags);
   io_init_buf(mrb, fptr);
 
   DATA_TYPE(io) = &mrb_io_type;
@@ -639,8 +668,7 @@ io_init_copy(mrb_state *mrb, mrb_value copy)
   }
   fptr_copy = (struct mrb_io*)io_alloc(mrb);
   fptr_copy->pid = fptr_orig->pid;
-  fptr_copy->readable = fptr_orig->readable;
-  fptr_copy->writable = fptr_orig->writable;
+  io_set_flags(fptr_copy, io_flags(fptr_orig));
   fptr_copy->sync = fptr_orig->sync;
   fptr_copy->is_socket = fptr_orig->is_socket;
   fptr_copy->binmode = fptr_orig->binmode;
@@ -817,8 +845,7 @@ io_init(mrb_state *mrb, mrb_value io)
   DATA_PTR(io) = fptr;
 
   fptr->fd = (int)fd;
-  fptr->readable = OPEN_READABLE_P(flags);
-  fptr->writable = OPEN_WRITABLE_P(flags);
+  io_set_flags(fptr, flags);
   fptr->close_fd = autoclose;
   fptr->close_fd2 = autoclose;
   fptr->binmode = binmode;
@@ -1021,6 +1048,201 @@ io_s_sysopen(mrb_state *mrb, mrb_value klass)
   int flags = io_mode_to_flags(mrb, mode);
   mrb_int fd = io_cloexec_open(mrb, pat, flags, perm);
   return mrb_fixnum_value(fd);
+}
+
+/* Standard input stays readable, and standard output and error writable: what
+   uses them, here or in a child process, is not told of the reopen. */
+static void
+io_reopen_check_access(mrb_state *mrb, const struct mrb_io *fptr, mrb_bool readable, mrb_bool writable)
+{
+  if (fptr->fd < 0 || fptr->fd > 2) return;
+  if (fptr->fd == 0 ? (fptr->readable && !readable) : (fptr->writable && !writable)) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "can't change access mode of a standard stream");
+  }
+}
+
+/* The buffer for reading what the stream is reopened with. It is allocated
+   before anything changes, as that can raise. */
+static void
+io_reopen_reserve_buf(mrb_state *mrb, struct mrb_io *fptr)
+{
+  if (fptr->buf == NULL) {
+    fptr->buf = (struct mrb_io_buf*)mrb_malloc(mrb, sizeof(struct mrb_io_buf));
+    io_buf_reset(fptr->buf);
+  }
+}
+
+/* File#path follows the reopen */
+static void
+io_reopen_path(mrb_state *mrb, mrb_value io, mrb_value path)
+{
+  if (mrb_obj_is_kind_of(mrb, io, mrb_class_get_id(mrb, MRB_SYM(File)))) {
+    mrb_iv_set(mrb, io, MRB_IVSYM(path), path);
+  }
+}
+
+static void
+io_reopen_io(mrb_state *mrb, mrb_value io, mrb_value other)
+{
+  struct mrb_io *fptr = io_get_open_fptr(mrb, io);
+  struct mrb_io *orig = io_get_open_fptr(mrb, other);
+
+  mrb_check_frozen(mrb, mrb_obj_ptr(io));
+  if (fptr == orig) return;
+#ifdef _WIN32
+  /* a Winsock handle is no CRT descriptor, for _dup2() to take */
+  if (fptr->is_socket || orig->is_socket) {
+    mrb_raise(mrb, E_NOTIMP_ERROR, "reopen of a socket");
+  }
+#endif
+  /* with two descriptors, it is the one to read that takes the number */
+  io_reopen_check_access(mrb, fptr, orig->readable, orig->writable && orig->fd2 < 0);
+  if (orig->readable) io_reopen_reserve_buf(mrb, fptr);
+
+  /* the write end of its own; its number is no one's to know */
+  int fd2 = -1;
+  if (orig->fd2 >= 0) {
+    fd2 = mrb_hal_io_dup(mrb, orig->fd2);
+    if (fd2 >= 0 && fd2 == fptr->fd) {
+      /* the number to keep, when another IO has closed it */
+      int n = mrb_hal_io_dup(mrb, orig->fd2);
+      int err = errno;
+      mrb_hal_io_close(mrb, fd2);
+      errno = err;
+      fd2 = n;
+    }
+    if (fd2 < 0) mrb_sys_fail(mrb, "dup");
+  }
+  if (fptr->fd != orig->fd && mrb_hal_io_dup2(mrb, orig->fd, fptr->fd) < 0) {
+    int err = errno;
+    if (fd2 >= 0) mrb_hal_io_close(mrb, fd2);
+    errno = err;
+    mrb_sys_fail(mrb, "dup2");
+  }
+  /* the same number, when another IO has closed it */
+  if (fptr->fd2 >= 0 && fptr->close_fd2 && fptr->fd2 != fd2) mrb_hal_io_close(mrb, fptr->fd2);
+  fptr->fd2 = fd2;
+  fptr->close_fd2 = 1;
+
+  /* The two share a position from here on, which is where the caller of
+     `other` is and not the end of what it read ahead. What cannot be given
+     back, as from a pipe, stays with `other`. */
+  if (orig->buf && orig->buf->len > 0 &&
+      mrb_hal_io_lseek(mrb, orig->fd, -(mrb_int)orig->buf->len, MRB_IO_SEEK_CUR) >= 0) {
+    io_buf_reset(orig->buf);
+  }
+  if (fptr->buf) io_buf_reset(fptr->buf);
+
+  /* `pid` stays: each stream waits for the child it started */
+  io_set_flags(fptr, io_flags(orig));
+  fptr->eof = 0;
+  fptr->sync = orig->sync;
+  fptr->is_socket = orig->is_socket;
+  fptr->binmode = orig->binmode;
+  fptr->enc_named = orig->enc_named;
+  io_reopen_path(mrb, io, mrb_iv_get(mrb, other, MRB_IVSYM(path)));
+}
+
+/*
+ * call-seq:
+ *   ios.reopen(other_io)              -> ios
+ *   ios.reopen(path, mode, **options) -> ios
+ *
+ * Reopens the stream with what `other_io` reads from or writes to, or with
+ * the file at `path`. The stream keeps its file descriptor number, so a child
+ * process started afterwards has a reopened standard stream too.
+ *
+ * With an IO, the stream takes its position and its mode. With a path, the
+ * mode and the options are those of IO.new, and without them the stream
+ * keeps the mode it has. Standard input has to stay readable, and standard
+ * output and error writable.
+ *
+ * Unlike in CRuby, the class of the stream does not change.
+ *
+ *   $stdout.reopen("out.log", "w")
+ *   $stdout.reopen(w)
+ */
+static mrb_value
+io_reopen(mrb_state *mrb, mrb_value io)
+{
+  mrb_value arg, mode = mrb_nil_value(), opt = mrb_nil_value();
+  mrb_int argc = mrb_get_args(mrb, "o|oH", &arg, &mode, &opt);
+
+  io_get_fptr(mrb, io);
+  if (argc == 1) {
+    mrb_value other = arg;
+    if (!mrb_data_check_get_ptr(mrb, other, &mrb_io_type) &&
+        mrb_respond_to(mrb, other, MRB_SYM(to_io))) {
+      other = mrb_funcall_argv(mrb, other, MRB_SYM(to_io), 0, NULL);
+      if (!mrb_nil_p(other) && !mrb_data_check_get_ptr(mrb, other, &mrb_io_type)) {
+        mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %T to IO (%T#to_io gives %T)", arg, arg, other);
+      }
+    }
+    if (mrb_data_check_get_ptr(mrb, other, &mrb_io_type)) {
+      io_reopen_io(mrb, io, other);
+      return io;
+    }
+  }
+
+  if (mrb_hash_p(mode) && mrb_nil_p(opt)) {
+    opt = mode;
+    mode = mrb_nil_value();
+  }
+  if (mrb_nil_p(mode) && !mrb_nil_p(opt)) {
+    mode = mrb_hash_get(mrb, opt, mrb_symbol_value(MRB_SYM(mode)));
+  }
+  mrb_bool keep = mrb_nil_p(mode) && mrb_nil_p(opt);
+  mrb_bool fd_binary = FALSE, bom = FALSE, enc_named = FALSE, binmode = FALSE;
+  int flags = 0;
+  if (!keep) {
+    flags = io_mode_to_flags(mrb, mode);
+    binmode = io_mode_binary_p(mrb, mode, opt, &fd_binary, &bom, &enc_named);
+  }
+  mrb_value path = mrb_io_path(mrb, arg);
+  const char *cpath = RSTRING_CSTR(mrb, path);
+
+  /* no Ruby runs from here on, which could close the stream */
+  struct mrb_io *fptr = io_get_fptr(mrb, io);
+  mrb_check_frozen(mrb, mrb_obj_ptr(io));
+#ifdef _WIN32
+  if (fptr->is_socket) mrb_raise(mrb, E_NOTIMP_ERROR, "reopen of a socket");
+#endif
+  if (keep) {
+    flags = io_flags(fptr);
+    binmode = fd_binary = fptr->binmode;
+    enc_named = fptr->enc_named;
+  }
+  io_reopen_check_access(mrb, fptr, OPEN_READABLE_P(flags), OPEN_WRITABLE_P(flags));
+  if (OPEN_READABLE_P(flags)) io_reopen_reserve_buf(mrb, fptr);
+
+  int fd = io_cloexec_open(mrb, cpath, flags, 0666);
+  if (fptr->fd < 0) {
+    /* a closed stream has no number to keep */
+    fptr->fd = fd;
+    fptr->close_fd = 1;
+  }
+  else if (fptr->fd != fd) {  /* the same number, when another IO has closed it */
+    int n = mrb_hal_io_dup2(mrb, fd, fptr->fd);
+    int err = errno;
+    mrb_hal_io_close(mrb, fd);
+    if (n < 0) {
+      errno = err;
+      mrb_sys_fail(mrb, "dup2");
+    }
+  }
+  if (fptr->fd2 >= 0 && fptr->close_fd2) mrb_hal_io_close(mrb, fptr->fd2);
+  fptr->fd2 = -1;
+
+  if (fptr->buf) io_buf_reset(fptr->buf);
+  io_set_flags(fptr, flags);
+  fptr->eof = 0;
+  fptr->is_socket = 0;
+  fptr->binmode = binmode;
+  fptr->enc_named = enc_named;
+  if (fd_binary) io_fd_binmode(fptr);
+  io_reopen_path(mrb, io, path);
+  if (bom && fptr->readable) io_skip_bom(mrb, fptr);
+  return io;
 }
 
 static void
@@ -2998,6 +3220,7 @@ io_autoclose_p(mrb_state *mrb, mrb_value io)
 static const mrb_mt_entry io_rom_entries[] = {
   MRB_MT_ENTRY(io_init,              MRB_SYM(initialize), MRB_ARGS_ARG(1,2)),
   MRB_MT_ENTRY(io_init_copy, MRB_SYM(initialize_copy), MRB_ARGS_REQ(1) | MRB_MT_PRIVATE),
+  MRB_MT_ENTRY(io_reopen,            MRB_SYM(reopen),        MRB_ARGS_ARG(1,2)),
   MRB_MT_ENTRY(io_isatty,            MRB_SYM(isatty),        MRB_ARGS_NONE()),
   MRB_MT_ENTRY(io_eof,               MRB_SYM_Q(eof),         MRB_ARGS_NONE()),  /* 15.2.20.5.6 */
   MRB_MT_ENTRY(io_getc,              MRB_SYM(getc),          MRB_ARGS_NONE()),  /* 15.2.20.5.8 */

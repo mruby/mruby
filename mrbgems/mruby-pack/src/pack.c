@@ -209,23 +209,6 @@ unpack_8_bits_lsb(uint8_t byte, char *dst)
   dst[7] = bit_to_char[(byte >> 7) & 1];
 }
 
-/* character classification for string format optimization */
-#define CHAR_NULL    0x01
-#define CHAR_SPACE   0x02
-
-/* Character classification function */
-static inline uint8_t char_class(unsigned char c) {
-  switch (c) {
-    case '\0': return CHAR_NULL;
-    case ' ':
-    case '\t':
-    case '\n':
-    case '\v':
-    case '\f':
-    case '\r': return CHAR_SPACE;
-    default: return 0;
-  }
-}
 /* Quoted-printable optimization lookup table */
 /* 0=literal, 1=encode, 2=special (newline) */
 static const uint8_t qprint_encode_type[256] = {
@@ -288,8 +271,8 @@ static inline format_info_t pack_format_info(unsigned char c) {
   switch (c) {
     case 'A': return (format_info_t){PACK_DIR_STR, PACK_TYPE_STRING, 0, PACK_FLAG_WIDTH | PACK_FLAG_COUNT2};
     case 'a': return (format_info_t){PACK_DIR_STR, PACK_TYPE_STRING, 0, PACK_FLAG_WIDTH | PACK_FLAG_COUNT2 | PACK_FLAG_a};
-    case 'B': return (format_info_t){PACK_DIR_BSTR, PACK_TYPE_STRING, 0, PACK_FLAG_COUNT2};
-    case 'b': return (format_info_t){PACK_DIR_BSTR, PACK_TYPE_STRING, 0, PACK_FLAG_COUNT2 | PACK_FLAG_LSB};
+    case 'B': return (format_info_t){PACK_DIR_BSTR, PACK_TYPE_STRING, 0, PACK_FLAG_WIDTH | PACK_FLAG_COUNT2};
+    case 'b': return (format_info_t){PACK_DIR_BSTR, PACK_TYPE_STRING, 0, PACK_FLAG_WIDTH | PACK_FLAG_COUNT2 | PACK_FLAG_LSB};
     case 'C': return (format_info_t){PACK_DIR_CHAR, PACK_TYPE_INTEGER, 1, 0};
     case 'c': return (format_info_t){PACK_DIR_CHAR, PACK_TYPE_INTEGER, 1, PACK_FLAG_SIGNED};
     case 'D': return (format_info_t){PACK_DIR_DOUBLE, PACK_TYPE_FLOAT, 8, PACK_FLAG_SIGNED};
@@ -300,8 +283,8 @@ static inline format_info_t pack_format_info(unsigned char c) {
     case 'f': return (format_info_t){PACK_DIR_FLOAT, PACK_TYPE_FLOAT, 4, PACK_FLAG_SIGNED};
     case 'G': return (format_info_t){PACK_DIR_DOUBLE, PACK_TYPE_FLOAT, 8, PACK_FLAG_SIGNED | PACK_FLAG_GT};
     case 'g': return (format_info_t){PACK_DIR_FLOAT, PACK_TYPE_FLOAT, 4, PACK_FLAG_SIGNED | PACK_FLAG_GT};
-    case 'H': return (format_info_t){PACK_DIR_HEX, PACK_TYPE_STRING, 0, PACK_FLAG_COUNT2};
-    case 'h': return (format_info_t){PACK_DIR_HEX, PACK_TYPE_STRING, 0, PACK_FLAG_COUNT2 | PACK_FLAG_LSB};
+    case 'H': return (format_info_t){PACK_DIR_HEX, PACK_TYPE_STRING, 0, PACK_FLAG_WIDTH | PACK_FLAG_COUNT2};
+    case 'h': return (format_info_t){PACK_DIR_HEX, PACK_TYPE_STRING, 0, PACK_FLAG_WIDTH | PACK_FLAG_COUNT2 | PACK_FLAG_LSB};
     /* I, i, J, j are handled specially based on sizeof() */
     case 'L': return (format_info_t){PACK_DIR_LONG, PACK_TYPE_INTEGER, 4, 0};
     case 'l': return (format_info_t){PACK_DIR_LONG, PACK_TYPE_INTEGER, 4, PACK_FLAG_SIGNED};
@@ -327,8 +310,6 @@ static inline format_info_t pack_format_info(unsigned char c) {
 }
 
 
-#define IS_PADDING_CHAR_A(c) (char_class((unsigned char)(c)) & (CHAR_NULL | CHAR_SPACE))
-#define IS_PADDING_CHAR_Z(c) (char_class((unsigned char)(c)) & CHAR_NULL)
 
 static int
 hex2int(unsigned char ch)
@@ -1002,8 +983,7 @@ unpack_str(mrb_state *mrb, const void *src, mrb_int slen, mrb_value ary, int cou
     }
   }
   else if (!(flags & PACK_FLAG_a)) {  /* "A" format - trim spaces and nulls */
-    /* optimized reverse trimming using lookup table */
-    while (copylen > 0 && IS_PADDING_CHAR_A(sptr[copylen - 1])) {
+    while (copylen > 0 && (sptr[copylen - 1] == ' ' || sptr[copylen - 1] == '\0')) {
       copylen--;
     }
   }
@@ -2021,6 +2001,9 @@ mrb_pack_pack(mrb_state *mrb, mrb_value ary)
       if (count > 0) {
         count--;
       }
+    }
+    if (count > 0 && !(flags & PACK_FLAG_WIDTH)) {
+      mrb_raise(mrb, E_ARGUMENT_ERROR, "too few arguments");
     }
     if (ridx < 0) {
     overflow:

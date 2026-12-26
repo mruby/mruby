@@ -2019,3 +2019,9 @@ assert('Range#include? of strings') do
   assert_false ('aa'..'zz').include?(nil)
   assert_true ('aa'..'zz') === 'b'
 end
+
+assert('Range#each of strings returns the range') do
+  ['a'..'c', 'a'...'a'].each do |r|
+    assert_same r, r.each {}
+  end
+end

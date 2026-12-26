@@ -177,6 +177,30 @@ assert('pack("A")') do
 
   assert_equal ["abc"], "abc\0".unpack("A4")
   assert_equal ["abc"], "abc ".unpack("A4")
+  assert_equal ["abc"], "abc \0 ".unpack("A*")
+end
+
+assert('unpack("A") keeps whitespace other than spaces') do
+  ["\t", "\n", "\v", "\f", "\r"].each do |c|
+    assert_equal ["abc" + c], ("abc" + c).unpack("A*")
+    assert_equal ["abc" + c, "d"], ("abc" + c + " d").unpack("A5A")
+  end
+end
+
+assert('pack with too few arguments') do
+  ["C", "nn", "N2", "UU", "w2", "aa", "BB", "HH", "mm"].each do |t|
+    args = ["aa", "BB", "HH", "mm"].include?(t) ? ["41"] : [1]
+    args = [] if t.size == 1
+    assert_raise_with_message(ArgumentError, "too few arguments", t) { args.pack(t) }
+  end
+  assert_equal "", [].pack("C*n0")
+  assert_equal "\x01", [1].pack("CC0C*")
+end
+
+assert('pack("B0") and pack("H0") consume an argument') do
+  ["B0", "b0", "H0", "h0"].each do |t|
+    assert_equal "\x05", ["1", 5].pack(t + "C")
+  end
 end
 
 # regression tests
@@ -291,7 +315,7 @@ assert 'pack/unpack "U"' do
   assert_equal [65, 66], "ABC".unpack("U2")
   assert_equal [12371, 12435, 12395, 12385, 12399, 19990, 30028], "こんにちは世界".unpack("U*")
 
-  assert_equal "", [].pack("U")
+  assert_raise(ArgumentError) { [].pack("U") }
   assert_equal "", [].pack("U*")
   assert_equal "AB", [65, 66, 67].pack("U2")
   assert_equal "こんにちは世界", [12371, 12435, 12395, 12385, 12399, 19990, 30028].pack("U*")

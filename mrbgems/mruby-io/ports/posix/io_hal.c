@@ -584,6 +584,29 @@ mrb_hal_io_dup(mrb_state *mrb, int fd)
 }
 
 int
+mrb_hal_io_dup2(mrb_state *mrb, int fd, int new_fd)
+{
+  int n;
+  (void)mrb;
+
+  do {
+    n = dup2(fd, new_fd);
+  } while (n == -1 && errno == EINTR);
+  if (n == -1) return -1;
+
+  /* dup2(2) leaves close-on-exec off, which is right for 0, 1 and 2 */
+#if defined(F_GETFD) && defined(F_SETFD) && defined(FD_CLOEXEC)
+  if (new_fd > 2) {
+    int fd_flags = fcntl(new_fd, F_GETFD);
+    if (fd_flags != -1) {
+      fcntl(new_fd, F_SETFD, fd_flags | FD_CLOEXEC);
+    }
+  }
+#endif
+  return 0;
+}
+
+int
 mrb_hal_io_fcntl(mrb_state *mrb, int fd, int cmd, int arg)
 {
   (void)mrb;
