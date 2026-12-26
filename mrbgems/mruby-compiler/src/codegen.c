@@ -2047,9 +2047,8 @@ nsym(mrc_parser_state *p, const uint8_t *start, size_t length)
 }
 
 static int32_t
-node_lineno(mrc_ccontext *c, mrc_node *node)
+loc_lineno(mrc_ccontext *c, const pm_location_t *loc)
 {
-  pm_location_t *loc = &((pm_node_t *)node)->location;
   int32_t abs_line = pm_line_offset_list_line(&c->p->line_offsets, loc->start, 1);
   int32_t line_offset = c->lineno > 0 ? c->lineno - 1 : 0;
   uint32_t node_pos = loc->start;
@@ -2064,6 +2063,23 @@ node_lineno(mrc_ccontext *c, mrc_node *node)
   if (file_start == 0) return abs_line + line_offset;
   int32_t file_start_line = pm_line_offset_list_line(&c->p->line_offsets, file_start, 1);
   return abs_line - file_start_line + 1 + line_offset;
+}
+
+static int32_t
+node_lineno(mrc_ccontext *c, mrc_node *node)
+{
+  return loc_lineno(c, &((pm_node_t *)node)->location);
+}
+
+/* The line a call is on is the one its method name is on, as in CRuby, and
+   not the one its receiver starts on or its last argument is on. To be set
+   when these have been generated, right before the instruction that calls. */
+static void
+set_call_lineno(mrc_codegen_scope *s, pm_call_node_t *call)
+{
+  const pm_location_t *loc = &call->message_loc;
+  if (loc->length == 0) loc = &call->base.location;   /* `recv.()` */
+  s->lineno = loc_lineno(s->c, loc);
 }
 
 /* `alias` and `undef` take compile-time symbol indices, but prism hands them a
@@ -2778,6 +2794,7 @@ gen_call_assign(mrc_codegen_scope *s, mrc_node *tree, int val, int safe, int rec
 
   push(); pop();
   s->sp = callsp;
+  set_call_lineno(s, cast);
 
   if (opt_op == OP_SETIDX && n == 2) {
     genop_1(s, OP_SETIDX, cursp());
@@ -2889,6 +2906,7 @@ gen_call(mrc_codegen_scope *s, mrc_node *tree, int val, int safe, int recv_ready
   }
   push();pop();
   s->sp = sp_save;
+  set_call_lineno(s, cast);
 
   if (!noop && sym == MRC_OPSYM_2(add) && n == 1)  {
     gen_addsub(s, OP_ADD, cursp());
@@ -4408,8 +4426,9 @@ gen_lvar(mrc_codegen_scope *s, mrc_sym name, int depth)
 }
 
 static void
-gen_binary_operator(mrc_codegen_scope *s, mrc_sym binary_operator)
+gen_binary_operator(mrc_codegen_scope *s, mrc_node *tree, mrc_sym binary_operator)
 {
+  s->lineno = node_lineno(s->c, tree);
   if (binary_operator == MRC_OPSYM_2(add)) {
     gen_addsub(s, OP_ADD, cursp());
   }
@@ -5510,7 +5529,7 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
       push(); pop();
       pop(); pop();
 
-      gen_binary_operator(s, binary_operator);
+      gen_binary_operator(s, tree, binary_operator);
       switch (nt) {
         case PM_LOCAL_VARIABLE_OPERATOR_WRITE_NODE:
           gen_assignment_lvar(s, cursp(), name, depth, val);
@@ -5593,7 +5612,7 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
         codegen(s, value, VAL);
         push(); pop();
         pop(); pop();
-        gen_binary_operator(s, binary_operator);
+        gen_binary_operator(s, tree, binary_operator);
       }
       else { /* OR or AND */
         if (0 <= vsp) {
@@ -5687,7 +5706,7 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
         codegen(s, value, VAL);
         push(); pop();
         pop(); pop();
-        gen_binary_operator(s, binary_operator);
+        gen_binary_operator(s, tree, binary_operator);
       }
       else { /* OR or AND */
         if (0 <= vsp) {
@@ -6978,6 +6997,7 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
         gen_values(s, (mrc_node *)arguments, VAL, 14);
         push(); push(); pop(); pop();
         s->sp = sp;
+        s->lineno = node_lineno(s->c, tree);
         genop_2(s, OP_SUPER, cursp(), 0xFF);
         if (val) push();
         break;
@@ -7021,6 +7041,7 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
       }
       st++;
       pop_n(st+1);
+      s->lineno = node_lineno(s->c, tree);
       genop_2(s, OP_SUPER, cursp(), n);
       if (val) push();
       break;
@@ -7074,6 +7095,7 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
         n = 0;
       }
       s->sp = sp;
+      s->lineno = node_lineno(s->c, tree);
       genop_2(s, OP_SUPER, cursp(), n);
       if (val) push();
       break;
@@ -7125,6 +7147,7 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
       }
       push(); pop(); /* space for a block */
       pop_n(st+1);
+      s->lineno = node_lineno(s->c, tree);
       genop_2S(s, OP_BLKPUSH, cursp(), mscope_operand(s, &m));
       if (nk == 0 && n < 15) {
         /* fast path: direct block call without method dispatch */
