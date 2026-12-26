@@ -201,6 +201,32 @@ int mrb_hal_io_lstat(mrb_state *mrb, const char *path, mrb_io_stat *st);
  */
 int mrb_hal_io_chmod(mrb_state *mrb, const char *path, mrb_int mode);
 
+#ifdef MRB_HAL_IO_HAS_FCHMOD
+/**
+ * Change the permissions of an open file
+ *
+ * @param mrb mruby state
+ * @param fd File descriptor
+ * @param mode New permission mode
+ * @return 0 on success, -1 on error (sets errno)
+ */
+int mrb_hal_io_fchmod(mrb_state *mrb, int fd, mrb_int mode);
+#endif /* MRB_HAL_IO_HAS_FCHMOD */
+
+#ifdef MRB_HAL_IO_HAS_CHOWN
+/**
+ * Change the owner and the group of a file
+ *
+ * @param mrb mruby state
+ * @param path File path (UTF-8), or NULL to change the open file `fd`
+ * @param fd File descriptor, read when `path` is NULL
+ * @param uid New owner, or (uint32_t)-1 to leave it
+ * @param gid New group, or (uint32_t)-1 to leave it
+ * @return 0 on success, -1 on error (sets errno)
+ */
+int mrb_hal_io_chown(mrb_state *mrb, const char *path, int fd, uint32_t uid, uint32_t gid);
+#endif /* MRB_HAL_IO_HAS_CHOWN */
+
 /* What mrb_hal_io_access() is asked of a file, or'ed together */
 #define MRB_IO_ACCESS_R 4
 #define MRB_IO_ACCESS_W 2

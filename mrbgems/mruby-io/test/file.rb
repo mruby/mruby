@@ -547,6 +547,63 @@ assert('File.chmod') do
   end
 end
 
+assert('File#chmod') do
+  path = "#{$mrbtest_io_wfname}.fchmod-test"
+  file = File.open(path, 'w')
+  begin
+    assert_equal 0, file.chmod(0700)
+    # a file is executable by its extension on Windows
+    assert_true File.executable?(path) unless MRubyIOTestUtil.win?
+    assert_equal 0, file.chmod(0600)
+    assert_false File.executable?(path)
+    assert_true File.writable?(path)
+    assert_raise(TypeError) { file.chmod('0600') }
+    file.close
+    assert_raise(IOError) { file.chmod(0600) }
+  ensure
+    file.close unless file.closed?
+    File.chmod(0600, path) rescue nil
+    File.delete(path)
+  end
+end
+
+assert('File.chown') do
+  skip 'no owners here' unless File.respond_to?(:chown)
+
+  path = "#{$mrbtest_io_wfname}.chown-test"
+  File.open(path, 'w') {}
+  begin
+    # nil and -1 leave the owner or the group as it is
+    assert_equal 1, File.chown(nil, nil, path)
+    assert_equal 2, File.chown(-1, nil, path, path)
+    assert_equal 0, File.chown(nil, nil)
+    assert_raise(TypeError) { File.chown('root', nil, path) }
+    assert_raise(RangeError) { File.chown(2**32, nil, path) }
+    assert_raise(RangeError) { File.chown(nil, -2**31 - 1, path) }
+    assert_raise(ArgumentError) { File.chown(nil) }
+  ensure
+    File.delete(path)
+  end
+  assert_raise(Errno::ENOENT) { File.chown(nil, nil, path) }
+end
+
+assert('File#chown') do
+  skip 'no owners here' unless File.method_defined?(:chown)
+
+  path = "#{$mrbtest_io_wfname}.fchown-test"
+  file = File.open(path, 'w')
+  begin
+    assert_equal 0, file.chown(nil, nil)
+    assert_equal 0, file.chown(-1, -1)
+    assert_raise(TypeError) { file.chown(nil, 'wheel') }
+    file.close
+    assert_raise(IOError) { file.chown(nil, nil) }
+  ensure
+    file.close unless file.closed?
+    File.delete(path)
+  end
+end
+
 assert('File.open - a mode with an execute bit') do
   path = "#{$mrbtest_io_wfname}.exec-test"
   begin
