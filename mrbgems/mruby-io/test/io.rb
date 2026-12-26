@@ -524,6 +524,15 @@ assert "IO#read(n, buf)" do
   end
 end
 
+assert('IO#read with nil for a buffer') do
+  IO.open(IO.sysopen($mrbtest_io_rfname)) do |io|
+    assert_equal $mrbtest_io_msg[0, 5], io.read(5, nil)
+    assert_equal '', io.read(0, nil)
+    assert_equal $mrbtest_io_msg[5..-1], io.read(nil, nil)
+    assert_nil io.read(5, nil)
+  end
+end
+
 assert('IO#readchar', '15.2.20.5.15') do
   # almost same as IO#getc
   IO.open(IO.sysopen($mrbtest_io_rfname)) do |io|
