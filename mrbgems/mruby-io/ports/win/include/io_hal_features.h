@@ -29,6 +29,9 @@
    `File.birthtime` and `File#birthtime` report here, as CRuby's do. */
 #define MRB_HAL_IO_HAS_BIRTHTIME
 
+/* SetFileInformationByHandle() stands in for fchmod(2): `File#chmod`. */
+#define MRB_HAL_IO_HAS_FCHMOD
+
 /* CreateProcess(), and WaitForSingleObject() for the child: `IO.popen`. */
 #define MRB_HAL_IO_HAS_SPAWN_PROCESS
 

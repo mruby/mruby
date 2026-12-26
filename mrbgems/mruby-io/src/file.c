@@ -6,6 +6,7 @@
 #include <mruby/array.h>
 #include <mruby/class.h>
 #include <mruby/data.h>
+#include <mruby/numeric.h>
 #include <mruby/string.h>
 #include <mruby/io.h>
 #include <mruby/error.h>
@@ -948,24 +949,22 @@ mrb_file_s_chmod(mrb_state *mrb, mrb_value klass)
  *
  *   File.open("testfile", "w") { |f| f.chmod(0600) } #=> 0
  */
+#ifndef MRB_HAL_IO_HAS_FCHMOD
+/* not by the path instead, which may name another file by now */
+# define mrb_file_chmod mrb_notimplement_m
+#else
 static mrb_value
 mrb_file_chmod(mrb_state *mrb, mrb_value self)
 {
   mrb_int mode;
 
   mrb_get_args(mrb, "i", &mode);
-  int fd = mrb_io_fileno(mrb, self);
-#ifdef MRB_HAL_IO_HAS_FCHMOD
-  if (mrb_hal_io_fchmod(mrb, fd, mode) == -1) {
+  if (mrb_hal_io_fchmod(mrb, mrb_io_fileno(mrb, self), mode) == -1) {
     mrb_sys_fail(mrb, "fchmod");
   }
-#else
-  (void)fd;                     /* read for the check that it is open */
-  mrb_value name = mrb_funcall_id(mrb, self, MRB_SYM(path), 0);
-  file_chmod_path(mrb, name, mode);
-#endif
   return mrb_fixnum_value(0);
 }
+#endif
 
 #ifndef MRB_HAL_IO_HAS_CHOWN
 /* this port's files have no owner to change: unimplemented, and named as
@@ -980,7 +979,7 @@ owner_id(mrb_state *mrb, mrb_value id)
 {
   if (mrb_nil_p(id)) return UINT32_MAX;
 
-  int64_t n = (int64_t)mrb_as_int(mrb, id);
+  int64_t n = mrb_as_int64(mrb, id);
   if (n < INT32_MIN || n > (int64_t)UINT32_MAX) {
     mrb_raisef(mrb, E_RANGE_ERROR, "%v is out of range for a user or group ID", id);
   }

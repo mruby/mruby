@@ -548,6 +548,8 @@ assert('File.chmod') do
 end
 
 assert('File#chmod') do
+  skip 'no fchmod here' unless File.method_defined?(:chmod)
+
   path = "#{$mrbtest_io_wfname}.fchmod-test"
   file = File.open(path, 'w')
   begin
@@ -567,6 +569,36 @@ assert('File#chmod') do
   end
 end
 
+assert('File#chmod changes the open file, not one its path names later') do
+  skip 'no fchmod here' unless File.method_defined?(:chmod)
+  # both are in other gems
+  skip 'needs Dir and File.stat' unless Object.const_defined?(:Dir) && File.respond_to?(:stat)
+
+  dir = "#{$mrbtest_io_wfname}.fchmod-dir"
+  pwd = Dir.pwd
+  Dir.mkdir(dir)
+  begin
+    Dir.chdir(dir)
+    Dir.mkdir('sub')
+    File.open('item', 'w') {}
+    File.open('sub/item', 'w') {}
+    File.open('item') do |f|       # to read, which is enough
+      Dir.chdir('sub')
+      assert_equal 0, f.chmod(0400)
+    end
+    Dir.chdir('..')
+    assert_equal 0, File.stat('item').mode & 0200
+    assert_not_equal 0, File.stat('sub/item').mode & 0200
+    File.open('item') { |f| f.chmod(0600) }
+    assert_not_equal 0, File.stat('item').mode & 0200
+  ensure
+    ['item', 'sub/item'].each { |f| File.chmod(0600, f) rescue nil; File.delete(f) rescue nil }
+    Dir.rmdir('sub') rescue nil
+    Dir.chdir(pwd)
+    Dir.rmdir(dir)
+  end
+end
+
 assert('File.chown') do
   skip 'no owners here' unless File.respond_to?(:chown)
 
@@ -578,8 +610,14 @@ assert('File.chown') do
     assert_equal 2, File.chown(-1, nil, path, path)
     assert_equal 0, File.chown(nil, nil)
     assert_raise(TypeError) { File.chown('root', nil, path) }
-    assert_raise(RangeError) { File.chown(2**32, nil, path) }
-    assert_raise(RangeError) { File.chown(nil, -2**31 - 1, path) }
+    # made out here, as they raise RangeError themselves in a build with
+    # neither the Integer nor the bigint for them
+    max, min = (2**32 - 1 rescue nil), (-2**31 - 1 rescue nil)
+    if max && min
+      assert_equal 0, File.chown(max, max)
+      assert_raise(RangeError) { File.chown(max + 1, nil, path) }
+      assert_raise(RangeError) { File.chown(nil, min, path) }
+    end
     assert_raise(ArgumentError) { File.chown(nil) }
   ensure
     File.delete(path)

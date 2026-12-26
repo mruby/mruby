@@ -232,6 +232,48 @@ mrb_hal_io_chmod(mrb_state *mrb, const char *path, mrb_int mode)
   return _chmod(path, perm_from_hal(mode));
 }
 
+#ifdef MRB_HAL_IO_HAS_FCHMOD
+int
+mrb_hal_io_fchmod(mrb_state *mrb, int fd, mrb_int mode)
+{
+  HANDLE h, attr;
+  BY_HANDLE_FILE_INFORMATION info;
+  FILE_BASIC_INFO basic;
+  BOOL ok;
+  (void)mrb;
+
+  h = (HANDLE)_get_osfhandle(fd);
+  if (h == INVALID_HANDLE_VALUE) {
+    errno = EBADF;
+    return -1;
+  }
+  /* a file open to read only has no right to change its attributes; one more
+     handle to the same file has */
+  attr = ReOpenFile(h, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0);
+  if (attr == INVALID_HANDLE_VALUE) {
+    set_errno_from_win_error(GetLastError());
+    return -1;
+  }
+
+  ok = GetFileInformationByHandle(attr, &info);
+  if (ok) {
+    /* the one permission _chmod() changes too.  A time of 0 is left as it
+       is, and so would the attributes be, for which 0 is not a value. */
+    memset(&basic, 0, sizeof(basic));
+    basic.FileAttributes = info.dwFileAttributes & ~(DWORD)FILE_ATTRIBUTE_READONLY;
+    if (!(perm_from_hal(mode) & _S_IWRITE)) {
+      basic.FileAttributes |= FILE_ATTRIBUTE_READONLY;
+    }
+    if (basic.FileAttributes == 0) basic.FileAttributes = FILE_ATTRIBUTE_NORMAL;
+    ok = SetFileInformationByHandle(attr, FileBasicInfo, &basic, sizeof(basic));
+  }
+  if (!ok) set_errno_from_win_error(GetLastError());
+  CloseHandle(attr);
+  return ok ? 0 : -1;
+}
+#endif /* MRB_HAL_IO_HAS_FCHMOD */
+
 int
 mrb_hal_io_access(mrb_state *mrb, const char *path, int mode)
 {
