@@ -1746,4 +1746,328 @@ assert("IO#wait_readable answers the IO once readable, nil at the timeout") do
   end
 end
 
+# IO#reopen. The two files are in one temporary directory; the block gets
+# their paths and that of a file not there yet.
+def reopen_files
+  a = "#{$mrbtest_io_wfname}.a"
+  b = "#{$mrbtest_io_wfname}.b"
+  c = "#{$mrbtest_io_wfname}.c"
+  File.open(a, "wb") { |f| f.write "aaa\nAAA\n" }
+  File.open(b, "wb") { |f| f.write "bbb\nBBB\n" }
+  yield a, b, c
+ensure
+  [a, b, c].each { |path| File.delete(path) if File.exist?(path) }
+end
+
+assert("IO#reopen with an IO") do
+  reopen_files do |a, b, c|
+    File.open(a, "rb") do |f|
+      File.open(b, "rb") do |g|
+        fd = f.fileno
+        f.gets
+        g.gets
+        assert_same f, f.reopen(g)
+        assert_equal fd, f.fileno
+        assert_equal b, f.path
+        assert_false g.closed?
+        # it reads on from where the other one was, not from its own buffer
+        assert_equal "BBB\n", f.gets
+        assert_nil f.gets
+        assert_same f, f.reopen(f)
+      end
+    end
+
+    # the access is that of the other one
+    File.open(a, "rb") do |f|
+      File.open(c, "wb") { |g| f.reopen(g) }
+      f.write "ccc"
+      assert_raise(IOError) { f.read }
+    end
+    assert_equal "ccc", File.open(c, "rb") { |f| f.read }
+    File.open(c, "wb") do |f|
+      File.open(b, "rb") { |g| f.reopen(g) }
+      assert_equal "bbb\nBBB\n", f.read
+      assert_raise(IOError) { f.write "x" }
+    end
+  end
+end
+
+assert("IO#reopen takes the sync and binary modes of the other IO") do
+  reopen_files do |a, b, c|
+    File.open(a, "r") do |f|
+      File.open(b, "rb") do |g|
+        g.sync = true
+        f.reopen(g)
+        assert_true f.binmode?
+        assert_true f.sync
+      end
+    end
+  end
+end
+
+assert("IO#reopen with a pipe") do
+  reopen_files do |a, b, c|
+    IO.pipe do |r, w|
+      File.open(a, "rb") do |f|
+        w.write "1\n2\n"
+        w.close
+        assert_equal "1\n", r.gets
+        f.reopen(r)
+        # what a pipe has read ahead cannot be given back, and stays with it
+        assert_nil f.gets
+        assert_equal "2\n", r.gets
+        assert_true r.eof?
+      end
+      # the end of the pipe is not that of the file
+      File.open(b, "rb") { |g| r.reopen(g) }
+      assert_equal "bbb\nBBB\n", r.read
+    end
+  end
+end
+
+assert("IO#reopen with a path") do
+  reopen_files do |a, b, c|
+    File.open(a, "rb") do |f|
+      fd = f.fileno
+      f.gets
+      assert_same f, f.reopen(b, "rb")
+      assert_equal fd, f.fileno
+      assert_equal b, f.path
+      assert_equal "bbb\nBBB\n", f.read
+
+      f.reopen(c, mode: "wb")
+      f.write "ccc"
+      assert_raise(IOError) { f.read }
+    end
+    assert_equal "ccc", File.open(c, "rb") { |f| f.read }
+
+    path = Object.new
+    path.define_singleton_method(:to_path) { b }
+    File.open(a, "rb") { |f| assert_equal "bbb\nBBB\n", f.reopen(path, "rb").read }
+  end
+end
+
+assert("IO#reopen with a path keeps the mode") do
+  reopen_files do |a, b, c|
+    File.open(a, "rb") { |f| assert_equal "bbb\nBBB\n", f.reopen(b).read }
+
+    File.open(c, "ab") { |f| f.reopen(b).write "c" }
+    assert_equal "bbb\nBBB\nc", File.open(b, "rb") { |f| f.read }
+
+    File.open(a, "r+b") { |f| f.reopen(b).write "c" }
+    assert_equal "cbb\nBBB\nc", File.open(b, "rb") { |f| f.read }
+
+    # "w" makes the file and empties the one there is
+    File.open(c, "wb") { |f| f.reopen(b).write "d" }
+    assert_equal "d", File.open(b, "rb") { |f| f.read }
+    File.delete(c)
+    File.open(b, "wb") { |f| f.reopen(c).write "e" }
+    assert_equal "e", File.open(c, "rb") { |f| f.read }
+  end
+end
+
+assert("IO#reopen that fails leaves the stream as it was") do
+  reopen_files do |a, b, c|
+    File.open(a, "rb") do |f|
+      assert_equal "aaa\n", f.gets
+      assert_raise(Errno::ENOENT) { f.reopen(c) }
+      closed = File.open(b, "rb")
+      closed.close
+      assert_raise(IOError) { f.reopen(closed) }
+      assert_raise(TypeError) { f.reopen(nil) }
+      assert_raise(TypeError) { f.reopen(3) }
+      assert_raise(ArgumentError) { f.reopen }
+      assert_equal a, f.path
+      assert_equal "AAA\n", f.gets
+    end
+
+    # a frozen one is refused before a file is opened, or emptied
+    File.open(a, "rb") do |f|
+      f.freeze
+      assert_raise(FrozenError) { f.reopen(b, "wb") }
+      File.open(b, "rb") { |g| assert_raise(FrozenError) { f.reopen(g) } }
+      assert_equal "aaa\nAAA\n", f.read
+    end
+    assert_equal "bbb\nBBB\n", File.open(b, "rb") { |f| f.read }
+  end
+end
+
+assert("IO#reopen of a closed stream") do
+  reopen_files do |a, b, c|
+    f = File.open(a, "rb")
+    f.close
+    File.open(b, "rb") { |g| assert_raise(IOError) { f.reopen(g) } }
+    # a path gives it a descriptor again
+    f.reopen(b, "rb")
+    assert_false f.closed?
+    assert_equal "bbb\nBBB\n", f.read
+    f.close
+    assert_true f.closed?
+
+    next if MRubyIOTestUtil.win?
+    # closed by another IO, so that the file can open on the same number
+    f = File.open(a, "rb")
+    IO.new(f.fileno).close
+    f.reopen(b, "rb")
+    assert_equal "bbb\nBBB\n", f.read
+    f.close
+  end
+end
+
+assert("IO#reopen takes what to_io answers") do
+  reopen_files do |a, b, c|
+    File.open(a, "rb") do |f|
+      File.open(b, "rb") do |g|
+        obj = Object.new
+        obj.define_singleton_method(:to_io) { g }
+        assert_equal "bbb\nBBB\n", f.reopen(obj).read
+      end
+    end
+  end
+end
+
+assert("IO#reopen of a standard stream") do
+  reopen_files do |a, b, c|
+    saved = $stdout.dup
+    begin
+      File.open(c, "wb") { |f| $stdout.reopen(f) }
+      $stdout.write "to the file"
+    ensure
+      $stdout.reopen(saved)
+      saved.close
+    end
+    assert_equal 1, $stdout.fileno
+    assert_equal "to the file", File.open(c, "rb") { |f| f.read }
+
+    # it can still be written to, whatever it is reopened with
+    File.open(a, "rb") { |f| assert_raise(ArgumentError) { $stdout.reopen(f) } }
+    assert_raise(ArgumentError) { $stdout.reopen(a, "rb") }
+
+    # and what it was given on top of that is no part of it
+    saved = $stdout.dup
+    readable = begin
+      $stdout.reopen(a, "r+b")
+      $stdout.gets
+    ensure
+      $stdout.reopen(saved)
+      saved.close
+    end
+    assert_equal "aaa\n", readable
+  end
+end
+
+assert("IO#reopen keeps what a child process inherits") do
+  skip "no close-on-exec flag on Windows" if MRubyIOTestUtil.win?
+  reopen_files do |a, b, c|
+    File.open(a) do |f|
+      File.open(b) { |g| f.reopen(g) }
+      assert_true f.close_on_exec?
+    end
+    saved = $stdin.dup
+    begin
+      File.open(b) { |g| $stdin.reopen(g) }
+      assert_false $stdin.close_on_exec?
+      if IO.respond_to?(:_popen)
+        assert_equal "bbb\nBBB\n", IO.popen($cat) { |io| io.read }
+      end
+    ensure
+      $stdin.reopen(saved)
+      saved.close
+    end
+  end
+end
+
+assert("IO#reopen of a stream with two descriptors") do
+  begin
+    io = IO.popen($cat, "r+")
+  rescue NotImplementedError => e
+    skip e.message
+  end
+  reopen_files do |a, b, c|
+    # it gives the write end up too, so the child reads to its end
+    pid = io.pid
+    File.open(b, "rb") { |g| io.reopen(g) }
+    assert_equal "bbb\nBBB\n", io.read
+    assert_raise(IOError) { io.write "x" }
+    # and is still the one that waits for the child
+    assert_equal pid, io.pid
+    io.close
+
+    # its mode is one to open a file with
+    io = IO.popen($cat, "w")
+    io.reopen(c)
+    io.write "c"
+    io.close
+    assert_equal "c", File.open(c, "rb") { |f| f.read }
+
+    # and a stream with one takes both
+    io = IO.popen($cat, "r+")
+    # except the output that a child inherits, which is one descriptor
+    assert_raise(ArgumentError) { $stdout.reopen(io) }
+    File.open(a, "rb") do |f|
+      f.reopen(io)
+      io.close_write
+      f.write "hello\n"
+      f.close_write
+      assert_equal "hello\n", f.read.sub("\r", "")
+    end
+    io.close
+  end
+end
+
+assert("IO#reopen refuses what it cannot take") do
+  reopen_files do |a, b, c|
+    File.open(a) do |f|
+      f.freeze
+      assert_raise(FrozenError) { f.reopen(f) }
+    end
+
+    o = Object.new
+    o.singleton_class.define_method(:to_path) { b }
+    o.singleton_class.define_method(:to_io) { 3 }
+    File.open(a, "r+") { |f| assert_raise(TypeError) { f.reopen(o) } }
+    o.singleton_class.define_method(:to_io) { o }
+    File.open(a, "r+") { |f| assert_raise(TypeError) { f.reopen(o) } }
+    o.singleton_class.define_method(:to_io) { nil }
+    File.open(a, "rb") { |f| assert_equal "bbb\n", f.reopen(o).gets }
+  end
+end
+
+assert("IO#reopen keeps the exclusive mode") do
+  reopen_files do |a, b, c|
+    File.delete(c) if File.exist?(c)
+    File.open(c, "wx") do |f|
+      assert_raise(SystemCallError) { f.reopen(b) }
+      g = f.dup
+      assert_raise(SystemCallError) { g.reopen(b) }
+      g.close
+      File.open(a) do |h|
+        h.reopen(f)
+        assert_raise(SystemCallError) { h.reopen(b) }
+      end
+    end
+    assert_equal "bbb\nBBB\n", File.open(b, "rb") { |f| f.read }
+  end
+end
+
+assert("IO#reopen of a stream closed by another IO with two descriptors") do
+  skip "the CRT aborts on a closed descriptor" if MRubyIOTestUtil.win?
+  begin
+    io = IO.popen($cat, "r+")
+  rescue NotImplementedError => e
+    skip e.message
+  end
+  reopen_files do |a, b, c|
+    f = File.open(a, "rb")
+    IO.new(f.fileno).close
+    f.reopen(io)
+    io.close_write
+    f.write "hello\n"
+    f.close_write
+    assert_equal "hello\n", f.read.sub("\r", "")
+    f.close
+    io.close
+  end
+end
+
 MRubyIOTestUtil.io_test_cleanup

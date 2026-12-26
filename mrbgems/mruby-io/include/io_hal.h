@@ -448,6 +448,17 @@ mrb_int mrb_hal_io_lseek(mrb_state *mrb, int fd, mrb_int offset, int whence);
 int mrb_hal_io_dup(mrb_state *mrb, int fd);
 
 /**
+ * Make a descriptor number refer to what another one does, closing what it
+ * referred to before
+ *
+ * @param mrb mruby state
+ * @param fd File descriptor to duplicate
+ * @param new_fd Descriptor number that takes the duplicate
+ * @return 0 on success, -1 on error (sets errno)
+ */
+int mrb_hal_io_dup2(mrb_state *mrb, int fd, int new_fd);
+
+/**
  * Manipulate file descriptor
  *
  * @param mrb mruby state
