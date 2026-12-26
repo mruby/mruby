@@ -2942,7 +2942,7 @@ io_read(mrb_state *mrb, mrb_value io)
   mrb_bool length_given;
   struct mrb_io *fptr = io_get_read_fptr(mrb, io);
 
-  mrb_get_args(mrb, "|o?S", &len, &length_given, &outbuf);
+  mrb_get_args(mrb, "|o?S!", &len, &length_given, &outbuf);
   mrb_bool given = !mrb_nil_p(outbuf);
   if (length_given) {
     if (mrb_nil_p(len)) {
