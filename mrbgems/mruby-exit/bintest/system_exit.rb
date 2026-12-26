@@ -17,3 +17,12 @@ assert('raising a SystemExit ends the program as exit does') do
   assert_equal ["", "", 6], system_exit_run('begin; exit 6; rescue SystemExit => e; raise e; end')
   assert_equal ["", "", 7], system_exit_run('raise SystemExit.new(7), "bye"')
 end
+
+assert('a SystemExit without a usable status ends the program in failure') do
+  skip "no mruby command" unless File.exist?(cmd_bin("mruby"))
+  # not in an abort, which would leave out the at_exit blocks
+  bye = 'at_exit { puts "bye" }; '
+  assert_equal ["bye\n", "", 1], system_exit_run(bye + 'e = SystemExit.new; e.instance_variable_set(:@status, "x"); raise e')
+  assert_equal ["bye\n", "", 1], system_exit_run(bye + 'class Quit < SystemExit; def initialize; end; end; raise Quit.new, "x"')
+  assert_equal ["bye\n", "", 1], system_exit_run(bye + 'raise SystemExit.new((1 << 100 rescue false))')
+end

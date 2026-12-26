@@ -42,4 +42,9 @@ assert('abort writes to $stderr') do
   out, err, _ = abort_run(code)
   assert_equal "to puts: x\n", out
   assert_equal "", err
+  # the exception being rescued too
+  out, err, _ = abort_run(code.sub('abort "x"', 'begin; raise "boom"; rescue; abort; end'))
+  assert_true out.start_with?("to puts: "), out
+  assert_true out.include?("boom (RuntimeError)"), out
+  assert_equal "", err
 end

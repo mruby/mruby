@@ -3,6 +3,7 @@
 #include <mruby.h>
 #include <mruby/array.h>
 #include <mruby/error.h>
+#include <mruby/internal.h>
 #include <mruby/string.h>
 #include <mruby/variable.h>
 
@@ -64,19 +65,6 @@ f_exit(mrb_state *mrb, mrb_value self)
   return mrb_nil_value();
 }
 
-/* the last exception rescued, unless that was the end of the program */
-static void
-report_last_error(mrb_state *mrb)
-{
-  mrb_value last = mrb_gv_get(mrb, mrb_intern_lit(mrb, "$!"));
-  if (!mrb_exception_p(last) || MRB_EXC_EXIT_P(mrb_exc_ptr(last))) return;
-
-  struct RObject *exc = mrb->exc;
-  mrb->exc = mrb_obj_ptr(last);
-  mrb_print_error(mrb);
-  mrb->exc = exc;
-}
-
 static void
 write_error_line(mrb_state *mrb, mrb_value msg)
 {
@@ -92,6 +80,31 @@ write_error_line(mrb_state *mrb, mrb_value msg)
   fwrite(RSTRING_PTR(msg), (size_t)len, 1, stderr);
   if (len == 0 || RSTRING_PTR(msg)[len-1] != '\n') fputc('\n', stderr);
 #endif
+}
+
+/* the last exception rescued, unless that was the end of the program; in the
+   form of mrb_print_error(), which knows the C stderr alone */
+static void
+report_last_error(mrb_state *mrb)
+{
+  mrb_value last = mrb_gv_get(mrb, mrb_intern_lit(mrb, "$!"));
+  if (!mrb_exception_p(last) || MRB_EXC_EXIT_P(mrb_exc_ptr(last))) return;
+
+  mrb_value bt = mrb_exc_backtrace(mrb, last);
+  mrb_value str = mrb_str_new(mrb, NULL, 0);
+  mrb_int n = mrb_array_p(bt) ? RARRAY_LEN(bt) : 0;
+  if (n > 0) {
+    mrb_str_cat_lit(mrb, str, "trace (most recent call last):\n");
+    for (mrb_int i = n-1; i > 0; i--) {
+      mrb_str_cat_str(mrb, str, mrb_format(mrb, "\t[%i] %v\n", i, RARRAY_PTR(bt)[i]));
+    }
+    mrb_str_cat_str(mrb, str, mrb_format(mrb, "%v: ", RARRAY_PTR(bt)[0]));
+  }
+  else {
+    mrb_str_cat_lit(mrb, str, "(unknown):0: ");
+  }
+  mrb_str_cat_str(mrb, str, mrb_exc_get_output(mrb, mrb_obj_ptr(last)));
+  write_error_line(mrb, str);
 }
 
 /*

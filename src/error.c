@@ -1053,6 +1053,25 @@ mrb_print_error(mrb_state *mrb)
 }
 
 /*
+ * Answers the exit status a SystemExit carries.
+ *
+ * It is asked for once the program has ended, with nothing left to rescue an
+ * error, so it does not raise: a status that is missing, as in a subclass
+ * whose `initialize` does not call `super`, or that is no Integer an
+ * `mrb_int` holds, means failure.
+ *
+ * mrb: The mruby state.
+ * exc: The exception, one MRB_EXC_EXIT_P() is true for.
+ */
+MRB_API int
+mrb_exc_exit_status(mrb_state *mrb, struct RObject *exc)
+{
+  mrb_value status = mrb_obj_iv_get(mrb, exc, MRB_IVSYM(status));
+
+  return mrb_integer_p(status) ? (int)mrb_integer(status) : EXIT_FAILURE;
+}
+
+/*
  * Clears the current exception status in the mruby state.
  *
  * After this function is called, `mrb->exc` will be NULL, indicating
