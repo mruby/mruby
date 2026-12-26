@@ -10,6 +10,7 @@
 #include <mruby/io.h>
 #include <mruby/error.h>
 #include <mruby/internal.h>
+#include <mruby/numeric.h>
 #include "io_hal.h"
 
 #include <sys/types.h>
@@ -980,7 +981,7 @@ owner_id(mrb_state *mrb, mrb_value id)
 {
   if (mrb_nil_p(id)) return UINT32_MAX;
 
-  int64_t n = (int64_t)mrb_as_int(mrb, id);
+  int64_t n = mrb_as_int64(mrb, id);
   if (n < INT32_MIN || n > (int64_t)UINT32_MAX) {
     mrb_raisef(mrb, E_RANGE_ERROR, "%v is out of range for a user or group ID", id);
   }

@@ -577,6 +577,14 @@ assert('File.chown') do
     assert_equal 1, File.chown(nil, nil, path)
     assert_equal 2, File.chown(-1, nil, path, path)
     assert_equal 0, File.chown(nil, nil)
+    begin
+      id = 2**32 - 1
+    rescue RangeError
+      # an Integer of this build does not reach it
+    else
+      assert_equal 0, File.chown(id, id)
+      assert_equal 1, File.chown(id, id, path)
+    end
     assert_raise(TypeError) { File.chown('root', nil, path) }
     assert_raise(RangeError) { File.chown(2**32, nil, path) }
     assert_raise(RangeError) { File.chown(nil, -2**31 - 1, path) }
