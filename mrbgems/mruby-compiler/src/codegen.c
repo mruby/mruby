@@ -2289,7 +2289,7 @@ gen_values_upto(mrc_codegen_scope *s, mrc_node *tree, int val, int limit, size_t
       codegen(s, t, val);
       gen_move(s, cursp(), cursp()-1, 1);
       push(); push(); pop(); pop(); /* space for a block */
-      genop_3(s, OP_SEND, cursp(), new_sym(s, MRC_SYM_2(empty_p)), 0);
+      genop_3(s, OP_SEND, cursp(), new_sym(s, MRC_SYM_2(__empty_p)), 0);
       uint32_t skip = genjmp2(s, OP_JMPIF, cursp(), JMPLINK_START, val);
       pop(); pop();
       genop_2(s, OP_ARYPUSH, cursp(), 1);

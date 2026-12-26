@@ -1141,6 +1141,22 @@ assert('Array literal with keywords') do
   assert_equal [], [**empty, **empty]
   assert_equal [1, 2], [*[1], 2, **empty]
 
+  # whatever a program makes of Hash#empty?
+  begin
+    class Hash
+      alias __test_empty? empty?
+      def empty? = raise("not to be called")
+    end
+    a, b = [1, **empty], [1, **h]
+  ensure
+    class Hash
+      alias empty? __test_empty?
+      undef __test_empty?
+    end
+  end
+  assert_equal [1], a
+  assert_equal [1, {z: 1}], b
+
   ret = Class.new do
     def two; return 1, k: 2; end
     def splat(h) = (return 1, **h)

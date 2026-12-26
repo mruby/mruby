@@ -2794,6 +2794,7 @@ static const mrb_mt_entry hash_rom_entries[] = {
   MRB_MT_ENTRY(mrb_hash_pat_values,       MRB_SYM(__pat_values),    MRB_ARGS_REQ(1)),                                    /* for pattern matching keys */
   MRB_MT_ENTRY(hash_pair_hash,            MRB_SYM(__pair_hash),     MRB_ARGS_REQ(2)),                                    /* for Hash#hash */
   MRB_MT_ENTRY(mrb_hash_except_keys,      MRB_SYM(__except),        MRB_ARGS_REQ(1)),                                    /* for pattern matching **rest */
+  MRB_MT_ENTRY(mrb_hash_empty_m,          MRB_SYM_Q(__empty),       MRB_ARGS_NONE()),                                    /* for `[**h]` */
 };
 
 void
