@@ -495,6 +495,33 @@ mrb_data_eql(mrb_state *mrb, mrb_value s)
 
 /*
  * call-seq:
+ *   data.hash   -> integer
+ *
+ * Returns the hash value for this object. Two objects that are `eql?` have the
+ * same hash value, so either one finds the other as a key in a Hash.
+ */
+static mrb_value
+mrb_data_hash(mrb_state *mrb, mrb_value s)
+{
+  struct RClass *c = mrb_obj_class(mrb, s);
+  uint32_t hash = mrb_byte_hash((const uint8_t*)&c, sizeof(c));
+
+  /* a member can lead back to this object; stop there */
+  if (MRB_RECURSIVE_UNARY_P(mrb, MRB_SYM(hash), s)) {
+    return mrb_int_value(mrb, hash);
+  }
+  int ai = mrb_gc_arena_save(mrb);
+  for (mrb_int i=0; i<RDATA_LEN(s); i++) {
+    uint32_t h = mrb_obj_hash_code(mrb, RDATA_PTR(s)[i]);
+    hash = mrb_byte_hash_step((const uint8_t*)&h, sizeof(h), hash);
+    mrb_gc_arena_restore(mrb, ai);
+  }
+
+  return mrb_int_value(mrb, hash);
+}
+
+/*
+ * call-seq:
  *    data.to_h -> hash
  *
  * Create a hash from member names and values.
@@ -712,6 +739,7 @@ mrb_mruby_data_gem_init(mrb_state* mrb)
   mrb_define_method_id(mrb, d, MRB_SYM(initialize),      mrb_data_initialize, MRB_ARGS_ANY());
   mrb_define_private_method_id(mrb, d, MRB_SYM(initialize_copy), mrb_data_init_copy,  MRB_ARGS_ANY());
   mrb_define_method_id(mrb, d, MRB_SYM_Q(eql),           mrb_data_eql,        MRB_ARGS_REQ(1));
+  mrb_define_method_id(mrb, d, MRB_SYM(hash),            mrb_data_hash,       MRB_ARGS_NONE());
 
   mrb_define_method_id(mrb, d, MRB_SYM(with),           mrb_data_with,       MRB_ARGS_ANY());
   mrb_define_method_id(mrb, d, MRB_SYM(__to_h),          mrb_data_to_h,       MRB_ARGS_NONE());
