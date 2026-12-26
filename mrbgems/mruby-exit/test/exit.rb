@@ -46,6 +46,12 @@ assert('SystemExit#success?') do
   end
 end
 
+assert('Kernel#abort') do
+  assert_raise(TypeError) { abort(3) }
+  assert_raise(TypeError) { abort(nil) }
+  assert_raise(ArgumentError) { abort('a', 'b') }
+end
+
 assert('Kernel#at_exit') do
   blk = Proc.new { }
   assert_same blk, at_exit(&blk)
