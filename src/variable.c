@@ -1724,7 +1724,7 @@ const_warn_deprecated(mrb_state *mrb, struct RClass *c, mrb_sym sym, mrb_value v
 static mrb_value
 const_get_nohook(mrb_state *mrb, struct RClass *base, mrb_sym sym, mrb_bool skip, mrb_bool load, struct RClass **ownerp)
 {
-  struct RClass *c = base, *start = base;
+  struct RClass *c = base, *start = skip ? NULL : base;
   mrb_value v;
   mrb_bool retry = FALSE;
 
@@ -1733,9 +1733,9 @@ const_get_nohook(mrb_state *mrb, struct RClass *base, mrb_sym sym, mrb_bool skip
 L_RETRY:
   while (c) {
     /* The constants of the class the search starts from come before the
-       ones of the modules prepended to it. For a class further up they come
-       after, at its origin. */
-    if ((c == start || !MRB_FLAG_TEST(c, MRB_FL_CLASS_IS_PREPENDED)) &&
+       ones of the modules prepended to it, and are not looked at again at
+       its origin. For a class further up they come after, at its origin. */
+    if ((c == start || (!MRB_FLAG_TEST(c, MRB_FL_CLASS_IS_PREPENDED) && const_owner(c) != start)) &&
         const_lookup(mrb, c, sym, &v, load)) {
       if (ownerp) *ownerp = c;
       return v;
