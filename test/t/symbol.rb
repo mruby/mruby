@@ -61,6 +61,30 @@ assert('Symbol#to_proc') do
   assert_equal 5, :abs.to_proc[-5]
 end
 
+assert('Symbol#to_proc calls public methods only') do
+  c = Class.new do
+    def pub(*a, **k, &b); [a, k, b&.call]; end
+    def prot_of(o); [o].map(&:prot); end
+    protected def prot; end
+    private def priv(*); end
+  end
+  o = c.new
+  assert_equal [[1], {a: 2}, 3], :pub.to_proc.call(o, 1, a: 2) { 3 }
+  assert_raise(NoMethodError) { [o].map(&:priv) }
+  assert_raise(NoMethodError) { [o].map(&:prot) }
+  assert_raise(NoMethodError) { o.prot_of(c.new) }
+  assert_raise(NoMethodError) { [o, 1].inject(:priv) }
+  assert_equal 6, [1, 2, 3].inject(:+)
+  e = assert_raise(NoMethodError) { :priv.to_proc.call(o, 1, 2) }
+  assert_equal [1, 2], e.args
+  e = assert_raise(NoMethodError) { :priv.to_proc.call(o, 1, a: 2) }
+  assert_equal [1, {a: 2}], e.args
+
+  c.define_method(:method_missing) { |name, *args| [name, args] }
+  assert_equal [[:priv, []]], [o].map(&:priv)
+  assert_equal [:priv, [1]], [o, 1].inject(:priv)
+end
+
 assert('Symbol name round-trips across the inline-packing boundary (issue #6940)') do
   # Names up to 4 bytes are packed inline; longer names use a BER length
   # prefix in the pool. A strict-aliasing bug once dropped the last byte and

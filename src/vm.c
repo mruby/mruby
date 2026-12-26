@@ -2021,11 +2021,17 @@ send_method(mrb_state *mrb, mrb_value self, mrb_bool pub)
     mrb_bool priv = TRUE;
     if (m.flags & MRB_METHOD_PRIVATE_FL) {
     vis_err:;
-      if (n == 15) {
-        n = (int)(RARRAY_LEN(regs[0]) - 1);
-        regs = RARRAY_PTR(regs[0]);
+      /* the arguments but for the name, and the keywords after them */
+      mrb_value args = (n == 15)
+        ? mrb_ary_new_from_values(mrb, RARRAY_LEN(regs[0]) - 1, RARRAY_PTR(regs[0]) + 1)
+        : mrb_ary_new_from_values(mrb, n - 1, regs + 1);
+      if (ci->kw) {
+        mrb_value kdict = regs[(n == 15) ? 1 : n];
+        if (mrb_hash_p(kdict) && !mrb_hash_empty_p(mrb, kdict)) {
+          mrb_ary_push(mrb, args, kdict);
+        }
       }
-      vis_error(mrb, name, mrb_ary_new_from_values(mrb, n, regs+1), self, priv);
+      vis_error(mrb, name, args, self, priv);
     }
     else if (m.flags & MRB_METHOD_PROTECTED_FL) {
       /* `public_send` rejects protected methods unconditionally */
