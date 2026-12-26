@@ -553,6 +553,29 @@ assert('Array#push', '15.2.12.5.22') do
   assert_equal([1,2,3,4], b)
 end
 
+assert('Array#push and #unshift with keywords') do
+  # the keywords are the last item, as a hash
+  assert_equal([1, {k: 2}], [].push(1, k: 2))
+  assert_equal([{k: 2}], [].push(k: 2))
+  assert_equal([1, {k: 2}, 3], [3].unshift(1, k: 2))
+  assert_equal([{k: 2}, 3], [3].unshift(k: 2))
+
+  # none for an empty splat
+  h = {}
+  assert_equal([1], [].push(1, **h))
+  assert_equal([], [].push(**h))
+  assert_equal([1, 3], [3].unshift(1, **h))
+
+  # around the number of arguments that are packed into an array
+  (12..16).each do |n|
+    items = Array.new(n) { _1 }
+    assert_equal(items + [{k: 1}], [].push(*items, k: 1))
+    assert_equal(items + [{k: 1}, :z], [:z].unshift(*items, k: 1))
+  end
+  assert_equal([0,1,2,3,4,5,6,7,8,9,10,11,12,13,{k: 1}],
+               [].push(0,1,2,3,4,5,6,7,8,9,10,11,12,13, k: 1))
+end
+
 assert('Array#replace', '15.2.12.5.23') do
   a = [1,2,3]
   b = [].replace(a)

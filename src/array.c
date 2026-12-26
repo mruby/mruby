@@ -852,6 +852,21 @@ mrb_ary_push(mrb_state *mrb, mrb_value ary, mrb_value elem)
   mrb_field_write_barrier_value(mrb, (struct RBasic*)a, elem);
 }
 
+/* The arguments of a method that stores all of them, such as Array#push.
+   Keywords make the last one, a hash. mrb_get_argc() does not count them, so
+   mrb_get_args() gathers them; it is slower, and only called for keywords. */
+static mrb_int
+ary_get_items(mrb_state *mrb, const mrb_value **argv)
+{
+  if (mrb->c->ci->kw) {
+    mrb_int argc;
+    mrb_get_args(mrb, "*!", argv, &argc);
+    return argc;
+  }
+  *argv = mrb_get_argv(mrb);
+  return mrb_get_argc(mrb);
+}
+
 /*
  *  call-seq:
  *     array.push(*objects) -> self
@@ -872,9 +887,10 @@ mrb_ary_push(mrb_state *mrb, mrb_value ary, mrb_value elem)
 static mrb_value
 mrb_ary_push_m(mrb_state *mrb, mrb_value self)
 {
-  mrb_int argc = mrb_get_argc(mrb);
+  const mrb_value *argv;
+  mrb_int argc = ary_get_items(mrb, &argv);
   if (argc == 1) {
-    mrb_ary_push(mrb, self, mrb_get_argv(mrb)[0]);
+    mrb_ary_push(mrb, self, argv[0]);
     return self;
   }
   struct RArray *a = mrb_ary_ptr(self);
@@ -884,7 +900,6 @@ mrb_ary_push_m(mrb_state *mrb, mrb_value self)
   if (ARY_CAPA(a) < len2) {
     ary_expand_capa(mrb, a, len2);
   }
-  const mrb_value *argv = mrb_get_argv(mrb);
   array_copy(ARY_PTR(a)+len, argv, argc);
   ARY_SET_LEN(a, len2);
   while (argc--) {
@@ -1144,7 +1159,9 @@ mrb_ary_unshift(mrb_state *mrb, mrb_value self, mrb_value item)
 static mrb_value
 mrb_ary_unshift_m(mrb_state *mrb, mrb_value self)
 {
-  return mrb_ary_unshift_values(mrb, self, mrb_get_argc(mrb), mrb_get_argv(mrb));
+  const mrb_value *argv;
+  mrb_int argc = ary_get_items(mrb, &argv);
+  return mrb_ary_unshift_values(mrb, self, argc, argv);
 }
 
 /**
