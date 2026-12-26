@@ -983,6 +983,38 @@ assert('symbol GC keeps the symbols in a Set') do
   assert_equal ["gc-set-element-1"], s.to_a.map(&:to_s)
 end
 
+assert("Set keeps an element it adds alive while the #hash of others runs") do
+  # the table of the result is rebuilt as it grows, which calls #hash again
+  k = Class.new do
+    class << self; attr_accessor :source; end
+    def hash
+      if (s = self.class.source)
+        self.class.source = nil
+        s.clear
+        GC.start
+      end
+      1
+    end
+  end
+  [
+    ->(s) { Set[s].flatten },
+    ->(s) { Set.new.merge(s) },
+    ->(s) { Set.new([1]) | s },
+    ->(s) { Set.new(s) },
+    ->(s) { Set.new ^ s }
+  ].each do |make|
+    source = Set.new
+    5.times { source << k.new }
+    k.source = source
+    result = make.call(source)
+    k.source = nil
+    # these take the slot of an element that was freed
+    fill = Array.new(1000) { "unrelated".dup }
+    assert_equal [k], result.to_a.map(&:class).uniq - [Integer]
+    fill.clear
+  end
+end
+
 assert("Set#flatten keeps a nested set alive while an element's #hash runs") do
   k = Class.new do
     attr_accessor :outer

@@ -228,7 +228,9 @@ set_new_like(mrb_state *mrb, mrb_value self)
   return obj;
 }
 
-/* Copy all elements from src to dst (merge operation) */
+/* Copy all elements from src to dst (merge operation). Adding one may call
+   the #hash of others, as dst grows, which can empty src: each is kept on the
+   arena while it is added. */
 static void
 kset_copy_merge(mrb_state *mrb, kset_t *dst, kset_t *src)
 {
@@ -237,6 +239,7 @@ kset_copy_merge(mrb_state *mrb, kset_t *dst, kset_t *src)
     int ai = mrb_gc_arena_save(mrb);
     KSET_FOREACH(src, k) {
       mrb_value key = kset_key(src, k);
+      mrb_gc_protect(mrb, key);
       kset_put(mrb, dst, key);
       mrb_field_write_barrier_value(mrb, dst_obj, key);
       mrb_gc_arena_restore(mrb, ai);
@@ -1420,8 +1423,9 @@ set_add_all(mrb_state *mrb, mrb_value self)
 
 /*
  * Recursively flattens a set by merging nested sets into the target set.
- * Adding an element may call its #hash, which can empty the set that held
- * a nested set: each one walked is kept on the arena while it is.
+ * Adding an element may call #hash, its own or, as the target grows, that of
+ * others, which can empty the set that held it: each element, a nested set
+ * too, is kept on the arena while it is worked on.
  *
  * @param mrb The mruby state
  * @param target The target set table to add elements to
@@ -1440,6 +1444,7 @@ set_flatten_recursive(mrb_state *mrb, kset_t *target, kset_t *source, int *seen_
   /* Process each element in the source set */
   KSET_FOREACH(source, k) {
     mrb_value elem = kset_key(source, k);
+    mrb_gc_protect(mrb, elem);
 
     /* Check if element is a Set */
     if (set_is_set(elem)) {
@@ -1447,7 +1452,6 @@ set_flatten_recursive(mrb_state *mrb, kset_t *target, kset_t *source, int *seen_
       (*seen_count)++;
 
       /* Recursively flatten the nested set */
-      mrb_gc_protect(mrb, elem);
       kset_t *nested_set = set_get_kset(mrb, elem);
       if (nested_set) {
         int nested_result = set_flatten_recursive(mrb, target, nested_set, seen_count);
