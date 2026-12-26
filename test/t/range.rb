@@ -35,6 +35,12 @@ assert('Range#===', '15.2.14.4.2') do
   assert_false b === 0
   assert_false c === 20
   assert_true c === 0
+
+  # open at both ends, a range has every value
+  [1, 'a', nil, Object.new].each do |v|
+    assert_true (nil..nil) === v
+    assert_true (nil...nil) === v
+  end
 end
 
 assert('Range#=== with a NaN') do
@@ -100,6 +106,9 @@ assert('Range#include?', '15.2.14.4.8') do
   assert_false (1...).include?(0)
   assert_false (...10).include?(10)
   assert_true (...10).include?(0)
+
+  assert_true (nil..nil).include?(1)
+  assert_true (nil...nil).member?(1)
 end
 
 assert('Range#initialize', '15.2.14.4.9') do
