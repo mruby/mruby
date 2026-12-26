@@ -2070,4 +2070,56 @@ assert("IO#reopen of a stream closed by another IO with two descriptors") do
   end
 end
 
+# Windows turns CRLF into LF in text mode, so the buffer holds fewer bytes than
+# the file has. Elsewhere the text is read as it is.
+assert("IO - the position in a file with CRLF") do
+  reopen_files do |a, b, c|
+    nl = MRubyIOTestUtil.win? ? "\n" : "\r\n"
+    text = "a\r\nb\nc\r\n"
+    File.open(a, "wb") { |f| f.write text }
+
+    File.open(a) do |f|
+      assert_equal "a" + nl, f.gets
+      assert_equal 3, f.pos
+      assert_equal "b\n", f.gets
+      assert_equal 5, f.pos
+      f.pos = 3
+      f.seek(0, IO::SEEK_CUR)
+      assert_equal "b\n", f.gets
+      f.seek(-2, IO::SEEK_CUR)
+      assert_equal "b\n", f.gets
+      File.open(b) do |g|
+        g.reopen(f)
+        assert_equal "c" + nl, g.gets
+      end
+    end
+
+    File.open(a, "r+") do |f|
+      f.gets
+      f.write "B"
+    end
+    assert_equal "a\r\nB\nc\r\n", File.open(a, "rb") { |f| f.read }
+
+    # more than one buffer, whose end comes between CR and LF
+    text = "x" * 4095 + "\r\n" + "yy\r\n" * 2000
+    File.open(a, "wb") { |f| f.write text }
+    File.open(a) do |f|
+      f.gets
+      assert_equal 4097, f.pos
+      1000.times { f.gets }
+      assert_equal 8097, f.pos
+    end
+  end
+end
+
+assert("IO#reopen with a path keeps the binary mode of the descriptor") do
+  reopen_files do |a, b, c|
+    File.open(b, "wb") { |f| f.write "b\r\n" }
+    File.open(a, "rb:UTF-8") do |f|
+      f.reopen(b)
+      assert_equal "b\r\n", f.gets
+    end
+  end
+end
+
 MRubyIOTestUtil.io_test_cleanup

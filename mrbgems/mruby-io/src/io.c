@@ -262,6 +262,58 @@ io_fd_binmode(struct mrb_io *fptr)
 #endif
 }
 
+/* How far the descriptor is ahead of the caller: the bytes of the file that
+   the read-ahead was made from. On Windows a descriptor in text mode turns
+   CRLF into LF, so those can be more than the buffer holds. The bytes in
+   front of the descriptor's position are read again as they are, and matched
+   with the buffer from its end. */
+static mrb_int
+io_readahead_len(mrb_state *mrb, struct mrb_io *fptr)
+{
+  if (fptr->buf == NULL) return 0;
+  mrb_int len = fptr->buf->len;
+#ifdef _WIN32
+  if (len == 0 || fptr->is_socket) return len;
+  int omode = _setmode(fptr->fd, _O_BINARY);
+  if (omode == -1 || (omode & _O_BINARY)) return len;
+
+  __int64 end = _lseeki64(fptr->fd, 0, SEEK_CUR);
+  if (end > 0) {
+    const char *mem = fptr->buf->mem + fptr->buf->start;
+    __int64 pos = end;
+    mrb_int i = len;
+    char raw[512];
+
+    /* _read() that ends between CR and LF leaves the CR out, for the next one
+       to begin with the LF */
+    if (_lseeki64(fptr->fd, end - 1, SEEK_SET) != -1 && _read(fptr->fd, raw, 2) == 2 &&
+        raw[0] == '\r' && raw[1] == '\n') {
+      pos--;
+    }
+    while (i > 0 && pos > 0) {
+      int n = pos < (__int64)sizeof(raw) ? (int)pos : (int)sizeof(raw);
+      if (_lseeki64(fptr->fd, pos - n, SEEK_SET) == -1 || _read(fptr->fd, raw, n) != n) break;
+      int j = n;
+      while (i > 0 && j > 0) {
+        if (mem[i-1] == '\n' && raw[j-1] == '\n') {
+          if (j == 1 && pos > n) break;  /* what is in front of it comes with the next bytes */
+          if (j > 1 && raw[j-2] == '\r') j--;
+        }
+        i--; j--;
+      }
+      pos -= n - j;
+    }
+    _lseeki64(fptr->fd, end, SEEK_SET);
+    /* what is left is no part of the file, as from ungetc */
+    len = (mrb_int)(end - pos) + i;
+  }
+  _setmode(fptr->fd, omode);
+#else
+  (void)mrb;
+#endif
+  return len;
+}
+
 static int
 io_mode_to_flags(mrb_state *mrb, mrb_value mode)
 {
@@ -1128,7 +1180,7 @@ io_reopen_io(mrb_state *mrb, mrb_value io, mrb_value other)
      `other` is and not the end of what it read ahead. What cannot be given
      back, as from a pipe, stays with `other`. */
   if (orig->buf && orig->buf->len > 0 &&
-      mrb_hal_io_lseek(mrb, orig->fd, -(mrb_int)orig->buf->len, MRB_IO_SEEK_CUR) >= 0) {
+      mrb_hal_io_lseek(mrb, orig->fd, -io_readahead_len(mrb, orig), MRB_IO_SEEK_CUR) >= 0) {
     io_buf_reset(orig->buf);
   }
   if (fptr->buf) io_buf_reset(fptr->buf);
@@ -1210,6 +1262,16 @@ io_reopen(mrb_state *mrb, mrb_value io)
   if (keep) {
     flags = io_flags(fptr);
     binmode = fd_binary = fptr->binmode;
+#ifdef _WIN32
+    /* "rb:UTF-8" leaves the stream without `binmode`, but not the descriptor */
+    if (fptr->fd >= 0) {
+      int omode = _setmode(fptr->fd, _O_BINARY);
+      if (omode != -1) {
+        fd_binary = (omode & _O_BINARY) != 0;
+        _setmode(fptr->fd, omode);
+      }
+    }
+#endif
     enc_named = fptr->enc_named;
   }
   io_reopen_check_access(mrb, fptr, OPEN_READABLE_P(flags), OPEN_WRITABLE_P(flags));
@@ -1604,10 +1666,11 @@ io_seek(mrb_state *mrb, mrb_value io)
     /* The descriptor sits at the end of what was read ahead, and the caller
        sits at the front of it. A relative seek counts from where the caller
        is, so what is still buffered is given back to the descriptor first. */
-    if (offset < MRB_INT_MIN + fptr->buf->len) {
+    mrb_int len = io_readahead_len(mrb, fptr);
+    if (offset < MRB_INT_MIN + len) {
       mrb_raise(mrb, E_ARGUMENT_ERROR, "seek offset too far back for mrb_int");
     }
-    offset -= fptr->buf->len;
+    offset -= len;
   }
   mrb_value pos = io_seek_to(mrb, fptr, offset, whence);
   if (fptr->buf) {
@@ -1676,7 +1739,7 @@ io_prepare_write(mrb_state *mrb, struct mrb_io *fptr)
     if (errno == ESPIPE) return;
     mrb_sys_fail(mrb, "lseek");
   }
-  n = (off_t)mrb_hal_io_lseek(mrb, fptr->fd, (mrb_int)(n - fptr->buf->len), MRB_IO_SEEK_SET);
+  n = (off_t)mrb_hal_io_lseek(mrb, fptr->fd, (mrb_int)(n - io_readahead_len(mrb, fptr)), MRB_IO_SEEK_SET);
   if (n == -1) mrb_sys_fail(mrb, "lseek(2)");
   fptr->buf->start = fptr->buf->len = 0;
 }
@@ -2016,12 +2079,7 @@ io_pos(mrb_state *mrb, mrb_value io)
   off_t pos = (off_t)mrb_hal_io_lseek(mrb, fptr->fd, 0, MRB_IO_SEEK_CUR);
   if (pos == -1) mrb_sys_fail(mrb, 0);
 
-  if (fptr->buf) {
-    return mrb_int_value(mrb, pos - fptr->buf->len);
-  }
-  else {
-    return mrb_int_value(mrb, pos);
-  }
+  return mrb_int_value(mrb, pos - io_readahead_len(mrb, fptr));
 }
 
 /*
