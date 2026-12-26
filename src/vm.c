@@ -1028,9 +1028,12 @@ fiber_terminate(mrb_state *mrb, struct mrb_context *c, mrb_callinfo *ci)
 
       // shrinking is a saving, not a need: the fiber has no frame left to
       // raise in, so a refused shrink keeps the larger block it already has.
+      size_t live = mrb->gc.live;
       mrb_value *p = (mrb_value*)mrb_realloc_simple(mrb, stack, sizeof(mrb_value)*len);
       if (p) stack = p;
-      if (mrb_object_dead_p(mrb, (struct RBasic*)env)) {
+      // Only a GC inside mrb_realloc_simple() can have freed the env. Without
+      // one, an env that looks dead may just not be marked yet.
+      if (live != mrb->gc.live && mrb_object_dead_p(mrb, (struct RBasic*)env)) {
         mrb_free(mrb, stack);
       }
       else {

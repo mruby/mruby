@@ -300,3 +300,31 @@ assert('call level limit counts nested fibers') do
   b = Fiber.new { loop { a.transfer } }
   assert_equal :a, a.resume
 end
+
+assert('closure of a fiber that ends while the GC is marking') do
+  mode = GC.generational_mode
+  interval = GC.interval_ratio
+  step = GC.step_ratio
+  begin
+    # keeps the GC in its mark phase most of the time
+    GC.generational_mode = false
+    GC.interval_ratio = 101
+    GC.step_ratio = 5
+
+    procs = []
+    fibers = []
+    1000.times do |i|
+      f = Fiber.new { x = "value-#{i}"; procs << -> { x }; Fiber.yield }
+      f.resume
+      fibers << f
+      fibers.shift.resume if fibers.size > 50
+    end
+    bad = 0
+    procs.each_with_index { |pr, i| bad += 1 unless pr.call == "value-#{i}" }
+    assert_equal 0, bad
+  ensure
+    GC.step_ratio = step
+    GC.interval_ratio = interval
+    GC.generational_mode = mode
+  end
+end
