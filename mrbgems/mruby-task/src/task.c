@@ -29,8 +29,16 @@
     } \
   } while (0)
 
-/* Convert microseconds to tick count */
-#define USEC_TO_TICKS(usec) (((usec) / 1000) / MRB_TICK_UNIT)
+/* The ticks to wait for `usec` microseconds to pass: rounded up, and one
+   more as part of the current tick has passed already. None for 0, which
+   only gives the other tasks a turn. */
+static uint32_t
+usec_to_ticks(uint32_t usec)
+{
+  const uint32_t unit = MRB_TICK_UNIT * 1000;
+  if (usec == 0) return 0;
+  return (usec - 1) / unit + 2;
+}
 
 /* Maximum value for scheduler_lock (uint8_t max) */
 #define MRB_TASK_SCHEDULER_LOCK_MAX 255
@@ -960,8 +968,7 @@ sleep_us_impl(mrb_state *mrb, uint32_t usec)
   /* Move to waiting queue */
   t->status = MRB_TASK_STATUS_WAITING;
   t->reason = MRB_TASK_REASON_SLEEP;
-  /* Convert microseconds to ticks (tick unit is in milliseconds) */
-  t->wait.wakeup_tick = mrb_task_normalize_wakeup(tick_ + USEC_TO_TICKS(usec));
+  t->wait.wakeup_tick = mrb_task_normalize_wakeup(tick_ + usec_to_ticks(usec));
 
   /* Update next wakeup time if this task wakes earlier.
    *

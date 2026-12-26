@@ -161,6 +161,8 @@ queue_deadline(mrb_state *mrb, mrb_value self)
   }
 
   uint64_t ticks = ((uint64_t)timeout_ms + MRB_TICK_UNIT - 1) / MRB_TICK_UNIT;
+  /* one more, as part of the current tick has passed already */
+  if (0 < ticks) ticks++;
   if (INT32_MAX < ticks) {
     mrb_raise(mrb, E_RANGE_ERROR, "timeout_ms is too large");
   }

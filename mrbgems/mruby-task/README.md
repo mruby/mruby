@@ -359,7 +359,8 @@ to other tasks:
 
 **Note**: These methods override `mruby-sleep` when both gems are present. They
 provide task-aware cooperative sleep when called from within a task, or
-blocking sleep when called outside task context.
+blocking sleep when called outside task context. A sleep in a task ends on a
+tick, and can take up to two ticks more than asked for.
 
 ## Configuration
 
