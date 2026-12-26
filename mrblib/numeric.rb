@@ -108,9 +108,19 @@ class Integer
 
   ##
   # Calls the given block from `self` to `num`
-  # incremented by `step` (default 1).
+  # incremented by `step` (default 1). They can be
+  # given as the keywords `to` and `by` as well.
   #
-  def step(num=nil, step=1, &block)
+  def step(num=nil, step=nil, by: nil, to: nil, &block)
+    unless to.nil?
+      raise ArgumentError, "to is given twice" if num
+      num = to
+    end
+    unless by.nil?
+      raise ArgumentError, "step is given twice" if step
+      step = by
+    end
+    step = 1 if step.nil?
     raise ArgumentError, "step can't be 0" if step == 0
     return to_enum(:step, num, step) unless block
 
@@ -145,9 +155,19 @@ class Float
   ##
   # Calls the given block from `self` to `num`
   # incremented by `step` (default 1). Each value is `self + i * step`
-  # where possible, so that errors do not add up.
+  # where possible, so that errors do not add up. `num` and `step` can be
+  # given as the keywords `to` and `by` as well.
   #
-  def step(num=nil, step=1, &block)
+  def step(num=nil, step=nil, by: nil, to: nil, &block)
+    unless to.nil?
+      raise ArgumentError, "to is given twice" if num
+      num = to
+    end
+    unless by.nil?
+      raise ArgumentError, "step is given twice" if step
+      step = by
+    end
+    step = 1 if step.nil?
     raise ArgumentError, "step can't be 0" if step == 0
     return to_enum(:step, num, step) unless block
 

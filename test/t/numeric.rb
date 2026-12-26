@@ -121,6 +121,38 @@ assert('Numeric#step') do
   assert_step([-inf], -inf, [-inf, -inf])
 end
 
+assert('Numeric#step with keywords') do
+  step = ->(recv, *args, **kw) {
+    a = []
+    assert_same(recv, recv.step(*args, **kw) { |i| a << i; break recv if a.size == 4 })
+    a
+  }
+  assert_equal [1, 3, 5, 7], step.(1, by: 2, to: 8)
+  assert_equal [5, 3, 1], step.(5, by: -2, to: 1)
+  assert_equal [1, 2, 3], step.(1, to: 3)
+  assert_equal [1, 3, 5, 7], step.(1, by: 2)
+  assert_equal [1, 3], step.(1, 4, by: 2)
+  assert_equal [1, 2, 3], step.(1, 3, nil)
+  assert_equal [1, 2, 3], step.(1, by: nil, to: 3)
+
+  assert_raise(ArgumentError) { 1.step(by: 0, to: 3) { break } }
+  assert_raise(ArgumentError) { 1.step(3, to: 4) { break } }
+  assert_raise(ArgumentError) { 1.step(3, 1, by: 1) { break } }
+  assert_raise(ArgumentError) { 1.step(foo: 1) { break } }
+  assert_raise(ArgumentError) { 1.step(to: false) { break } }
+  assert_raise(NoMethodError) { 1.step(3, false) { break } }
+end
+
+assert('Numeric#step with keywords and Float') do
+  skip unless Object.const_defined?(:Float)
+  a = []
+  1.0.step(by: 0.5, to: 2) { |i| a << i }
+  1.step(by: -0.5, to: 0) { |i| a << i }
+  assert_equal [1.0, 1.5, 2.0, 1.0, 0.5, 0.0], a
+  assert_raise(ArgumentError) { 1.0.step(3, to: 4) { break } }
+  assert_raise(ArgumentError) { 1.0.step(3, 1, by: 1) { break } }
+end
+
 assert('Numeric#step does not add up errors') do
   skip unless Object.const_defined?(:Float)
   assert_step([1.0, 1.1, 1.2, 1.3], 1.0, [1.3, 0.1])
