@@ -1497,7 +1497,6 @@ time_utc_p(mrb_state *mrb, mrb_value self)
 /*
  * call-seq:
  *   time.to_s    -> string
- *   time.inspect -> string
  *
  * Returns a string representation of the time in the format
  * "YYYY-MM-DD HH:MM:SS ZONE".
@@ -1528,6 +1527,36 @@ time_to_s(mrb_state *mrb, mrb_value self)
   mrb_value str = mrb_str_new(mrb, buf, len);
   RSTR_CODERANGE_SET(mrb_str_ptr(str), MRB_STR_CODERANGE_7BIT);
   return str;
+}
+
+/*
+ * call-seq:
+ *   time.inspect -> string
+ *
+ * Returns the same string as `to_s`, with the fraction of the second
+ * if there is one.
+ *
+ *   Time.utc(2023, 12, 25, 10, 30, 45).inspect          #=> "2023-12-25 10:30:45 UTC"
+ *   Time.utc(2023, 12, 25, 10, 30, 45, 500000).inspect  #=> "2023-12-25 10:30:45.5 UTC"
+ */
+static mrb_value
+time_inspect(mrb_state *mrb, mrb_value self)
+{
+  time_t nsec = time_get_ptr(mrb, self)->nsec;
+  mrb_value str = time_to_s(mrb, self);
+  if (nsec == 0) return str;
+
+  char frac[10] = ".";
+  mrb_int n = 9;
+  while (nsec % 10 == 0) { nsec /= 10; n--; }
+  for (mrb_int i = n; i > 0; i--) { frac[i] = (char)('0' + nsec % 10); nsec /= 10; }
+
+  /* the fraction goes before the space in front of the zone */
+  mrb_int pos = RSTRING_LEN(str);
+  while (pos > 0 && RSTRING_PTR(str)[--pos] != ' ') ;
+  mrb_value result = mrb_str_new(mrb, RSTRING_PTR(str), pos);
+  mrb_str_cat(mrb, result, frac, n + 1);
+  return mrb_str_cat(mrb, result, RSTRING_PTR(str) + pos, RSTRING_LEN(str) - pos);
 }
 
 /*
@@ -1708,7 +1737,7 @@ static const mrb_mt_entry time_rom_entries[] = {
   MRB_MT_ENTRY(time_plus,       MRB_OPSYM(add),           MRB_ARGS_REQ(1)),                   /* 15.2.19.7.2 */
   MRB_MT_ENTRY(time_minus,      MRB_OPSYM(sub),           MRB_ARGS_REQ(1)),                   /* 15.2.19.7.3 */
   MRB_MT_ENTRY(time_to_s,       MRB_SYM(to_s),            MRB_ARGS_NONE()),
-  MRB_MT_ENTRY(time_to_s,       MRB_SYM(inspect),         MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(time_inspect,    MRB_SYM(inspect),         MRB_ARGS_NONE()),
   MRB_MT_ENTRY(time_asctime,    MRB_SYM(asctime),         MRB_ARGS_NONE()),                   /* 15.2.19.7.4 */
   MRB_MT_ENTRY(time_asctime,    MRB_SYM(ctime),           MRB_ARGS_NONE()),                   /* 15.2.19.7.5 */
   MRB_MT_ENTRY(time_day,        MRB_SYM(day),             MRB_ARGS_NONE()),                   /* 15.2.19.7.6 */

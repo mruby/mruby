@@ -90,7 +90,7 @@ Once you have a `Time` object, you can extract its components:
 ### Formatting Time
 
 - **`t.to_s`**: Returns a string representation of the time (e.g., "2023-03-15 10:30:00 +0000"). The format may vary slightly.
-- **`t.inspect`**: Similar to `to_s`, provides a string representation.
+- **`t.inspect`**: Like `to_s`, with the fraction of the second if there is one (e.g., "2023-03-15 10:30:00.5 UTC").
 - **`t.asctime`** (or **`t.ctime`**): Returns a canonical string representation (e.g., "Wed Mar 15 10:30:00 2023").
 - **`t.to_i`**: Returns the number of seconds since the Epoch as an integer.
 - **`t.to_f`**: Returns the number of seconds since the Epoch as a float (including microseconds).

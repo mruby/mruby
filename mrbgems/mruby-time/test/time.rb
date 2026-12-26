@@ -396,6 +396,9 @@ end
 assert('Time#inspect') do
   assert_match("2013-10-28 16:27:48 [+-][0-9][0-9][0-9][0-9]",
                Time.local(2013,10,28,16,27,48).inspect)
+  assert_equal("2013-10-28 16:27:48.5 UTC", Time.gm(2013,10,28,16,27,48,500000).inspect)
+  assert_equal("2013-10-28 16:27:48.000009 UTC", Time.gm(2013,10,28,16,27,48,9).inspect)
+  assert_match("2013-10-28 16:27:48.12 [+-]*", Time.local(2013,10,28,16,27,48,120000).inspect)
 end
 
 assert('day of week methods') do
