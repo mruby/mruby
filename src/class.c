@@ -4859,6 +4859,14 @@ mrb_mod_const_get(mrb_state *mrb, mrb_value mod)
   mrb_int len = RSTRING_LEN(path);
   mrb_int off = 0;
 
+  if (len >= 2 && ptr[0] == ':' && ptr[1] == ':') {
+    mod = mrb_obj_value(mrb->object_class);
+    off = 2;
+  }
+  if (off == len) {
+    mrb_name_error(mrb, mrb_intern_str(mrb, path), "wrong constant name '%v'", path);
+  }
+
   /* each step's module is held here alone once a hook drops the constant
      that named it: kept on the arena while the next step runs Ruby */
   int ai = mrb_gc_arena_save(mrb);
