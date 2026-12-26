@@ -3448,3 +3448,32 @@ assert('empty double splat to a method with only required arguments') do
   assert_equal [1, {k: 2}], o.two(1, **{k: 2})
   assert_raise(ArgumentError) { o.one(1, **{k: 2}) }
 end
+
+assert('double splat of nil adds nothing') do
+  def splat_nil_rest(*a, **k) = [a, k]
+  def splat_nil_args(*a) = a
+  def splat_nil_opt(a = 1, k: 2) = [a, k]
+  x = nil
+
+  assert_equal [[], {}], splat_nil_rest(**nil)
+  assert_equal [[1], {}], splat_nil_rest(1, **x)
+  assert_equal [[1], {}], splat_nil_rest(*[1], **x)
+  assert_equal [[], {z: 1}], splat_nil_rest(z: 1, **x)
+  assert_equal [[], {z: 1}], splat_nil_rest(**x, z: 1)
+  assert_equal [[], {q: 1}], splat_nil_rest(**x, **{q: 1}, **x)
+  assert_equal [1, 2], splat_nil_opt(**x)
+
+  # no keyword was given, so there is no Hash among the arguments
+  assert_equal [], splat_nil_args(**x)
+  assert_equal [1], splat_nil_args(1, **x)
+
+  h = {a: 1}
+  assert_equal({}, {**x})
+  assert_equal({a: 1, b: 2}, {a: 1, **x, b: 2})
+  copy = {**h, **x}
+  assert_equal h, copy
+  assert_not_same h, copy
+
+  assert_raise(TypeError) { splat_nil_rest(**false) }
+  assert_raise(TypeError) { splat_nil_rest(**1) }
+end
