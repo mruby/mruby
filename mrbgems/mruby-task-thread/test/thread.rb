@@ -282,7 +282,8 @@ end
 
 assert("a thread that ends itself with Thread.exit is swept") do
   t = Thread.new { Thread.exit; :no }
-  Thread.pass                           # runs it to its exit
+  # runs it to its exit; one turn may not be enough on a slow machine
+  Thread.pass until t.__task.status == :DORMANT
   Thread.new { }.join                   # the sweep
   assert_nil t.__task
   assert_equal false, t.status
