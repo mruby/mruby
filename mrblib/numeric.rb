@@ -47,8 +47,9 @@ class Integer
   def downto(num, &block)
     unless block
       return to_enum(:downto, num) {
+        next 0 if num > self
         n = self - num
-        n < 0 ? 0 : n.infinite? ? n : n.floor + 1
+        n.infinite? ? n : n.floor + 1
       }
     end
 
@@ -93,8 +94,9 @@ class Integer
   def upto(num, &block)
     unless block
       return to_enum(:upto, num) {
+        next 0 if num < self
         n = num - self
-        n < 0 ? 0 : n.infinite? ? n : n.floor + 1
+        n.infinite? ? n : n.floor + 1
       }
     end
 
