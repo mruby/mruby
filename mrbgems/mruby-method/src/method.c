@@ -556,6 +556,20 @@ method_parameters(mrb_state *mrb, mrb_value self)
   return mrb_proc_parameters(mrb, proc);
 }
 
+/* the name the method behind an alias was defined with, or 0 when `p` is no
+   alias */
+static mrb_sym
+alias_original_mid(const struct RProc *p)
+{
+  mrb_sym mid = 0;
+
+  while (MRB_PROC_ALIAS_P(p)) {
+    mid = p->body.mid;
+    p = p->upper;
+  }
+  return mid;
+}
+
 /*
  *  call-seq:
  *     method.to_s      -> string
@@ -608,13 +622,8 @@ method_to_s(mrb_state *mrb, mrb_value self)
   }
  finish:;
   if (!mrb_nil_p(proc)) {
-    const struct RProc *p = mrb_proc_ptr(proc);
-    if (MRB_PROC_ALIAS_P(p)) {
-      mrb_sym mid = 0;
-      while (MRB_PROC_ALIAS_P(p)) {
-        mid = p->body.mid;
-        p = p->upper;
-      }
+    mrb_sym mid = alias_original_mid(mrb_proc_ptr(proc));
+    if (mid) {
       mrb_str_cat_lit(mrb, str, "(");
       mrb_str_concat(mrb, str, mrb_symbol_value(mid));
       mrb_str_cat_lit(mrb, str, ")");
@@ -975,6 +984,34 @@ method_name(mrb_state *mrb, mrb_value self)
   return mrb_iv_get(mrb, self, MRB_SYM(_name));
 }
 
+/*
+ *  call-seq:
+ *     method.original_name    -> symbol
+ *
+ *  Returns the name the method was defined with, which for an alias is not
+ *  its own. An alias of a method written in C keeps no trace of it, and
+ *  answers its own name.
+ *
+ *     class C
+ *       def a; end
+ *       alias b a
+ *     end
+ *     C.instance_method(:b).name           #=> :b
+ *     C.instance_method(:b).original_name  #=> :a
+ */
+
+static mrb_value
+method_original_name(mrb_state *mrb, mrb_value self)
+{
+  mrb_value proc = mrb_iv_get(mrb, self, MRB_SYM(_proc));
+
+  if (!mrb_nil_p(proc)) {
+    mrb_sym mid = alias_original_mid(mrb_proc_ptr(proc));
+    if (mid) return mrb_symbol_value(mid);
+  }
+  return method_name(mrb, self);
+}
+
 /* ---------------------------*/
 static const mrb_mt_entry method_ubm_rom_entries[] = {
   MRB_MT_ENTRY(unbound_method_bind,  MRB_SYM(bind), MRB_ARGS_REQ(1)),
@@ -989,6 +1026,7 @@ static const mrb_mt_entry method_ubm_rom_entries[] = {
   MRB_MT_ENTRY(method_bcall,         MRB_SYM(bind_call), MRB_ARGS_REQ(1)|MRB_ARGS_ANY()),
   MRB_MT_ENTRY(method_owner,         MRB_SYM(owner),        MRB_ARGS_NONE()),
   MRB_MT_ENTRY(method_name,          MRB_SYM(name),         MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(method_original_name, MRB_SYM(original_name), MRB_ARGS_NONE()),
 };
 
 static const mrb_mt_entry method_mtd_rom_entries[] = {
@@ -1006,6 +1044,7 @@ static const mrb_mt_entry method_mtd_rom_entries[] = {
   MRB_MT_ENTRY(method_owner,          MRB_SYM(owner),        MRB_ARGS_NONE()),
   MRB_MT_ENTRY(method_receiver,       MRB_SYM(receiver),     MRB_ARGS_NONE()),
   MRB_MT_ENTRY(method_name,           MRB_SYM(name),         MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(method_original_name,  MRB_SYM(original_name), MRB_ARGS_NONE()),
 };
 
 void

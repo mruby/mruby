@@ -525,6 +525,36 @@ assert 'UnboundMethod#bind_call' do
   assert_raise(ArgumentError) { BasicObject.instance_method(:__id__).bind_call nil, opts: 1 }
 end
 
+assert 'Method#original_name and UnboundMethod#original_name' do
+  a = Class.new {
+    def orig; end
+    alias_method :once, :orig
+    alias_method :twice, :once
+  }
+  b = Class.new(a) {
+    alias_method :inherited, :twice
+    define_method(:copied, a.instance_method(:once))
+    define_method(:defined) {}
+  }
+
+  assert_equal :orig, a.instance_method(:orig).original_name
+  assert_equal :orig, a.instance_method(:once).original_name
+  assert_equal :once, a.instance_method(:once).name
+  assert_equal :orig, a.instance_method(:twice).original_name
+  assert_equal :orig, b.instance_method(:inherited).original_name
+  assert_equal :orig, b.instance_method(:copied).original_name
+  assert_equal :defined, b.instance_method(:defined).original_name
+
+  assert_equal :orig, b.new.method(:inherited).original_name
+  assert_equal :orig, b.new.method(:inherited).unbind.original_name
+  assert_equal :orig, a.instance_method(:once).bind(a.new).original_name
+
+  # a method written in C, and one only respond_to_missing? knows
+  assert_equal :upcase, 'a'.method(:upcase).original_name
+  c = Class.new { def respond_to_missing?(*) = true }
+  assert_equal :nothing, c.new.method(:nothing).original_name
+end
+
 assert 'Method#parameters and #arity on aliased methods' do
   # Regression: an alias proc carries the original method's name in body.mid
   # (not an irep), with `upper` pointing at the original proc. Both

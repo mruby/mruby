@@ -32,6 +32,7 @@ end
 ## Method class
 
 - `Method#name`: Returns the name of the method.
+- `Method#original_name`: Returns the name the method was defined with, which for an alias is the name of the method it stands for. An alias of a method written in C answers its own name.
 - `Method#owner`: Returns the class or module that defines the method.
 - `Method#receiver`: Returns the object to which the method is bound.
 - `Method#arity`: Returns an integer indicating the number of arguments accepted by the method. A negative number indicates optional arguments.
@@ -50,6 +51,7 @@ end
 ## UnboundMethod class
 
 - `UnboundMethod#name`: Returns the name of the method.
+- `UnboundMethod#original_name`: Returns the name the method was defined with, which for an alias is the name of the method it stands for. An alias of a method written in C answers its own name.
 - `UnboundMethod#owner`: Returns the class or module that originally defined the method.
 - `UnboundMethod#arity`: Returns an integer indicating the number of arguments accepted by the method. A negative number indicates optional arguments.
 - `UnboundMethod#parameters`: Returns an array of arrays, each describing a parameter (e.g., `[[:req, :foo]]`).
