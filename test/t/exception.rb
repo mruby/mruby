@@ -424,6 +424,43 @@ assert('Method call in rescue') do
   end
 end
 
+assert('the line of a call written over several lines') do
+  skip "backtrace isn't available" unless backtrace_available?
+  # lines from the start of the block to the call that raised
+  at = lambda do |from, &blk|
+    begin
+      blk.call
+    rescue NoMethodError, TypeError => e
+      e.backtrace[0][(__FILE__.size + 1)..-1].to_i - from
+    end
+  end
+  o = Object.new
+  def o.me; self; end
+
+  # the line of the method name, not the one of the last argument
+  assert_equal 1, at.call(__LINE__) {
+    o.no_such_method(
+      1,
+      2
+    )
+  }
+  # and not the one the receiver starts on
+  assert_equal 3, at.call(__LINE__) {
+    o
+      .me
+      .no_such_method
+  }
+  assert_equal 1, at.call(__LINE__) {
+    1 +
+      nil
+  }
+  assert_equal 2, at.call(__LINE__) {
+    x = 1
+    x +=
+      nil
+  }
+end
+
 assert('break value from begin/rescue/ensure in while loop') do
   # https://github.com/mruby/mruby/issues/6927
   side = []
