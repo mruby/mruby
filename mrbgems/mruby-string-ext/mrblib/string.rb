@@ -126,8 +126,7 @@ class String
     # both edges are all digits: succ counts them up, and no Integer is needed,
     # which could be too small for them. The last one is the number of max in
     # the width of self.
-    if len > 0 and maxlen > 0 and
-       self.count("0-9") == len and max.count("0-9") == maxlen
+    if self.__digits? and max.__digits?
       zeros = 0
       zeros += 1 while zeros < maxlen - 1 and max[zeros] == "0"
       last = max[zeros..-1].rjust(len, "0")
@@ -160,6 +159,18 @@ class String
       break if bsiz > maxlen || bsiz == 0
     end
     self
+  end
+
+  # internal: ASCII digits and nothing else? Bytes are read, as the string may
+  # not be valid UTF-8.
+  def __digits?
+    i = size = self.bytesize
+    while i > 0
+      i -= 1
+      byte = self.getbyte(i)
+      return false if byte < 48 or byte > 57
+    end
+    size > 0
   end
 
   # internal: is `str` one of the strings that #upto yields?

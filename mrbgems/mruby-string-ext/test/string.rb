@@ -1403,6 +1403,8 @@ assert('String#upto') do
   assert_upto %w(099 100), "099", "101", true
   assert_upto %w(000), "000", "0"
   assert_upto [], "6", "0005"
+  # not valid as UTF-8
+  assert_upto ["aa\xff"], "aa\xff", "aa\xff"
   # digits past what an Integer holds without mruby-bigint
   n = "9" * 30
   assert_upto [n + "8", n + "9"], n + "8", n + "9"
