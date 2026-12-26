@@ -57,26 +57,49 @@ class Range
   # call-seq:
   #    rng.max                   -> obj
   #    rng.max {|a,b| block }    -> obj
+  #    rng.max(n)                -> an_array
+  #    rng.max(n) {|a,b| block } -> an_array
   #
   # Returns the maximum value in the range, which is its end unless that is
   # excluded, or nil if the range is empty. An excluded end has to be an
   # Integer, with an Integer to begin from, unless it is not a number at all:
   # the elements are then walked, as they are for a block.
   #
+  # With `n`, returns an array of the `n` last elements, the last first. A
+  # block for these needs mruby-enum-ext.
+  #
   #   (10..20).max      #=> 20
   #   (10...20).max     #=> 19
   #   (..20).max        #=> 20
   #   ('a'..'z').max    #=> "z"
   #   ('a'...'z').max   #=> "y"
+  #   (10..20).max(3)   #=> [20, 19, 18]
   #
-  def max(&block)
+  def max(n = nil, &block)
     val = self.begin
     last = self.end
     raise RangeError, "cannot get the maximum of endless range" if last.nil?
 
     if block || (exclude_end? && !(Numeric === last))
       raise RangeError, "cannot get the maximum of beginless range with custom comparison method" if val.nil?
-      return super(&block)
+      return super(&block) if n.nil?
+      return super(n, &block) if block
+    end
+
+    unless n.nil?
+      return last(n).reverse unless Integer === last && (val.nil? || Integer === val)
+      n = Integer.__ensure(n)
+      raise ArgumentError, "negative array size (or size too big)" if n < 0
+      ary = []
+      return ary if n == 0 || (val && (exclude_end? ? val >= last : val > last))
+      last -= 1 if exclude_end?
+      # no step past the last element, which may be the least Integer there is
+      while true
+        ary << last
+        n -= 1
+        return ary if n == 0 || last == val
+        last -= 1
+      end
     end
 
     cmp = val.nil? ? -1 : val <=> last
@@ -94,23 +117,30 @@ class Range
   # call-seq:
   #    rng.min                   -> obj
   #    rng.min {|a,b| block }    -> obj
+  #    rng.min(n)                -> an_array
+  #    rng.min(n) {|a,b| block } -> an_array
   #
   # Returns the minimum value in the range, which is its begin, or nil if the
   # range is empty. The elements are walked for a block alone.
   #
+  # With `n`, returns an array of the `n` first elements. A block for these
+  # needs mruby-enum-ext.
+  #
   #   (10..20).min      #=> 10
   #   (10..).min        #=> 10
   #   ('a'..'z').min    #=> "a"
+  #   (10..20).min(3)   #=> [10, 11, 12]
   #
-  def min(&block)
+  def min(n = nil, &block)
     val = self.begin
     last = self.end
     raise RangeError, "cannot get the minimum of beginless range" if val.nil?
 
     if block
       raise RangeError, "cannot get the minimum of endless range with custom comparison method" if last.nil?
-      return super(&block)
+      return n.nil? ? super(&block) : super(n, &block)
     end
+    return first(n) unless n.nil?
 
     cmp = last.nil? ? -1 : val <=> last
     raise ArgumentError, "comparison of #{val.class} with #{last.class} failed" if cmp.nil?

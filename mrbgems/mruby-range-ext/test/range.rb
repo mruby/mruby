@@ -245,6 +245,58 @@ assert('Range#max and #min of ends that cannot be compared any more') do
   assert_raise(ArgumentError) { range.min }
 end
 
+assert('Range#max and #min with a number') do
+  assert_equal [5, 4], (1..5).max(2)
+  assert_equal [4, 3], (1...5).max(2)
+  assert_equal [2, 1], (1..2).max(5)
+  assert_equal [], (1..5).max(0)
+  assert_equal [], (5..1).max(2)
+  assert_equal [3, 2], (..3).max(2)
+  assert_equal [], (5...5).max(2)
+  assert_equal [5], (5..5).max(2)
+  assert_equal ["bb", "ba"], ("a".."bb").max(2)
+  assert_equal ["d", "c"], ("a"..."e").max(2)
+  assert_equal [1, 2], (1..5).max(2) { |a, b| b <=> a }
+
+  assert_equal [1, 2], (1..5).min(2)
+  assert_equal [1, 2], (1..2).min(5)
+  assert_equal [], (5..1).min(2)
+  assert_equal [1, 2], (1..).min(2)
+  assert_equal ["a", "b"], ("a".."e").min(2)
+  assert_equal [5, 4], (1..5).min(2) { |a, b| b <=> a }
+
+  assert_raise(ArgumentError) { (1..5).max(-1) }
+  assert_raise(ArgumentError) { (1..5).min(-1) }
+  assert_raise(TypeError) { (1..5).max("a") }
+  assert_raise(RangeError) { (1..).max(2) }
+  assert_raise(RangeError) { (..3).max(2) { |a, b| a <=> b } }
+  assert_raise(RangeError) { (..3).min(2) }
+  assert_raise(RangeError) { (1..).min(2) { |a, b| a <=> b } }
+end
+
+assert('Range#max with a number and the least Integer') do
+  # the least mrb_int of 32 and of 64 bits; a step below it overflows in a
+  # build without mruby-bigint, as the second does where mrb_int has 32
+  los = [-0x7fffffff - 1]
+  begin
+    los << los[0] * 0x10000 * 0x10000
+  rescue RangeError
+  end
+  los.each do |lo|
+    assert_equal [lo], (lo..lo).max(2)
+    assert_equal [], (lo...lo).max(2)
+    assert_equal [lo + 1, lo], (lo..lo + 1).max(3)
+  end
+end
+
+assert('Range#max and #min with a number and floats') do
+  skip unless Object.const_defined?(:Float)
+  assert_equal [3, 2], (1..3.5).max(2)
+  assert_equal [1, 2], (1..3.5).min(2)
+  assert_raise(TypeError) { (1.0..3.0).max(2) }
+  assert_raise(TypeError) { (1.0..3.0).min(2) }
+end
+
 assert('Range#minmax') do
   assert_equal [1, 3], (1..3).minmax
   assert_equal [1, 2], (1...3).minmax
