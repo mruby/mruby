@@ -185,8 +185,10 @@ str_concat0(mrb_state *mrb, mrb_value self, mrb_bool binary)
   /* Joined apart from the receiver: it may be among the arguments, and it is
      left as it was when one of them is refused. */
   mrb_value joined = mrb_str_new(mrb, NULL, 0);
+  int ai = mrb_gc_arena_save(mrb);
   for (mrb_int i=0; i<alen; i++) {
     str_concat(mrb, joined, args[i], binary);
+    mrb_gc_arena_restore(mrb, ai);
   }
   str_concat(mrb, self, joined, binary);
   return self;

@@ -256,6 +256,9 @@ assert('String#concat and #append_as_bytes with any number of arguments') do
     assert_raise(TypeError) { s.__send__(m, "b", nil) }
     assert_equal "a", s
 
+    # the character of each Integer is released before the next is made
+    assert_equal "A" * 200, "".dup.__send__(m, *([65] * 200))
+
     assert_raise(FrozenError) { "a".freeze.__send__(m) }
     assert_raise(FrozenError) { "a".freeze.__send__(m, "b", "c") }
   end
