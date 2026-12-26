@@ -3135,8 +3135,11 @@ vm_op_enter(mrb_state *mrb, uint32_t a)
       return VM_RAISE;
     }
   }
-  /* extract first argument array to arguments */
-  else if (len > 1 && argc == 1 && mrb_array_p(argv[0])) {
+  /* extract first argument array to arguments, if it is the only argument.
+     Keywords passed along with it count as another one, and `|a=1, *b|`
+     takes the array as `a`: one optional parameter does not extract it. */
+  else if (len > 1 && (m1 + m2 > 0 || o > 1) && argc == 1 && mrb_array_p(argv[0]) &&
+           (!mrb_hash_p(kdict) || mrb_hash_empty_p(mrb, kdict))) {
     mrb_gc_protect(mrb, argv[0]);
     argc = (int)RARRAY_LEN(argv[0]);
     argv = RARRAY_PTR(argv[0]);
