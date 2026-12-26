@@ -1123,3 +1123,31 @@ assert('Array#==, #eql? and #hash overridden with super') do
     assert_true a.eql?(b)
   end
 end
+
+assert('Array literal with keywords') do
+  h, empty = {z: 1}, {}
+  x = 1
+
+  assert_equal [1, {k: 2}], [1, k: 2]
+  assert_equal [{k: 1, "s" => 2}], [k: 1, "s" => 2]
+  assert_equal [1, {x: 1}], [1, x:]
+  assert_equal [[1, {k: 2}], [{l: 3}]], [[1, k: 2], [l: 3]]
+  assert_equal [1, 2, 3, {k: 4}], [1, *[2, 3], k: 4]
+
+  # a hash made of `**` alone is left out when it is empty
+  assert_equal [1, {z: 1}], [1, **h]
+  assert_equal [1, {k: 2, z: 1}], [1, k: 2, **h]
+  assert_equal [1], [1, **empty]
+  assert_equal [], [**empty, **empty]
+  assert_equal [1, 2], [*[1], 2, **empty]
+
+  ret = Class.new do
+    def two; return 1, k: 2; end
+    def splat(h) = (return 1, **h)
+  end.new
+  assert_equal [1, {k: 2}], ret.two
+  assert_equal [1, {z: 1}], ret.splat(h)
+  assert_equal [1], ret.splat(empty)
+  assert_equal [1, {k: 2}], [0].each { break 1, k: 2 }
+  assert_equal [[1, {k: 2}]], [0].map { next 1, k: 2 }
+end

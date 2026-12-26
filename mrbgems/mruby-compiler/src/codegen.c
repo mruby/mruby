@@ -2199,8 +2199,21 @@ gen_anon_splat(mrc_codegen_scope *s, mrc_sym sym)
   push();
 }
 
+/* Whether a keyword hash is made of `**` alone, and so may come out empty. */
+static mrc_bool
+all_double_splat_p(mrc_node *tree)
+{
+  CAST(keyword_hash);
+  for (size_t i = 0; i < cast->elements.size; i++) {
+    if (nint(cast->elements.nodes[i]) != PM_ASSOC_SPLAT_NODE) return FALSE;
+  }
+  return TRUE;
+}
+
 /* The first `upto` of the arguments, which is all of them for gen_values()
-   below.  An attribute write asks for one fewer: the last of its arguments
+   below.  With a limit of 0 they are the elements of an array, `[1, k: 2]` or
+   `return 1, k: 2`, where the keywords are a hash like any other element; a
+   call passes its keywords on its own, so they are left to the caller.  An attribute write asks for one fewer: the last of its arguments
    is the value being assigned, which it has to hold on to rather than let
    into the array a splat gathers the rest into. */
 static int
@@ -2213,6 +2226,7 @@ gen_values_upto(mrc_codegen_scope *s, mrc_node *tree, int val, int limit, size_t
   int n = 0;
   int first = 1;
   int slimit = GEN_VAL_STACK_MAX;
+  mrc_bool ary = (limit == 0);
 
   if (limit == 0) limit = GEN_LIT_ARY_MAX;
   if (cursp() >= slimit) slimit = INT16_MAX;
@@ -2228,14 +2242,19 @@ gen_values_upto(mrc_codegen_scope *s, mrc_node *tree, int val, int limit, size_t
 
   for (size_t i = 0; i < upto; i++) {
     t = (mrc_node *)cast->arguments.nodes[i];
-    if (nint(t) == PM_KEYWORD_HASH_NODE) break;
+    if (nint(t) == PM_KEYWORD_HASH_NODE && !ary) break;
+    /* `[1, **h]` has no hash in it when h is empty */
+    int is_dsplat = nint(t) == PM_KEYWORD_HASH_NODE && all_double_splat_p(t);
     int is_splat = nint(t) == PM_SPLAT_NODE;
     int is_forwarding = nint(t) == PM_FORWARDING_ARGUMENTS_NODE;
 
-    if (is_splat || is_forwarding || cursp() >= slimit) { /* flush stack */
+    if (is_splat || is_dsplat || is_forwarding || cursp() >= slimit) { /* flush stack */
       pop_n(n);
       if (first) {
-        if (n == 0) {
+        if (n == 0 && is_dsplat) {
+          genop_2(s, OP_ARRAY, cursp(), 0);
+        }
+        else if (n == 0) {
           genop_1(s, OP_LOADNIL, cursp());
         }
         else {
@@ -2265,6 +2284,17 @@ gen_values_upto(mrc_codegen_scope *s, mrc_node *tree, int val, int limit, size_t
       pop(); pop();
       genop_1(s, OP_ARYCAT, cursp());
       push();
+    }
+    else if (is_dsplat) {
+      codegen(s, t, val);
+      gen_move(s, cursp(), cursp()-1, 1);
+      push(); push(); pop(); pop(); /* space for a block */
+      genop_3(s, OP_SEND, cursp(), new_sym(s, MRC_SYM_2(empty_p)), 0);
+      uint32_t skip = genjmp2(s, OP_JMPIF, cursp(), JMPLINK_START, val);
+      pop(); pop();
+      genop_2(s, OP_ARYPUSH, cursp(), 1);
+      push();
+      dispatch(s, skip);
     }
     else if (is_forwarding) {
       /* ARYCAT rest args (*) into the flushed array */
