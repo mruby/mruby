@@ -193,7 +193,7 @@ class String
   ##
   # Call the given block for each byte of `self`.
   def each_byte(&block)
-    return to_enum(:each_byte, &block) unless block
+    return to_enum(:each_byte) { bytesize } unless block
     pos = 0
     while pos < bytesize
       yield(getbyte(pos))

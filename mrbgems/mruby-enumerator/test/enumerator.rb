@@ -732,3 +732,47 @@ assert('Enumerable#chunk, #chunk_while and Enumerator#with_object with values yi
   e.to_enum.with_object(:o) { |x, o| a << [x, o] }
   assert_equal [[[1, 2], :o], [[3, 4], :o]], a
 end
+
+assert("Enumerator#size") do
+  a = [1, 2]
+  e = a.to_enum(:each) { a.size * 10 }
+  a << 3
+  assert_equal 30, e.size
+  assert_equal 30, e.dup.size
+  assert_equal [1, 2, 3], e.to_a
+  assert_equal [[4, 5]], [a.enum_for(:foo, 4, 5) { |*args| args }.size]
+  assert_nil a.enum_for(:foo) { nil }.size
+  assert_nil a.enum_for(:foo, 4) { 1 }.each(5).size
+
+  assert_equal 3, Enumerator.new(3) { |y| y << 1 }.size
+  assert_equal 42, Enumerator.new(-> { 42 }) { |y| y << 1 }.size
+  assert_nil Enumerator.new { |y| y << 1 }.size
+
+  assert_equal 3, a.each.size
+  assert_equal 3, a.each.with_index.size
+  assert_nil Object.new.to_enum(:foo).size
+  assert_nil 5.to_enum(:foo).size
+  assert_nil "abc".to_enum(:foo).size
+end
+
+assert("Enumerator#size of the enumerators of Integer and String") do
+  assert_equal 5, 5.times.size
+  assert_equal 0, -5.times.size
+  assert_equal 3, 5.upto(7).size
+  assert_equal 0, 5.upto(4).size
+  assert_equal 5, 5.downto(1).size
+  assert_equal 0, 5.downto(6).size
+  assert_equal 5, 5.times.with_index.size
+  assert_equal 3, "abc".each_byte.size
+  if Object.const_defined?(:Float)
+    assert_equal Float::INFINITY, 1.upto(Float::INFINITY).size
+    assert_equal Float::INFINITY, 1.downto(-Float::INFINITY).size
+    assert_equal 0, 1.upto(-Float::INFINITY).size
+    assert_equal 0, 1.upto(Float::NAN).size
+    assert_equal 0, 1.downto(Float::NAN).size
+    assert_equal 3, 1.upto(3.5).size
+    assert_equal 4, 5.downto(1.5).size
+    e = 5.downto(1.0000000000000002)
+    assert_equal e.to_a.size, e.size
+  end
+end

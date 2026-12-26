@@ -36,7 +36,7 @@ module Enumerable
   #    a.drop_while {|i| i < 3 }   #=> [3, 4, 5, 0]
 
   def drop_while(&block)
-    return to_enum(:drop_while) unless block
+    return to_enum(:drop_while) { nil } unless block
 
     ary, state = [], false
     self.each do |*val|
@@ -82,7 +82,7 @@ module Enumerable
   #     a.take_while {|i| i < 3 }   #=> [1, 2]
   #
   def take_while(&block)
-    return to_enum(:take_while) unless block
+    return to_enum(:take_while) { nil } unless block
 
     ary = []
     self.each do |*val|
@@ -114,7 +114,12 @@ module Enumerable
     n = Integer.__ensure(n)
     raise ArgumentError, "invalid size" if n <= 0
 
-    return to_enum(:each_cons,n) unless block
+    unless block
+      return to_enum(:each_cons, n) {
+        len = size if respond_to?(:size)
+        Integer === len ? (len < n ? 0 : len - n + 1) : len
+      }
+    end
     ary = []
     n = n.to_i
     self.each do |*val|
@@ -142,7 +147,12 @@ module Enumerable
     n = Integer.__ensure(n)
     raise ArgumentError, "invalid slice size" if n <= 0
 
-    return to_enum(:each_slice,n) unless block
+    unless block
+      return to_enum(:each_slice, n) {
+        len = size if respond_to?(:size)
+        Integer === len ? (len - 1).div(n) + 1 : len
+      }
+    end
     ary = []
     n = n.to_i
     self.each do |*val|
@@ -703,7 +713,19 @@ module Enumerable
   #
 
   def cycle(nv = nil, &block)
-    return to_enum(:cycle, nv) unless block
+    unless block
+      return to_enum(:cycle, nv) {
+        len = size if respond_to?(:size)
+        if len.nil? || len == 0
+          len
+        elsif nv
+          n = Integer.__ensure(nv)
+          n <= 0 ? 0 : len * n
+        elsif Object.const_defined?(:Float)
+          Float::INFINITY
+        end
+      }
+    end
 
     n = nil
 
@@ -750,7 +772,7 @@ module Enumerable
   #
 
   def find_index(val=NONE, &block)
-    return to_enum(:find_index, val) if !block && NONE.equal?(val)
+    return to_enum(:find_index, val) { nil } if !block && NONE.equal?(val)
 
     idx = 0
     if block

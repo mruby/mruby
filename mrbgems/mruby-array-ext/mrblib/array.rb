@@ -315,7 +315,7 @@ class Array
   #  undefined which value is actually picked up at each iteration.
 
   def bsearch(&block)
-    return to_enum(:bsearch) unless block
+    return to_enum(:bsearch) { nil } unless block
 
     if idx = bsearch_index(&block)
       self[idx]
@@ -337,7 +337,7 @@ class Array
   #  element itself. For more details consult the documentation for #bsearch.
 
   def bsearch_index(&block)
-    return to_enum(:bsearch_index) unless block
+    return to_enum(:bsearch_index) { nil } unless block
 
     low = 0
     high = size
@@ -667,7 +667,7 @@ class Array
 
   def __combination(mode, k, &block)
     k = Integer.__ensure(k)
-    return to_enum(mode, k) unless block
+    return to_enum(mode, k) { nil } unless block
 
     case k
     when 0
@@ -740,7 +740,7 @@ class Array
   #    [1, 2, 3, 4].find(->{0}) { |x| x > 10 } #=> 0
   #
   def find(ifnone=nil, &block)
-    return to_enum(:find, ifnone) unless block
+    return to_enum(:find, ifnone) { nil } unless block
 
     idx = 0
     len = self.size
@@ -768,7 +768,7 @@ class Array
   #    [1, 2, 3, 4].rfind(->{0}) { |x| x > 10 } #=> 0
   #
   def rfind(ifnone=nil, &block)
-    return to_enum(:rfind, ifnone) unless block
+    return to_enum(:rfind, ifnone) { nil } unless block
 
     idx = self.size - 1
     while idx >= 0
