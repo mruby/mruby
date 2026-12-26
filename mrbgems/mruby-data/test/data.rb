@@ -18,6 +18,37 @@ assert('Data#==') do
   assert_true cc1 == cc2
 end
 
+assert('Data#hash') do
+  c = Data.define(:m1, :m2)
+  assert_equal c.new(1, "a").hash, c.new(1, "a").hash
+  assert_equal c.new([1, 2], {a: nil}).hash, c.new([1, 2], {a: nil}).hash
+  assert_not_equal c.new(1, 2).hash, c.new(2, 1).hash
+  assert_not_equal c.new(1, 2).hash, Data.define(:m1, :m2).new(1, 2).hash
+
+  empty = Data.define
+  assert_equal empty.new.hash, empty.new.hash
+
+  # a member that leads back to the object
+  a = []
+  d = c.new(a, 1)
+  a << d
+  assert_kind_of Integer, d.hash
+end
+
+assert('Data as a hash key') do
+  c = Data.define(:m1, :m2)
+
+  # a small hash compares its keys with eql?; a larger one goes by their hash
+  [4, 40].each do |n|
+    h = {}
+    n.times {|i| h[c.new(i, "a")] = i}
+    assert_equal 3, h[c.new(3, "a")]
+    assert_nil h[c.new(3, "b")]
+    h[c.new(3, "a")] = :new
+    assert_equal n, h.size
+  end
+end
+
 assert('Data#members') do
   c = Data.define(:m1, :m2)
   assert_equal [:m1, :m2], c.new(1,2).members

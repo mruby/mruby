@@ -71,6 +71,8 @@ Instances of classes created by `Data.define` have several useful methods:
 
 - **`eql?(other)`**: Similar to `==`, checks if `other` is an instance of the same data class and all attribute values are `eql?`.
 
+- **`hash`**: Returns an integer that is the same for two instances that are `eql?`, so that equal instances are the same key in a `Hash`.
+
 - **`to_h`**: Converts the data instance into a hash where keys are the attribute symbols and values are their corresponding values.
 
   ```ruby
