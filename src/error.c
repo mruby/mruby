@@ -144,6 +144,30 @@ mrb_exc_inspect(mrb_state *mrb, mrb_value exc)
   return (mrb_nil_p(mesg)||RSTRING_LEN(mesg)==0) ? cname : mrb_format(mrb, "#<%v: %v>", cname, mesg);
 }
 
+/*
+ * call-seq:
+ *   exception == obj   -> true or false
+ *
+ * Returns true when `obj` is an exception of the same class with the same
+ * message and the same backtrace.
+ */
+static mrb_value
+exc_equal(mrb_state *mrb, mrb_value exc)
+{
+  mrb_value obj = mrb_get_arg1(mrb);
+
+  if (mrb_obj_equal(mrb, exc, obj)) return mrb_true_value();
+  if (!mrb_exception_p(obj) || mrb_obj_class(mrb, exc) != mrb_obj_class(mrb, obj)) {
+    return mrb_false_value();
+  }
+  if (!mrb_equal(mrb, mrb_exc_mesg_get(mrb, mrb_exc_ptr(exc)),
+                      mrb_exc_mesg_get(mrb, mrb_exc_ptr(obj)))) {
+    return mrb_false_value();
+  }
+  return mrb_bool_value(mrb_equal(mrb, mrb_exc_backtrace(mrb, exc),
+                                       mrb_exc_backtrace(mrb, obj)));
+}
+
 mrb_value
 mrb_exc_get_output(mrb_state *mrb, struct RObject *exc)
 {
@@ -1105,6 +1129,7 @@ mrb_check_error(mrb_state *mrb)
 static const mrb_mt_entry exception_rom_entries[] = {
   MRB_MT_ENTRY(exc_exception,     MRB_SYM(exception), MRB_ARGS_OPT(1)),
   MRB_MT_ENTRY(exc_initialize, MRB_SYM(initialize),    MRB_ARGS_OPT(1) | MRB_MT_PRIVATE),
+  MRB_MT_ENTRY(exc_equal,         MRB_OPSYM(eq),        MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(exc_to_s,          MRB_SYM(to_s),        MRB_ARGS_NONE()),
   MRB_MT_ENTRY(exc_to_s,          MRB_SYM(message),     MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_exc_inspect,   MRB_SYM(inspect),     MRB_ARGS_NONE()),
