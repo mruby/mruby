@@ -1101,7 +1101,7 @@ task_create_common(mrb_state *mrb, const struct RProc *proc,
   t->reason = MRB_TASK_REASON_NONE;
   t->name = name;
 
-  mrb_value task_obj = mrb_obj_value(mrb_data_object_alloc(mrb, mrb_class_get(mrb, "Task"),
+  mrb_value task_obj = mrb_obj_value(mrb_data_object_alloc(mrb, mrb->task.task_class,
                                                            t, &mrb_task_type));
   t->self = task_obj;
   mrb_gc_register(mrb, task_obj);
@@ -1728,8 +1728,7 @@ mrb_execute_proc_synchronously(mrb_state *mrb, mrb_value proc_val, mrb_int argc,
   task_init_context(mrb, t, proc);
 
   /* Create wrapper object (not registered with GC as we'll free it manually) */
-  struct RClass *task_class = mrb_class_get(mrb, "Task");
-  mrb_value task_obj = mrb_obj_value(mrb_data_object_alloc(mrb, task_class, t, &mrb_task_type));
+  mrb_value task_obj = mrb_obj_value(mrb_data_object_alloc(mrb, mrb->task.task_class, t, &mrb_task_type));
   t->self = task_obj;
 
   /* 3. Move task from DORMANT to READY */
@@ -2234,6 +2233,11 @@ mrb_mruby_task_gem_init(mrb_state *mrb)
 
   task_class = mrb_define_class_id(mrb, MRB_SYM(Task), mrb->object_class);
   MRB_SET_INSTANCE_TT(task_class, MRB_TT_DATA);
+
+  /* The class of every task made from here. A script can remove the constant
+     that names it, so it is rooted where no script reaches. */
+  mrb->task.task_class = task_class;
+  mrb_gc_register(mrb, mrb_obj_value(task_class));
 
   /* Task::Error - base error class for task synchronization errors */
   mrb_define_class_under_id(mrb, task_class, MRB_SYM(Error), mrb->eStandardError_class);
