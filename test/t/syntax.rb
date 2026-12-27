@@ -126,6 +126,14 @@ assert('super forwards the keyword arguments at their current values') do
   assert_equal [1, {c: 2}], anon.new.rest(a: 1, c: 2)
 end
 
+assert('recursion with rest and keyword parameters') do
+  # used to overflow the arena under MRB_GC_FIXED_ARENA
+  o = Class.new {
+    def foo(n, *a, k: 0); n == 0 ? [a, k] : foo(n - 1, n, k: n); end
+  }.new
+  assert_equal [[1], 1], o.foo(50)
+end
+
 assert('super after an assignment to the rest parameter') do
   # what is passed is `*args` with the value args has then
   base = Class.new { def foo(*a); a; end }

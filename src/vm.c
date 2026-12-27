@@ -4546,6 +4546,8 @@ RETRY_TRY_BLOCK:
 
     CASE(OP_ENTER, W) {
       if (vm_op_enter(mrb, a) == VM_RAISE) goto L_RAISE;
+      /* the arguments are all in registers now */
+      mrb_gc_arena_restore(mrb, ai);
       ci = mrb->c->ci;
       irep = ci->proc->body.irep;
       JUMP;
