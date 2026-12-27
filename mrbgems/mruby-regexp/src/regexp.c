@@ -1758,11 +1758,9 @@ matchdata_length(mrb_state *mrb, mrb_value self)
   return mrb_fixnum_value(md->num_captures);
 }
 
-/*
- * MatchData#named_captures
- */
+/* The named groups of a match in a Hash, under Strings or Symbols. */
 static mrb_value
-matchdata_named_captures(mrb_state *mrb, mrb_value self)
+md_named_hash(mrb_state *mrb, mrb_value self, mrb_bool symbolize)
 {
   mrb_match_data *md = DATA_GET_PTR(mrb, self, &matchdata_type, mrb_match_data);
   if (!md) return mrb_hash_new(mrb);
@@ -1782,10 +1780,53 @@ matchdata_named_captures(mrb_state *mrb, mrb_value self)
   mrb_value result = mrb_hash_new_capa(mrb, pat->num_named);
   int ai = mrb_gc_arena_save(mrb);
   for (uint16_t i = 0; i < pat->num_named; i++) {
-    mrb_value name = mrb_str_new(mrb, pat->named_captures[i].name, pat->named_captures[i].name_len);
-    int group = re_name_to_group(md->captures, md->num_captures, pat,
-                                 pat->named_captures[i].name, pat->named_captures[i].name_len);
-    mrb_hash_set(mrb, result, name, md_nth(mrb, md, group));
+    const char *name = pat->named_captures[i].name;
+    uint32_t len = pat->named_captures[i].name_len;
+    mrb_value key = symbolize ? mrb_symbol_value(mrb_intern(mrb, name, len))
+                              : mrb_str_new(mrb, name, len);
+    int group = re_name_to_group(md->captures, md->num_captures, pat, name, len);
+    mrb_hash_set(mrb, result, key, md_nth(mrb, md, group));
+    mrb_gc_arena_restore(mrb, ai);
+  }
+  return result;
+}
+
+/*
+ * MatchData#named_captures
+ */
+static mrb_value
+matchdata_named_captures(mrb_state *mrb, mrb_value self)
+{
+  return md_named_hash(mrb, self, FALSE);
+}
+
+/*
+ * MatchData#deconstruct_keys(array_of_names_or_nil)
+ *
+ * The named groups for a hash pattern, under Symbols: all of them for nil,
+ * else those asked for, up to the first that the pattern does not name, at
+ * which a match has failed already.
+ */
+static mrb_value
+matchdata_deconstruct_keys(mrb_state *mrb, mrb_value self)
+{
+  mrb_value keys = mrb_get_arg1(mrb);
+
+  if (mrb_nil_p(keys)) return md_named_hash(mrb, self, TRUE);
+  mrb_check_type(mrb, keys, MRB_TT_ARRAY);
+
+  /* looked up as Strings, so that no Symbol is made of a name that was not
+     asked for */
+  mrb_value all = md_named_hash(mrb, self, FALSE);
+  mrb_value result = mrb_hash_new(mrb);
+  int ai = mrb_gc_arena_save(mrb);
+  if (RARRAY_LEN(keys) > mrb_hash_size(mrb, all)) return result;
+  for (mrb_int i = 0; i < RARRAY_LEN(keys); i++) {
+    mrb_value key = RARRAY_PTR(keys)[i];
+    mrb_check_type(mrb, key, MRB_TT_SYMBOL);
+    mrb_value name = mrb_sym_str(mrb, mrb_symbol(key));
+    if (!mrb_hash_key_p(mrb, all, name)) break;
+    mrb_hash_set(mrb, result, key, mrb_hash_get(mrb, all, name));
     mrb_gc_arena_restore(mrb, ai);
   }
   return result;
@@ -4191,6 +4232,7 @@ mrb_mruby_regexp_gem_init(mrb_state *mrb)
   mrb_define_method(mrb, md, "hash", matchdata_hash, MRB_ARGS_NONE());
   mrb_define_method(mrb, md, "[]", matchdata_aref, MRB_ARGS_ARG(1, 1));
   mrb_define_method(mrb, md, "captures", matchdata_captures, MRB_ARGS_NONE());
+  mrb_define_method(mrb, md, "deconstruct", matchdata_captures, MRB_ARGS_NONE());
   mrb_define_method(mrb, md, "to_a", matchdata_to_a, MRB_ARGS_NONE());
   mrb_define_method(mrb, md, "values_at", matchdata_values_at, MRB_ARGS_ANY());
   mrb_define_method(mrb, md, "length", matchdata_length, MRB_ARGS_NONE());
@@ -4205,6 +4247,7 @@ mrb_mruby_regexp_gem_init(mrb_state *mrb)
   mrb_define_method(mrb, md, "__group", matchdata_group, MRB_ARGS_REQ(1));
   mrb_define_method(mrb, md, "__last_group", matchdata_last_group, MRB_ARGS_NONE());
   mrb_define_method(mrb, md, "named_captures", matchdata_named_captures, MRB_ARGS_NONE());
+  mrb_define_method(mrb, md, "deconstruct_keys", matchdata_deconstruct_keys, MRB_ARGS_REQ(1));
   mrb_define_method(mrb, md, "string", matchdata_string, MRB_ARGS_NONE());
   mrb_define_method(mrb, md, "regexp", matchdata_regexp, MRB_ARGS_NONE());
   mrb_define_method(mrb, md, "to_s", matchdata_to_s, MRB_ARGS_NONE());
