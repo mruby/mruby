@@ -640,6 +640,11 @@ assert('Splat without assignment') do
   * = [0]
   a, * = [1, 2]
   assert_equal 1, a
+
+  # nothing else in these blocks takes a register past the values
+  assert_equal 1, Proc.new { b, * = 1, 2, 3; b }.call
+  assert_equal 3, Proc.new { *, b = 1, 2, 3; b }.call
+  assert_equal [1, 4], Proc.new { b, *, c = 1, 2, 3, 4; [b, c] }.call
 end
 
 assert('multiple assignment (rest)') do
