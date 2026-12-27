@@ -139,6 +139,50 @@ assert('super in a block in a define_method body made by another method') do
   assert_equal :base, sub.new.foo
 end
 
+assert('super in a block given to instance_eval') do
+  # the block runs under the singleton class of its receiver, but super goes
+  # up from the class of the method the block is written in
+  base = Class.new do
+    def foo(*a, k: 0, &b); [a, k, b && b.call]; end
+    def self.bar; :base; end
+  end
+  sub = Class.new(base) do
+    def foo(*a, k: 0, &b); instance_eval { super }; end
+    def self.bar; instance_eval { [:sub, super()] }; end
+  end
+  assert_equal [[1, 2], 3, :b], sub.new.foo(1, 2, k: 3) { :b }
+  assert_equal [:sub, :base], sub.bar
+
+  # a block in the block, two levels of it, a lambda that outlives the method
+  assert_equal [[1], 0, nil], Class.new(sub) {
+    def foo(a); instance_eval { [a].map { |x| instance_eval { super(x) } }.first }; end
+  }.new.foo(1)
+  assert_equal [[4], 0, nil], Class.new(sub) {
+    def foo(a); instance_eval { -> { super(a) } }; end
+  }.new.foo(4).call
+
+  # a method made by define_method is where the search ends
+  made = Class.new(base) do
+    def self.foo(name); define_method(name) { |x| instance_eval { super(x) } }; end
+    foo(:foo)
+  end
+  assert_equal [[5], 0, nil], made.new.foo(5)
+
+  # another receiver has to be one the method could be called on
+  other = Class.new(base) do
+    def foo(o); o.instance_eval { super(6) }; end
+  end
+  assert_equal [[6], 0, nil], other.new.foo(other.new)
+  assert_raise(TypeError) { other.new.foo(base.new) }
+
+  asks = Class.new(base) do
+    def foo; instance_eval { defined?(super) }; end
+    def baz; instance_eval { defined?(super) }; end
+  end
+  assert_equal 'super', asks.new.foo
+  assert_nil asks.new.baz
+end
+
 assert('super forwards from a scope that has closed') do
   # A block that outlives its method reads the method's locals through an
   # env moved off the stack when the frame popped, holding exactly the

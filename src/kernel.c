@@ -929,8 +929,8 @@ mrb_f_defined_super(mrb_state *mrb, mrb_value self)
   /* "super" is defined when the caller's method has a super method */
   mrb_callinfo *ci = &mrb->c->ci[-1];
   if (ci < mrb->c->cibase) return mrb_nil_value();
-  mrb_sym mid = ci->mid;
-  struct RClass *tc = mrb_vm_ci_target_class(ci);
+  mrb_sym mid;
+  struct RClass *tc = mrb_vm_super_scope(ci, &mid);
   if (mid != 0 && tc != NULL && tc->super != NULL) {
     struct RClass *c = tc->super;
     mrb_method_t m = mrb_method_search_vm(mrb, &c, mid);

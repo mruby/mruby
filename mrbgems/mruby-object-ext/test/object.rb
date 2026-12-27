@@ -8,6 +8,12 @@ assert('Object#instance_exec') do
   assert_equal 104, k.instance_exec(5) {|x| @secret+x }
 end
 
+assert('super in a block given to Object#instance_exec') do
+  base = Class.new { def foo(n); [:base, n]; end }
+  sub = Class.new(base) { def foo(n); instance_exec(n + 1) { |x| super(x) }; end }
+  assert_equal [:base, 2], sub.new.foo(1)
+end
+
 assert('Object#tap') do
   ret = []
   (1..10)                 .tap {|x| ret << "original: #{x.inspect}"}
