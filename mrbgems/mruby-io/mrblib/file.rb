@@ -189,10 +189,12 @@ class File < IO
   #
   # call-seq:
   #   File.foreach(name) {|line| block }  -> nil
+  #   File.foreach(name, chomp: false) {|line| block }  -> nil
   #   File.foreach(name)                  -> an_enumerator
   #
   # Executes the block for every line in the named I/O port, where lines
-  # are separated by sep.
+  # are separated by sep. With chomp: true each line comes without its
+  # separator.
   #
   #   File.foreach("testfile") {|x| print "GOT ", x }
   #   GOT This is line one
@@ -202,8 +204,11 @@ class File < IO
   #
   def self.foreach(file, *args, **opts)
     if block_given?
+      # handed on only where it is given: a subclass can have an #each or a
+      # #gets of its own that takes no option
+      line_opts = opts.key?(:chomp) ? {chomp: opts.delete(:chomp)} : {}
       self.open(file, **opts) do |f|
-        f.each(*args) {|l| yield l}
+        f.each(*args, **line_opts) {|l| yield l}
       end
     else
       return self.new(file, **opts)

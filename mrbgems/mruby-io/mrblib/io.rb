@@ -187,13 +187,12 @@ class IO
   #   IO.readlines("testfile", chomp: true)  #=> ["This is line one", "This is line two"]
   #
   def self.readlines(path, *args, chomp: false, mode: "r", **opts)
-    lines = nil
     fd = -1
     io = nil
     begin
       fd = IO.sysopen(path, mode)
       io = IO.open(fd, mode, **opts)
-      lines = io.readlines(*args)
+      io.readlines(*args, chomp: chomp)
     ensure
       if io
         io.close
@@ -201,17 +200,6 @@ class IO
         IO._sysclose(fd)
       end
     end
-    if chomp
-      sep = args[0]
-      if sep.is_a?(String)
-        lines.map! { |line| line.chomp(sep) }
-      elsif !args.empty? && sep.nil?
-        # nil reads the whole file as one line; there is no separator
-      else
-        lines.map! { |line| line.chomp }
-      end
-    end
-    lines
   end
 
   #
@@ -336,20 +324,28 @@ class IO
   #   ios.each(sep=$/) {|line| block }         -> ios
   #   ios.each(limit) {|line| block }          -> ios
   #   ios.each(sep,limit) {|line| block }      -> ios
+  #   ios.each(..., chomp: false) {|line| block }  -> ios
   #   ios.each(...)                            -> an_enumerator
   #
   # Executes the block for every line in ios, where lines are separated by sep.
   # ios must be opened for reading. If no block is given, an enumerator is returned instead.
+  # With chomp: true each line comes without its separator.
   #
   #   f = File.new("testfile")
   #   f.each {|line| puts "#{f.lineno}: #{line}" }
   #
   # 15.2.20.5.3
-  def each(*args, &block)
-    return to_enum(:each, *args) unless block
+  def each(*args, **opts, &block)
+    return to_enum(:each, *args, **opts) unless block
 
-    while line = self.gets(*args)
-      block.call(line)
+    if opts.empty?  # `**opts` would make a Hash for each line
+      while line = self.gets(*args)
+        block.call(line)
+      end
+    else
+      while line = self.gets(*args, **opts)
+        block.call(line)
+      end
     end
     self
   end

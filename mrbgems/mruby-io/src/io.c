@@ -3001,17 +3001,48 @@ io_find_index(struct mrb_io *fptr, const char *rs, mrb_int rslen)
   return -1;
 }
 
+/* Takes the separator off the end of a line, and the "\r" of a "\r\n" too
+   where the separator is the newline. */
 static mrb_value
-io_gets_str(mrb_state *mrb, mrb_value io)
+io_chomp_rs(mrb_state *mrb, mrb_value line, mrb_value rs)
+{
+  mrb_int rslen = RSTRING_LEN(rs);
+  mrb_int len = RSTRING_LEN(line) - rslen;
+
+  if (rslen == 1 && RSTRING_PTR(rs)[0] == '\n' &&
+      len > 0 && RSTRING_PTR(line)[len-1] == '\r') {
+    len--;
+  }
+  return mrb_str_resize(mrb, line, len);
+}
+
+/* The arguments of #gets, #readline and #readlines. */
+struct io_gets_args {
+  mrb_value rs;                 /* the separator, or nil for none */
+  mrb_int limit;
+  mrb_bool limit_given;
+  mrb_bool chomp;
+};
+
+static void
+io_get_gets_args(mrb_state *mrb, struct io_gets_args *args)
 {
   mrb_value rs = mrb_nil_value();
   mrb_bool rs_given = FALSE;    /* newline break */
   mrb_int limit = 0;
   mrb_bool limit_given = FALSE; /* no limit */
-  struct mrb_io *fptr = io_get_read_fptr(mrb, io);
-  struct mrb_io_buf *buf = fptr->buf;
+  const mrb_sym kw_names[] = { MRB_SYM(chomp) };
+  mrb_value kw_values[1] = { mrb_undef_value() };
+  const mrb_kwargs kw = { 1, 0, kw_names, kw_values, NULL };
 
-  mrb_get_args(mrb, "|o?i?", &rs, &rs_given, &limit, &limit_given);
+  /* ":" makes a Hash also where no keyword is given, which a #gets for each
+     line of a file has no use for */
+  if (mrb->c->ci->kw) {
+    mrb_get_args(mrb, "|o?i?:", &rs, &rs_given, &limit, &limit_given, &kw);
+  }
+  else {
+    mrb_get_args(mrb, "|o?i?", &rs, &rs_given, &limit, &limit_given);
+  }
 
   if (limit_given == FALSE) {
     if (rs_given) {
@@ -3023,10 +3054,7 @@ io_gets_str(mrb_state *mrb, mrb_value io)
     }
   }
   if (rs_given) {
-    if (mrb_nil_p(rs)) {
-      rs_given = FALSE;
-    }
-    else {
+    if (!mrb_nil_p(rs)) {
       mrb_ensure_string_type(mrb, rs);
       if (RSTRING_LEN(rs) == 0) { /* paragraph mode */
         rs = mrb_str_new_lit(mrb, "\n\n");
@@ -3035,14 +3063,28 @@ io_gets_str(mrb_state *mrb, mrb_value io)
   }
   else {
     rs = mrb_str_new_lit(mrb, "\n");
-    rs_given = TRUE;
   }
 
-  /* from now on rs_given==FALSE means no RS */
+  args->rs = rs;
+  args->limit = limit;
+  args->limit_given = limit_given;
+  args->chomp = !mrb_undef_p(kw_values[0]) && mrb_test(kw_values[0]);
+}
+
+static mrb_value
+io_gets_str(mrb_state *mrb, struct mrb_io *fptr, const struct io_gets_args *args)
+{
+  struct mrb_io_buf *buf = fptr->buf;
+  const mrb_value rs = args->rs;
+  const mrb_bool rs_given = !mrb_nil_p(rs);
+  const mrb_bool limit_given = args->limit_given;
+  mrb_int limit = args->limit;
+  mrb_bool chomp = args->chomp;
+
   io_fill_buf(mrb, fptr);
   if (fptr->eof) return mrb_nil_value();
 
-  if (mrb_nil_p(rs) && !limit_given) {
+  if (!rs_given && !limit_given) {
     return io_read_all(mrb, fptr, mrb_str_new_capa(mrb, MRB_IO_BUF_SIZE));
   }
 
@@ -3065,10 +3107,11 @@ io_gets_str(mrb_state *mrb, mrb_value io)
       if (idx >= 0) {              /* found */
         mrb_int n = idx+rslen;
         if (limit_given && limit < n) {
-          n = limit;
+          n = limit;            /* the separator is not read whole */
+          chomp = FALSE;
         }
         io_buf_cat(mrb, outbuf, buf, n);
-        return outbuf;
+        return chomp ? io_chomp_rs(mrb, outbuf, rs) : outbuf;
       }
     }
     /* A separator of more than one byte can lie across the seam between what
@@ -3105,8 +3148,11 @@ io_gets_str(mrb_state *mrb, mrb_value io)
 static mrb_value
 io_gets(mrb_state *mrb, mrb_value io)
 {
-  mrb_value str = io_gets_str(mrb, io);
-  return io_str_read(io_get_read_fptr(mrb, io), str);
+  struct mrb_io *fptr = io_get_read_fptr(mrb, io);
+  struct io_gets_args args;
+
+  io_get_gets_args(mrb, &args);
+  return io_str_read(fptr, io_gets_str(mrb, fptr, &args));
 }
 
 static mrb_value
@@ -3122,9 +3168,13 @@ io_readline(mrb_state *mrb, mrb_value io)
 static mrb_value
 io_readlines(mrb_state *mrb, mrb_value io)
 {
+  struct mrb_io *fptr = io_get_read_fptr(mrb, io);
+  struct io_gets_args args;
+
+  io_get_gets_args(mrb, &args);
   mrb_value ary = mrb_ary_new(mrb);
   for (;;) {
-    mrb_value line = io_gets(mrb, io);
+    mrb_value line = io_str_read(fptr, io_gets_str(mrb, fptr, &args));
 
     if (mrb_nil_p(line)) return ary;
     mrb_ary_push(mrb, ary, line);
@@ -3282,11 +3332,11 @@ static const mrb_mt_entry io_rom_entries[] = {
   MRB_MT_ENTRY(io_isatty,            MRB_SYM(isatty),        MRB_ARGS_NONE()),
   MRB_MT_ENTRY(io_eof,               MRB_SYM_Q(eof),         MRB_ARGS_NONE()),  /* 15.2.20.5.6 */
   MRB_MT_ENTRY(io_getc,              MRB_SYM(getc),          MRB_ARGS_NONE()),  /* 15.2.20.5.8 */
-  MRB_MT_ENTRY(io_gets,              MRB_SYM(gets), MRB_ARGS_OPT(2)),  /* 15.2.20.5.9 */
+  MRB_MT_ENTRY(io_gets,              MRB_SYM(gets), MRB_ARGS_OPT(2) | MRB_ARGS_KEY(1,0)),  /* 15.2.20.5.9 */
   MRB_MT_ENTRY(io_read,              MRB_SYM(read), MRB_ARGS_OPT(2)),  /* 15.2.20.5.14 */
   MRB_MT_ENTRY(io_readchar,          MRB_SYM(readchar),      MRB_ARGS_NONE()),  /* 15.2.20.5.15 */
-  MRB_MT_ENTRY(io_readline,          MRB_SYM(readline), MRB_ARGS_OPT(2)),  /* 15.2.20.5.16 */
-  MRB_MT_ENTRY(io_readlines,         MRB_SYM(readlines), MRB_ARGS_OPT(2)),  /* 15.2.20.5.17 */
+  MRB_MT_ENTRY(io_readline,          MRB_SYM(readline), MRB_ARGS_OPT(2) | MRB_ARGS_KEY(1,0)),  /* 15.2.20.5.16 */
+  MRB_MT_ENTRY(io_readlines,         MRB_SYM(readlines), MRB_ARGS_OPT(2) | MRB_ARGS_KEY(1,0)),  /* 15.2.20.5.17 */
   MRB_MT_ENTRY(io_binmode,           MRB_SYM(binmode),       MRB_ARGS_NONE()),
   MRB_MT_ENTRY(io_binmode_p,         MRB_SYM_Q(binmode),     MRB_ARGS_NONE()),
   MRB_MT_ENTRY(io_external_encoding, MRB_SYM(external_encoding), MRB_ARGS_NONE()),

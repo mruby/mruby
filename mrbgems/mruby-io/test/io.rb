@@ -545,6 +545,68 @@ assert('IO#readchar', '15.2.20.5.15') do
   end
 end
 
+assert('IO#gets, #readline, #readlines and #each with chomp') do
+  path = "#{$mrbtest_io_wfname}.chomp"
+  File.open(path, "wb") { |f| f.write "a\nb\r\n\nc\r" }
+  begin
+    # a "\r" with no "\n" after it is no part of a separator
+    lines = ["a", "b", "", "c\r"]
+    File.open(path, "rb") do |f|
+      assert_equal lines, Array.new(4) { f.gets(chomp: true) }
+      assert_nil f.gets(chomp: true)
+    end
+    File.open(path, "rb") do |f|
+      assert_equal "a\n", f.gets(chomp: false)
+      assert_equal "b", f.readline(chomp: true)
+      assert_equal ["", "c\r"], f.readlines(chomp: true)
+      assert_raise(EOFError) { f.readline(chomp: true) }
+    end
+    File.open(path, "rb") do |f|
+      got = []
+      assert_same f, f.each(chomp: true) { |line| got << line }
+      assert_equal lines, got
+    end
+    if Object.const_defined?(:Enumerator)
+      File.open(path, "rb") { |f| assert_equal lines, f.each_line(chomp: true).to_a }
+    end
+    got = []
+    File.foreach(path, chomp: true, mode: "rb") { |line| got << line }
+    assert_equal lines, got
+    assert_equal lines, IO.readlines(path, chomp: true, mode: "rb")
+
+    # a #gets that takes no option is not handed one unasked
+    klass = Class.new(File) { def gets(sep="\n"); super(sep); end }
+    got = []
+    klass.foreach(path, mode: "rb") { |line| got << line }
+    assert_equal ["a\n", "b\r\n", "\n", "c\r"], got
+
+    # with a separator, only that is taken off
+    File.open(path, "wb") { |f| f.write "aXYb\r\nXYc" }
+    File.open(path, "rb") do |f|
+      assert_equal ["a", "b\r\n", "c"], f.readlines("XY", chomp: true)
+    end
+    File.open(path, "rb") do |f|
+      assert_equal "aXYb\r\nXYc", f.gets(nil, chomp: true)
+    end
+    # and only when the limit leaves room for the whole of it
+    File.open(path, "rb") do |f|
+      assert_equal "aX", f.gets("XY", 2, chomp: true)
+      assert_equal "Yb", f.gets("\n", 2, chomp: true)
+      assert_equal "", f.gets("\n", 2, chomp: true)
+    end
+    File.open(path, "rb") { |f| assert_equal "a", f.gets("XY", 3, chomp: true) }
+
+    # the "\r" and the "\n" on two sides of a buffer boundary (4096 in io.c)
+    File.open(path, "wb") { |f| f.write "#{"x" * 4095}\r\ny" }
+    File.open(path, "rb") do |f|
+      assert_equal "x" * 4095, f.gets(chomp: true)
+      assert_equal "y", f.gets(chomp: true)
+    end
+  ensure
+    File.delete(path)
+  end
+end
+
 assert('IO.readlines') do
   path = "#{$mrbtest_io_wfname}.readlines"
   File.write(path, "a\nbXc\n\nd")
