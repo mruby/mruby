@@ -157,6 +157,17 @@ assert('pack("H")') do
   assert_pack "H*", "\020", ["10"]
 end
 
+assert('pack("H") with a count past the end of the string') do
+  assert_equal "\x61\x60\0\0", ["616"].pack("H8")
+  assert_equal "\x16\x06\0", ["616"].pack("h5")
+  assert_equal "\x10\0\x20\0", ["1", "2"].pack("H4H4")
+  assert_equal "\0", [""].pack("H")
+  assert_equal "\x60", ["616"].pack("H")
+  assert_equal "\x61\x60", ["616"].pack("H*")
+  # over what was there before X
+  assert_equal "\x01\x10\0", [1, 2, 3, "1"].pack("CCCX2H4")
+end
+
 assert('pack("C")') do
   assert_pack "C*", "\x00\x01\x7F\x80\xFF", [0, 1, 127, 128, 255]
 end

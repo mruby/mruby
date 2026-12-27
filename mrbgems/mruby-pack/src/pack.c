@@ -1047,6 +1047,12 @@ pack_hex(mrb_state *mrb, mrb_value src, mrb_value dst, mrb_int didx, int count, 
     }
   }
 
+  /* a count is the number of digits to write, whatever the string has */
+  if (count != -1) {
+    memset(dptr, 0, output_bytes - (dptr - dptr0));
+    dptr = dptr0 + output_bytes;
+  }
+
   return dptr - dptr0;
 }
 
