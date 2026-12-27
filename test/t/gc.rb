@@ -395,6 +395,29 @@ assert('OP_ENTER keeps the block alive while it lays out a short argument list')
   assert_equal 0, bad
 end
 
+assert('OP_ENTER keeps the block alive while the GC arena grows for it') do
+  # The splat and the keywords go into the arena before the block does, and the
+  # optional parameters lie over the registers the block was passed in.  Only a
+  # build that collects on a realloc can tell, hence MRB_GC_STRESS.
+  def self.opt_rest_key(a = 1, b = 2, c = 3, d = 4, e = 5, *r, k: 0, &blk)
+    [blk, a, e, r, k]
+  end
+  empty = []
+
+  10.times do |room|
+    seen = nil
+    __gc_with_arena_room(room) do
+      seen = opt_rest_key(*empty, k: 6) { :block }
+      nil
+    end
+    # a build with a fixed arena does not call the block
+    next if seen.nil?
+    assert_equal Proc, seen[0].class, "room for #{room}"
+    assert_equal :block, seen[0].call
+    assert_equal [1, 5, [], 6], seen[1..-1]
+  end
+end
+
 assert('OP_ADD does not retain an overflowed Integer in the GC arena') do
   stress
   # The overflow branch promotes to a big integer, so it only exists with

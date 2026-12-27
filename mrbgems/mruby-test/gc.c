@@ -293,6 +293,25 @@ gc_add_region_undersized(mrb_state *mrb, mrb_value self)
   return mrb_int_value(mrb, pages);
 }
 
+/* Call the block with the GC arena full but for `room` slots, so that what it
+   does there has to grow the arena. Growing it is a realloc, which collects
+   under MRB_GC_STRESS, and otherwise when memory has run out. */
+static mrb_value
+gc_with_arena_room(mrb_state *mrb, mrb_value self)
+{
+#ifndef MRB_GC_FIXED_ARENA
+  mrb_int room;
+  mrb_value blk;
+
+  mrb_get_args(mrb, "i&!", &room, &blk);
+  while (mrb->gc.arena_idx + room < mrb->gc.arena_capa) {
+    mrb_gc_protect(mrb, self);
+  }
+  mrb_yield_argv(mrb, blk, 0, NULL);
+#endif
+  return mrb_nil_value();
+}
+
 void
 mrb_init_test_gc(mrb_state *mrb)
 {
@@ -303,5 +322,6 @@ mrb_init_test_gc(mrb_state *mrb)
   mrb_define_method(mrb, o, "__gc_ext_alloc_freed", gc_ext_alloc_freed, MRB_ARGS_NONE());
   mrb_define_method(mrb, o, "__gc_ext_live_bytes", gc_ext_live_bytes, MRB_ARGS_NONE());
   mrb_define_method(mrb, o, "__gc_ext_alloc_make", gc_ext_alloc_make, MRB_ARGS_REQ(1));
+  mrb_define_method(mrb, o, "__gc_with_arena_room", gc_with_arena_room, MRB_ARGS_REQ(1)|MRB_ARGS_BLOCK());
   mrb_define_method(mrb, o, "__gc_adjust_memory_usage_c_invariants", gc_adjust_memory_usage_c_invariants, MRB_ARGS_NONE());
 }
