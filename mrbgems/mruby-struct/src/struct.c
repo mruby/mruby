@@ -624,6 +624,45 @@ mrb_struct_aref(mrb_state *mrb, mrb_value s)
   return struct_aref_int(mrb, s, mrb_as_int(mrb, idx));
 }
 
+/* What Struct#[] gives, or nil where that raises for `idx` naming no member */
+static mrb_value
+struct_lookup(mrb_state *mrb, mrb_value s, mrb_value idx)
+{
+  mrb_int i;
+
+  if (mrb_string_p(idx) || mrb_symbol_p(idx)) {
+    mrb_sym id = mrb_symbol_p(idx) ? mrb_symbol(idx) : mrb_intern_check_str(mrb, idx);
+    i = id ? struct_member_pos(mrb, s, id) : -1;
+  }
+  else {
+    i = mrb_as_int(mrb, idx);
+    if (i < 0) i += num_members(mrb, s);
+  }
+  if (i < 0 || i >= RSTRUCT_LEN(s)) return mrb_nil_value();
+  return RSTRUCT_PTR(s)[i];
+}
+
+/*
+ * call-seq:
+ *   struct.dig(key, ...)              -> object
+ *
+ * Extracts the nested value specified by the sequence of *key*
+ * objects by calling `dig` at each step, returning `nil` if any
+ * intermediate step is `nil`, or if *key* names no member.
+ */
+static mrb_value
+mrb_struct_dig(mrb_state *mrb, mrb_value s)
+{
+  const mrb_value *argv;
+  mrb_int argc;
+
+  mrb_get_args(mrb, "*", &argv, &argc);
+  if (argc == 0) mrb_argnum_error(mrb, 0, 1, -1);
+  mrb_value v = struct_lookup(mrb, s, argv[0]);
+  if (argc == 1 || mrb_nil_p(v)) return v;
+  return mrb_funcall_argv(mrb, v, MRB_SYM(dig), argc-1, argv+1);
+}
+
 static mrb_value
 mrb_struct_aset_sym(mrb_state *mrb, mrb_value s, mrb_sym id, mrb_value val)
 {
@@ -981,6 +1020,7 @@ static const mrb_mt_entry struct_rom_entries[] = {
   MRB_MT_ENTRY(mrb_struct_to_a,       MRB_SYM(to_a),         MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_struct_to_a,       MRB_SYM(values),       MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_struct_to_h,       MRB_SYM(__to_h),       MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(mrb_struct_dig,        MRB_SYM(dig),          MRB_ARGS_REQ(1)|MRB_ARGS_REST()),
   MRB_MT_ENTRY(mrb_struct_to_a,       MRB_SYM(deconstruct),  MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_struct_deconstruct_keys, MRB_SYM(deconstruct_keys), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(mrb_struct_values_at,  MRB_SYM(values_at), MRB_ARGS_ANY()),
