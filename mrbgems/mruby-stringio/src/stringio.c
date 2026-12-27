@@ -443,8 +443,20 @@ stringio_read(mrb_state *mrb, mrb_value self)
   } else {
     mrb_int rest = RSTRING_LEN(string) - ptr->pos;
     if (clen > rest) clen = rest;
-    mrb_str_resize(mrb, rstr, clen);
-    memcpy(RSTRING_PTR(rstr), RSTRING_PTR(string) + ptr->pos, sizeof(char) * clen);
+    if (mrb_obj_equal(mrb, rstr, string)) {
+      /* The buffer read into is the backing string itself: resizing it
+         first can shrink its allocation out from under the bytes at the
+         position, and the copy would read past what is left of it (and
+         overlap what remains). Read a copy out first, as ungetbyte does
+         for the same string. */
+      mrb_value copy = strio_substr(mrb, self, ptr->pos, clen);
+      mrb_str_resize(mrb, rstr, clen);
+      memcpy(RSTRING_PTR(rstr), RSTRING_PTR(copy), sizeof(char) * clen);
+    }
+    else {
+      mrb_str_resize(mrb, rstr, clen);
+      memcpy(RSTRING_PTR(rstr), RSTRING_PTR(string) + ptr->pos, sizeof(char) * clen);
+    }
   }
   ptr->pos += RSTRING_LEN(rstr);
   return rstr;
@@ -868,6 +880,10 @@ stringio_eof_p(mrb_state *mrb, mrb_value self)
 {
   mrb_value string = stringio_iv_get(string);
   struct StringIO *ptr = StringIO(self);
+  /* StringIO.open lets go of the string when its block ends, and a stream
+     that escaped the block has nothing left to read: it is at its end,
+     rather than a length to read off the nil it holds. */
+  if (mrb_nil_p(string)) return mrb_true_value();
   return (RSTRING_LEN(string) <= ptr->pos) ? mrb_true_value() : mrb_false_value();
 }
 
