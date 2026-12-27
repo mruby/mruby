@@ -719,28 +719,24 @@ mrb_bug(mrb_state *mrb, const char *mesg)
   exit(EXIT_FAILURE);
 }
 
+/* The exception `raise exc, mesg` raises: what `exception` answers, which an
+   exception class, an exception and anything else that can stand for one
+   have.  An undef `mesg` is one that was not given. */
 mrb_value
 mrb_make_exception(mrb_state *mrb, mrb_value exc, mrb_value mesg)
 {
-  mrb_int n = 1;
+  mrb_int n = mrb_undef_p(mesg) ? 0 : 1;
 
-  if (mrb_nil_p(mesg)) {
-    n = 0;
+  if (n == 0 && mrb_exception_p(exc) &&
+      mrb_func_basic_p(mrb, exc, MRB_SYM(exception), exc_exception)) {
+    return exc;
   }
-  if (mrb_class_p(exc)) {
-    exc = mrb_funcall_argv(mrb, exc, MRB_SYM(new), n, &mesg);
-  }
-  else if (mrb_exception_p(exc)) {
-    if (n > 0) {
-      exc = mrb_obj_clone(mrb, exc);
-      mrb_exc_mesg_set(mrb, mrb_exc_ptr(exc), mesg);
-    }
-  }
-  else {
+  if (!mrb_respond_to(mrb, exc, MRB_SYM(exception))) {
     mrb_raise(mrb, E_TYPE_ERROR, "exception class/object expected");
   }
-  if (mrb_type(exc) != MRB_TT_EXCEPTION) {
-    mrb_raise(mrb, E_EXCEPTION, "exception object expected");
+  exc = mrb_funcall_argv(mrb, exc, MRB_SYM(exception), n, &mesg);
+  if (!mrb_exception_p(exc)) {
+    mrb_raise(mrb, E_TYPE_ERROR, "exception object expected");
   }
   return exc;
 }

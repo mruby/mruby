@@ -1182,3 +1182,49 @@ assert('rescue => attribute or element') do
   begin; raise 'splat'; rescue TypeError; rescue => h[*[:b]]; end
   assert_equal ['element', 'splat'], h.values.map(&:message)
 end
+
+assert('raise calls exception') do
+  raised = ->(*args) do
+    begin
+      raise(*args)
+    rescue Exception => e
+      [e.class, e.message]
+    end
+  end
+
+  # an object that is not an exception
+  o = Object.new
+  def o.exception(*args) ArgumentError.new("from #{args.inspect}"); end
+  assert_equal [ArgumentError, 'from []'], raised.(o)
+  assert_equal [ArgumentError, 'from ["m"]'], raised.(o, 'm')
+  assert_equal [ArgumentError, 'from [nil]'], raised.(o, nil)
+
+  # a class and an instance that override it
+  c = Class.new(StandardError) do
+    def self.exception(*args) ArgumentError.new("class #{args.inspect}"); end
+    def exception(*args) ArgumentError.new("object #{args.inspect}"); end
+  end
+  assert_equal [ArgumentError, 'class []'], raised.(c)
+  assert_equal [ArgumentError, 'class ["m"]'], raised.(c, 'm')
+  assert_equal [ArgumentError, 'object []'], raised.(c.new)
+  assert_equal [ArgumentError, 'object ["m"]'], raised.(c.new, 'm')
+
+  # the exception itself without a message, a copy with one
+  e = RuntimeError.new('a')
+  assert_same e, (begin; raise e; rescue => x; x; end)
+  copy = (begin; raise e, 'b'; rescue => x; x; end)
+  assert_not_same e, copy
+  assert_equal ['a', 'b'], [e.message, copy.message]
+  # nil is a message that was given
+  assert_equal [RuntimeError, 'RuntimeError'], raised.(e, nil)
+end
+
+assert('raise with what is not an exception') do
+  [Object, Class, Module.new, Object.new, 1, nil].each do |x|
+    assert_raise_with_message(TypeError, 'exception class/object expected') { raise x }
+    assert_raise_with_message(TypeError, 'exception class/object expected') { raise x, 'm' }
+  end
+  o = Object.new
+  def o.exception(*) 1; end
+  assert_raise_with_message(TypeError, 'exception object expected') { raise o }
+end
