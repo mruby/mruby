@@ -332,6 +332,9 @@ mrb_data_s_def(mrb_state *mrb, mrb_value klass)
   mrb_ary_ptr(rest)->c = NULL; /* hide from ObjectSpace.each_object */
   for (mrb_int i=0; i<argc; i++) {
     mrb_sym id = mrb_obj_to_sym(mrb, RARRAY_PTR(rest)[i]);
+    if (mrb_sym_writer_p(mrb, id)) {
+      mrb_raisef(mrb, E_ARGUMENT_ERROR, "invalid data member: %n", id);
+    }
     mrb_ary_set(mrb, rest, i, mrb_symbol_value(id));
   }
   /* check member duplication */

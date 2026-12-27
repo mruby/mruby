@@ -716,3 +716,13 @@ assert('a Struct accessor takes a keyword as an argument') do
   assert_equal({k: 1}, s.__send__(:a=, k: 1))
   assert_equal({k: 1}, s.a)
 end
+
+assert('Struct.new refuses the name of a writer') do
+  [:a=, :A=, :_1=, :"@a=", :"@@a=", :"$a=", :"a?=", :"a!=", "\u00e9=".to_sym].each do |name|
+    assert_raise_with_message(ArgumentError, "invalid struct member: #{name}") { Struct.new(:b, name) }
+  end
+  # not the name of one
+  [:a?, :a!, :[]=, :"1a=", :"a==", :"a b=", :"a-="].each do |name|
+    assert_equal [name], Struct.new(name).members
+  end
+end
