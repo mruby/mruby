@@ -342,6 +342,27 @@ mrb_vm_ci_target_class(const mrb_callinfo *ci)
   return CI_TARGET_CLASS(ci);
 }
 
+/* The class and the name a `super` written in the frame goes up from.  They
+   are those of the method around it, and the frame of a block has them too,
+   unless the block was given others to run under: `instance_eval` gives a
+   singleton class, and `instance_exec` its own name as well.  So they are
+   read off the envs the blocks close over, up to the method. */
+struct RClass*
+mrb_vm_super_scope(const mrb_callinfo *ci, mrb_sym *mid)
+{
+  const struct RProc *p = ci->proc;
+  struct RClass *c = CI_TARGET_CLASS(ci);
+
+  *mid = ci->mid;
+  while (p && !MRB_PROC_SCOPE_P(p) && MRB_PROC_ENV_P(p)) {
+    const struct REnv *e = MRB_PROC_ENV(p);
+    c = e->c;
+    *mid = e->mid;
+    p = p->upper;
+  }
+  return c;
+}
+
 void
 mrb_vm_ci_target_class_set(mrb_callinfo *ci, struct RClass *tc)
 {
@@ -2989,7 +3010,9 @@ vm_op_argary(mrb_state *mrb, uint32_t a, uint16_t b)
   mrb_int lv = (b>>0)&0xf;
   mrb_value *stack;
 
-  if (ci->mid == 0 || CI_TARGET_CLASS(ci) == NULL) {
+  mrb_sym mid;
+  struct RClass *c = mrb_vm_super_scope(ci, &mid);
+  if (mid == 0 || c == NULL) {
   L_NOSUPER:
     mrb_exc_set(mrb, mrb_exc_new_lit(mrb, E_NOMETHOD_ERROR, "super called outside of method"));
     return VM_RAISE;
@@ -4258,7 +4281,7 @@ RETRY_TRY_BLOCK:
 
       ci = cipush(mrb, a, CINFO_DIRECT, NULL, NULL, BLK_PTR(blk), 0, c);
       recv = regs[0];
-      ci->u.target_class = (insn == OP_SUPER) ? CI_TARGET_CLASS(ci - 1)->super : mrb_class(mrb, recv);
+      ci->u.target_class = (insn == OP_SUPER) ? mrb_vm_super_scope(ci - 1, &mid)->super : mrb_class(mrb, recv);
 #ifdef MRB_USE_REFINEMENTS
       /* A refined name is looked up as the calling frame's scope sees it.
          `super` in a refined method passes over the refinement it is in. */
@@ -4267,7 +4290,7 @@ RETRY_TRY_BLOCK:
         if (scope) {
           struct RClass *exclude = NULL;
           if (insn == OP_SUPER) {
-            struct RClass *cur = CI_TARGET_CLASS(ci - 1);
+            struct RClass *cur = mrb_vm_super_scope(ci - 1, &mid);
             if (MRB_CLASS_REFINEMENT_P(cur)) exclude = cur;
           }
           m = mrb_vm_find_refined_method(mrb, scope, ci->u.target_class, &ci->u.target_class, mid, exclude);
@@ -4467,9 +4490,8 @@ RETRY_TRY_BLOCK:
 
     CASE(OP_SUPER, BB) {
       mrb_value recv;
-      struct RClass* target_class = CI_TARGET_CLASS(ci);
+      struct RClass* target_class = mrb_vm_super_scope(ci, &mid);
 
-      mid = ci->mid;
       if (mid == 0 || !target_class) {
         RAISE_LIT(mrb, E_NOMETHOD_ERROR, "super called outside of method");
       }

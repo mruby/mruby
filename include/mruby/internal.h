@@ -1099,6 +1099,7 @@ mrb_shape_lookup(mrb_state *mrb, mrb_iv_shape *shape, mrb_sym sym)
 #define MRB_CI_GIVEN_CLASS_P(ci) MRB_FLAG_CHECK((ci)->vis, 4)
 #define MRB_CI_SET_GIVEN_CLASS(ci) MRB_FLAG_ON((ci)->vis, 4)
 void mrb_vm_ci_inherit_visibility(mrb_state *mrb, const struct RProc *p);
+struct RClass *mrb_vm_super_scope(const mrb_callinfo *ci, mrb_sym *mid);
 mrb_int mrb_ci_bidx(mrb_callinfo *ci);
 mrb_int mrb_ci_nregs(mrb_callinfo *ci);
 mrb_value mrb_exec_irep(mrb_state *mrb, mrb_value self, const struct RProc *p);
