@@ -509,7 +509,7 @@ b.tr_s!('x', 'y')      #=> nil
 Builds a set of characters from the `other_str` parameter(s). Returns a new string where runs of the same character that occur in this set are replaced by a single character. If no arguments are given, all runs of identical characters are replaced.
 
 ```ruby
-str.squeeze([other_str])    #=> new_str
+str.squeeze([other_str]*)   #=> new_str
 ```
 
 Example:
@@ -525,7 +525,7 @@ Example:
 Squeezes `str` in place, returning either `str`, or `nil` if no changes were made.
 
 ```ruby
-str.squeeze!([other_str])   #=> str or nil
+str.squeeze!([other_str]*)  #=> str or nil
 ```
 
 Example:
@@ -540,10 +540,10 @@ b.squeeze!                 #=> nil
 
 ### `String#delete`
 
-Returns a copy of `str` without the characters that `other_str` selects. The `other_str` parameter is a selector like the one for `String#count`. Unlike CRuby, this method accepts only one selector.
+Returns a copy of `str` with all characters in the intersection of its arguments removed. Arguments are selectors like for `String#count`.
 
 ```ruby
-str.delete(other_str)      #=> new_str
+str.delete([other_str]+)    #=> new_str
 ```
 
 Example:
@@ -551,6 +551,7 @@ Example:
 ```ruby
 "hello".delete "l"         #=> "heo"
 "hello".delete "aeiou"     #=> "hll"
+"hello".delete "a-z", "^l" #=> "ll" (deletes letters, but not 'l')
 ```
 
 ### `String#delete!`
@@ -558,7 +559,7 @@ Example:
 Performs a `delete` operation in place, returning `str`, or `nil` if `str` was not modified.
 
 ```ruby
-str.delete!(other_str)     #=> str or nil
+str.delete!([other_str]+)   #=> str or nil
 ```
 
 Example:
@@ -573,16 +574,17 @@ b.delete!("xyz")           #=> nil
 
 ### `String#count`
 
-The `other_str` parameter defines the set of characters to count in `str`. Unlike CRuby, this method accepts only one set.
+Each `other_str` parameter defines a set of characters to count. The intersection of these sets defines the characters to count in `str`.
 
 ```ruby
-str.count(other_str)   #=> integer
+str.count([other_str]+)   #=> integer
 ```
 
 Example:
 
 ```ruby
 "hello world".count("lo")            #=> 5
+"hello world".count("lo", "o")       #=> 2 (only 'o' is in both sets)
 "hello world".count("h")             #=> 1
 "hello world".count("a-e")           #=> 2 (chars 'e' and 'd')
 "hello world".count("^l")            #=> 8 (all chars except 'l')

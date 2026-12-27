@@ -420,6 +420,43 @@ tr_matches(const struct tr_pattern *pat, mrb_int ch)
   return tr_find_character(pat, ch) >= 0;
 }
 
+/* The character sets given to String#count, #delete and #squeeze. A character
+ * matches when it is in all of them, so with no set every character does. */
+struct tr_sets {
+  struct tr_pattern one, *pats;
+  mrb_int len;
+};
+
+static void
+tr_parse_sets(mrb_state *mrb, struct tr_sets *sets, const mrb_value *args, mrb_int len)
+{
+  sets->pats = &sets->one;
+  sets->len = len;
+  if (len <= 1) {
+    if (len == 1) sets->one = tr_parse_pattern(mrb, mrb_ensure_string_type(mrb, args[0]), TRUE);
+    return;
+  }
+  sets->pats = (struct tr_pattern*)mrb_temp_alloc(mrb, sizeof(struct tr_pattern) * len);
+  /* keeps the ranges of every set alive with one arena slot */
+  mrb_value ranges = mrb_ary_new_capa(mrb, len);
+  int ai = mrb_gc_arena_save(mrb);
+  for (mrb_int i = 0; i < len; i++) {
+    sets->pats[i] = tr_parse_pattern(mrb, mrb_ensure_string_type(mrb, args[i]), TRUE);
+    mrb_ary_push(mrb, ranges, sets->pats[i].ranges);
+    mrb_gc_arena_restore(mrb, ai);
+  }
+}
+
+static mrb_bool
+tr_sets_match(const struct tr_sets *sets, mrb_int ch)
+{
+  if (sets->len == 1) return tr_matches(&sets->one, ch);
+  for (mrb_int i = 0; i < sets->len; i++) {
+    if (!tr_matches(&sets->pats[i], ch)) return FALSE;
+  }
+  return TRUE;
+}
+
 static mrb_int
 tr_get_character(const struct tr_pattern *pat, mrb_int index)
 {
@@ -598,13 +635,12 @@ str_tr_s_bang(mrb_state *mrb, mrb_value str)
 }
 
 static mrb_bool
-str_filter(mrb_state *mrb, mrb_value str, mrb_value v_pat, mrb_bool squeeze)
+str_filter(mrb_state *mrb, mrb_value str, const mrb_value *args, mrb_int len, mrb_bool squeeze)
 {
   mrb_check_frozen(mrb, mrb_str_ptr(str));
   tr_validate(mrb, str);
-  mrb_bool has_pattern = !mrb_nil_p(v_pat);
-  struct tr_pattern pat;
-  if (has_pattern) pat = tr_parse_pattern(mrb, v_pat, TRUE);
+  struct tr_sets sets;
+  tr_parse_sets(mrb, &sets, args, len);
   mrb_value result = mrb_str_new(mrb, NULL, 0);
   RSTR_ENC_COPY(mrb_str_ptr(result), mrb_str_ptr(str));
   mrb_bool changed = FALSE;
@@ -613,7 +649,7 @@ str_filter(mrb_state *mrb, mrb_value str, mrb_value v_pat, mrb_bool squeeze)
   while (p < end) {
     const char *start = p;
     mrb_int ch = tr_next(&p, end, RSTR_BINARY_P(mrb_str_ptr(str)));
-    mrb_bool matches = !has_pattern || tr_matches(&pat, ch);
+    mrb_bool matches = tr_sets_match(&sets, ch);
     if (matches && (!squeeze || ch == last)) changed = TRUE;
     else mrb_str_cat(mrb, result, start, p - start);
     last = ch;
@@ -622,15 +658,9 @@ str_filter(mrb_state *mrb, mrb_value str, mrb_value v_pat, mrb_bool squeeze)
   return changed;
 }
 
-static mrb_bool
-str_squeeze(mrb_state *mrb, mrb_value str, mrb_value v_pat)
-{
-  return str_filter(mrb, str, v_pat, TRUE);
-}
-
 /*
  * call-seq:
- *   str.squeeze([other_str])    -> new_str
+ *   str.squeeze([other_str]*)    -> new_str
  *
  * Builds a set of characters from the other_str
  * parameter(s) using the procedure described for String#count. Returns a
@@ -645,17 +675,18 @@ str_squeeze(mrb_state *mrb, mrb_value str, mrb_value v_pat)
 static mrb_value
 str_squeeze_m(mrb_state *mrb, mrb_value str)
 {
-  mrb_value pat = mrb_nil_value();
+  const mrb_value *args;
+  mrb_int len;
 
-  mrb_get_args(mrb, "|S", &pat);
+  mrb_get_args(mrb, "*!", &args, &len);
   mrb_value dup = mrb_str_dup(mrb, str);
-  str_squeeze(mrb, dup, pat);
+  str_filter(mrb, dup, args, len, TRUE);
   return dup;
 }
 
 /*
  * call-seq:
- *   str.squeeze!([other_str])   -> str or nil
+ *   str.squeeze!([other_str]*)   -> str or nil
  *
  * Squeezes str in place, returning either str, or nil if no
  * changes were made.
@@ -663,30 +694,34 @@ str_squeeze_m(mrb_state *mrb, mrb_value str)
 static mrb_value
 str_squeeze_bang(mrb_state *mrb, mrb_value str)
 {
-  mrb_value pat = mrb_nil_value();
+  const mrb_value *args;
+  mrb_int len;
 
-  mrb_get_args(mrb, "|S", &pat);
-  if (str_squeeze(mrb, str, pat)) {
+  mrb_get_args(mrb, "*!", &args, &len);
+  if (str_filter(mrb, str, args, len, TRUE)) {
     return str;
   }
   return mrb_nil_value();
 }
 
-static mrb_bool
-str_delete(mrb_state *mrb, mrb_value str, mrb_value v_pat)
+/* The arguments of a method that takes one character set or more */
+static mrb_int
+tr_get_sets(mrb_state *mrb, const mrb_value **args)
 {
-  return str_filter(mrb, str, v_pat, FALSE);
+  mrb_int len;
+  mrb_get_args(mrb, "*!", args, &len);
+  if (len == 0) mrb_argnum_error(mrb, 0, 1, -1);
+  return len;
 }
 
 /* Internal helper for String#delete - returns new string with pattern characters removed */
 static mrb_value
 str_delete_m(mrb_state *mrb, mrb_value str)
 {
-  mrb_value pat;
-
-  mrb_get_args(mrb, "S", &pat);
+  const mrb_value *args;
+  mrb_int len = tr_get_sets(mrb, &args);
   mrb_value dup = mrb_str_dup(mrb, str);
-  str_delete(mrb, dup, pat);
+  str_filter(mrb, dup, args, len, FALSE);
   return dup;
 }
 
@@ -694,10 +729,9 @@ str_delete_m(mrb_state *mrb, mrb_value str)
 static mrb_value
 str_delete_bang(mrb_state *mrb, mrb_value str)
 {
-  mrb_value pat;
-
-  mrb_get_args(mrb, "S", &pat);
-  if (str_delete(mrb, str, pat)) {
+  const mrb_value *args;
+  mrb_int len = tr_get_sets(mrb, &args);
+  if (str_filter(mrb, str, args, len, FALSE)) {
     return str;
   }
   return mrb_nil_value();
@@ -705,10 +739,10 @@ str_delete_bang(mrb_state *mrb, mrb_value str)
 
 /*
  * call_seq:
- *   str.count(other_str)   -> integer
+ *   str.count([other_str]+)   -> integer
  *
- * The other_str parameter defines the set of characters to count in str.
- * Unlike CRuby, this method accepts only one set.  An other_str that
+ * Each other_str parameter defines a set of characters to count in str.  The
+ * intersection of these sets defines the characters to count.  An other_str that
  * starts with a caret ^ is negated.  The sequence c1-c2 means all
  * characters between c1 and c2.  The backslash character \ can be used to
  * escape ^ or - and is otherwise ignored unless it appears at the end of a
@@ -717,15 +751,16 @@ str_delete_bang(mrb_state *mrb, mrb_value str)
 static mrb_value
 str_count(mrb_state *mrb, mrb_value str)
 {
-  mrb_value v_pat;
-  mrb_get_args(mrb, "S", &v_pat);
+  const mrb_value *args;
+  mrb_int len = tr_get_sets(mrb, &args);
   tr_validate(mrb, str);
-  struct tr_pattern pat = tr_parse_pattern(mrb, v_pat, TRUE);
+  struct tr_sets sets;
+  tr_parse_sets(mrb, &sets, args, len);
   const char *p = RSTRING_PTR(str), *end = p + RSTRING_LEN(str);
   mrb_int count = 0;
   while (p < end) {
     mrb_int ch = tr_next(&p, end, RSTR_BINARY_P(mrb_str_ptr(str)));
-    if (tr_matches(&pat, ch)) count++;
+    if (tr_sets_match(&sets, ch)) count++;
   }
   return mrb_fixnum_value(count);
 }
@@ -2601,7 +2636,7 @@ static const mrb_mt_entry string_ext_rom_entries[] = {
   MRB_MT_ENTRY(str_concat_m,        MRB_OPSYM(lshift),        MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(str_concat_m,        MRB_SYM(concat),          MRB_ARGS_REST()),
   MRB_MT_ENTRY(str_append_as_bytes, MRB_SYM(append_as_bytes), MRB_ARGS_REST()),
-  MRB_MT_ENTRY(str_count,           MRB_SYM(count),           MRB_ARGS_REQ(1)),
+  MRB_MT_ENTRY(str_count,           MRB_SYM(count),           MRB_ARGS_REQ(1)|MRB_ARGS_REST()),
   MRB_MT_ENTRY(str_sum,             MRB_SYM(sum),             MRB_ARGS_OPT(1)),
   MRB_MT_ENTRY(str_tr_m,            MRB_SYM(tr),              MRB_ARGS_REQ(2)),
   MRB_MT_ENTRY(str_partition,       MRB_SYM(partition),       MRB_ARGS_REQ(1)),
@@ -2611,10 +2646,10 @@ static const mrb_mt_entry string_ext_rom_entries[] = {
   MRB_MT_ENTRY(str_tr_bang,         MRB_SYM_B(tr),            MRB_ARGS_REQ(2)),
   MRB_MT_ENTRY(str_tr_s,            MRB_SYM(tr_s),            MRB_ARGS_REQ(2)),
   MRB_MT_ENTRY(str_tr_s_bang,       MRB_SYM_B(tr_s),          MRB_ARGS_REQ(2)),
-  MRB_MT_ENTRY(str_squeeze_m,       MRB_SYM(squeeze),         MRB_ARGS_OPT(1)),
-  MRB_MT_ENTRY(str_squeeze_bang,    MRB_SYM_B(squeeze),       MRB_ARGS_OPT(1)),
-  MRB_MT_ENTRY(str_delete_m,        MRB_SYM(delete),          MRB_ARGS_REQ(1)),
-  MRB_MT_ENTRY(str_delete_bang,     MRB_SYM_B(delete),        MRB_ARGS_REQ(1)),
+  MRB_MT_ENTRY(str_squeeze_m,       MRB_SYM(squeeze),         MRB_ARGS_REST()),
+  MRB_MT_ENTRY(str_squeeze_bang,    MRB_SYM_B(squeeze),       MRB_ARGS_REST()),
+  MRB_MT_ENTRY(str_delete_m,        MRB_SYM(delete),          MRB_ARGS_REQ(1)|MRB_ARGS_REST()),
+  MRB_MT_ENTRY(str_delete_bang,     MRB_SYM_B(delete),        MRB_ARGS_REQ(1)|MRB_ARGS_REST()),
   MRB_MT_ENTRY(str_start_with,      MRB_SYM_Q(start_with),    MRB_ARGS_REST()),
   MRB_MT_ENTRY(str_end_with,        MRB_SYM_Q(end_with),      MRB_ARGS_REST()),
   MRB_MT_ENTRY(str_hex,             MRB_SYM(hex),             MRB_ARGS_NONE()),
