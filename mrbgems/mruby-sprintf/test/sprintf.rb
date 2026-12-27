@@ -189,6 +189,23 @@ assert("String#% %d") do
   assert_equal("10000",  "%4d" % 10000)
 end
 
+assert("String#% %f, %e and %g of a string") do
+  skip unless Object.const_defined?(:Float)
+  assert_equal "1.50", "%.2f" % "1.5"
+  assert_equal "-2.000000", "%f" % " -2 "
+  assert_equal "10.5", "%g" % "1_0.5"
+  assert_equal "1.500000e+00|+3", "%e|%+G" % ["1.5", "3"]
+  assert_equal "     1.5", "%*.*f" % [8, 1, "1.5"]
+  assert_equal "1.5", "%<a>.1f" % {a: "1.5"}
+
+  # what is not a number is refused, not read up to where it stops being one
+  ["", "abc", "1.5x", "1__0"].each do |s|
+    assert_raise(ArgumentError) { "%f" % s }
+  end
+  assert_raise(TypeError) { "%f" % nil }
+  assert_raise(TypeError) { "%f" % :a }
+end
+
 assert("String#% invalid format") do
   assert_raise ArgumentError do
     "%?" % ""
