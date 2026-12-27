@@ -2449,6 +2449,28 @@ mrb_prepend_module(mrb_state *mrb, struct RClass *c, struct RClass *m)
   }
 }
 
+/* The arguments of include, prepend and extend: one module at least, each
+ * checked before any of them takes effect */
+static mrb_int
+get_module_args(mrb_state *mrb, mrb_value **argv, const char *verb)
+{
+  mrb_int argc;
+
+  mrb_get_args(mrb, "*", argv, &argc);
+  if (argc == 0) mrb_argnum_error(mrb, 0, 1, -1);
+  for (mrb_int i = 0; i < argc; i++) {
+    mrb_check_type(mrb, (*argv)[i], MRB_TT_MODULE);
+#ifdef MRB_USE_REFINEMENTS
+    if (MRB_CLASS_REFINEMENT_P(mrb_class_ptr((*argv)[i]))) {
+      mrb_raisef(mrb, E_TYPE_ERROR, "Cannot %s refinement", verb);
+    }
+#else
+    (void)verb;
+#endif
+  }
+  return argc;
+}
+
 /*
  *  call-seq:
  *     mod.prepend(module, ...) -> self
@@ -2494,15 +2516,13 @@ static mrb_value
 mrb_mod_prepend(mrb_state *mrb, mrb_value mod)
 {
   struct RClass *c = mrb_class_ptr(mod);
-  mrb_int argc;
   mrb_value *argv;
   mrb_sym prepended = MRB_SYM(prepended);
   mrb_sym prepend_features = MRB_SYM(prepend_features);
 
-  mrb_get_args(mrb, "*", &argv, &argc);
+  mrb_int argc = get_module_args(mrb, &argv, "prepend");
   while (argc--) {
     mrb_value m = argv[argc];
-    mrb_check_type(mrb, m, MRB_TT_MODULE);
     if (mrb_func_basic_p(mrb, m, prepend_features, mrb_mod_prepend_features)) {
       mrb_prepend_module(mrb, c, mrb_class_ptr(m));
     }
@@ -2548,15 +2568,13 @@ static mrb_value
 mrb_mod_include(mrb_state *mrb, mrb_value mod)
 {
   struct RClass *c = mrb_class_ptr(mod);
-  mrb_int argc;
   mrb_value *argv;
   mrb_sym included = MRB_SYM(included);
   mrb_sym append_features = MRB_SYM(append_features);
 
-  mrb_get_args(mrb, "*", &argv, &argc);
+  mrb_int argc = get_module_args(mrb, &argv, "include");
   while (argc--) {
     mrb_value m = argv[argc];
-    mrb_check_type(mrb, m, MRB_TT_MODULE);
     if (mrb_func_basic_p(mrb, m, append_features, mrb_mod_append_features)) {
       mrb_include_module(mrb, c, mrb_class_ptr(m));
     }
@@ -2623,17 +2641,15 @@ mrb_mod_extend_object(mrb_state *mrb, mrb_value mod)
 mrb_value
 mrb_obj_extend(mrb_state *mrb, mrb_value obj)
 {
-  mrb_int argc;
   mrb_value *argv;
   mrb_sym extended = MRB_SYM(extended);
   mrb_sym extend_object = MRB_SYM(extend_object);
 
-  mrb_get_args(mrb, "*", &argv, &argc);
+  mrb_int argc = get_module_args(mrb, &argv, "extend object with");
 
   mrb_value cc = mrb_singleton_class(mrb, obj);
   while (argc--) {
     mrb_value mod = argv[argc];
-    mrb_check_type(mrb, mod, MRB_TT_MODULE);
     if (mrb_func_basic_p(mrb, mod, extend_object, mrb_mod_extend_object)) {
       mrb_include_module(mrb, mrb_class_ptr(cc), mrb_class_ptr(mod));
     }
@@ -5764,7 +5780,7 @@ static const mrb_mt_entry mod_rom_entries[] = {
   MRB_MT_ENTRY(mrb_mod_extend_object,   MRB_SYM(extend_object),    MRB_ARGS_REQ(1) | MRB_MT_PRIVATE),
   MRB_MT_ENTRY(mrb_mod_append_features, MRB_SYM(append_features),  MRB_ARGS_REQ(1) | MRB_MT_PRIVATE),
   MRB_MT_ENTRY(mrb_mod_prepend_features, MRB_SYM(prepend_features), MRB_ARGS_REQ(1) | MRB_MT_PRIVATE),
-  MRB_MT_ENTRY(mrb_mod_include,         MRB_SYM(include),          MRB_ARGS_ANY()),                    /* 15.2.2.4.27 */
+  MRB_MT_ENTRY(mrb_mod_include,         MRB_SYM(include),          MRB_ARGS_REQ(1)|MRB_ARGS_REST()),  /* 15.2.2.4.27 */
   MRB_MT_ENTRY(mrb_mod_include_p,       MRB_SYM_Q(include),        MRB_ARGS_REQ(1)),                   /* 15.2.2.4.28 */
   MRB_MT_ENTRY(mrb_do_nothing,          MRB_SYM(included),         MRB_ARGS_REQ(1) | MRB_MT_PRIVATE),  /* 15.2.2.4.29 */
   MRB_MT_ENTRY(mrb_mod_initialize,      MRB_SYM(initialize),       MRB_ARGS_NONE() | MRB_MT_PRIVATE),  /* 15.2.2.4.31 */
@@ -5775,7 +5791,7 @@ static const mrb_mt_entry mod_rom_entries[] = {
   MRB_MT_ENTRY(mrb_do_nothing,          MRB_SYM(method_undefined), MRB_ARGS_REQ(1) | MRB_MT_PRIVATE),
   MRB_MT_ENTRY(mrb_mod_module_eval,     MRB_SYM(module_eval),      MRB_ARGS_ANY()),                    /* 15.2.2.4.35 */
   MRB_MT_ENTRY(mrb_mod_module_function, MRB_SYM(module_function),  MRB_ARGS_ANY() | MRB_MT_PRIVATE),
-  MRB_MT_ENTRY(mrb_mod_prepend,         MRB_SYM(prepend),          MRB_ARGS_ANY()),
+  MRB_MT_ENTRY(mrb_mod_prepend,         MRB_SYM(prepend),          MRB_ARGS_REQ(1)|MRB_ARGS_REST()),
   MRB_MT_ENTRY(mrb_do_nothing,          MRB_SYM(prepended),        MRB_ARGS_REQ(1) | MRB_MT_PRIVATE),
   MRB_MT_ENTRY(mrb_mod_private,         MRB_SYM(private),          MRB_ARGS_ANY() | MRB_MT_PRIVATE),   /* 15.2.2.4.36 */
   MRB_MT_ENTRY(mrb_mod_private_class_method, MRB_SYM(private_class_method), MRB_ARGS_ANY()),

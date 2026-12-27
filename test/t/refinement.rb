@@ -360,6 +360,12 @@ assert('Refinement: cannot be included, prepended or extended') do
   assert_raise(TypeError) { Module.new { include r } }
   assert_raise(TypeError) { Class.new { prepend r } }
   assert_raise(TypeError) { Object.new.extend(r) }
+  c = Class.new
+  [:include, :prepend, :extend].each do |name|
+    assert_raise(TypeError) { c.__send__(name, r, Comparable) }
+  end
+  assert_false c.include?(Comparable)
+  assert_false Comparable === c
   assert_raise(TypeError) { r.instance_eval { include Comparable } }
   assert_raise(TypeError) { r.instance_eval { prepend Comparable } }
 end

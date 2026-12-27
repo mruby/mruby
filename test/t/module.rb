@@ -559,6 +559,22 @@ assert('Kernel#extend calls extend_object') do
   assert_equal :ext, o.hi
 end
 
+assert('include, prepend and extend check all their arguments first') do
+  m = Module.new
+  [:include, :prepend, :extend].each do |name|
+    c = Class.new
+    assert_raise(ArgumentError) { c.__send__(name) }
+    # none takes effect when one is refused
+    [[1, m], [m, 1], [String, m], [nil, m]].each do |args|
+      assert_raise(TypeError) { c.__send__(name, *args) }
+      assert_false c.include?(m)
+      assert_false m === c
+    end
+    assert_same c, c.__send__(name, m, Module.new)
+  end
+  assert_raise(ArgumentError) { :sym.extend }
+end
+
 assert('Module#include?', '15.2.2.4.28') do
   module Test4IncludeP
   end
