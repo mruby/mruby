@@ -703,6 +703,33 @@ assert('String character patterns with binary bytes') do
   assert_equal "\xFF".b, "\xFF\xFF".b.squeeze
 end
 
+assert('String#tr, #delete and #squeeze of a long string') do
+  [126, 127, 128, 129, 130, 1000].each do |n|
+    s = 'ab' * n
+    assert_equal 'xb' * n, s.tr('a', 'x')
+    assert_equal 'xx' * n, s.tr('a-b', 'x')
+    assert_equal 'x', s.tr_s('a-b', 'x')
+    assert_equal 'b' * n, s.delete('a')
+    assert_equal '', s.delete('a-b')
+    assert_equal 'ab' * n, s.squeeze
+    assert_equal 'ab' * n, ('aab' * n).squeeze
+    assert_equal 'ab' * n, s
+  end
+
+  # one that shares its bytes with another string is not written to
+  s = 'a--b' * 100
+  t = s[4..-1]
+  assert_same t, t.delete!('-')
+  assert_equal 'ab' * 99, t
+  t = s[4..-1]
+  assert_same t, t.squeeze!
+  assert_equal 'a-b' * 99, t
+  t = s.dup
+  assert_same t, t.tr!('-', '+')
+  assert_equal 'a++b' * 100, t
+  assert_equal 'a--b' * 100, s
+end
+
 if UTF8STRING
   assert('String#tr translates Unicode characters and ranges') do
     assert_equal '１２３', '123'.tr('123', '１２３')
@@ -716,6 +743,8 @@ if UTF8STRING
     assert_equal '日あ日', '1あ2'.tr('^あ', '日')
     assert_equal 'あ', '日あ本'.tr('日本', '')
     assert_equal '😀😁😂', '123'.tr('1-3', '😀-😂')
+    assert_equal 'いあ' * 100, ('aあ' * 100).tr('a', 'い')
+    assert_equal 'aい' * 100, ('aあ' * 100).tr('あ', 'い')
     assert_equal '123', '😀😁😂'.tr('😀-😂', '1-3')
     s = '123'
     copy = s.dup
@@ -742,6 +771,7 @@ if UTF8STRING
 
   assert('String#delete, #count and #squeeze use Unicode character sets') do
     assert_equal '日語', '日本語'.delete('本')
+    assert_equal '日語' * 100, ('日本語' * 100).delete('本')
     assert_equal '日本', '日本abc'.delete('^日本')
     assert_equal 'あい', 'ああいい'.squeeze
     assert_equal 4, '日本日本'.count('日本')
