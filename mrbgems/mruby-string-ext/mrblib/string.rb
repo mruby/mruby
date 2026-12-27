@@ -5,10 +5,11 @@ class String
   # `self`.
   def each_char(&block)
     return to_enum(:each_char) { size } unless block
+    str = byteslice(0, bytesize)  # the block may change self
     pos = 0
-    while pos < self.size
-      block.call(self[pos])
-      pos += 1
+    while char = str.__char_at(pos)
+      pos += char.bytesize
+      yield char
     end
     self
   end
