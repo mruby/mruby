@@ -68,6 +68,40 @@ assert('Time.gm', '15.2.19.6.2') do
   assert_operator(   0, :eql?, t.usec)
 end
 
+assert('Time.gm, .local and .new keep the fraction of a second') do
+  skip unless Object.const_defined?(:Float)
+  [:gm, :local, :new].each do |m|
+    t = Time.__send__(m, 2024, 1, 2, 3, 4, 5.25)
+    assert_equal [5, 250_000_000], [t.sec, t.nsec]
+    # the microseconds stand for the fraction when they are given
+    t = Time.__send__(m, 2024, 1, 2, 3, 4, 5.25, 7.5)
+    assert_equal [5, 7_500], [t.sec, t.nsec]
+    assert_equal 0, Time.__send__(m, 2024, 1, 2, 3, 4, 5.25, 0).nsec
+  end
+
+  assert_equal(-0.5, Time.gm(1969, 12, 31, 23, 59, 59.5).to_f)
+  assert_raise(ArgumentError) { Time.gm(2024, 1, 1, 0, 0, -0.5) }
+  assert_raise(ArgumentError) { Time.gm(2024, 1, 1, 0, 0, 0, -0.5) }
+  assert_raise(ArgumentError) { Time.gm(2024, 1, 1, 0, 0, 61.5) }
+  assert_raise(RangeError) { Time.gm(2024, 1, 1, 0, 0, Float::INFINITY) }
+end
+
+assert('Time.gm keeps the fraction of a Rational second') do
+  t = Time.gm(2024, 1, 2, 3, 4, Rational(11, 2))
+  assert_equal [5, 500_000_000], [t.sec, t.nsec]
+  assert_equal 7_500, Time.gm(2024, 1, 2, 3, 4, 5, Rational(15, 2)).nsec
+  assert_raise(ArgumentError) { Time.gm(2024, 1, 1, 0, 0, Rational(-1, 2)) }
+  # the nanoseconds fit mrb_int where the numerator times 10**9 does not
+  assert_equal 700_000_000, Time.gm(2024, 1, 1, 0, 0, Rational(7, 10)).nsec
+end
+
+assert('Time#initialize refused leaves the time as it was') do
+  t = Time.gm(2024, 1, 2)
+  assert_raise(TypeError) { t.__send__(:initialize, 2024, 1, 1, 0, 0, nil) }
+  assert_raise(ArgumentError) { t.__send__(:initialize, 2024, 13) }
+  assert_equal 2, t.day
+end
+
 assert('Time.gm refuses microseconds outside a second') do
   assert_equal(999_999, Time.gm(2024, 1, 1, 0, 0, 0, 999_999).usec)
   assert_raise(ArgumentError) { Time.gm(2024, 1, 1, 0, 0, 0, 1_000_000) }

@@ -29,6 +29,7 @@
 #define USECS_PER_SEC             1000000L
 #define USECS_PER_SEC_F           1.0e6
 #define NSECS_PER_USEC            1000L
+#define NSECS_PER_SEC             1000000000L
 #define SECS_PER_MIN              60
 #define MINS_PER_HOUR             60
 #define HOURS_PER_DAY             24
@@ -675,12 +676,60 @@ time_at_m(mrb_state *mrb, mrb_value self)
   return time_make(mrb, mrb_class_ptr(self), sec, usec, MRB_TIMEZONE_LOCAL);
 }
 
+/*
+ * Splits a number of seconds or microseconds. Returns the integer part, and
+ * sets `nsec` to the rest in nanoseconds, `unit` being how many of them make
+ * one, a power of 10. Digits below a nanosecond are cut off, as in CRuby.
+ */
+static mrb_int
+time_split_fraction(mrb_state *mrb, mrb_value num, mrb_int unit, mrb_int *nsec)
+{
+  *nsec = 0;
+#ifndef MRB_NO_FLOAT
+  if (mrb_float_p(num)) {
+    double f = (double)mrb_float(num);
+    double whole = floor(f);
+    mrb_int n = mrb_as_int(mrb, mrb_float_value(mrb, (mrb_float)whole));
+    *nsec = (mrb_int)((f - whole) * (double)unit);
+    return n;
+  }
+#endif
+  mrb_int n = mrb_as_int(mrb, num);
+#ifdef MRB_USE_RATIONAL
+  if (mrb_type(num) == MRB_TT_RATIONAL) {
+    /* A digit at a time: the numerator times `unit` may not fit mrb_int
+       where the nanoseconds do. */
+    mrb_value rest = mrb_num_sub(mrb, num, mrb_int_value(mrb, n));
+    for (; unit > 1; unit /= 10) {
+      rest = mrb_num_mul(mrb, rest, mrb_fixnum_value(10));
+      mrb_int digit = mrb_as_int(mrb, rest);
+      rest = mrb_num_sub(mrb, rest, mrb_fixnum_value(digit));
+      *nsec = *nsec * 10 + digit;
+    }
+  }
+#endif
+  return n;
+}
+
 static struct mrb_time*
 time_mktime(mrb_state *mrb, mrb_int ayear, mrb_int amonth, mrb_int aday,
-  mrb_int ahour, mrb_int amin, mrb_int asec, mrb_int ausec,
+  mrb_int ahour, mrb_int amin, mrb_value sec, mrb_value usec,
   enum mrb_timezone timezone)
 {
   struct tm nowtime = { 0 };
+  mrb_int sec_nsec, usec_nsec;
+  mrb_int asec = time_split_fraction(mrb, sec, NSECS_PER_SEC, &sec_nsec);
+  mrb_int ausec = 0;
+
+  /* Microseconds stand for the fraction of the second when both are given,
+     as in CRuby. */
+  if (!mrb_undef_p(usec)) {
+    ausec = time_split_fraction(mrb, usec, NSECS_PER_USEC, &usec_nsec);
+    if (sec_nsec > 0) sec_nsec = 0;
+  }
+  else {
+    usec_nsec = 0;
+  }
 
 #if MRB_INT_MAX > INT_MAX
 #define OUTINT(x) (((MRB_TIME_T_UINT ? 0 : INT_MIN) > (x)) || (x) > INT_MAX - TM_YEAR_BASE)
@@ -710,7 +759,8 @@ time_mktime(mrb_state *mrb, mrb_int ayear, mrb_int amonth, mrb_int aday,
       (ahour == HOURS_PER_DAY && (amin > 0 || asec > 0)) || /* Allow 24:00:00 */
       amin    < 0 || amin    > (MINS_PER_HOUR -1) ||
       asec    < 0 || asec    > SECS_PER_MIN || /* tm_sec can be 60 for leap seconds */
-      ausec   < 0 || ausec   >= USECS_PER_SEC)
+      ausec   < 0 || ausec   >= USECS_PER_SEC ||
+      sec_nsec < 0 || usec_nsec < 0) /* a Rational above -1 */
     mrb_raise(mrb, E_ARGUMENT_ERROR, "argument out of range");
 
   nowtime.tm_year  = (int)ayear;
@@ -749,7 +799,7 @@ time_mktime(mrb_state *mrb, mrb_int ayear, mrb_int amonth, mrb_int aday,
     /* Original time was valid epoch-1, keep nowsecs = -1 */
   }
 
-  return time_alloc_time(mrb, nowsecs, ausec * NSECS_PER_USEC, timezone);
+  return time_alloc_time(mrb, nowsecs, ausec * NSECS_PER_USEC + sec_nsec + usec_nsec, timezone);
 }
 
 /*
@@ -764,13 +814,15 @@ time_mktime(mrb_state *mrb, mrb_int ayear, mrb_int amonth, mrb_int aday,
  *   Time.gm(2023, 12, 25)            #=> 2023-12-25 00:00:00 UTC
  *   Time.gm(2023, 12, 25, 10, 30)    #=> 2023-12-25 10:30:00 UTC
  *   Time.utc(2023, 12, 25, 10, 30, 45) #=> 2023-12-25 10:30:45 UTC
+ *   Time.utc(2023, 12, 25, 10, 30, 45.5) #=> 2023-12-25 10:30:45.5 UTC
  */
 static mrb_value
 time_gm(mrb_state *mrb, mrb_value self)
 {
-  mrb_int ayear = 0, amonth = 1, aday = 1, ahour = 0, amin = 0, asec = 0, ausec = 0;
+  mrb_int ayear = 0, amonth = 1, aday = 1, ahour = 0, amin = 0;
+  mrb_value asec = mrb_fixnum_value(0), ausec = mrb_undef_value();
 
-  mrb_get_args(mrb, "i|iiiiii",
+  mrb_get_args(mrb, "i|iiiioo",
                 &ayear, &amonth, &aday, &ahour, &amin, &asec, &ausec);
   return time_wrap(mrb, mrb_class_ptr(self),
           time_mktime(mrb, ayear, amonth, aday, ahour, amin, asec, ausec, MRB_TIMEZONE_UTC));
@@ -794,9 +846,10 @@ time_gm(mrb_state *mrb, mrb_value self)
 static mrb_value
 time_local(mrb_state *mrb, mrb_value self)
 {
-  mrb_int ayear = 0, amonth = 1, aday = 1, ahour = 0, amin = 0, asec = 0, ausec = 0;
+  mrb_int ayear = 0, amonth = 1, aday = 1, ahour = 0, amin = 0;
+  mrb_value asec = mrb_fixnum_value(0), ausec = mrb_undef_value();
 
-  mrb_get_args(mrb, "i|iiiiii",
+  mrb_get_args(mrb, "i|iiiioo",
                 &ayear, &amonth, &aday, &ahour, &amin, &asec, &ausec);
   return time_wrap(mrb, mrb_class_ptr(self),
           time_mktime(mrb, ayear, amonth, aday, ahour, amin, asec, ausec, MRB_TIMEZONE_LOCAL));
@@ -1252,17 +1305,12 @@ time_hour(mrb_state *mrb, mrb_value self)
 static mrb_value
 time_init(mrb_state *mrb, mrb_value self)
 {
-  mrb_int ayear = 0, amonth = 1, aday = 1, ahour = 0,
-  amin = 0, asec = 0, ausec = 0;
+  mrb_int ayear = 0, amonth = 1, aday = 1, ahour = 0, amin = 0;
+  mrb_value asec = mrb_fixnum_value(0), ausec = mrb_undef_value();
 
-  mrb_int n = mrb_get_args(mrb, "|iiiiiii", /* year, month, day, hour, minute, second, microsecond (all optional) */
+  mrb_int n = mrb_get_args(mrb, "|iiiiioo", /* year, month, day, hour, minute, second, microsecond (all optional) */
                            &ayear, &amonth, &aday, &ahour, &amin, &asec, &ausec);
-  struct mrb_time *tm = (struct mrb_time*)DATA_PTR(self);
-
-  if (tm) { /* If Time object is being re-initialized (e.g. time_obj.send(:initialize, ...)) */
-    mrb_free(mrb, tm); /* Free existing data */
-  }
-  mrb_data_init(self, NULL, &time_type); /* Prepare for new data */
+  struct mrb_time *tm;
 
   if (n == 0) { /* Time.new (no arguments) */
     tm = current_mrb_time(mrb); /* Get current time */
@@ -1271,6 +1319,9 @@ time_init(mrb_state *mrb, mrb_value self)
     /* Create time from specified components in local timezone */
     tm = time_mktime(mrb, ayear, amonth, aday, ahour, amin, asec, ausec, MRB_TIMEZONE_LOCAL);
   }
+  /* If Time object is being re-initialized (e.g. time_obj.send(:initialize, ...)),
+     free the existing data; it stays when an argument above is refused. */
+  mrb_free(mrb, DATA_PTR(self));
   mrb_data_init(self, tm, &time_type); /* Attach the new mrb_time struct to the mruby object */
   return self;
 }

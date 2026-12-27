@@ -30,7 +30,7 @@ You can create `Time` objects in several ways:
   t2 = Time.at(1678886400.5)   # Seconds with microseconds
   ```
 
-- **`Time.local(year, month, day, hour, min, sec, usec)`** (or **`Time.mktime`**): Creates a `Time` object from the given components in the local timezone. Arguments beyond `year` are optional and default to minimum values (e.g., month 1, day 1, hour 0, etc.).
+- **`Time.local(year, month, day, hour, min, sec, usec)`** (or **`Time.mktime`**): Creates a `Time` object from the given components in the local timezone. Arguments beyond `year` are optional and default to minimum values (e.g., month 1, day 1, hour 0, etc.). `sec` and `usec` may have a fraction; that of `sec` is not used when `usec` is given.
 
   ```ruby
   t = Time.local(2023, 3, 15, 12, 30, 0) # March 15, 2023, 12:30:00 local time
