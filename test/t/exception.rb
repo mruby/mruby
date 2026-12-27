@@ -374,10 +374,33 @@ assert('Exception 19') do
   assert_equal [true, true], Class4Exception19.new.a
 end
 
+assert('Exception#message and #inspect with to_s overridden') do
+  c = Class.new(StandardError) do
+    def to_s; "<#{super}>"; end
+  end
+  assert_equal "<a>", c.new("a").message
+  assert_include c.new("a").inspect, ": <a>>"
+  begin
+    raise c, "b"
+  rescue => e
+    assert_equal "<b>", e.message
+  end
+
+  empty = Class.new(StandardError) { def to_s; ""; end }
+  assert_equal "", empty.new("a").message
+  assert_equal empty.to_s, empty.new("a").inspect
+
+  # message is overridden apart from to_s
+  d = Class.new(StandardError) { def message; "m"; end }
+  assert_equal "a", d.new("a").to_s
+  assert_include d.new("a").inspect, ": a>"
+end
+
 assert('Exception#inspect') do
   assert_equal "Exception", Exception.new.inspect
   assert_equal "Exception", Exception.new("").inspect
   assert_equal "#<Exception: error!>", Exception.new("error!").inspect
+  assert_equal '#<Exception:"a\nb\"">', Exception.new("a\nb\"").inspect
 end
 
 assert('Exception#backtrace') do
