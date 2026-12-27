@@ -409,7 +409,15 @@ assert("Set#intersect?") do
   set = Set[3,4,5]
 
   assert_raise(ArgumentError) { set.intersect?(3) }
-  assert_raise(ArgumentError) { set.intersect?([2,4,6]) }
+  assert_raise(ArgumentError) { set.intersect?(nil) }
+
+  assert_true set.intersect?([2,4,6])
+  assert_true set.intersect?(5..9)
+  assert_true set.intersect?(1..)
+  assert_true Set[[1,2]].intersect?({1=>2})
+  assert_false set.intersect?([])
+  assert_false set.intersect?([2,6])
+  assert_false set.intersect?({3=>4})
 
   assert_true set.intersect?(set)
   assert_true set.intersect?(Set[2,4])
@@ -429,7 +437,12 @@ assert("Set#disjoint?") do
   set = Set[3,4,5]
 
   assert_raise(ArgumentError) { set.disjoint?(3) }
-  assert_raise(ArgumentError) { set.disjoint?([2,4,6]) }
+  assert_raise(ArgumentError) { set.disjoint?(nil) }
+
+  assert_false set.disjoint?([2,4,6])
+  assert_false set.disjoint?(5..9)
+  assert_true set.disjoint?([])
+  assert_true set.disjoint?([2,6])
 
   assert_true(set.disjoint?(Set[]))
   assert_true(set.disjoint?(Set[0,2]))

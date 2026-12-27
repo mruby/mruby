@@ -1068,18 +1068,17 @@ set_proper_subset_p(mrb_state *mrb, mrb_value self)
 }
 
 /*
- * call-seq:
- *   set.intersect?(other) -> true or false
- *
- * Returns true if the set and the given set have at least one element in common.
+ * Core implementation of Set-to-Set intersect?
+ * Returns nil if the argument is not a Set
  */
 static mrb_value
-set_intersect_p(mrb_state *mrb, mrb_value self)
+set_core_intersect(mrb_state *mrb, mrb_value self)
 {
   mrb_value other = mrb_get_arg1(mrb);
 
-  /* Check if other is a Set */
-  set_check_type(mrb, other);
+  if (!set_is_set(other)) {
+    return mrb_nil_value();
+  }
 
   kset_t *self_set = set_get_kset(mrb, self);
   kset_t *other_set = set_get_kset(mrb, other);
@@ -1111,19 +1110,6 @@ set_intersect_p(mrb_state *mrb, mrb_value self)
   }
 
   return mrb_false_value(); /* No common elements found */
-}
-
-/*
- * call-seq:
- *   set.disjoint?(other) -> true or false
- *
- * Returns true if the set and the given set have no elements in common.
- */
-static mrb_value
-set_disjoint_p(mrb_state *mrb, mrb_value self)
-{
-  mrb_value result = set_intersect_p(mrb, self);
-  return mrb_bool_value(!mrb_test(result));
 }
 
 /*
@@ -1703,6 +1689,7 @@ static const mrb_mt_entry set_rom_entries[] = {
   MRB_MT_ENTRY(set_core_union,        MRB_SYM(__union), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(set_core_difference,   MRB_SYM(__difference), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(set_core_intersection, MRB_SYM(__intersection), MRB_ARGS_REQ(1)),
+  MRB_MT_ENTRY(set_core_intersect,    MRB_SYM(__intersect), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(set_core_xor,          MRB_SYM(__xor), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(set_equal,             MRB_OPSYM(eq), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(set_hash_m,            MRB_SYM(hash),           MRB_ARGS_NONE()),
@@ -1725,8 +1712,6 @@ static const mrb_mt_entry set_rom_entries[] = {
   MRB_MT_ENTRY(set_subset_p,          MRB_OPSYM(le), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(set_proper_subset_p,   MRB_SYM_Q(proper_subset), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(set_proper_subset_p,   MRB_OPSYM(lt), MRB_ARGS_REQ(1)),
-  MRB_MT_ENTRY(set_intersect_p,       MRB_SYM_Q(intersect), MRB_ARGS_REQ(1)),
-  MRB_MT_ENTRY(set_disjoint_p,        MRB_SYM_Q(disjoint), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(set_cmp,               MRB_OPSYM(cmp), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(set_flatten,           MRB_SYM(flatten),        MRB_ARGS_NONE()),
   MRB_MT_ENTRY(set_flatten_bang,      MRB_SYM_B(flatten),      MRB_ARGS_NONE()),
