@@ -607,6 +607,46 @@ assert('IO#gets, #readline, #readlines and #each with chomp') do
   end
 end
 
+assert('IO#gets, #readlines and #each with an empty separator') do
+  path = "#{$mrbtest_io_wfname}.paragraph"
+  begin
+    # any number of empty lines part two paragraphs, over a buffer boundary too
+    File.open(path, "wb") { |f| f.write "\n\na\nb\n\n\n\nc\n#{"\n" * 5000}d" }
+    File.open(path, "rb") do |f|
+      assert_equal "a\nb\n\n", f.gets("")
+      assert_equal "c", f.gets("", chomp: true)
+      assert_equal "d", f.read
+    end
+    File.open(path, "rb") { |f| assert_equal ["a\nb\n\n", "c\n\n", "d"], f.readlines("") }
+    # "\n\n" itself is a separator as any other
+    File.open(path, "wb") { |f| f.write "a\n\n\n\nb" }
+    File.open(path, "rb") { |f| assert_equal ["a\n\n", "\n\n", "b"], f.readlines("\n\n") }
+  ensure
+    File.delete(path)
+  end
+end
+
+assert('IO#readlines and #each with a limit of 0') do
+  File.open($mrbtest_io_rfname) do |f|
+    assert_equal "", f.gets(0)
+    assert_raise(ArgumentError) { f.readlines(0) }
+    assert_raise(ArgumentError) { f.readlines("\n", 0) }
+    assert_raise(ArgumentError) { f.each(0) { break } }
+    assert_raise(ArgumentError) { f.each("\n", 0) { break } }
+  end
+end
+
+assert('IO#readlines with many lines') do
+  # used to overflow the arena under MRB_GC_FIXED_ARENA
+  path = "#{$mrbtest_io_wfname}.lines"
+  File.open(path, "wb") { |f| f.write "x\n" * 200 }
+  begin
+    assert_equal 200, File.open(path) { |f| f.readlines.size }
+  ensure
+    File.delete(path)
+  end
+end
+
 assert('IO.readlines') do
   path = "#{$mrbtest_io_wfname}.readlines"
   File.write(path, "a\nbXc\n\nd")

@@ -338,6 +338,11 @@ class IO
   def each(*args, **opts, &block)
     return to_enum(:each, *args, **opts) unless block
 
+    # a limit of 0 would read nothing forever
+    if args[-1].is_a?(Numeric) && args[-1].to_i == 0
+      raise ArgumentError, "invalid limit: 0 for each_line"
+    end
+
     if opts.empty?  # `**opts` would make a Hash for each line
       while line = self.gets(*args)
         block.call(line)

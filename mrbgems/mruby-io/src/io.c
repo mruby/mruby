@@ -3022,6 +3022,7 @@ struct io_gets_args {
   mrb_int limit;
   mrb_bool limit_given;
   mrb_bool chomp;
+  mrb_bool paragraph;           /* an empty separator was given */
 };
 
 static void
@@ -3031,6 +3032,7 @@ io_get_gets_args(mrb_state *mrb, struct io_gets_args *args)
   mrb_bool rs_given = FALSE;    /* newline break */
   mrb_int limit = 0;
   mrb_bool limit_given = FALSE; /* no limit */
+  mrb_bool paragraph = FALSE;
   const mrb_sym kw_names[] = { MRB_SYM(chomp) };
   mrb_value kw_values[1] = { mrb_undef_value() };
   const mrb_kwargs kw = { 1, 0, kw_names, kw_values, NULL };
@@ -3058,6 +3060,7 @@ io_get_gets_args(mrb_state *mrb, struct io_gets_args *args)
       mrb_ensure_string_type(mrb, rs);
       if (RSTRING_LEN(rs) == 0) { /* paragraph mode */
         rs = mrb_str_new_lit(mrb, "\n\n");
+        paragraph = TRUE;
       }
     }
   }
@@ -3065,14 +3068,33 @@ io_get_gets_args(mrb_state *mrb, struct io_gets_args *args)
     rs = mrb_str_new_lit(mrb, "\n");
   }
 
+  args->paragraph = paragraph;
   args->rs = rs;
   args->limit = limit;
   args->limit_given = limit_given;
   args->chomp = !mrb_undef_p(kw_values[0]) && mrb_test(kw_values[0]);
 }
 
+/* Skips the newlines at the position. Paragraphs can be any number of empty
+   lines apart. */
+static void
+io_skip_newlines(mrb_state *mrb, struct mrb_io *fptr)
+{
+  struct mrb_io_buf *buf = fptr->buf;
+
+  for (;;) {
+    io_fill_buf(mrb, fptr);
+    if (fptr->eof) return;
+    mrb_int n = 0;
+    while (n < buf->len && buf->mem[buf->start+n] == '\n') n++;
+    mrb_bool more = (n == buf->len);
+    io_buf_shift(buf, n);
+    if (!more) return;
+  }
+}
+
 static mrb_value
-io_gets_str(mrb_state *mrb, struct mrb_io *fptr, const struct io_gets_args *args)
+io_gets_line(mrb_state *mrb, struct mrb_io *fptr, const struct io_gets_args *args)
 {
   struct mrb_io_buf *buf = fptr->buf;
   const mrb_value rs = args->rs;
@@ -3146,6 +3168,18 @@ io_gets_str(mrb_state *mrb, struct mrb_io *fptr, const struct io_gets_args *args
 }
 
 static mrb_value
+io_gets_str(mrb_state *mrb, struct mrb_io *fptr, const struct io_gets_args *args)
+{
+  if (!args->paragraph || (args->limit_given && args->limit == 0)) {
+    return io_gets_line(mrb, fptr, args);
+  }
+  io_skip_newlines(mrb, fptr);
+  mrb_value line = io_gets_line(mrb, fptr, args);
+  if (!mrb_nil_p(line)) io_skip_newlines(mrb, fptr);
+  return line;
+}
+
+static mrb_value
 io_gets(mrb_state *mrb, mrb_value io)
 {
   struct mrb_io *fptr = io_get_read_fptr(mrb, io);
@@ -3172,12 +3206,18 @@ io_readlines(mrb_state *mrb, mrb_value io)
   struct io_gets_args args;
 
   io_get_gets_args(mrb, &args);
+  if (args.limit_given && args.limit == 0) {
+    /* would read nothing forever */
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "invalid limit: 0 for readlines");
+  }
   mrb_value ary = mrb_ary_new(mrb);
+  int ai = mrb_gc_arena_save(mrb);
   for (;;) {
     mrb_value line = io_str_read(fptr, io_gets_str(mrb, fptr, &args));
 
     if (mrb_nil_p(line)) return ary;
     mrb_ary_push(mrb, ary, line);
+    mrb_gc_arena_restore(mrb, ai);
   }
 }
 
