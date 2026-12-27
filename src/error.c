@@ -128,20 +128,46 @@ exc_to_s(mrb_state *mrb, mrb_value exc)
 
 /*
  * call-seq:
+ *   exception.message   ->  string
+ *
+ * Returns the result of `to_s`, which a class may override.
+ */
+
+static mrb_value
+exc_message(mrb_state *mrb, mrb_value exc)
+{
+  if (mrb_func_basic_p(mrb, exc, MRB_SYM(to_s), exc_to_s)) {
+    return exc_to_s(mrb, exc);
+  }
+  return mrb_funcall_argv(mrb, exc, MRB_SYM(to_s), 0, NULL);
+}
+
+/*
+ * call-seq:
  *   exception.inspect   -> string
  *
- * Returns this exception's filename, line number,
- * message and class name.
- * If filename or line number is not set,
- * returns message and class name.
+ * Returns the class name and the result of `to_s`, or only the class name
+ * when there is no message. A message of several lines is inspected.
  */
 
 mrb_value
 mrb_exc_inspect(mrb_state *mrb, mrb_value exc)
 {
   mrb_value cname = mrb_mod_to_s(mrb, mrb_obj_value(mrb_obj_class(mrb, exc)));
-  mrb_value mesg = mrb_exc_mesg_get(mrb, mrb_exc_ptr(exc)); /* string or nil */
-  return (mrb_nil_p(mesg)||RSTRING_LEN(mesg)==0) ? cname : mrb_format(mrb, "#<%v: %v>", cname, mesg);
+  mrb_value mesg;
+
+  if (mrb_func_basic_p(mrb, exc, MRB_SYM(to_s), exc_to_s)) {
+    mesg = mrb_exc_mesg_get(mrb, mrb_exc_ptr(exc)); /* string or nil */
+    if (mrb_nil_p(mesg)) return cname;
+  }
+  else {
+    mesg = mrb_obj_as_string(mrb, exc);
+  }
+  if (RSTRING_LEN(mesg) == 0) return cname;
+  if (memchr(RSTRING_PTR(mesg), '\n', RSTRING_LEN(mesg))) {
+    return mrb_format(mrb, "#<%v:%v>", cname, mrb_inspect(mrb, mesg));
+  }
+  return mrb_format(mrb, "#<%v: %v>", cname, mesg);
 }
 
 /*
@@ -1131,7 +1157,7 @@ static const mrb_mt_entry exception_rom_entries[] = {
   MRB_MT_ENTRY(exc_initialize, MRB_SYM(initialize),    MRB_ARGS_OPT(1) | MRB_MT_PRIVATE),
   MRB_MT_ENTRY(exc_equal,         MRB_OPSYM(eq),        MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(exc_to_s,          MRB_SYM(to_s),        MRB_ARGS_NONE()),
-  MRB_MT_ENTRY(exc_to_s,          MRB_SYM(message),     MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(exc_message,       MRB_SYM(message),     MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_exc_inspect,   MRB_SYM(inspect),     MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_exc_backtrace, MRB_SYM(backtrace),   MRB_ARGS_NONE()),
   MRB_MT_ENTRY(exc_set_backtrace, MRB_SYM(set_backtrace), MRB_ARGS_REQ(1)),
