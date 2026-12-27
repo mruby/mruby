@@ -3010,7 +3010,9 @@ vm_op_argary(mrb_state *mrb, uint32_t a, uint16_t b)
   mrb_int lv = (b>>0)&0xf;
   mrb_value *stack;
 
-  if (ci->mid == 0 || CI_TARGET_CLASS(ci) == NULL) {
+  mrb_sym mid;
+  struct RClass *c = mrb_vm_super_scope(ci, &mid);
+  if (mid == 0 || c == NULL) {
   L_NOSUPER:
     mrb_exc_set(mrb, mrb_exc_new_lit(mrb, E_NOMETHOD_ERROR, "super called outside of method"));
     return VM_RAISE;

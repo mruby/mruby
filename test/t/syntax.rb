@@ -175,6 +175,10 @@ assert('super in a block given to instance_eval') do
   assert_equal [[6], 0, nil], other.new.foo(other.new)
   assert_raise(TypeError) { other.new.foo(base.new) }
 
+  # an Integer has no singleton class to run the block under
+  assert_raise(TypeError) { Class.new(base) { def foo; 5.instance_eval { super }; end }.new.foo }
+  assert_raise(TypeError) { Class.new(base) { def foo; 5.instance_eval { super() }; end }.new.foo }
+
   asks = Class.new(base) do
     def foo; instance_eval { defined?(super) }; end
     def baz; instance_eval { defined?(super) }; end
