@@ -582,9 +582,6 @@ int_fdiv(mrb_state *mrb, mrb_value x)
   NUM_COERCE(mrb, x, other, MRB_SYM(fdiv));
   mrb_float y = mrb_as_float(mrb, other);
 
-  if (y == 0) {
-    mrb_int_zerodiv(mrb);
-  }
 #ifdef MRB_USE_BIGINT
   /* A Bignum too big for a Float converts to Infinity, so CRuby divides as
      Integers instead when y is a Bignum, or x is one too big. */
@@ -595,6 +592,9 @@ int_fdiv(mrb_state *mrb, mrb_value x)
     mrb_float fx = mrb_bint_as_float(mrb, x);
 
     if (isinf(fx)) {
+      if (y == 0) {
+        mrb_int_zerodiv(mrb);
+      }
       if (mrb_integer_p(other)) {
         return mrb_float_value(mrb, int_fdiv_int(mrb, x, other));
       }
@@ -606,10 +606,10 @@ int_fdiv(mrb_state *mrb, mrb_value x)
         return mrb_float_value(mrb, int_fdiv_float(mrb, x, y));
       }
     }
-    return mrb_float_value(mrb, fx / y);
+    return mrb_float_value(mrb, mrb_div_float(fx, y));
   }
 #endif
-  return mrb_float_value(mrb, mrb_integer(x) / y);
+  return mrb_float_value(mrb, mrb_div_float((mrb_float)mrb_integer(x), y));
 }
 #endif
 
@@ -622,6 +622,10 @@ int_quo(mrb_state *mrb, mrb_value x)
 #ifdef MRB_NO_FLOAT
   return int_idiv(mrb, x);
 #else
+  mrb_value y = mrb_get_arg1(mrb);
+  if (mrb_integer_p(y) && mrb_integer(y) == 0) {
+    mrb_int_zerodiv(mrb);
+  }
   return int_fdiv(mrb, x);
 #endif
 
