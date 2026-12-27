@@ -1556,7 +1556,7 @@ mrb_task_raise(mrb_state *mrb, mrb_value self)
 {
   mrb_task *t;
   mrb_value exc = mrb_obj_value(E_RUNTIME_ERROR);
-  mrb_value mesg = mrb_nil_value();
+  mrb_value mesg = mrb_undef_value();
 
   TASK_GET_PTR_OR_RAISE(t, self);
   if (mrb_get_args(mrb, "|oo", &exc, &mesg) == 0) {

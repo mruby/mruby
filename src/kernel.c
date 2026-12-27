@@ -670,7 +670,7 @@ mrb_f_raise(mrb_state *mrb, mrb_value self)
       exc = mrb_obj_value(E_RUNTIME_ERROR);
     }
     else {
-      mesg = mrb_nil_value();
+      mesg = mrb_undef_value();
     }
     /* fall through */
   default:
