@@ -90,6 +90,48 @@ assert('mruby-bin-debugger(mrdb) command: "break"') do
   BinTest_MRubyBinDebugger.test(src, [{:cmd=>"breaka", :exp=>INVCMD}])
 end
 
+assert('mruby-bin-debugger(mrdb) method breakpoint') do
+  # ruby source
+  src = <<"SRC"
+class Foo
+  def arg(x)
+    x
+  end
+  def no_arg
+    1
+  end
+  def block
+    yield
+  end
+  def call_self
+    arg(2)
+    no_arg
+    block { 3 }
+  end
+end
+foo = Foo.new
+foo.arg(1)
+foo.no_arg
+foo.block { 2 }
+foo.call_self
+SRC
+
+  # test case
+  tc = []
+  tc << {:cmd=>"break Foo:arg",    :exp=>"Breakpoint 1: class Foo, method arg."}
+  tc << {:cmd=>"break Foo:no_arg", :exp=>"Breakpoint 2: class Foo, method no_arg."}
+  tc << {:cmd=>"break Foo:block",  :exp=>"Breakpoint 3: class Foo, method block."}
+  # every stop prints two lines, once for the calls on foo and once for those on self
+  stops = ["Breakpoint 1, Foo:arg", "def arg(x)",
+           "Breakpoint 2, Foo:no_arg", "def no_arg",
+           "Breakpoint 3, Foo:block", "def block"]
+  (stops * 2).each_with_index do |exp, i|
+    tc << {:cmd=>i == 0 ? "run" : "continue", :exp=>exp}
+  end
+
+  BinTest_MRubyBinDebugger.test(src, tc)
+end
+
 assert('mruby-bin-debugger(mrdb) command: "continue"') do
   # ruby source
   src = "foo = 'foo'\n"
