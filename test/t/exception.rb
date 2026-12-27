@@ -65,6 +65,28 @@ end
 
 # Not ISO specified
 
+assert('Exception#==') do
+  e = RuntimeError.new('a')
+  assert_true e == e
+  assert_true e == e.dup
+  assert_true e == RuntimeError.new('a')
+  assert_true RuntimeError.new == RuntimeError.new
+  assert_true [e] == [RuntimeError.new('a')]
+
+  assert_false e == RuntimeError.new('b')
+  assert_false e == StandardError.new('a')
+  assert_false e == 'a'
+  assert_false RuntimeError.new == RuntimeError.new('RuntimeError')
+
+  f = RuntimeError.new('a')
+  f.set_backtrace(['x:1'])
+  assert_false e == f
+  e.set_backtrace(['x:1'])
+  assert_true e == f
+  e.set_backtrace(['x:2'])
+  assert_false e == f
+end
+
 assert('Exception 1') do
 r=begin
     1+1
