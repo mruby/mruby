@@ -623,7 +623,7 @@ method_to_s(mrb_state *mrb, mrb_value self)
  finish:;
   if (!mrb_nil_p(proc)) {
     mrb_sym mid = alias_original_mid(mrb_proc_ptr(proc));
-    if (mid) {
+    if (mid && mid != mrb_symbol(name)) {
       mrb_str_cat_lit(mrb, str, "(");
       mrb_str_concat(mrb, str, mrb_symbol_value(mid));
       mrb_str_cat_lit(mrb, str, ")");
