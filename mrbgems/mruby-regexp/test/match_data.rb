@@ -793,6 +793,11 @@ assert('MatchData#deconstruct and #deconstruct_keys') do
   assert_equal [nil, 'y'], m.deconstruct
   assert_equal({a: 'y'}, m.deconstruct_keys([:a]))
 
+  # a name too long for a Symbol is no matter until it is asked for
+  m = Regexp.new("(?<a>x)(?<#{'n' * 65535}>y)").match('xy')
+  assert_equal({}, m.deconstruct_keys([]))
+  assert_equal({a: 'x'}, m.deconstruct_keys([:a]))
+
   # no names
   case /(\d+)-(\d+)/.match('12-34')
   in [a, b]

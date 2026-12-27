@@ -1781,18 +1781,23 @@ static mrb_value
 matchdata_deconstruct_keys(mrb_state *mrb, mrb_value self)
 {
   mrb_value keys = mrb_get_arg1(mrb);
-  mrb_value all = md_named_hash(mrb, self, TRUE);
 
-  if (mrb_nil_p(keys)) return all;
+  if (mrb_nil_p(keys)) return md_named_hash(mrb, self, TRUE);
   mrb_check_type(mrb, keys, MRB_TT_ARRAY);
 
+  /* looked up as Strings, so that no Symbol is made of a name that was not
+     asked for */
+  mrb_value all = md_named_hash(mrb, self, FALSE);
   mrb_value result = mrb_hash_new(mrb);
+  int ai = mrb_gc_arena_save(mrb);
   if (RARRAY_LEN(keys) > mrb_hash_size(mrb, all)) return result;
   for (mrb_int i = 0; i < RARRAY_LEN(keys); i++) {
     mrb_value key = RARRAY_PTR(keys)[i];
     mrb_check_type(mrb, key, MRB_TT_SYMBOL);
-    if (!mrb_hash_key_p(mrb, all, key)) break;
-    mrb_hash_set(mrb, result, key, mrb_hash_get(mrb, all, key));
+    mrb_value name = mrb_sym_str(mrb, mrb_symbol(key));
+    if (!mrb_hash_key_p(mrb, all, name)) break;
+    mrb_hash_set(mrb, result, key, mrb_hash_get(mrb, all, name));
+    mrb_gc_arena_restore(mrb, ai);
   }
   return result;
 }
