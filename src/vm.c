@@ -3029,20 +3029,29 @@ vm_op_argary(mrb_state *mrb, uint32_t a, uint16_t b)
     regs[a] = mrb_ary_new_from_values(mrb, m1+m2, stack);
   }
   else {
-    mrb_value *pp = NULL;
     struct RArray *rest;
-    mrb_int len = 0;
+    mrb_value v = stack[m1];
+    const mrb_value *req = stack;
 
-    if (mrb_array_p(stack[m1])) {
-      struct RArray *ary = mrb_ary_ptr(stack[m1]);
-
-      pp = ARY_PTR(ary);
-      len = ARY_LEN(ary);
+    if (!mrb_array_p(v)) {
+      /* the method has assigned another value to the parameter; `to_a` may
+         move the stack and the callinfo, and assign to the parameters, of
+         which those in front of this one are read already */
+      mrb_value front = mrb_ary_new_from_values(mrb, m1, stack);
+      mrb_gc_protect(mrb, v);
+      v = mrb_ary_splat(mrb, v);
+      ci = mrb->c->ci;
+      stack = (lv == 0 ? regs : uvenv(mrb, lv-1)->stack) + 1;
+      req = RARRAY_PTR(front);
     }
+
+    const mrb_value *pp = RARRAY_PTR(v);
+    mrb_int len = RARRAY_LEN(v);
+
     regs[a] = mrb_ary_new_capa(mrb, m1+len+m2);
     rest = mrb_ary_ptr(regs[a]);
     if (m1 > 0) {
-      stack_copy(ARY_PTR(rest), stack, m1);
+      stack_copy(ARY_PTR(rest), req, m1);
     }
     if (len > 0) {
       stack_copy(ARY_PTR(rest)+m1, pp, len);
@@ -4529,6 +4538,7 @@ RETRY_TRY_BLOCK:
 
     CASE(OP_ARGARY, BS) {
       if (vm_op_argary(mrb, a, b) == VM_RAISE) goto L_RAISE;
+      ci = mrb->c->ci;
       mrb_gc_arena_restore(mrb, ai);
       NEXT;
     }

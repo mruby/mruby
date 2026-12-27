@@ -126,6 +126,46 @@ assert('super forwards the keyword arguments at their current values') do
   assert_equal [1, {c: 2}], anon.new.rest(a: 1, c: 2)
 end
 
+assert('super after an assignment to the rest parameter') do
+  # what is passed is `*args` with the value args has then
+  base = Class.new { def foo(*a); a; end }
+  args = [1, 2]
+  assert_equal [1], Class.new(base) { def foo(*a); a = a.first; super; end }.new.foo(*args)
+  assert_equal [1, 5, 6, 7, 3], Class.new(base) {
+    def foo(x, *a, y); a = 5..7; super; end
+  }.new.foo(1, 2, 3)
+  assert_equal ["s"], Class.new(base) {
+    def foo(*a); a = "s"; [0].map { super }.first; end
+  }.new.foo(*args)
+
+  # to_a that needs more of the stack
+  deep = Class.new do
+    def fill(n, *a, k: 0); n == 0 ? [8, 9] : fill(n - 1, 1, 2, 3, 4, 5, 6, 7, k: 8); end
+    def to_a; fill(40); end
+  end
+  assert_equal [1, 8, 9, 3], Class.new(base) {
+    def foo(x, *a, y); a = a[0].new; super; end
+  }.new.foo(1, deep, 3)
+  assert_equal [1, 8, 9, 3], Class.new(base) {
+    def foo(x, *a, y); a = a[0].new; [0].map { super }.first; end
+  }.new.foo(1, deep, 3)
+
+  # to_a that assigns to the other parameters
+  assert_equal [1, 8, 9, 30], Class.new(base) {
+    def foo(x, *a, y)
+      a = Class.new { define_method(:to_a) { x = 10; y = 30; [8, 9] } }.new
+      super
+    end
+  }.new.foo(1, 2, 3)
+  r = Class.new(base) {
+    def foo(*a)
+      a = Class.new { define_method(:to_a) { a = nil } }.new
+      super
+    end
+  }.new.foo(1)
+  assert_equal [1, true], [r.size, r[0].respond_to?(:to_a)]
+end
+
 assert('super in a block in a define_method body made by another method') do
   # the body closed over the defining method's env; a block in it must take
   # the name of the method being run, not that of the one that defined it
