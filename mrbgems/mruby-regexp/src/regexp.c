@@ -1044,6 +1044,40 @@ re_fold_leading_group(mrb_state *mrb, mrb_value src, const char **ptrp, mrb_int 
   *flagsp = flags;
 }
 
+/* Append a source the way a literal has to spell it, as CRuby's
+   rb_reg_expr_str() does: a `/` that is not escaped would end the literal
+   and is written `\/`, and a control character that is no white space as the
+   escape that matches it. A byte past ASCII is written so too when
+   `escape_high`, which a source that is read by byte asks for. */
+static void
+re_source_cat(mrb_state *mrb, mrb_value dst, const char *ptr, mrb_int len, mrb_bool escape_high)
+{
+  static const char hex[] = "0123456789ABCDEF";
+  mrb_int start = 0;
+
+  for (mrb_int i = 0; i < len; i++) {
+    unsigned char c = (unsigned char)ptr[i];
+    char esc[4] = { '\\', 'x', hex[c >> 4], hex[c & 15] };
+    mrb_int n = 4;
+
+    if (c == '/') {
+      esc[1] = '/';
+      n = 2;
+    }
+    else if (c == '\\' && i + 1 < len && (unsigned char)ptr[i+1] < 0x80) {
+      i++;                      /* the pair stays as it is */
+      continue;
+    }
+    else if (c < 0x80 ? (c >= ' ' && c != 0x7f) || ISSPACE(c) : !escape_high) {
+      continue;
+    }
+    mrb_str_cat(mrb, dst, ptr + start, i - start);
+    mrb_str_cat(mrb, dst, esc, n);
+    start = i + 1;
+  }
+  mrb_str_cat(mrb, dst, ptr + start, len - start);
+}
+
 /*
  * Regexp#to_s - (?on-off:source) format
  *
@@ -1084,7 +1118,7 @@ regexp_to_s(mrb_state *mrb, mrb_value self)
     mrb_str_cat(mrb, result, off, noff);
   }
   mrb_str_cat_lit(mrb, result, ":");
-  mrb_str_cat(mrb, result, ptr, len);
+  re_source_cat(mrb, result, ptr, len, FALSE);
   mrb_str_cat_lit(mrb, result, ")");
   return result;
 }
@@ -1111,25 +1145,9 @@ regexp_inspect(mrb_state *mrb, mrb_value self)
   flags = get_iflags(mrb, self);
 
   mrb_value result = mrb_str_new_lit(mrb, "/");
-  if (re_pattern_binary(src)) {
-    /* A BINARY pattern's bytes past ASCII spell no character, so they are
-       written as the escapes that match them, as CRuby writes /\xFF/. */
-    const unsigned char *p = (const unsigned char*)RSTRING_PTR(src);
-    mrb_int len = RSTRING_LEN(src);
-    for (mrb_int i = 0; i < len; i++) {
-      if (p[i] < 0x80) {
-        mrb_str_cat(mrb, result, (const char*)&p[i], 1);
-      }
-      else {
-        static const char hex[] = "0123456789ABCDEF";
-        char esc[4] = { '\\', 'x', hex[p[i] >> 4], hex[p[i] & 15] };
-        mrb_str_cat(mrb, result, esc, 4);
-      }
-    }
-  }
-  else {
-    mrb_str_cat_str(mrb, result, src);
-  }
+  /* A BINARY pattern's bytes past ASCII spell no character, so they are
+     written as the escapes that match them, as CRuby writes /\xFF/. */
+  re_source_cat(mrb, result, RSTRING_PTR(src), RSTRING_LEN(src), re_pattern_binary(src));
   mrb_str_cat_lit(mrb, result, "/");
   mrb_re_flags_cat(mrb, result, flags);
   if (flags & RE_FLAG_NOENCODING) mrb_str_cat_lit(mrb, result, "n");

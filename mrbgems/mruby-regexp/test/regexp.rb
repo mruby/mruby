@@ -1208,3 +1208,22 @@ assert('Regexp first-byte set found across scan chunks') do
   assert_equal 300, (("x" * 300) + "a1") =~ /(?:a|b|c)\d/
   assert_equal ["a1", "c2", "b3"], ("x" * 100 + "a1" + "x" * 1000 + "c2" + "x" * 70000 + "b3").scan(/[abc]\d/)
 end
+
+assert('Regexp#inspect and #to_s escape what a literal cannot hold') do
+  [
+    ['a/b', 'a\/b'], ['a\/b', 'a\/b'], ['a\\\\/b', 'a\\\\\/b'], ['[/]', '[\/]'],
+    ['//', '\/\/'], ["\x01/", '\x01\/'], ["\x7f", '\x7F'], ["\0", '\x00'],
+    ["a\n\tb", "a\n\tb"], ["\u3042/", "\u3042\\/"], ["\\\u3042/", "\\\u3042\\/"]
+  ].each do |source, escaped|
+    re = Regexp.new(source)
+    assert_equal "/#{escaped}/", re.inspect
+    assert_equal "(?-mix:#{escaped})", re.to_s
+    assert_equal source, re.source
+  end
+  assert_equal '/\xFF\//', Regexp.new("\xff/".b).inspect
+
+  # the escapes match what they stand for
+  assert_true Regexp.new(%r{a/b}.to_s).match?('a/b')
+  assert_true Regexp.new(Regexp.new("\x01/").to_s).match?("\x01/")
+  assert_true Regexp.union(%r{a/}, 'b/').match?('b/')
+end
