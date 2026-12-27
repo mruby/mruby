@@ -108,6 +108,36 @@ class Set
 
   #
   # call-seq:
+  #   set.intersect?(enum) -> true or false
+  #
+  # Returns true if the set and the given enumerable have at least one element
+  # in common.
+  #
+  #   Set.new([1, 2]).intersect?([2, 3])  #=> true
+  #   Set.new([1, 2]).intersect?([3, 4])  #=> false
+  #
+  def intersect?(enum)
+    result = __intersect(enum)
+    return result unless result.nil?
+    __do_with_enum(enum) {|o| return true if include?(o) }
+    false
+  end
+
+  #
+  # call-seq:
+  #   set.disjoint?(enum) -> true or false
+  #
+  # Returns true if the set and the given enumerable have no elements in common.
+  #
+  #   Set.new([1, 2]).disjoint?([3, 4])  #=> true
+  #   Set.new([1, 2]).disjoint?([2, 3])  #=> false
+  #
+  def disjoint?(enum)
+    !intersect?(enum)
+  end
+
+  #
+  # call-seq:
   #   set.union(enum) -> new_set
   #   set | enum -> new_set
   #   set + enum -> new_set

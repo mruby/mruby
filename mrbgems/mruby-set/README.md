@@ -126,18 +126,20 @@ Set[1,2].proper_subset?(Set[1,2,3]) #=> true
 Set[1,2,3].proper_superset?(Set[1,2]) #=> true
 ```
 
-**Disjoint (`disjoint?`):** Returns `true` if the set has no elements in common with the given set.
+**Disjoint (`disjoint?`):** Returns `true` if the set has no elements in common with the given enumerable.
 
 ```ruby
 Set[1, 2].disjoint?(Set[3, 4]) #=> true
 Set[1, 2].disjoint?(Set[2, 3]) #=> false
+Set[1, 2].disjoint?([3, 4])    #=> true
 ```
 
-**Intersect (`intersect?`):** Returns `true` if the set has any elements in common with the given set.
+**Intersect (`intersect?`):** Returns `true` if the set has any elements in common with the given enumerable.
 
 ```ruby
 Set[1, 2].intersect?(Set[2, 3]) #=> true
 Set[1, 2].intersect?(Set[3, 4]) #=> false
+Set[1, 2].intersect?([2, 3])    #=> true
 ```
 
 ### Other Useful Methods
@@ -218,8 +220,8 @@ Here's a list of commonly used methods available in `mruby-set`:
 - `proper_superset?(set)`, `>`
 - `subset?(set)`, `<=`
 - `proper_subset?(set)`, `<`
-- `intersect?(set)`
-- `disjoint?(set)`
+- `intersect?(enum)`
+- `disjoint?(enum)`
 - `each(&block)`
 - `add(o)`, `<<(o)`
 - `add?(o)`
