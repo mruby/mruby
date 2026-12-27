@@ -953,3 +953,23 @@ assert 'StringIO#putc writes to the stream without calling write' do
   f.putc 0x62
   assert_equal "ab", f.string
 end
+
+assert 'StringIO#read into its own backing string' do
+  io = StringIO.new("0123456789" * 100)
+  io.pos = 900
+  assert_equal "0123456789", io.read(10, io.string)
+  assert_equal ["0123456789", 910], [io.string, io.pos]
+  io = StringIO.new("0123456789" * 10)
+  io.pos = 10
+  assert_equal "0123456789" * 5, io.read(50, io.string)
+  io = StringIO.new("0123456789" * 100)
+  io.pos = 900
+  assert_equal "0123456789" * 10, io.read(nil, io.string)
+end
+
+assert 'StringIO#eof? after StringIO.open lets go of the string' do
+  escaped = nil
+  StringIO.open("hello") { |io| escaped = io }
+  assert_equal true, escaped.eof?
+  assert_equal true, escaped.dup.eof?
+end
