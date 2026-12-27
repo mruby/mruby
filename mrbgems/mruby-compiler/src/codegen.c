@@ -3265,7 +3265,7 @@ codegen_pattern_1(mrc_codegen_scope *s, mrc_node *pattern, int target, uint32_t 
   }
 
   switch (nint(pattern)) {
-  /* Value patterns: literals */
+  /* Value patterns: literals and constants */
   case PM_INTEGER_NODE:
   case PM_FLOAT_NODE:
   case PM_RATIONAL_NODE:
@@ -3273,6 +3273,7 @@ codegen_pattern_1(mrc_codegen_scope *s, mrc_node *pattern, int target, uint32_t 
   case PM_STRING_NODE:
   case PM_INTERPOLATED_STRING_NODE:
   case PM_X_STRING_NODE:
+  case PM_INTERPOLATED_X_STRING_NODE:
   case PM_SYMBOL_NODE:
   case PM_INTERPOLATED_SYMBOL_NODE:
   case PM_REGULAR_EXPRESSION_NODE:
@@ -3281,6 +3282,12 @@ codegen_pattern_1(mrc_codegen_scope *s, mrc_node *pattern, int target, uint32_t 
   case PM_TRUE_NODE:
   case PM_FALSE_NODE:
   case PM_NIL_NODE:
+  case PM_SELF_NODE:
+  case PM_SOURCE_FILE_NODE:
+  case PM_SOURCE_LINE_NODE:
+  case PM_SOURCE_ENCODING_NODE:
+  case PM_ARRAY_NODE:   /* %w[] and %i[] */
+  case PM_LAMBDA_NODE:
   case PM_CONSTANT_READ_NODE:
   case PM_CONSTANT_PATH_NODE:
     {

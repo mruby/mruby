@@ -210,3 +210,10 @@ assert('mrb_ci_given_argc() keeps the count OP_ENTER rewrites') do
   assert_equal 1, ->(a) { t.given_argc }.call(1)
   assert_equal 2, ->(a, b = 0) { t.given_argc }.call(1, 2)
 end
+
+assert('case/in - a lambda literal') do
+  # The literal parsed, and then failed to match whatever it was given.
+  assert_equal :one, (case 1; in ->(x) { x == 1 } then :one; else :other; end)
+  assert_equal :other, (case 2; in ->(x) { x == 1 } then :one; else :other; end)
+  assert_equal [1, 2], (case [1, 2]; in [->(x) { x == 1 } => a, b] then [a, b]; else :other; end)
+end

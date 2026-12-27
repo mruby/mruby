@@ -3560,6 +3560,19 @@ assert('case/in - an alternation after a pattern that compiles to a plain jump')
   end
 end
 
+assert('case/in - an array literal, self, __LINE__ and __FILE__') do
+  # Each of these parsed, and then failed to match whatever it was given.
+  assert_equal :words, (case ["a", "b"]; in %w[a b] then :words; else :other; end)
+  assert_equal :other, (case ["a", "c"]; in %w[a b] then :words; else :other; end)
+  assert_equal :symbols, (case { k: [:a] }; in { k: %i[a] } then :symbols; else :other; end)
+
+  assert_equal :self, (case self; in self then :self; else :other; end)
+  assert_equal :other, (case Object.new; in self then :self; else :other; end)
+  assert_true((__LINE__ in __LINE__))
+  assert_false((0 in __LINE__))
+  assert_true((__FILE__ in __FILE__))
+end
+
 assert('case/in - a pattern in parentheses') do
   # Parentheses group a pattern, as around an alternation that is one element
   # of an array pattern. Left unread, every such pattern failed to match.
