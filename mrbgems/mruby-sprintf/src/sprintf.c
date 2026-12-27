@@ -914,7 +914,13 @@ retry:
         double fval;
         mrb_int need = 6;
 
-        fval = mrb_as_float(mrb, val);
+        if (mrb_string_p(val)) {
+          /* a string is read as Float() reads it */
+          fval = (mrb_float)mrb_str_to_dbl(mrb, val, TRUE);
+        }
+        else {
+          fval = mrb_as_float(mrb, val);
+        }
         if (!isfinite(fval)) {
           const char *expr;
           const int elen = 3;
