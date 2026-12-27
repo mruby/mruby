@@ -1225,5 +1225,8 @@ assert('Regexp#inspect and #to_s escape what a literal cannot hold') do
   # the escapes match what they stand for
   assert_true Regexp.new(%r{a/b}.to_s).match?('a/b')
   assert_true Regexp.new(Regexp.new("\x01/").to_s).match?("\x01/")
-  assert_true Regexp.union(%r{a/}, 'b/').match?('b/')
+
+  # Regexp.union makes a source, which keeps the slash
+  assert_equal '(?-mix:a/)|b/', Regexp.union(%r{a/}, 'b/').source
+  assert_equal ['a/b'], Regexp.union(Regexp.new('(?<a/b>x)'), 'y').names
 end
