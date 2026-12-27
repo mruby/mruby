@@ -679,7 +679,7 @@ time_at_m(mrb_state *mrb, mrb_value self)
 /*
  * Splits a number of seconds or microseconds. Returns the integer part, and
  * sets `nsec` to the rest in nanoseconds, `unit` being how many of them make
- * one. Digits below a nanosecond are cut off, as in CRuby.
+ * one, a power of 10. Digits below a nanosecond are cut off, as in CRuby.
  */
 static mrb_int
 time_split_fraction(mrb_state *mrb, mrb_value num, mrb_int unit, mrb_int *nsec)
@@ -697,8 +697,15 @@ time_split_fraction(mrb_state *mrb, mrb_value num, mrb_int unit, mrb_int *nsec)
   mrb_int n = mrb_as_int(mrb, num);
 #ifdef MRB_USE_RATIONAL
   if (mrb_type(num) == MRB_TT_RATIONAL) {
+    /* A digit at a time: the numerator times `unit` may not fit mrb_int
+       where the nanoseconds do. */
     mrb_value rest = mrb_num_sub(mrb, num, mrb_int_value(mrb, n));
-    *nsec = mrb_as_int(mrb, mrb_num_mul(mrb, rest, mrb_int_value(mrb, unit)));
+    for (; unit > 1; unit /= 10) {
+      rest = mrb_num_mul(mrb, rest, mrb_fixnum_value(10));
+      mrb_int digit = mrb_as_int(mrb, rest);
+      rest = mrb_num_sub(mrb, rest, mrb_fixnum_value(digit));
+      *nsec = *nsec * 10 + digit;
+    }
   }
 #endif
   return n;
@@ -1303,12 +1310,7 @@ time_init(mrb_state *mrb, mrb_value self)
 
   mrb_int n = mrb_get_args(mrb, "|iiiiioo", /* year, month, day, hour, minute, second, microsecond (all optional) */
                            &ayear, &amonth, &aday, &ahour, &amin, &asec, &ausec);
-  struct mrb_time *tm = (struct mrb_time*)DATA_PTR(self);
-
-  if (tm) { /* If Time object is being re-initialized (e.g. time_obj.send(:initialize, ...)) */
-    mrb_free(mrb, tm); /* Free existing data */
-  }
-  mrb_data_init(self, NULL, &time_type); /* Prepare for new data */
+  struct mrb_time *tm;
 
   if (n == 0) { /* Time.new (no arguments) */
     tm = current_mrb_time(mrb); /* Get current time */
@@ -1317,6 +1319,9 @@ time_init(mrb_state *mrb, mrb_value self)
     /* Create time from specified components in local timezone */
     tm = time_mktime(mrb, ayear, amonth, aday, ahour, amin, asec, ausec, MRB_TIMEZONE_LOCAL);
   }
+  /* If Time object is being re-initialized (e.g. time_obj.send(:initialize, ...)),
+     free the existing data; it stays when an argument above is refused. */
+  mrb_free(mrb, DATA_PTR(self));
   mrb_data_init(self, tm, &time_type); /* Attach the new mrb_time struct to the mruby object */
   return self;
 }
