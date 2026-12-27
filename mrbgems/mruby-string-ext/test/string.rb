@@ -600,6 +600,44 @@ assert('String#delete!') do
   assert_nil s.delete!("lz")
 end
 
+assert('String#count, #delete and #squeeze with several character sets') do
+  # a character is taken when it is in all the sets
+  assert_equal 3, "hello".count("a-z", "^l")
+  assert_equal 2, "hello world".count("lo", "o")
+  assert_equal 0, "hello".count("h", "e")
+  assert_equal 0, "hello".count("a-z", "")
+  assert_equal "ll", "hello".delete("a-z", "^l")
+  assert_equal "heo", "hello".delete("l", "lo", "k-m")
+  assert_equal "hello", "hello".delete("h", "e")
+  assert_equal "aabcc", "aabbcc".squeeze("a-b", "b-c")
+
+  s = "hello"
+  assert_same s, s.delete!("a-z", "^l")
+  assert_equal "ll", s
+  assert_nil s.delete!("l", "^l")
+  s = "aabbcc"
+  assert_same s, s.squeeze!("a-b", "b-c")
+  assert_equal "aabcc", s
+  assert_nil s.squeeze!("a", "c")
+
+  # the receiver among the sets
+  s = "abc"
+  assert_equal "", s.delete!(s, s)
+
+  sets = ["a-z"] * 200
+  assert_equal 5, "hello".count(*sets)
+  assert_equal 3, "hello".count(*sets, "^l")
+
+  [:count, :delete, :delete!, :squeeze, :squeeze!].each do |m|
+    assert_raise(TypeError) { "hello".__send__(m, "l", 1) }
+    assert_raise(TypeError) { "hello".__send__(m, nil) }
+    assert_raise(ArgumentError) { "hello".__send__(m, "l", "z-a") }
+  end
+  [:count, :delete, :delete!].each do |m|
+    assert_raise(ArgumentError) { "hello".__send__(m) }
+  end
+end
+
 assert('String character patterns include range endpoints and escapes') do
   assert_equal '', 'az'.delete('a-z')
   assert_equal 2, 'az'.count('a-z')
@@ -718,6 +756,9 @@ if UTF8STRING
     assert_equal 0, 'あいう'.count('')
     assert_equal '😀', '😀😀'.squeeze
     assert_equal 2, '😀😁'.count('😀-😁')
+    assert_equal 1, 'あいう'.count('あ-い', '^い')
+    assert_equal 'いう', 'あいう'.delete('あ-い', '^い')
+    assert_equal 'ああいうう', 'ああいいうう'.squeeze('あ-い', 'い-う')
     s = 'あいう'
     assert_same s, s.delete!('い')
     assert_equal 'あう', s
