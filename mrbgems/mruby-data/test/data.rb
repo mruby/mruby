@@ -305,3 +305,13 @@ assert('Data#inspect keeps the string it builds out of reach') do
   assert_equal "#<data a=e, b=1>", s
   assert_false seen.any? { |o| o.equal?(s) }
 end
+
+assert('Data.define refuses the name of a writer') do
+  [:a=, :A=, :_1=, :"@a=", :"@@a=", :"$a=", :"a?=", :"a!=", "\u00e9=".to_sym].each do |name|
+    assert_raise_with_message(ArgumentError, "invalid data member: #{name}") { Data.define(:b, name) }
+  end
+  # not the name of one
+  [:a?, :a!, :[]=, :"1a=", :"a==", :"a b=", :"a-="].each do |name|
+    assert_equal [name], Data.define(name).members
+  end
+end

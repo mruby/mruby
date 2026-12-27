@@ -344,6 +344,9 @@ mrb_struct_s_def(mrb_state *mrb, mrb_value klass)
   mrb_ary_ptr(members)->c = NULL; /* hide from ObjectSpace.each_object */
   for (mrb_int i=0; i<argcnt; i++) {
     mrb_sym sym = mrb_obj_to_sym(mrb, RARRAY_PTR(members)[i]);
+    if (mrb_sym_writer_p(mrb, sym)) {
+      mrb_raisef(mrb, E_ARGUMENT_ERROR, "invalid struct member: %n", sym);
+    }
     mrb_ary_set(mrb, members, i, mrb_symbol_value(sym));
   }
   /* check member duplication */

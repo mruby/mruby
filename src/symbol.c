@@ -1280,6 +1280,27 @@ is_special_global_name(const char* m)
   return !*m;
 }
 
+/* Whether the symbol names a writer, as `a=` does: a name and one `=`.
+   The operators that end in `=` do not. */
+mrb_bool
+mrb_sym_writer_p(mrb_state *mrb, mrb_sym sym)
+{
+  mrb_int len;
+  const char *p = mrb_sym_name_len(mrb, sym, &len);
+
+  if (len < 2 || p[len-1] != '=') return FALSE;
+  const char *e = p + len - 1;
+
+  if (*p == '$') p++;
+  else if (*p == '@' && *++p == '@') p++;
+  if (e - p > 1 && (e[-1] == '?' || e[-1] == '!')) e--;
+  if (p == e || ISDIGIT(*p)) return FALSE;
+  for (; p < e; p++) {
+    if (!is_identchar(*p) && !((unsigned char)*p & 0x80)) return FALSE;
+  }
+  return TRUE;
+}
+
 static mrb_bool
 symname_p(const char *name)
 {
