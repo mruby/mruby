@@ -138,10 +138,11 @@ assert('super after an assignment to the rest parameter') do
     def foo(*a); a = "s"; [0].map { super }.first; end
   }.new.foo(*args)
 
-  # to_a that needs more of the stack
+  # to_a that needs more of the stack; not so deep that it overflows the arena
+  # under MRB_GC_FIXED_ARENA
   deep = Class.new do
     def fill(n, *a, k: 0); n == 0 ? [8, 9] : fill(n - 1, 1, 2, 3, 4, 5, 6, 7, k: 8); end
-    def to_a; fill(40); end
+    def to_a; fill(20); end
   end
   assert_equal [1, 8, 9, 3], Class.new(base) {
     def foo(x, *a, y); a = a[0].new; super; end
