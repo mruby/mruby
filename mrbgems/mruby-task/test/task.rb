@@ -1527,3 +1527,21 @@ assert("Task#raise on a task the exception's #initialize closes") do
   assert_kind_of ArgumentError, err
   assert_raise(ArgumentError) { v.status }
 end
+
+assert("a task is made without the constant that names its class") do
+  task_class = Task
+  begin
+    Object.__send__(:remove_const, :Task)
+    GC.start
+    a = task_class.new { :a }
+    Object.const_set(:Task, Class.new)
+    b = task_class.new { :b }
+    c = TaskTest.run_sync { task_class.current.class }
+  ensure
+    Object.__send__(:remove_const, :Task) if Object.const_defined?(:Task)
+    Object.const_set(:Task, task_class)
+  end
+  Task.run
+  assert_equal [Task, Task, Task], [a.class, b.class, c]
+  assert_equal [:a, :b], [a.value, b.value]
+end
