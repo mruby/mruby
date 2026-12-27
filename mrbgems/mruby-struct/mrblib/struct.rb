@@ -85,10 +85,10 @@ class Struct
   #
   # Extracts the nested value specified by the sequence of *key*
   # objects by calling `dig` at each step, returning `nil` if any
-  # intermediate step is `nil`.
+  # intermediate step is `nil`, or if *key* names no member.
   #
   def dig(idx,*args)
-    n = self[idx]
+    n = __lookup(idx)
     if args.size > 0
       n&.dig(*args)
     else

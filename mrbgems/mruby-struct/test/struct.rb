@@ -228,6 +228,18 @@ assert("Struct#dig") do
   assert_equal 'aki', a.dig(:blue)
   assert_equal 1, a.dig(:purple, :red)
   assert_equal 1, a.dig(1, 0)
+  assert_equal 'aki', a.dig('blue')
+  assert_equal 1, a.dig(-1, -1)
+end
+
+assert("Struct#dig with what names no member") do
+  a = Struct.new(:blue, :purple).new('aki', Struct.new(:red).new(1))
+  [:green, 'green', 'no such symbol yet', 2, -3].each do |key|
+    assert_nil a.dig(key)
+    assert_nil a.dig(key, 0)
+    assert_nil a.dig(:purple, key)
+  end
+  assert_raise(TypeError) { a.dig(nil) }
 end
 
 # TODO: suppress redefining Struct warning during test
