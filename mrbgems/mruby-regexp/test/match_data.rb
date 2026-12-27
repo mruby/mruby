@@ -770,6 +770,38 @@ module SvarAfterBareModuleFunction
   R4 = $~ && $~[0]
 end
 
+assert('MatchData#deconstruct and #deconstruct_keys') do
+  m = /(?<a>\d+)-(?<b>\d+)(?<c>z)?/.match('12-34')
+  assert_equal ['12', '34', nil], m.deconstruct
+  assert_equal({a: '12', b: '34', c: nil}, m.deconstruct_keys(nil))
+  assert_equal({c: nil, a: '12'}, m.deconstruct_keys([:c, :a]))
+  assert_equal({}, m.deconstruct_keys([]))
+  # up to the first name that the pattern does not have
+  assert_equal({a: '12'}, m.deconstruct_keys([:a, :zz, :b]))
+  assert_equal({}, m.deconstruct_keys([:a, :b, :c, :d]))
+  assert_raise(TypeError) { m.deconstruct_keys(1) }
+  assert_raise(TypeError) { m.deconstruct_keys(['a']) }
+
+  case m
+  in {a:, b:}
+    assert_equal ['12', '34'], [a, b]
+  end
+  assert_equal :none, (case m; in {zz:} then zz; else :none; end)
+
+  # a name that two groups have
+  m = /(?<a>x)|(?<a>y)/.match('y')
+  assert_equal [nil, 'y'], m.deconstruct
+  assert_equal({a: 'y'}, m.deconstruct_keys([:a]))
+
+  # no names
+  case /(\d+)-(\d+)/.match('12-34')
+  in [a, b]
+    assert_equal ['12', '34'], [a, b]
+  end
+  assert_equal({}, /(a)/.match('a').deconstruct_keys(nil))
+  assert_equal({}, /(a)/.match('a').deconstruct_keys([:a]))
+end
+
 assert('$~ in a class body that wrote a bare visibility') do
   # The body is given its own frame's env to keep the visibility in, and is
   # still the scope its special variables belong to.

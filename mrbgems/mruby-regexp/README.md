@@ -187,6 +187,8 @@ md.offset(0)                      # => [begin, end] of the same group
 md.pre_match                      # => string before match
 md.post_match                     # => string after match
 md.named_captures                 # => {"name" => "value", ...}
+md.deconstruct                    # captures, for `in [a, b]`
+md.deconstruct_keys([:name])      # named captures under Symbols, for `in {name:}`
 md.names                          # => ["name", ...]
 md.string                         # => the subject the match ran against
 md.regexp                         # => the Regexp that matched
