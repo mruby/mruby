@@ -3185,6 +3185,10 @@ vm_op_enter(mrb_state *mrb, uint32_t a)
       mlen = m1 < argc ? argc - m1 : 0;
     }
 
+    /* The register the block arrived in is its only reference from the stack,
+       and what follows may overwrite it. Protect the block before that: making
+       the rest array can run the GC, and so can growing the arena here. */
+    if (r) mrb_gc_protect(mrb, blk);
     /* copy mandatory and optional arguments */
     if (argv0 != argv && argv) {
       value_move(&regs[1], argv, argc-mlen); /* m1 + o */
@@ -3209,9 +3213,6 @@ vm_op_enter(mrb_state *mrb, uint32_t a)
     }
     /* initialize rest arguments with empty Array */
     if (r) {
-      /* the post arguments may have been moved over the register the block
-         arrived in, which was its only reference from the stack */
-      mrb_gc_protect(mrb, blk);
       rest = mrb_ary_new_capa(mrb, 0);
       regs[m1+o+1] = rest;
     }
