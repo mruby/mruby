@@ -2048,6 +2048,25 @@ str_chars_ary(mrb_state *mrb, mrb_value self)
   return result;
 }
 
+/* Internal: the character that starts at a byte offset, nil at the end of the
+   string. String#each_char steps by it, as finding a character by its index
+   reads the string from the start each time. */
+static mrb_value
+str_char_at(mrb_state *mrb, mrb_value self)
+{
+  mrb_int pos = mrb_as_int(mrb, mrb_get_arg1(mrb));
+  struct RString *s = mrb_str_ptr(self);
+  mrb_int len = 1;
+
+  if (pos < 0 || RSTR_LEN(s) <= pos) return mrb_nil_value();
+#ifdef MRB_UTF8_STRING
+  if (!RSTR_SINGLE_BYTE_P(s)) {
+    len = mrb_utf8len(RSTR_PTR(s) + pos, RSTR_PTR(s) + RSTR_LEN(s));
+  }
+#endif
+  return mrb_str_byte_subseq(mrb, self, pos, len);
+}
+
 /* The bytes nchars characters of padding take at most: whole copies of
    padstr and one cut short. */
 static mrb_int
@@ -2628,6 +2647,7 @@ static const mrb_mt_entry string_ext_rom_entries[] = {
   MRB_MT_ENTRY(str_rstrip_bang,     MRB_SYM_B(rstrip),        MRB_ARGS_NONE()),
   MRB_MT_ENTRY(str_strip_bang,      MRB_SYM_B(strip),         MRB_ARGS_NONE()),
   MRB_MT_ENTRY(str_chars_ary,       MRB_SYM(__chars),         MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(str_char_at,         MRB_SYM(__char_at),       MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(str_ljust_core,      MRB_SYM(ljust),           MRB_ARGS_ARG(1,1)),
   MRB_MT_ENTRY(str_rjust_core,      MRB_SYM(rjust),           MRB_ARGS_ARG(1,1)),
   MRB_MT_ENTRY(str_center_core,     MRB_SYM(center),          MRB_ARGS_ARG(1,1)),

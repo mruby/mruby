@@ -1595,7 +1595,36 @@ assert('String#each_char(UTF-8)') do
     chars << x
   end
   assert_equal ["こ", "ん", "に", "ち", "は", "世", "界", "!"], chars
+
+  # bytes that spell no character come one at a time, as they do from #chars
+  ["\xC0\x80", "\xE3\x81", "a\x80b", "あ\xFEい", "い\xF4\x90\x80\x80"].each do |str|
+    chars = []
+    str.each_char { |x| chars << x }
+    assert_equal str.chars, chars
+  end
 end if UTF8STRING
+
+assert('String#each_char whose block changes the string') do
+  # the characters are those the string had at the start
+  str = "hello world, hello!"
+  chars = []
+  str.each_char do |x|
+    chars << x
+    str << "?" if chars.size < 50
+  end
+  assert_equal "hello world, hello!", chars.join
+
+  str = "abc"
+  chars = []
+  str.each_char { |x| chars << x; str.replace("") }
+  assert_equal ["a", "b", "c"], chars
+
+  # the character it is given is its own
+  chars = []
+  "abc".each_char { |x| chars << x.dup; x.clear }
+  "def".each_char { |x| chars << x.dup; x << "??" }
+  assert_equal ["a", "b", "c", "d", "e", "f"], chars
+end
 
 assert('String#chop! on a binary string removes one byte') do
   # `chop!` cuts at the last character, and a byte-indexed string ends in a
