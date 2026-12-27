@@ -127,6 +127,34 @@ assert('method_added hook') do
   assert_equal(:bar, c.name)
 end
 
+assert('method_added hook with attributes') do
+  c = Class.new do
+    @added = []
+    def self.added; @added; end
+    def self.method_added(name) @added << [name, method_defined?(name)]; end
+    attr_reader :a
+    attr_writer :b
+    attr_accessor :c, :d
+  end
+  assert_equal [:a, :b=, :c, :c=, :d, :d=].map {|name| [name, true] }, c.added
+
+  # an attribute whose hook raises is the last one made
+  c = Class.new do
+    def self.method_added(name) raise 'stop' if name == :x=; end
+  end
+  assert_raise_with_message(RuntimeError, 'stop') { c.attr_accessor :x, :y }
+  assert_equal [:x, :x=], [:x, :x=, :y, :y=].select {|name| c.method_defined?(name) }
+
+  # a hook that needs a deeper stack leaves the names of the call alone
+  c = Class.new do
+    def self.deep(n) n == 0 ? 0 : deep(n - 1); end
+    def self.method_added(name) deep(30); end
+  end
+  names = [:a, :b, :c, :d, :e, :f, :g, :h]
+  assert_equal names, c.attr_reader(:a, :b, :c, :d, :e, :f, :g, :h)
+  assert_true names.all? {|name| c.method_defined?(name) }
+end
+
 assert('singleton_method_added hook') do
   a = Object.new
   # method to retrieve @name
@@ -140,6 +168,37 @@ assert('singleton_method_added hook') do
     def bar; end
   end
   assert_equal(:bar, a.name)
+  class <<a
+    attr_reader :baz
+  end
+  assert_equal(:baz, a.name)
+end
+
+assert('singleton_method_added hook with module_function') do
+  module ModuleFunctionAdded
+    @added = []
+    def self.added; @added; end
+    def self.method_added(name) @added << name; end
+    def self.singleton_method_added(name) @added << [name] if @added; end
+    @added.clear
+
+    def a; end
+    module_function :a
+    module_function
+    def b; end
+    define_method(:c) {}
+    attr_reader :d
+  end
+  assert_equal [:a, [:a], :b, [:b], :c, [:c], :d], ModuleFunctionAdded.added
+end
+
+assert('module_function scope in a module with a prepended module') do
+  module ModuleFunctionPrepended
+    prepend Module.new
+    module_function
+    def a; :a; end
+  end
+  assert_equal :a, ModuleFunctionPrepended.a
 end
 
 assert('The def statement in a method with a receiver', '13.3.1') do
