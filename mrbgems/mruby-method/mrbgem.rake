@@ -14,4 +14,10 @@ MRuby::Gem::Specification.new('mruby-method') do |spec|
   if build.gems.any? {|g| g.name == 'mruby-metaprog'}
     spec.add_test_dependency('mruby-metaprog', :core => 'mruby-metaprog')
   end
+  # the accessors these make are C functions with an argument spec
+  %w[mruby-struct mruby-data].each do |name|
+    if build.gems.any? {|g| g.name == name}
+      spec.add_test_dependency(name, :core => name)
+    end
+  end
 end

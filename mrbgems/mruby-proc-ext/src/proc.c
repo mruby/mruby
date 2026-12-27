@@ -218,7 +218,8 @@ mrb_proc_parameters(mrb_state *mrb, mrb_value self)
     nlv = irep->nlocals - 1;
   }
 
-  mrb_sym req = MRB_PROC_STRICT_P(proc) ? MRB_SYM(req) : MRB_SYM(opt);
+  /* a C function checks the number of its arguments, strict or not */
+  mrb_sym req = (MRB_PROC_STRICT_P(proc) || MRB_PROC_CFUNC_P(proc)) ? MRB_SYM(req) : MRB_SYM(opt);
   int ma = MRB_ASPEC_REQ(aspec);
   int oa = MRB_ASPEC_OPT(aspec);
   int ra = MRB_ASPEC_REST(aspec);

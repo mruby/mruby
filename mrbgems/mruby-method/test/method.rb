@@ -31,6 +31,40 @@ assert 'demo' do
   assert_equal "Hello there, Dave!\n", interpreter.ret
 end
 
+assert 'Method#arity and #parameters of an accessor' do
+  readers_and_writers = ->(o, *names) do
+    names.each do |name|
+      m = o.method(name)
+      assert_equal [0, []], [m.arity, m.parameters]
+      assert_equal 0, m.unbind.arity
+      next unless o.respond_to?("#{name}=")
+      m = o.method("#{name}=")
+      assert_equal [1, [[:req]]], [m.arity, m.parameters]
+      assert_equal 1, m.unbind.arity
+      assert_equal 5, m.call(5)
+      assert_equal 5, o.__send__(name)
+      assert_raise(ArgumentError) { m.call }
+      assert_raise(ArgumentError) { m.call(1, 2) }
+    end
+  end
+
+  # a method of its own in C
+  assert_equal [1, [[:req]]], [1.method(:+).arity, 1.method(:+).parameters]
+
+  c = Class.new do
+    attr_accessor :a
+    alias b a
+    alias b= a=
+  end
+  readers_and_writers.(c.new, :a, :b)
+  if Object.const_defined?(:Struct)
+    readers_and_writers.(Struct.new(:a, :b).new(1, 2), :a, :b)
+  end
+  if Object.const_defined?(:Data)
+    readers_and_writers.(Data.define(:a, :b, :c, :d, :e).new(1, 2, 3, 4, 5), :a, :e)
+  end
+end
+
 assert 'Method#arity' do
   Class.new {
     attr_accessor :done

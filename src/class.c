@@ -3844,7 +3844,7 @@ mod_attr_define(mrb_state *mrb, mrb_value mod, mrb_bool reader, mrb_bool writer)
       if (!(w ? writer : reader)) continue;
       mrb_sym mid = w ? prepare_writer_name(mrb, sym) : sym;
       struct RProc *p = mrb_proc_new_cfunc_with_env(mrb, w ? mrb_attr_writer : mrb_attr_reader, 1, &ivar);
-      if (!w) p->flags |= MRB_PROC_NOARG;
+      mrb_proc_set_cfunc_aspec(p, w ? MRB_ARGS_REQ(1) : MRB_ARGS_NONE());
       mrb_method_t m;
       MRB_METHOD_FROM_PROC(m, p);
       MRB_METHOD_SET_VISIBILITY(m, vis);
