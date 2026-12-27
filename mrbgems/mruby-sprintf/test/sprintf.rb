@@ -198,6 +198,9 @@ assert("String#% %f, %e and %g of a string") do
   assert_equal "     1.5", "%*.*f" % [8, 1, "1.5"]
   assert_equal "1.5", "%<a>.1f" % {a: "1.5"}
 
+  # out of range where a float is 32 bits wide
+  assert_equal "%010f" % "1e39".to_f, "%010f" % "1e39"
+
   # what is not a number is refused, not read up to where it stops being one
   ["", "abc", "1.5x", "1__0"].each do |s|
     assert_raise(ArgumentError) { "%f" % s }

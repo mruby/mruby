@@ -916,7 +916,7 @@ retry:
 
         if (mrb_string_p(val)) {
           /* a string is read as Float() reads it */
-          fval = mrb_str_to_dbl(mrb, val, TRUE);
+          fval = (mrb_float)mrb_str_to_dbl(mrb, val, TRUE);
         }
         else {
           fval = mrb_as_float(mrb, val);
