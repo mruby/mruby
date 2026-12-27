@@ -328,3 +328,46 @@ assert('closure of a fiber that ends while the GC is marking') do
     GC.generational_mode = mode
   end
 end
+
+assert('$! of a fiber that stops in a rescue clause') do
+  stopped = lambda do
+    f = Fiber.new do
+      begin
+        raise 'fiber'
+      rescue
+        Fiber.yield $!.message
+        raise
+      end
+    end
+    assert_equal 'fiber', f.resume
+    f
+  end
+
+  # nothing is rescued here, so there is nothing to raise again
+  f = stopped.call
+  assert_nil $!
+  assert_equal '', (begin; raise; rescue => e; e.message; end)
+
+  # both raise their own exception again
+  begin
+    begin
+      raise 'main'
+    rescue
+      f = stopped.call
+      assert_equal 'main', $!.message
+      raise
+    end
+  rescue => e
+    assert_equal 'main', e.message
+    assert_equal 'fiber', (begin; f.resume; rescue => e2; e2.message; end)
+    assert_equal 'main', $!.message
+  end
+
+  # nor is it the cause of what is raised here
+  f = stopped.call
+  e = begin; raise 'other'; rescue => x; x; end
+  assert_nil e.cause
+
+  # a fiber starts with none
+  assert_nil (begin; raise 'main'; rescue; Fiber.new { $! }.resume; end)
+end

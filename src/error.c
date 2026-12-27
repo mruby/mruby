@@ -1160,6 +1160,21 @@ static const mrb_mt_entry exception_rom_entries[] = {
   MRB_MT_ENTRY(exc_cause,         MRB_SYM(cause),       MRB_ARGS_NONE()),
 };
 
+/* `$!` is a global name whose value belongs to the running context. */
+static mrb_value
+errinfo_get(mrb_state *mrb)
+{
+  struct RObject *e = mrb->c->errinfo;
+
+  return e ? mrb_obj_value(e) : mrb_nil_value();
+}
+
+static void
+errinfo_set(mrb_state *mrb, mrb_value v)
+{
+  mrb->c->errinfo = mrb_exception_p(v) ? mrb_obj_ptr(v) : NULL;
+}
+
 void
 mrb_init_exception(mrb_state *mrb)
 {
@@ -1193,4 +1208,7 @@ mrb_init_exception(mrb_state *mrb)
 #ifdef MRB_GC_FIXED_ARENA
   mrb->arena_err = mrb_obj_ptr(mrb_exc_new_str(mrb, nomem_error, mrb_str_new_lit_frozen(mrb, "arena overflow error")));
 #endif
+
+  /* `!` is not a word, so MRB_GVSYM() cannot spell the name */
+  mrb_gv_define_virtual(mrb, mrb_intern_lit(mrb, "$!"), errinfo_get, errinfo_set);
 }

@@ -232,6 +232,9 @@ mrb_task_mark_all(mrb_state *mrb)
         }
       }
 
+      /* Mark what `$!` names in the task */
+      mrb_gc_mark(mrb, (struct RBasic*)c->errinfo);
+
       /* Mark fiber */
       mrb_gc_mark(mrb, (struct RBasic*)c->fib);
       /* The fiber a slice stopped in, and through its resumers the rest */
@@ -2106,6 +2109,7 @@ mrb_task_init_context(mrb_state *mrb, mrb_value task, struct RProc *proc)
   }
   mrb_free(mrb, c->svars);
   c->svars = NULL;
+  c->errinfo = NULL;
 
   /* Re-initialize context */
   task_init_context(mrb, t, proc);
@@ -2126,6 +2130,7 @@ mrb_task_reset_context(mrb_state *mrb, mrb_value task)
   task_abandon_fibers(mrb, t);
   c->ci = c->cibase;
   c->status = MRB_TASK_CREATED;
+  c->errinfo = NULL;
   if (c->ci) {
     mrb_vm_ci_target_class_set(c->ci, mrb->object_class);
     /* the special variables of the previous run die with it: the next
