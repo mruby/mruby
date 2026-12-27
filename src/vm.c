@@ -3493,8 +3493,7 @@ vm_define_method(mrb_state *mrb, struct RClass *tc, const mrb_irep *irep, uint16
   p->flags |= MRB_PROC_STRICT;
   MRB_METHOD_FROM_PROC(m, p);
   MRB_METHOD_SET_VISIBILITY(m, vis);
-  mrb_define_method_raw(mrb, tc, mid, m);
-  mrb_method_added(mrb, tc, mid);
+  mrb_define_method_def(mrb, tc, mid, m);
   return mid;
 }
 
@@ -5385,8 +5384,7 @@ RETRY_TRY_BLOCK:
 
       MRB_METHOD_FROM_PROC(m, p);
       MRB_METHOD_SET_VISIBILITY(m, MRB_METHOD_VDEFAULT_FL);
-      mrb_define_method_raw(mrb, target, mid, m);
-      mrb_method_added(mrb, target, mid);
+      mrb_define_method_def(mrb, target, mid, m);
       ci = mrb->c->ci;
       mrb_gc_arena_restore(mrb, ai);
       regs[a] = mrb_symbol_value(mid);

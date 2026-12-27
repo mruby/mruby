@@ -1172,8 +1172,9 @@ define_modfunc_copy(mrb_state *mrb, struct RClass *c, mrb_sym mid, mrb_method_t 
   mrb_define_method_raw(mrb, c->c, mid, m);
 }
 
-MRB_API void
-mrb_define_method_raw(mrb_state *mrb, struct RClass *c, mrb_sym mid, mrb_method_t m)
+/* returns whether the module got a copy of the method as its module method */
+static mrb_bool
+define_method_raw(mrb_state *mrb, struct RClass *c, mrb_sym mid, mrb_method_t m)
 {
   union mrb_mt_ptr ptr;
   /* The class the caller named, kept before the origin walk below moves `c`
@@ -1242,7 +1243,28 @@ mrb_define_method_raw(mrb_state *mrb, struct RClass *c, mrb_sym mid, mrb_method_
     if (mid == MRB_OPSYM(eq)) eq_defined_mark(mrb, named);
   }
   if (modfunc) {
-    define_modfunc_copy(mrb, c, mid, m);
+    define_modfunc_copy(mrb, named, mid, m);
+  }
+  return modfunc;
+}
+
+MRB_API void
+mrb_define_method_raw(mrb_state *mrb, struct RClass *c, mrb_sym mid, mrb_method_t m)
+{
+  define_method_raw(mrb, c, mid, m);
+}
+
+/* Defines a method the way a `def` does, and announces it: through
+   method_added, or singleton_method_added on a singleton class, and through
+   singleton_method_added again for the copy a module_function scope makes. */
+void
+mrb_define_method_def(mrb_state *mrb, struct RClass *c, mrb_sym mid, mrb_method_t m)
+{
+  mrb_bool modfunc = define_method_raw(mrb, c, mid, m);
+
+  mrb_method_added(mrb, c, mid);
+  if (modfunc) {
+    mrb_method_added(mrb, c->c, mid);
   }
 }
 
@@ -3828,6 +3850,7 @@ mod_attr_define(mrb_state *mrb, mrb_value mod, mrb_bool reader, mrb_bool writer)
       MRB_METHOD_SET_VISIBILITY(m, vis);
       mrb_define_method_raw(mrb, c, mid, m);
       mrb_ary_push(mrb, names, mrb_symbol_value(mid));
+      mrb_method_added(mrb, c, mid);
     }
     mrb_gc_arena_restore(mrb, ai);
   }
@@ -5133,6 +5156,7 @@ mrb_mod_define_method_scoped(mrb_state *mrb, struct RClass *c, mrb_sym mid, mrb_
     /* the copy is made of what the name now resolves to, as the copy
        `module_function :name` makes is */
     define_modfunc_copy(mrb, c, mid, mrb_method_search(mrb, c, mid));
+    mrb_method_added(mrb, c->c, mid);
   }
 }
 
@@ -5217,6 +5241,7 @@ mrb_mod_module_function(mrb_state *mrb, mrb_value mod)
     /* the instance method copy turns private, as the no-argument form does */
     MRB_METHOD_SET_VISIBILITY(m, MRB_METHOD_PRIVATE_FL);
     mrb_define_method_raw(mrb, rclass, mid, m);
+    mrb_method_added(mrb, rclass->c, mid);
     mrb_gc_arena_restore(mrb, ai);
   }
 
