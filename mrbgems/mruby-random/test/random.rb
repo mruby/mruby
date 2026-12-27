@@ -228,6 +228,22 @@ assert("Kernel#rand with a Float limit that stands for no Integer") do
   end
 end
 
+assert("Random#rand with a Float limit") do
+  skip unless Object.const_defined?(:Float)
+  [Random, Random.new(1)].each do |r|
+    # a limit whose integer part is 0 or 1 is not truncated to it
+    [0.25, 1.0, 1.5, 1.0e30].each do |max|
+      a = Array.new(50) { r.rand(max) }
+      assert_true a.all? { |v| Float === v && 0.0 <= v && v < max }
+      assert_true a.any? { |v| max / 2 < v }
+    end
+    # zero is no limit
+    [0.0, -0.0].each { |max| assert_true (0.0...1.0).include?(r.rand(max)) }
+    assert_raise(RangeError) { r.rand(Float::INFINITY) }
+    assert_raise(RangeError) { r.rand(Float::NAN) }
+  end
+end
+
 assert("Random#rand with a negative limit") do
   # Random.rand and Random#rand reject a negative limit, as CRuby does;
   # Kernel#rand draws from its absolute value instead.
