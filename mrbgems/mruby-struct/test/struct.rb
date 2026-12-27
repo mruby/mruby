@@ -240,6 +240,8 @@ assert("Struct#dig with what names no member") do
     assert_nil a.dig(:purple, key)
   end
   assert_raise(TypeError) { a.dig(nil) }
+  assert_raise(ArgumentError) { a.dig }
+  assert_raise(NoMethodError) { a.dig(:blue, 0) }
 end
 
 # TODO: suppress redefining Struct warning during test

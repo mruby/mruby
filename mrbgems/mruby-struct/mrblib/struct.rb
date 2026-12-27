@@ -79,23 +79,6 @@ class Struct
   #
   alias to_s inspect
 
-  ##
-  # call-seq:
-  #   hsh.dig(key,...)                 -> object
-  #
-  # Extracts the nested value specified by the sequence of *key*
-  # objects by calling `dig` at each step, returning `nil` if any
-  # intermediate step is `nil`, or if *key* names no member.
-  #
-  def dig(idx,*args)
-    n = __lookup(idx)
-    if args.size > 0
-      n&.dig(*args)
-    else
-      n
-    end
-  end
-
   # Bridge used by the C constructor when #initialize is overridden.
   # mruby has no C API to send keyword arguments, so the arguments are
   # re-sent to the (user-defined) #initialize here; kw is always a hash,
