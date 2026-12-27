@@ -553,8 +553,7 @@ check_method_breakpoint(mrb_state *mrb, const mrb_irep *irep, const mrb_code *pc
       sym = irep->syms[insn.b];
       break;
     case OP_SUPER:
-      c = mrb_vm_ci_target_class(mrb->c->ci)->super;
-      sym = mrb->c->ci->mid;
+      c = mrb_vm_super_scope(mrb->c->ci, &sym)->super;
       break;
     default:
       sym = 0;

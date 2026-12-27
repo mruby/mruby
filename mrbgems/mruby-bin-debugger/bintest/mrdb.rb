@@ -186,6 +186,38 @@ assert('mruby-bin-debugger(mrdb) command: "help"') do
   BinTest_MRubyBinDebugger.test(src, [{:cmd=>"helpp", :exp=>INVCMD}])
 end
 
+assert('mruby-bin-debugger(mrdb) method breakpoint reached by super') do
+  # ruby source
+  src = <<"SRC"
+class Base
+  def foo(x)
+    x
+  end
+end
+class Plain < Base
+  def foo(x)
+    super
+  end
+end
+class InBlock < Base
+  def foo(x)
+    instance_exec(x) { |y| super(y) }
+  end
+end
+Plain.new.foo(1)
+InBlock.new.foo(2)
+SRC
+
+  # test case
+  tc = []
+  tc << {:cmd=>"break Base:foo", :exp=>"Breakpoint 1: class Base, method foo."}
+  tc << {:cmd=>"run",            :exp=>"Breakpoint 1, Base:foo"}
+  tc << {:cmd=>"continue",       :exp=>"def foo(x)"}
+  tc << {:cmd=>"continue",       :exp=>"Breakpoint 1, Base:foo"}
+
+  BinTest_MRubyBinDebugger.test(src, tc)
+end
+
 assert('mruby-bin-debugger(mrdb) command: "info breakpoints"') do
   # ruby source
   src = "foo = 'foo'\n"
