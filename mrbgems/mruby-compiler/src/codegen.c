@@ -7239,6 +7239,16 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
       /* for ensure */
       int ensure_catch_entry = -1, ensure_begin = 0;
       if (cast->ensure_clause && cast->ensure_clause->statements) {
+        /* `redo` jumps to the start of a block's body; the ensure has to
+           begin past it, or the jump looks like one that stays inside, as
+           `retry` is */
+        lp = s->loop;
+        while (lp && (lp->type == LOOP_BEGIN || lp->type == LOOP_RESCUE)) {
+          lp = lp->prev;
+        }
+        if (lp && lp->pc1 == s->pc) {
+          genop_0(s, OP_NOP);
+        }
         ensure_catch_entry = catch_handler_new(s);
         ensure_begin = s->pc;
       }
