@@ -448,6 +448,46 @@ assert('redo', '11.5.2.4.5') do
     [x, rest, y, z, w, o, k]
   }.call(1, [5, 6], 7, 2, 3, 4)
   assert_equal [31, [2, 3], 4, 8, 6, 10, 4], r
+
+  # redo leaves an ensure that the block body begins with
+  a = []
+  n = 0
+  1.times do
+    begin
+      n += 1
+      redo if n < 3
+    ensure
+      a.push n
+    end
+  end
+  assert_equal [1, 2, 3], a
+
+  a = []
+  n = 0
+  1.times do
+    n += 1
+    redo if n < 3
+  ensure
+    a.push n
+  end
+  assert_equal [1, 2, 3], a
+
+  a = []
+  n = 0
+  1.times do
+    begin
+      begin
+        n += 1
+        raise "x" if n == 2
+        redo if n < 4
+      ensure
+        a.push n
+      end
+    rescue
+      retry
+    end
+  end
+  assert_equal [1, 2, 3, 4], a
 end
 
 assert('Abbreviated variable assignment', '11.4.2.3.2') do
