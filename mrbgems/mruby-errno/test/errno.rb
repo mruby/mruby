@@ -63,8 +63,29 @@ assert('Errno::EPERM::Errno') do
 end
 
 assert('Errno::EPERM#message') do
-  msg = Errno::EPERM.new.message
+  # the wording is of the platform, and is the same however the error is made
+  msg = SystemCallError.new(Errno::EPERM::Errno).message
+  assert_not_equal("unknown error", msg)
+  assert_equal(msg, Errno::EPERM.new.message)
+  assert_equal(msg, Errno::EPERM.new(nil).message)
   assert_equal("#{msg} - a", Errno::EPERM.new("a").message)
+
+  e = assert_raise(Errno::EPERM) { raise Errno::EPERM, "a" }
+  assert_equal("#{msg} - a", e.message)
+end
+
+assert('a subclass of Errno::EPERM') do
+  c = Class.new(Errno::EPERM)
+  e = c.new("a")
+  assert_equal(c, e.class)
+  assert_equal(Errno::EPERM::Errno, e.errno)
+  assert_equal(Errno::EPERM.new("a").message, e.message)
+end
+
+assert('a subclass of SystemCallError has no errno') do
+  e = Class.new(SystemCallError).new("a")
+  assert_nil(e.errno)
+  assert_equal("unknown error - a", e.message)
 end
 
 assert('Errno::EPERM#inspect') do
