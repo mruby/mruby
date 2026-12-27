@@ -573,6 +573,7 @@ class Array
 
   alias append push
   alias prepend unshift
+  alias filter select
   alias filter! select!
 
   ##

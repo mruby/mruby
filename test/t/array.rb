@@ -228,6 +228,32 @@ assert('Array#clear', '15.2.12.5.6') do
   assert_equal([], a)
 end
 
+assert('Array#collect and #select') do
+  a = [1, 2, 3, 4]
+  assert_equal [2, 4, 6, 8], a.collect { |x| x * 2 }
+  assert_equal [2, 4, 6, 8], a.map { |x| x * 2 }
+  assert_equal [2, 4], a.select { |x| x % 2 == 0 }
+  assert_equal [1, 2, 3, 4], a
+  assert_equal [], [].map { raise }
+  assert_equal [], [].select { raise }
+
+  # an element that is an array is still one element
+  pairs = [[1, 2], [3, 4]]
+  assert_equal [3, 7], pairs.map { |x, y| x + y }
+  assert_equal [[[1, 2]], [[3, 4]]], pairs.map { |*x| x }
+  assert_equal [[3, 4]], pairs.select { |x, y| y == 4 }
+
+  # the block may change the size of the array
+  b = [1, 2, 3, 4]
+  assert_equal [1, 2, 3], b.map { |x| b.pop if x == 1; x }
+  assert_equal [1, 2], b.select { |x| b.pop if x == 1; true }
+
+  # neither asks the `each` of a subclass
+  c = Class.new(Array) { def each; yield :each; end }.new([1, 2])
+  assert_equal [[1, 2], Array], [c.map { |x| x }, c.map { |x| x }.class]
+  assert_equal [1, 2], c.select { true }
+end
+
 assert('Array#collect!', '15.2.12.5.7') do
   a = [1,2,3]
   a.collect! { |i| i + i }

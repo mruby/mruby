@@ -45,6 +45,56 @@ class Array
 
   ##
   # call-seq:
+  #   array.collect {|element| ... } -> new_array
+  #   array.collect -> new_enumerator
+  #
+  # Calls the given block for each element of `self`
+  # and returns the results in a new array.
+  #
+  # Enumerable has it too, and takes several values from `each` at a time,
+  # which an array never gives.
+  def collect(&block)
+    return to_enum(:collect) unless block
+
+    ary = []
+    idx = 0
+    while idx < length
+      ary << yield(self[idx])
+      idx += 1
+    end
+    ary
+  end
+
+  ##
+  # call-seq:
+  #   array.map {|element| ... } -> new_array
+  #   array.map -> new_enumerator
+  #
+  # Alias for collect
+  alias map collect
+
+  ##
+  # call-seq:
+  #   array.select {|element| ... } -> new_array
+  #   array.select -> new_enumerator
+  #
+  # Returns a new array of the elements for which the block returns a
+  # truthy value.
+  def select(&block)
+    return to_enum(:select) unless block
+
+    ary = []
+    idx = 0
+    while idx < length
+      elem = self[idx]
+      ary << elem if yield(elem)
+      idx += 1
+    end
+    ary
+  end
+
+  ##
+  # call-seq:
   #   array.collect! {|element| ... } -> self
   #   array.collect! -> new_enumerator
   #
