@@ -356,6 +356,43 @@ assert('local variable or/and-assignment yields its value') do
   assert_equal 5, outer
 end
 
+assert('operator assignment to a constant in a path') do
+  m = Module.new
+  m::A ||= 1
+  assert_equal 1, m::A
+  m::A ||= 2
+  assert_equal 1, m::A
+  m::A &&= 3
+  assert_equal 3, m::A
+  m::A += 4
+  assert_equal 7, m::A
+
+  # nil and false are assigned over by ||= and left alone by &&=
+  m::B = nil
+  assert_nil (m::B &&= 1)
+  assert_nil m::B
+  assert_equal [0, 2, 3], [0, (m::B ||= 2), 3]
+  assert_equal [2, 5, 9], [m::B, (m::B += 3), (m::B &&= 9)]
+
+  # the module is evaluated once
+  count = 0
+  get = -> { count += 1; m }
+  get.call::C ||= [1]
+  get.call::C ||= raise
+  get.call::C += [2]
+  assert_equal [3, [1, 2]], [count, m::C]
+
+  ::OpAssignTopLevel ||= 1
+  ::OpAssignTopLevel += 1
+  assert_equal 2, OpAssignTopLevel
+
+  # only ||= takes a missing constant
+  assert_raise(NameError) { m::Missing &&= 1 }
+  assert_raise(NameError) { m::Missing += 1 }
+  assert_raise(NameError) { m::Missing::D ||= 1 }
+  assert_raise(TypeError) { 5::D ||= 1 }
+end
+
 assert('attribute or/and-assignment persists the write in a value context') do
   acc = Class.new { attr_accessor :x }
 
