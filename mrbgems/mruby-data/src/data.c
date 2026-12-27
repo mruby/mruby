@@ -175,6 +175,7 @@ make_data_define_accessors(mrb_state *mrb, mrb_value members, struct RClass *c)
       mrb_method_t m;
       mrb_value at = mrb_fixnum_value(i);
       struct RProc *aref = mrb_proc_new_cfunc_with_env(mrb, mrb_data_ref, 1, &at);
+      mrb_proc_set_cfunc_aspec(aref, MRB_ARGS_NONE());
       MRB_METHOD_FROM_PROC(m, aref);
       mrb_define_method_raw(mrb, c, id, m);
       mrb_gc_arena_restore(mrb, ai);

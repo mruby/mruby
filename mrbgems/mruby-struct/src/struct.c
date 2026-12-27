@@ -204,6 +204,8 @@ make_struct_define_accessors(mrb_state *mrb, mrb_value members, struct RClass *c
     mrb_value at = mrb_fixnum_value(i);
     struct RProc *aref = mrb_proc_new_cfunc_with_env(mrb, mrb_struct_ref, 1, &at);
     struct RProc *aset = mrb_proc_new_cfunc_with_env(mrb, mrb_struct_set_m, 1, &at);
+    mrb_proc_set_cfunc_aspec(aref, MRB_ARGS_NONE());
+    mrb_proc_set_cfunc_aspec(aset, MRB_ARGS_REQ(1));
     MRB_METHOD_FROM_PROC(m, aref);
     mrb_define_method_raw(mrb, c, id, m);
     MRB_METHOD_FROM_PROC(m, aset);

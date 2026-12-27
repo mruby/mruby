@@ -709,3 +709,10 @@ assert('Struct#inspect overridden with super') do
   c = Struct.new(:a) { def inspect; "<#{super}>"; end }
   assert_equal "<#<struct a=1>>", c.new(1).inspect
 end
+
+assert('a Struct accessor takes a keyword as an argument') do
+  s = Struct.new(:a).new(1)
+  assert_raise(ArgumentError) { s.a(k: 1) }
+  assert_equal({k: 1}, s.__send__(:a=, k: 1))
+  assert_equal({k: 1}, s.a)
+end
