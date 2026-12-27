@@ -149,6 +149,9 @@ parse_flags(mrb_state *mrb, mrb_value flags_val)
          and are passed over */
       case 'n': flags |= RE_FLAG_NOENCODING; break;
       case 'u': flags |= RE_FLAG_FIXEDENCODING; break;
+      case 'e': case 's': break;
+      default:
+        mrb_raisef(mrb, E_ARGUMENT_ERROR, "unknown regexp option: %v", flags_val);
       }
     }
     return flags;
