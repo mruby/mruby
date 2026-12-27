@@ -3978,3 +3978,11 @@ assert("Regexp - \\K keeps what came before it out of the match") do
   assert_equal 4, "abcabc".rindex(/a\Kbc/, 3)
   assert_equal 3, "abab".byterindex(/a\Kb/)
 end
+
+assert('Regexp.new with an unknown option') do
+  ['z', 'imxz', 'I', ' ', "i\0"].each do |option|
+    assert_raise_with_message(ArgumentError, "unknown regexp option: #{option}") { Regexp.new('a', option) }
+  end
+  assert_equal '/a/mix', Regexp.new('a', 'xmi').inspect
+  assert_equal 0, Regexp.new('a', '').options
+end
