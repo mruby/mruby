@@ -4154,7 +4154,7 @@ parse:
     if (badcheck) {
 bad:
       if (heap) mrb_free(mrb, heap);
-      mrb_raisef(mrb, E_ARGUMENT_ERROR, "invalid string for float(%!s)", s);
+      mrb_raisef(mrb, E_ARGUMENT_ERROR, "invalid string for float(%!l)", s, len);
       /* not reached */
     }
     if (heap) mrb_free(mrb, heap);

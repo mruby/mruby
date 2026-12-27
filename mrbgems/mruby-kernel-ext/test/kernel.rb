@@ -312,6 +312,13 @@ assert('Kernel#Integer with the smallest mrb_int') do
   assert_raise(ArgumentError) { Integer("-9223372036854775808_") }
 end
 
+assert('Kernel#Float names only the string it is given') do
+  skip unless Object.const_defined?(:Float)
+  # a long substring shares the bytes of the string it is taken from
+  e = assert_raise(ArgumentError) { Float(("x" * 128 + "yz")[0, 128]) }
+  assert_equal %[invalid string for float("#{"x" * 128}")], e.message
+end
+
 assert('Kernel#Float') do
   skip unless Object.const_defined?(:Float)
   assert_operator(1.0, :eql?, Float(1))
