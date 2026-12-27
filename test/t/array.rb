@@ -671,6 +671,52 @@ assert('Array#shift refuses a negative count of an empty array') do
   assert_raise(ArgumentError) { [1].shift(-1) }
 end
 
+assert('Array#push and #concat after Array#shift') do
+  # a queue that grows and shrinks holds the numbers from `head` on
+  queue = []
+  head = tail = 0
+  [15, 40, 12, 100, 1, 30, 0, 20].each do |size|
+    while queue.size < size
+      queue << tail
+      queue.push(tail + 1, tail + 2)
+      queue.concat([tail + 3])
+      tail += 4
+      assert_equal head, queue.shift
+      head += 1
+    end
+    while queue.size > size
+      assert_equal head, queue.shift
+      head += 1
+    end
+    assert_equal((head...tail).to_a, queue)
+  end
+
+  # what was taken from the array before does not see what is pushed to it
+  array = (0..15).to_a
+  array << 16
+  array.shift
+  slice = array[3, 12]
+  copy = array.dup
+  array << 17
+  copy << :copy
+  slice << :slice
+  assert_equal((1..17).to_a, array)
+  assert_equal((1..16).to_a << :copy, copy)
+  assert_equal((4..15).to_a << :slice, slice)
+
+  # itself is what is appended
+  array.shift
+  array.concat(array)
+  assert_equal((2..17).to_a + (2..17).to_a, array)
+
+  array.shift
+  array.freeze
+  assert_raise(FrozenError) { array << 1 }
+  assert_raise(FrozenError) { array.push(1, 2) }
+  assert_raise(FrozenError) { array.concat([1]) }
+  assert_equal 31, array.size
+end
+
 assert('Array#size', '15.2.12.5.28') do
   a = [1,2,3]
 

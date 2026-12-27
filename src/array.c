@@ -229,9 +229,10 @@ mrb_ary_modify(mrb_state *mrb, struct RArray* a)
   ary_modify(mrb, a);
 }
 
-/* Converts array to shared representation for copy-on-write semantics */
+/* Converts array to shared representation for copy-on-write semantics.
+   With `shrink`, the buffer is cut down to the elements it holds. */
 static void
-ary_make_shared(mrb_state *mrb, struct RArray *a)
+ary_make_shared(mrb_state *mrb, struct RArray *a, mrb_bool shrink)
 {
   if (!ARY_SHARED_P(a) && !ARY_EMBED_P(a)) {
     mrb_shared_array *shared = (mrb_shared_array*)mrb_malloc(mrb, sizeof(mrb_shared_array));
@@ -239,7 +240,7 @@ ary_make_shared(mrb_state *mrb, struct RArray *a)
     mrb_int len = a->as.heap.len;
 
     shared->refcnt = 1;
-    if (a->as.heap.aux.capa > len) {
+    if (shrink && a->as.heap.aux.capa > len) {
       /* Shrink to fit.  `len` can be zero here: a heap array emptied by
          `pop` keeps the capacity it grew to, and mrb_ary_make_shared_copy()
          brings such an array through.  mrb_realloc() with a size of zero
@@ -251,6 +252,7 @@ ary_make_shared(mrb_state *mrb, struct RArray *a)
     }
     else {
       shared->ptr = ptr;
+      len = a->as.heap.aux.capa;
     }
     shared->len = len;
     a->as.heap.aux.shared = shared;
@@ -280,7 +282,7 @@ mrb_ary_make_shared_copy(mrb_state *mrb, mrb_value ary)
 
   // Make original array shared if not already
   if (!ARY_SHARED_P(orig)) {
-    ary_make_shared(mrb, orig);
+    ary_make_shared(mrb, orig, TRUE);
   }
 
   // Create new array that shares the buffer
@@ -341,6 +343,32 @@ ary_expand_capa(mrb_state *mrb, struct RArray *a, mrb_int len)
 
     a->as.heap.aux.capa = capa;
     a->as.heap.ptr = expanded_ptr;
+  }
+}
+
+/* Prepares array for `n` more elements at its end. An array that `shift` made
+   shared takes them where it is, as long as nobody else reads the buffer and
+   there is room behind the elements: a copy for each push would make a queue
+   slow. The copy is still made when most of the buffer is not in use. */
+static void
+ary_modify_tail(mrb_state *mrb, struct RArray *a, mrb_int n)
+{
+  if (ARY_SHARED_P(a)) {
+    const mrb_shared_array *shared = a->as.heap.aux.shared;
+    mrb_int len = a->as.heap.len;
+
+    /* an empty array may have no buffer at all */
+    if (shared->refcnt == 1 && shared->ptr
+        && shared->len - (a->as.heap.ptr - shared->ptr) - len >= n
+        && (shared->len - 1) / ARY_SHRINK_RATIO < len) {
+      ary_modify_check(mrb, a);
+      return;
+    }
+  }
+  ary_modify(mrb, a);
+  n += ARY_LEN(a);
+  if (ARY_CAPA(a) < n) {
+    ary_expand_capa(mrb, a, n);
   }
 }
 
@@ -522,15 +550,10 @@ ary_concat(mrb_state *mrb, struct RArray *a, struct RArray *a2)
 
   mrb_int len2 = ARY_LEN(a2);
   ary_check_too_big(mrb, len2, len);
-  ary_modify(mrb, a);
-
-  mrb_int newlen = len + len2;
-  if (ARY_CAPA(a) < newlen) {
-    ary_expand_capa(mrb, a, newlen);
-  }
+  ary_modify_tail(mrb, a, len2);
   array_copy(ARY_PTR(a)+len, ARY_PTR(a2), len2);
   mrb_write_barrier(mrb, (struct RBasic*)a);
-  ARY_SET_LEN(a, newlen);
+  ARY_SET_LEN(a, len + len2);
 }
 
 /**
@@ -650,7 +673,7 @@ ary_replace(mrb_state *mrb, struct RArray *a, struct RArray *b)
     return;
   }
   if (len > ARY_REPLACE_SHARED_MIN) {
-    ary_make_shared(mrb, b);
+    ary_make_shared(mrb, b, TRUE);
     goto shared_b;
   }
   if (ARY_CAPA(a) < len)
@@ -844,9 +867,14 @@ mrb_ary_push(mrb_state *mrb, mrb_value ary, mrb_value elem)
   struct RArray *a = mrb_ary_ptr(ary);
   mrb_int len = ARY_LEN(a);
 
-  ary_modify(mrb, a);
-  if (len == ARY_CAPA(a))
-    ary_expand_capa(mrb, a, len + 1);
+  if (ARY_SHARED_P(a)) {
+    ary_modify_tail(mrb, a, 1);
+  }
+  else {
+    ary_modify_check(mrb, a);
+    if (len == ARY_CAPA(a))
+      ary_expand_capa(mrb, a, len + 1);
+  }
   ARY_PTR(a)[len] = elem;
   ARY_SET_LEN(a, len+1);
   mrb_field_write_barrier_value(mrb, (struct RBasic*)a, elem);
@@ -895,13 +923,9 @@ mrb_ary_push_m(mrb_state *mrb, mrb_value self)
   }
   struct RArray *a = mrb_ary_ptr(self);
   mrb_int len = ARY_LEN(a);
-  mrb_int len2 = len + argc;
-  ary_modify(mrb, a);
-  if (ARY_CAPA(a) < len2) {
-    ary_expand_capa(mrb, a, len2);
-  }
+  ary_modify_tail(mrb, a, argc);
   array_copy(ARY_PTR(a)+len, argv, argc);
-  ARY_SET_LEN(a, len2);
+  ARY_SET_LEN(a, len + argc);
   while (argc--) {
     mrb_field_write_barrier_value(mrb, (struct RBasic*)a, *argv);
     argv++;
@@ -995,7 +1019,7 @@ mrb_ary_shift(mrb_state *mrb, mrb_value self)
     return a->as.heap.ptr[-1];
   }
   else if (len > ARY_SHIFT_SHARED_MIN) {
-    ary_make_shared(mrb, a);
+    ary_make_shared(mrb, a, FALSE);
     goto L_SHIFT;
   }
   else {
@@ -1057,7 +1081,7 @@ mrb_ary_shift_m(mrb_state *mrb, mrb_value self)
     return val;
   }
   if (len > ARY_SHIFT_SHARED_MIN) {
-    ary_make_shared(mrb, a);
+    ary_make_shared(mrb, a, FALSE);
     goto L_SHIFT;
   }
   else if (len == n) {
@@ -1350,7 +1374,7 @@ ary_subseq(mrb_state *mrb, struct RArray *a, mrb_int beg, mrb_int len)
   if (!ARY_SHARED_P(a) && len <= ARY_SHIFT_SHARED_MIN) {
     return mrb_ary_new_from_values(mrb, len, ARY_PTR(a)+beg);
   }
-  ary_make_shared(mrb, a);
+  ary_make_shared(mrb, a, TRUE);
   b = MRB_OBJ_ALLOC(mrb, MRB_TT_ARRAY, mrb->array_class);
   b->as.heap.ptr = a->as.heap.ptr + beg;
   b->as.heap.len = len;
