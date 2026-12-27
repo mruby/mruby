@@ -3477,3 +3477,30 @@ assert('double splat of nil adds nothing') do
   assert_raise(TypeError) { splat_nil_rest(**false) }
   assert_raise(TypeError) { splat_nil_rest(**1) }
 end
+
+assert('an optional parameter that was not passed is nil in its default') do
+  # its register may hold what the caller put there: the block, the keywords
+  # or a later argument
+  def opt_self(a = a) a; end
+  def opt_read(a = (b = a; 1)) b; end
+  def opt_second(a = 1, b = b) b; end
+  def opt_rest(a = a, *r) a; end
+  def opt_post(a = a, z) [a, z]; end
+  def opt_key(a = a, k: 1) [a, k]; end
+
+  assert_nil opt_self { }
+  assert_nil opt_read { }
+  assert_nil opt_second(5) { }
+  assert_nil opt_rest { }
+  assert_equal [nil, 9], opt_post(9) { }
+  assert_equal [nil, 1], opt_key { }
+  assert_equal [nil, 2], opt_key(k: 2) { }
+  assert_nil ->(a = a) { a }.call { }
+  assert_nil Proc.new { |a = a| a }.call { }
+
+  # or what an earlier call left on the stack
+  def opt_fill(a, b, c, d) d; end
+  def opt_many(a = a, b = b, c = c) [a, b, c]; end
+  opt_fill('a', 'b', 'c', 'd')
+  assert_equal [nil, nil, nil], opt_many
+end

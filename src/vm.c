@@ -3167,6 +3167,14 @@ vm_op_enter(mrb_state *mrb, uint32_t a)
     if (mlen < m2) {
       stack_clear(&regs[len-m2+mlen+1], m2-mlen);
     }
+    /* An optional parameter that was not passed reads as nil until its
+       default is evaluated (`def m(a = a)`). Its register may still hold
+       what the caller put there (a post argument, the keywords or the block)
+       or what an earlier call left. */
+    if (o > 0) {
+      mrb_int given = argc > m1+m2 ? argc-m1-m2 : 0;
+      stack_clear(&regs[m1+given+1], o-given);
+    }
     /* initialize rest arguments with empty Array */
     if (r) {
       /* the post arguments may have been moved over the register the block
