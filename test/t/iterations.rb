@@ -36,6 +36,24 @@ assert('break expression', '11.5.2.4.3') do
   end
 end
 
+assert('break from a block given in a recursive call') do
+  # the block runs right under a frame of the method it was written in, but
+  # that is the frame of the inner call, which break has to leave
+  def self.search(n, max)
+    if n == 0
+      yield 1
+      yield 2
+      return :no_break
+    end
+    r = search(n - 1, max) { |x| break [:found, x] if x >= max }
+    [n, r]
+  end
+
+  assert_equal [1, [:found, 1]], search(1, 1) { }
+  assert_equal [1, [:found, 2]], search(1, 2) { }
+  assert_equal [1, :no_break], search(1, 3) { }
+end
+
 assert('next expression', '11.5.2.4.4') do
   assert_equal [8,6,4,2,0] do
     all = []

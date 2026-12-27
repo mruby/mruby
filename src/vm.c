@@ -4566,9 +4566,11 @@ RETRY_TRY_BLOCK:
     CASE(OP_BREAK, B) {
       if (MRB_PROC_STRICT_P(ci->proc)) goto L_OP_RETURN_BODY;
       if (!MRB_PROC_ORPHAN_P(ci->proc) && MRB_PROC_ENV_P(ci->proc) && ci->proc->e.env->cxt == mrb->c) {
-        const struct RProc *dst = ci->proc->upper;
+        /* the frame the block was written in, found by its env: a recursive
+           method has more than one frame running the same proc */
+        const struct REnv *env = ci->proc->e.env;
         for (ptrdiff_t i = ci - mrb->c->cibase; i > 0; i--, ci--) {
-          if (ci[-1].proc == dst) {
+          if (ci[-1].u.env == env) {
             goto L_UNWINDING;
           }
         }
