@@ -180,9 +180,17 @@ str_concat0(mrb_state *mrb, mrb_value self, mrb_bool binary)
   mrb_int alen;
 
   mrb_get_args(mrb, "*", &args, &alen);
+  mrb_check_frozen(mrb, mrb_str_ptr(self));
+  if (alen == 0) return self;
+  /* Joined apart from the receiver: it may be among the arguments, and it is
+     left as it was when one of them is refused. */
+  mrb_value joined = mrb_str_new(mrb, NULL, 0);
+  int ai = mrb_gc_arena_save(mrb);
   for (mrb_int i=0; i<alen; i++) {
-    str_concat(mrb, self, args[i], binary);
+    str_concat(mrb, joined, args[i], binary);
+    mrb_gc_arena_restore(mrb, ai);
   }
+  str_concat(mrb, self, joined, binary);
   return self;
 }
 
@@ -2572,8 +2580,8 @@ static const mrb_mt_entry string_ext_rom_entries[] = {
   MRB_MT_ENTRY(str_swapcase,        MRB_SYM(swapcase),        MRB_ARGS_OPT(1)),
   MRB_MT_ENTRY(str_clear,           MRB_SYM(clear),           MRB_ARGS_NONE()),
   MRB_MT_ENTRY(str_concat_m,        MRB_OPSYM(lshift),        MRB_ARGS_REQ(1)),
-  MRB_MT_ENTRY(str_concat_m,        MRB_SYM(concat),          MRB_ARGS_REQ(1)),
-  MRB_MT_ENTRY(str_append_as_bytes, MRB_SYM(append_as_bytes), MRB_ARGS_REQ(1)),
+  MRB_MT_ENTRY(str_concat_m,        MRB_SYM(concat),          MRB_ARGS_REST()),
+  MRB_MT_ENTRY(str_append_as_bytes, MRB_SYM(append_as_bytes), MRB_ARGS_REST()),
   MRB_MT_ENTRY(str_count,           MRB_SYM(count),           MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(str_sum,             MRB_SYM(sum),             MRB_ARGS_OPT(1)),
   MRB_MT_ENTRY(str_tr_m,            MRB_SYM(tr),              MRB_ARGS_REQ(2)),

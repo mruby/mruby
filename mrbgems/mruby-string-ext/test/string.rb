@@ -239,6 +239,34 @@ assert('String#concat') do
   end
 end
 
+assert('String#concat and #append_as_bytes with any number of arguments') do
+  [:concat, :append_as_bytes].each do |m|
+    s = "foo".dup
+    assert_same s, s.__send__(m, "bar", 32, "baz")
+    assert_equal "foobar baz", s
+    assert_same s, s.__send__(m)
+    assert_equal "foobar baz", s
+
+    # the receiver is taken as it was before the call
+    s = "ab".dup
+    assert_equal "ababab", s.__send__(m, s, s)
+
+    # nothing is appended when an argument is refused
+    s = "a".dup
+    assert_raise(TypeError) { s.__send__(m, "b", nil) }
+    assert_equal "a", s
+
+    # the character of each Integer is released before the next is made
+    assert_equal "A" * 200, "".dup.__send__(m, *([65] * 200))
+
+    assert_raise(FrozenError) { "a".freeze.__send__(m) }
+    assert_raise(FrozenError) { "a".freeze.__send__(m, "b", "c") }
+  end
+
+  assert_equal "a\xFFb".b, "a".b.concat(0xff, "b")
+  assert_raise(ArgumentError) { "a".dup.__send__(:<<, "b", "c") }
+end
+
 assert('String#concat - a frozen receiver with nothing to append') do
   # An append of no bytes writes nothing and used to return before reaching
   # the frozen check, which sits with the write.
