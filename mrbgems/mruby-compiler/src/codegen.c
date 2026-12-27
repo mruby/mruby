@@ -4425,6 +4425,29 @@ gen_lvar(mrc_codegen_scope *s, mrc_sym name, int depth)
   push();
 }
 
+/* Read what `||=` may find missing, a constant or a class variable: false
+   when the read raises. OP_GETMCNST has its operand at cursp() already. */
+static void
+gen_get_or_false(mrc_codegen_scope *s, int op_get, int idx)
+{
+  struct loopinfo *lp = loop_push(s, LOOP_BEGIN);
+  int catch_entry, begin, end, noexc;
+
+  lp->pc0 = new_label(s);
+  catch_entry = catch_handler_new(s);
+  begin = s->pc;
+  genop_2(s, op_get, cursp(), idx);
+  end = s->pc;
+  noexc = genjmp_0(s, OP_JMP);
+  lp->type = LOOP_RESCUE;
+  catch_handler_set(s, catch_entry, MRC_CATCH_RESCUE, begin, end, s->pc);
+  genop_1(s, OP_EXCEPT, cursp());
+  genop_1(s, OP_LOADFALSE, cursp());
+  dispatch(s, noexc);
+  loop_pop(s, NOVAL);
+  push();
+}
+
 static void
 gen_binary_operator(mrc_codegen_scope *s, mrc_node *tree, mrc_sym binary_operator)
 {
@@ -5453,8 +5476,51 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
       break;
     }
     case PM_CONSTANT_PATH_OPERATOR_WRITE_NODE:
+    case PM_CONSTANT_PATH_OR_WRITE_NODE:
+    case PM_CONSTANT_PATH_AND_WRITE_NODE:
     {
-      codegen_error(s, "constant re-assignment");
+      /* the three nodes have the path and the value at the same place */
+      CAST(constant_path_or_write);
+      int idx = new_sym(s, cast->target->name);
+      int sp = cursp();
+      uint32_t pos = JMPLINK_START;
+
+      /* OP_SETMCNST takes the value and, next to it, what the path is
+         looked up in, which is evaluated once */
+      push();
+      if (cast->target->parent) {
+        codegen(s, cast->target->parent, VAL);
+      }
+      else {
+        genop_1(s, OP_OCLASS, cursp());
+        push();
+      }
+      gen_move(s, cursp(), sp+1, 1);
+      if (nt == PM_CONSTANT_PATH_OR_WRITE_NODE) {
+        gen_get_or_false(s, OP_GETMCNST, idx);
+      }
+      else {
+        genop_2(s, OP_GETMCNST, cursp(), idx);
+        push();
+      }
+      if (nt == PM_CONSTANT_PATH_OPERATOR_WRITE_NODE) {
+        codegen(s, cast->value, VAL);
+        push(); pop();
+        pop(); pop();
+        gen_binary_operator(s, tree, ((pm_constant_path_operator_write_node_t *)tree)->binary_operator);
+      }
+      else {
+        pop();
+        gen_move(s, sp, cursp(), 1);
+        pos = genjmp2_0(s, nt == PM_CONSTANT_PATH_OR_WRITE_NODE ? OP_JMPIF : OP_JMPNOT, cursp(), VAL);
+        codegen(s, cast->value, VAL);
+        pop();
+      }
+      gen_move(s, sp, cursp(), 0);
+      genop_2(s, OP_SETMCNST, sp, idx);
+      dispatch(s, pos);
+      pop_n(2);
+      if (val) push();
       break;
     }
     case PM_LOCAL_VARIABLE_OPERATOR_WRITE_NODE:
@@ -5799,28 +5865,8 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
           break;
         case PM_CLASS_VARIABLE_OR_WRITE_NODE:
         case PM_CONSTANT_OR_WRITE_NODE:
-          {
-            int catch_entry, begin, end;
-            int noexc, exc;
-            struct loopinfo *lp;
-
-            lp = loop_push(s, LOOP_BEGIN);
-            lp->pc0 = new_label(s);
-            catch_entry = catch_handler_new(s);
-            begin = s->pc;
-            exc = cursp();
-            genop_2(s, op_get, cursp(), new_sym(s, name));
-            push();
-            end = s->pc;
-            noexc = genjmp_0(s, OP_JMP);
-            lp->type = LOOP_RESCUE;
-            catch_handler_set(s, catch_entry, MRC_CATCH_RESCUE, begin, end, s->pc);
-            genop_1(s, OP_EXCEPT, exc);
-            genop_1(s, OP_LOADFALSE, exc);
-            dispatch(s, noexc);
-            loop_pop(s, NOVAL);
-            break;
-          }
+          gen_get_or_false(s, op_get, new_sym(s, name));
+          break;
         default: codegen_error(s, "Not implemented (or_write_node)");
       }
       uint32_t pos;
