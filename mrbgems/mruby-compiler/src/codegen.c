@@ -5396,7 +5396,10 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
           }
         }
         post = cast->rights.size;
-        if (cast->rest && nint(cast->rest) != PM_IMPLICIT_REST_NODE) {
+        if (cast->rest) {
+          /* `a, = ...` and `a, * = ...` have no target for the rest */
+          pm_node_t *rest_expr = nint(cast->rest) == PM_IMPLICIT_REST_NODE
+            ? NULL : ((pm_splat_node_t *)cast->rest)->expression;
           int rn;
           if (len < post + n) {
             rn = 0;
@@ -5404,31 +5407,20 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
           else {
             rn = len - post - n;
           }
-          if (cursp() == rhs+n) {
-            genop_2(s, OP_ARRAY, cursp(), rn);
-          }
-          else {
-            genop_3(s, OP_ARRAY2, cursp(), rhs+n, rn);
-          }
-          if (((pm_splat_node_t *)cast->rest)->expression) {
+          if (rest_expr) {
+            if (cursp() == rhs+n) {
+              genop_2(s, OP_ARRAY, cursp(), rn);
+            }
+            else {
+              genop_3(s, OP_ARRAY2, cursp(), rhs+n, rn);
+            }
             int sp = cursp();
             /* the array is above the values but not reserved; a target that is
                a call or an index assigns through a send whose receiver is built
                at cursp() and would overwrite it */
             push();
-            gen_assignment(s, ((pm_splat_node_t *)cast->rest)->expression, NULL, sp, NOVAL);
+            gen_assignment(s, rest_expr, NULL, sp, NOVAL);
             pop();
-          }
-          n += rn;
-        }
-        else if (cast->rest && nint(cast->rest) == PM_IMPLICIT_REST_NODE) {
-          /* trailing comma: just consume the rest without assignment */
-          int rn;
-          if (len < post + n) {
-            rn = 0;
-          }
-          else {
-            rn = len - post - n;
           }
           n += rn;
         }
