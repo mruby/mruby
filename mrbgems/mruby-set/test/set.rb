@@ -874,6 +874,92 @@ assert('Set reentrant mutation during #eql? is rejected, not a use-after-free') 
   assert_raise(RuntimeError) { s.include?(:probe) }
 end
 
+assert('Set takes no element whose #hash or #eql? raises') do
+  cls = Class.new do
+    def initialize(where); @where = where; end
+    def hash; @where == :hash ? raise('hash') : 42; end
+    def eql?(other); self.class === other && raise('eql?'); end
+  end
+
+  s = Set[1, 2, 3, 4, 5, 6]
+  assert_raise_with_message(RuntimeError, 'hash') { s << cls.new(:hash) }
+  assert_raise_with_message(RuntimeError, 'hash') { s.add?(cls.new(:hash)) }
+  assert_equal Set[1, 2, 3, 4, 5, 6], s
+
+  [2, 20].each do |n|
+    s = Set.new([cls.new(:eql?), *1...n])
+    assert_raise_with_message(RuntimeError, 'eql?') { s << cls.new(:eql?) }
+    assert_equal n, s.size
+  end
+end
+
+assert('Set keeps its elements when one raises as the table grows') do
+  cls = Class.new do
+    attr_writer :broken
+    def hash; @broken ? raise('hash') : 42; end
+  end
+
+  elem = cls.new
+  s = Set.new([elem, *1..20])
+  elem.broken = true
+  n = 20
+  assert_raise_with_message(RuntimeError, 'hash') { s << (n += 1) while n < 100 }
+  elem.broken = false
+  assert_equal n, s.size
+  assert_true (1...n).all? { |i| s.include?(i) }
+  assert_true s.include?(elem)
+end
+
+assert('Set keeps its elements alive while the table is rebuilt') do
+  cls = Class.new do
+    class << self
+      attr_accessor :on_eql
+    end
+    attr_reader :name
+    def initialize(name); @name = name; end
+    def hash; 1; end
+    def eql?(other)
+      self.class.on_eql&.call(self)
+      false
+    end
+  end
+
+  s = Set.new
+  12.times { |i| s << cls.new(:element) }
+  names = []
+  others = nil
+  cls.on_eql = lambda do |elem|
+    names << elem.name
+    if names.size == 11
+      # the elements moved so far are only in the new table now
+      s.clear
+      GC.start
+      others = Array.new(1000) { cls.new(:other) }
+    end
+  end
+  assert_raise(RuntimeError) { s.reset }
+  assert_equal [:element], names.uniq
+  assert_equal 15, names.size
+end
+
+assert('Set lets a #hash leave the method it was called from') do
+  cls = Class.new do
+    def initialize(&block); @block = block; end
+    def hash; @block.call; end
+  end
+
+  caller = Class.new do
+    def self.add(set, cls)
+      set << cls.new { return :left }
+      :not_left
+    end
+  end
+
+  s = Set[1, 2, 3, 4, 5, 6]
+  assert_equal :left, caller.add(s, cls)
+  assert_equal 6, s.size
+end
+
 assert('Set - adding and deleting past the small-table mode') do
   # The hash a Set is built on marks a deleted bucket rather than emptying
   # it, and only the live count decides when to rebuild. A set that is grown
