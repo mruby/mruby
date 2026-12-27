@@ -54,6 +54,19 @@ if Object.const_defined?(:Float)
     a = 6.quo(5)
     assert_equal 1.2, a
   end
+
+  assert('Integer#fdiv') do
+    assert_float(1.2, 6.fdiv(5))
+    assert_float(-3.0, 6.fdiv(-2.0))
+  end
+
+  assert('Integer#fdiv by zero') do
+    inf = 1.0 / 0
+    assert_equal inf, 3.fdiv(0)
+    assert_equal(-inf, -3.fdiv(0))
+    assert_equal(-inf, 3.fdiv(-0.0))
+    assert_true 0.fdiv(0).nan?
+  end
 end
 
 assert('Integer#%', '15.2.8.3.5') do
