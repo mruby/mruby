@@ -410,8 +410,8 @@ assert('OP_ENTER keeps the block alive while the GC arena grows for it') do
       seen = opt_rest_key(*empty, k: 6) { :block }
       nil
     end
-    # a build with a fixed arena does not call the block
-    next if seen.nil?
+    # the helper does not call the block then
+    skip "the GC arena has a fixed size" if seen.nil?
     assert_equal Proc, seen[0].class, "room for #{room}"
     assert_equal :block, seen[0].call
     assert_equal [1, 5, [], 6], seen[1..-1]
