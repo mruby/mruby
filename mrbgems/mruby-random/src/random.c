@@ -15,6 +15,7 @@
 #include <mruby/string.h>
 #include <mruby/internal.h>
 
+#include <math.h>
 #include <time.h>
 
 /*  PCG Random Number Generation
@@ -110,6 +111,22 @@ rand_real(rand_state *t)
 {
   uint32_t x = rand_uint32(t);
   return x*(1.0/4294967296.0);
+}
+#endif
+
+#ifndef MRB_NO_FLOAT
+/* a Float in [0, max), or in [0, 1) when max is zero */
+static mrb_value
+rand_float(mrb_state *mrb, rand_state *t, mrb_float max)
+{
+  mrb_float f;
+
+  if (max == 0) max = 1;
+  do {
+    /* the product can round up to max, which is not in the range */
+    f = (mrb_float)(rand_real(t) * max);
+  } while (f >= max);
+  return mrb_float_value(mrb, f);
 }
 #endif
 
@@ -255,8 +272,9 @@ invalid_argument(mrb_state *mrb, mrb_value v)
 }
 
 /*
- * Random.rand and Random#rand reject a negative limit, as CRuby does;
- * Kernel#rand (kernel == TRUE) uses its absolute value instead.
+ * Random.rand and Random#rand reject a negative limit, and draw a Float
+ * below a Float limit, as CRuby does; Kernel#rand (kernel == TRUE) uses the
+ * absolute value of a limit, and truncates a Float to an Integer.
  */
 static mrb_value
 random_rand_impl(mrb_state *mrb, rand_state *t, mrb_bool kernel)
@@ -269,9 +287,11 @@ random_rand_impl(mrb_state *mrb, rand_state *t, mrb_bool kernel)
 
 #ifndef MRB_NO_FLOAT
   if (mrb_float_p(arg)) {
-    /* check the sign first: truncation would turn -0.5 into 0 */
-    if (!kernel && mrb_float(arg) < 0) {
-      invalid_argument(mrb, orig);
+    if (!kernel) {
+      mrb_float max = mrb_float(arg);
+      if (max < 0) invalid_argument(mrb, orig);
+      if (isfinite(max)) return rand_float(mrb, t, max);
+      /* Infinity and NaN are refused by the conversion below */
     }
     /* The limit is truncated through the checked conversion: a Float that
        stands for no Integer, Infinity and NaN among them, is out of range
@@ -366,13 +386,15 @@ random_m_init(mrb_state *mrb, mrb_value self)
  *
  * Returns a random number. When called without arguments, returns a
  * random float between 0.0 and 1.0. When called with a positive integer,
- * returns a random integer between 0 and max-1. When called with a range,
- * returns a random number within that range. A negative max raises
- * ArgumentError.
+ * returns a random integer between 0 and max-1. When called with a positive
+ * float, returns a random float between 0.0 and max, max excluded. When
+ * called with a range, returns a random number within that range. A negative
+ * max raises ArgumentError.
  *
  *   prng = Random.new
  *   prng.rand         #=> 0.2725926052826416
  *   prng.rand(10)     #=> 7
+ *   prng.rand(1.5)    #=> 1.4600282860034115
  *   prng.rand(1..6)   #=> 4
  */
 static mrb_value
