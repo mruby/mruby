@@ -876,10 +876,10 @@ end
 
 assert('Set - adding and deleting past the small-table mode') do
   # The hash a Set is built on marks a deleted bucket rather than emptying
-  # it, and only the live count decides when to rebuild. A set that is grown
-  # and then has members added and removed one at a time therefore keeps its
-  # live count low while spending a fresh bucket on every turn, until no
-  # bucket is empty and the probe that stops on one has nothing to stop at.
+  # it. A set that is grown and then has members added and removed one at a
+  # time keeps its live count low while spending a fresh bucket on every
+  # turn. The deleted ones have to count when it is time to rebuild: once no
+  # bucket is empty, the probe that stops on one has nothing to stop at.
   # Reported for mrb_gc_register/unregister, which is the same table.
   # Note this fails by not finishing rather than by answering wrongly.
   s = Set.new
@@ -892,6 +892,56 @@ assert('Set - adding and deleting past the small-table mode') do
   assert_equal 100, s.size
   assert_true s.include?("seed0")
   assert_false s.include?("fresh0")
+end
+
+assert('Set - a window of the last elements added') do
+  [5, 6, 100, 250, 400].each do |n|
+    [Set.new, Set.new.compare_by_identity].each do |s|
+      missing = 0
+      3000.times do |i|
+        s << i
+        s.delete(i - n)
+        missing += 1 if s.include?(i - n) || !s.include?(i) || (i >= n && !s.include?(i - n + 1))
+      end
+      assert_equal 0, missing
+      assert_equal n, s.size
+      assert_equal (3000 - n...3000).to_a, s.to_a.sort
+    end
+  end
+end
+
+assert('Set - #eql? that adds an element') do
+  c = Class.new do
+    attr_accessor :on_eql
+    def hash; 1; end
+    def eql?(other)
+      f, self.on_eql = on_eql, nil
+      f&.call
+      equal?(other)
+    end
+  end
+
+  # it takes the deleted bucket that was free for the outer one
+  first, second, added, last = Array.new(4) { c.new }
+  s = Set[*2..9, first, second]
+  s.delete(first)
+  second.on_eql = -> { s << added }
+  s << last
+  assert_true s.include?(added)
+  assert_true s.include?(last)
+  assert_equal 11, s.size
+
+  # it takes the last bucket before the limit; without an empty one the
+  # search for a missing element would not finish
+  a = Array.new(6) { c.new }
+  s = Set.new
+  a.each { |x| s << x }
+  a[0].on_eql = -> { s << added }
+  s << last
+  assert_equal 8, s.size
+  assert_true s.include?(added)
+  assert_true s.include?(last)
+  assert_false s.include?(c.new)
 end
 
 assert("Set#inspect and Set#join keep the string they build out of reach") do

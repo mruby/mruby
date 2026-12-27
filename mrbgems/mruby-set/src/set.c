@@ -308,10 +308,8 @@ mrb_set_memsize(mrb_value set)
   size_t size = sizeof(struct RSet);
   struct RSet *s = mrb_set_ptr(set);
   kset_t *kset = &s->set;
-  if (kset->data) {
-    /* New khash layout: keys + flags in single allocation */
-    size += sizeof(mrb_value) * kset->n_buckets; /* keys */
-    size += kset->n_buckets / 4; /* flags */
+  if (kset->data && kset->n_buckets > 0) {
+    size += kh__htable_size_set_val(kset->n_buckets);
   }
   return size;
 }
