@@ -582,7 +582,8 @@ svar_slot_ensure(mrb_state *mrb, struct REnv *e)
  * One exception, CRuby's root-lep redirect: a resolution landing on the
  * very scope the running context's own root block was defined in is handed
  * the context's root slot instead (`cibase`), which is how a fiber keeps
- * its special variables to itself. Resolution ends in a live frame (*cip,
+ * its special variables to itself, and a thread too, whose block is not at
+ * `cibase` (see `svar_root`). Resolution ends in a live frame (*cip,
  * its context in *ocp), in the env of a scope that escaped the stack
  * (*envp, holding the container mrb_env_detach() moved off it, or the
  * owner's a scopeless frame adopted), or in neither, when the scope left
@@ -635,8 +636,9 @@ svar_owner_from(struct mrb_context *c, mrb_callinfo *top, mrb_callinfo **cip, st
       }
       for (;;) {
         const struct RProc *rp = c->cibase->proc;
-        if (rp && !MRB_PROC_CFUNC_P(rp) && !MRB_PROC_SCOPE_P(rp) &&
-            svar_scope_env(rp) == e) {
+        if (e == c->svar_root ||
+            (rp && !MRB_PROC_CFUNC_P(rp) && !MRB_PROC_SCOPE_P(rp) &&
+             svar_scope_env(rp) == e)) {
           *cip = c->cibase;
           *ocp = c;
           return;
@@ -822,6 +824,12 @@ mrb_svar_frame_container(struct mrb_context *c, mrb_callinfo *ci)
      env would close the walk into a loop rather than a hop. */
   if (fwd == NULL || fwd == CI_ENV(ci)) return NULL;
   return (struct RBasic*)fwd;
+}
+
+void
+mrb_vm_svar_root_set(mrb_state *mrb, const struct RProc *block)
+{
+  mrb->c->svar_root = MRB_PROC_CFUNC_P(block) ? NULL : svar_scope_env(block);
 }
 
 /*
