@@ -626,7 +626,9 @@ emit_fixed(char *s, const char *digs, int nd, int exp, int prec, int alt_form)
 
 /* ======== exact decimal conversion ======== */
 
-#define BIG_LIMBS 33            /* 2**1024 takes 1025 bits */
+/* Enough for the largest product cmp_halfway() makes: 800 decimal digits
+   (2658 bits) scaled by 2**1075, or 10**1142 times a 54 bit odd number. */
+#define BIG_LIMBS 128
 
 struct big {
   int n;                        /* limbs in use; the top one is not 0 */
@@ -663,6 +665,13 @@ big_shl(struct big *b, int k)
 {
   for (; k >= 31; k -= 31) big_muladd(b, (uint32_t)1 << 31, 0);
   big_muladd(b, (uint32_t)1 << k, 0);
+}
+
+static void
+big_mul_pow10(struct big *b, int k)
+{
+  for (; k >= 9; k -= 9) big_muladd(b, 1000000000, 0);
+  for (; k > 0; k--) big_muladd(b, 10, 0);
 }
 
 /* Write the integer m * 2**e in decimal; e is not negative. */
@@ -981,6 +990,56 @@ done:
 
 /* ======== mrb_read_float ======== */
 
+/*
+ * Compare a decimal number with the point halfway between f and the next
+ * double up. Its digits start at p, where a '.' may stand between them, and
+ * the 19th of them counts 10**p10. A number on that point compares as the
+ * way it rounds, to the even one of the two.
+ */
+static int
+cmp_halfway(const char *p, int p10, double f)
+{
+  union { double d; uint64_t u; } u;
+  u.d = f;
+  uint64_t m = u.u & ((1ULL << 52) - 1);
+  int e = (int)(u.u >> 52);
+  if (e == 0) e = -1074;
+  else {
+    m |= 1ULL << 52;
+    e -= 1075;
+  }
+
+  struct big a, b;
+  int nd = 0;
+  mrb_bool rest = FALSE;
+
+  big_set(&a, 0);
+  for (; ISDIGIT(*p) || *p == '.'; p++) {
+    if (*p == '.') continue;
+    if (nd < 800) {             /* a halfway point has fewer than 800 */
+      big_muladd(&a, 10, (uint32_t)(*p - '0'));
+      if (++nd > 19) p10--;
+    }
+    else if (*p != '0') {
+      rest = TRUE;
+      break;
+    }
+  }
+
+  big_set(&b, 2 * m + 1);
+  e--;
+  if (p10 >= 0) big_mul_pow10(&a, p10);
+  else big_mul_pow10(&b, -p10);
+  if (e >= 0) big_shl(&b, e);
+  else big_shl(&a, -e);
+
+  if (a.n != b.n) return a.n > b.n ? 1 : -1;
+  for (int i = a.n - 1; i >= 0; i--) {
+    if (a.w[i] != b.w[i]) return a.w[i] > b.w[i] ? 1 : -1;
+  }
+  return rest || (m & 1) ? 1 : -1;
+}
+
 MRB_API mrb_bool
 mrb_read_float(const char *str, char **endp, double *fp)
 {
@@ -992,6 +1051,8 @@ mrb_read_float(const char *str, char **endp, double *fp)
   int trunc = 0;
   int sign = 1;
   int any_digits = 0;
+  const char *sig;              /* the first digit that is not a leading 0 */
+  mrb_bool tail = FALSE;        /* whether d leaves out a digit other than 0 */
 
   while (ISSPACE((unsigned char)*p)) p++;
 
@@ -1002,7 +1063,9 @@ mrb_read_float(const char *str, char **endp, double *fp)
   while (*p == '0') { a = ++p; any_digits = 1; }
 
   /* integer part */
+  sig = p;
   while (ISDIGIT(*p)) {
+    if (nd == 19 && *p != '0') tail = TRUE;
     if (nd < 19) {
       d = d * 10 + (*p - '0');
       nd++;
@@ -1025,8 +1088,10 @@ mrb_read_float(const char *str, char **endp, double *fp)
     if (nd == 0) {
       /* capped for the same reason: past it the result is 0.0 */
       while (*p == '0') { if (dp < 200000) dp++; p++; any_digits = 1; }
+      sig = p;
     }
     while (ISDIGIT(*p)) {
+      if (nd == 19 && *p != '0') tail = TRUE;
       if (nd < 19) {
         d = d * 10 + (*p - '0');
         nd++;
@@ -1078,6 +1143,11 @@ mrb_read_float(const char *str, char **endp, double *fp)
     }
     else {
       res = parse_decimal(d, final_p);
+      if (tail) {
+        /* the number lies between d and d+1, which mostly read alike */
+        double next = parse_decimal(d + 1, final_p);
+        if (res != next && cmp_halfway(sig, final_p, res) > 0) res = next;
+      }
     }
     if (sign < 0) res = -res;
     *fp = res;
