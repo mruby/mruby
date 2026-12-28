@@ -15,6 +15,9 @@ MRuby::Gem::Specification.new('mruby-task-thread') do |spec|
   # So are Process.waitpid and the others where mruby-process is; the tests
   # start the children with mruby-process-spawn, which brings mruby-process
   spec.add_test_dependency 'mruby-process-spawn', core: 'mruby-process-spawn'
+  if build.gems.any? {|g| g.name == 'mruby-regexp'}
+    spec.add_test_dependency 'mruby-regexp', core: 'mruby-regexp'
+  end
 
   # test/helper.rb holds what the other test files share, so it loads first
   helper = "#{spec.dir}/test/helper.rb"

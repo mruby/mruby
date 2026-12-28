@@ -322,6 +322,12 @@ mrb_value mrb_vm_svar_get(mrb_state *mrb, enum mrb_svar_index key);
  * slot already reads as. */
 void mrb_vm_svar_set(mrb_state *mrb, enum mrb_svar_index key, mrb_value v);
 
+/*
+ * Gives the running context special variables of its own for the scope that
+ * `block`, which is about to be called in it, was written in.
+ */
+void mrb_vm_svar_root_set(mrb_state *mrb, const struct RProc *block);
+
 #ifdef MRUBY_PROC_H
 #define MRB_MAKE_STATIC_PROC_FROM_IREP(irep) { \
   NULL, MRB_TT_PROC, MRB_GC_RED, MRB_OBJ_IS_FROZEN, MRB_PROC_SCOPE | MRB_PROC_STRICT | MRB_PROC_ORPHAN, \

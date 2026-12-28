@@ -12,6 +12,7 @@
 #include <mruby/class.h>
 #include <mruby/error.h>
 #include <mruby/internal.h>
+#include <mruby/proc.h>
 #include <mruby/variable.h>
 #include <mruby/presym.h>
 #include "task.h"
@@ -159,6 +160,18 @@ thread_s_restore(mrb_state *mrb, mrb_value self)
   return mrb_nil_value();
 }
 
+/* Thread.__own_svars(block): the thread runs `block`, and `$~` in it is its
+   own */
+static mrb_value
+thread_s_own_svars(mrb_state *mrb, mrb_value self)
+{
+  mrb_value block = mrb_get_arg1(mrb);
+
+  mrb_check_type(mrb, block, MRB_TT_PROC);
+  mrb_vm_svar_root_set(mrb, mrb_proc_ptr(block));
+  return mrb_nil_value();
+}
+
 /* Thread.__task_raise_pending? -> whether the current task holds a raise */
 static mrb_value
 thread_s_task_raise_pending_p(mrb_state *mrb, mrb_value self)
@@ -249,6 +262,7 @@ mrb_mruby_task_thread_gem_init(mrb_state *mrb)
   mrb_define_class_method_id(mrb, th, MRB_SYM_Q(__live_tasks), thread_s_live_tasks_p, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, th, MRB_SYM(__hold), thread_s_hold, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, th, MRB_SYM(__restore), thread_s_restore, MRB_ARGS_REQ(1));
+  mrb_define_class_method_id(mrb, th, MRB_SYM(__own_svars), thread_s_own_svars, MRB_ARGS_REQ(1));
   mrb_define_class_method_id(mrb, th, MRB_SYM_Q(__task_raise_pending), thread_s_task_raise_pending_p, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, th, MRB_SYM_Q(__parkable), thread_s_parkable_p, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, th, MRB_SYM(__end_process), thread_s_end_process, MRB_ARGS_REQ(1));
