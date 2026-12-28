@@ -157,6 +157,46 @@ mrb_errno_list(mrb_state *mrb, mrb_value self)
   return list;
 }
 
+static int
+errno_to_int(mrb_state *mrb, mrb_value no)
+{
+  mrb_int n = mrb_as_int(mrb, no);
+#if MRB_INT_MAX > INT_MAX
+  if (n < INT_MIN || n > INT_MAX) {
+    mrb_raisef(mrb, E_RANGE_ERROR, "errno out of range: %i", n);
+  }
+#endif
+  return (int)n;
+}
+
+/* The errno an `Errno::EXXX` class stands for, or nil. A subclass takes the
+   one of its superclass. A plain constant lookup would go on to Object, and
+   find the module `Errno`. */
+static mrb_value
+class_errno(mrb_state *mrb, struct RClass *c)
+{
+  struct RClass *sce = mrb_exc_get_id(mrb, MRB_SYM(SystemCallError));
+
+  for (; c && c != sce; c = c->super) {
+    if (c->tt != MRB_TT_CLASS) continue;
+    mrb_value v = mrb_obj_value(c);
+    if (mrb_const_defined_at(mrb, v, MRB_SYM(Errno))) {
+      return mrb_const_get(mrb, v, MRB_SYM(Errno));
+    }
+  }
+  return mrb_nil_value();
+}
+
+static void
+sce_mesg_set(mrb_state *mrb, mrb_value self, mrb_value str, mrb_value m)
+{
+  if (!mrb_nil_p(m)) {
+    mrb_str_cat_lit(mrb, str, " - ");
+    mrb_str_append(mrb, str, m);
+  }
+  mrb_exc_mesg_set(mrb, mrb_exc_ptr(self), str);
+}
+
 static void
 mrb_sce_init(mrb_state *mrb, mrb_value self, mrb_value m, mrb_value no)
 {
@@ -165,13 +205,7 @@ mrb_sce_init(mrb_state *mrb, mrb_value self, mrb_value m, mrb_value no)
 
   if (!mrb_nil_p(no)) {
     size_t i;
-    mrb_int no_n = mrb_as_int(mrb, no);
-#if MRB_INT_MAX > INT_MAX
-    if (no_n < INT_MIN || no_n > INT_MAX) {
-      mrb_raisef(mrb, E_RANGE_ERROR, "errno out of range: %i", no_n);
-    }
-#endif
-    int n = (int)no_n;
+    int n = errno_to_int(mrb, no);
 
     for (i=0; i < E2C_LEN; i++) {
       if (e2c[i].eno == n) {
@@ -190,11 +224,7 @@ mrb_sce_init(mrb_state *mrb, mrb_value self, mrb_value m, mrb_value no)
   else {
     str = mrb_str_new_cstr(mrb, "unknown error");
   }
-  if (!mrb_nil_p(m)) {
-    mrb_str_cat2(mrb, str, " - ");
-    mrb_str_append(mrb, str, m);
-  }
-  mrb_exc_mesg_set(mrb, mrb_exc_ptr(self), str);
+  sce_mesg_set(mrb, self, str, m);
 }
 
 /*
@@ -212,8 +242,16 @@ mrb_exxx_init(mrb_state *mrb, mrb_value self)
 {
   mrb_value m = mrb_nil_value();
 
-  mrb_get_args(mrb, "|S", &m);
-  mrb_sce_init(mrb, self, m, mrb_nil_value());
+  mrb_get_args(mrb, "|S!", &m);
+
+  mrb_value no = class_errno(mrb, mrb_class(mrb, self));
+  if (mrb_nil_p(no)) {
+    mrb_sce_init(mrb, self, m, no);
+  }
+  else {
+    /* the class is left as it is, for it can be a subclass */
+    sce_mesg_set(mrb, self, mrb_str_new_cstr(mrb, strerror(errno_to_int(mrb, no))), m);
+  }
   return self;
 }
 
@@ -270,18 +308,12 @@ mrb_sce_init_m(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_sce_errno(mrb_state *mrb, mrb_value self)
 {
-  struct RClass *c;
-  mrb_sym sym;
+  mrb_value no = class_errno(mrb, mrb_class(mrb, self));
 
-  c = mrb_class(mrb, self);
-  sym = MRB_SYM(Errno);
-  if (mrb_const_defined_at(mrb, mrb_obj_value(c), sym)) {
-    return mrb_const_get(mrb, mrb_obj_value(c), sym);
+  if (mrb_nil_p(no)) {
+    return mrb_attr_get(mrb, self, MRB_SYM(errno));
   }
-  else {
-    sym = MRB_SYM(errno);
-    return mrb_attr_get(mrb, self, sym);
-  }
+  return no;
 }
 
 /*
