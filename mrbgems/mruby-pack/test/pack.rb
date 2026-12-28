@@ -30,6 +30,30 @@ assert('pack("m")') do
   assert_pack "m0", "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXpBQkNERUZHSElKS0xNTk9QUVJTVFVWV1hZWg==", ["abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"]
 end
 
+assert('unpack("m0") takes only strict base64') do
+  assert_equal [""], "".unpack("m0")
+  assert_equal ["abc"], "YWJj".unpack("m0")
+  assert_equal ["ab"], "YWI=".unpack("m0")
+  assert_equal ["a"], "YQ==".unpack("m0")
+  ["YWJj\n", "YW Jj", "-_-_",         # not in the alphabet
+   "Y", "YQ", "YQ=", "YWI", "YWJjZA",  # not padded
+   "====", "Y===", "YQ=a", "YQ==YQ==", "YWI=YWI=",
+   "YR==", "YWJ="                      # bits past the last byte
+  ].each do |s|
+    assert_raise_with_message(ArgumentError, "invalid base64", s) { s.unpack("m0") }
+    assert_raise(ArgumentError) { s.unpack1("m0") }
+  end
+end
+
+assert('unpack("m") with padding out of place') do
+  # skipped where no byte is complete yet, and the end anywhere else
+  assert_equal [""], "====".unpack("m")
+  assert_equal ["abc"], "=YWJj".unpack("m")
+  assert_equal ["abc"], "Y=WJj".unpack("m")
+  assert_equal ["a"], "YQ=YWJj".unpack("m")
+  assert_equal ["a", "b"], "YQ==Yg==".unpack("m m")
+end
+
 # unpack 'm' without padding (unpadded tail groups)
 assert('unpack("m") unpadded base64') do
   # negative controls (already correct)

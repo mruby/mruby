@@ -1294,12 +1294,13 @@ pack_base64(mrb_state *mrb, mrb_value src, mrb_value dst, mrb_int didx, int coun
 }
 
 static mrb_int
-unpack_base64(mrb_state *mrb, const void *src, mrb_int slen, mrb_value ary)
+unpack_base64(mrb_state *mrb, const void *src, mrb_int slen, mrb_value ary, mrb_bool strict)
 {
   CHECK_UNPACK_LEN(mrb, slen, ary);
 
-  const char *sptr0 = (const char*)src;
-  const char *sptr = sptr0;
+  const unsigned char *sptr0 = (const unsigned char*)src;
+  const unsigned char *sptr = sptr0;
+  const unsigned char *send = sptr0 + slen;
 
   /* estimate buffer size - may be shorter due to padding/whitespace */
   mrb_int dlen = (slen / 4 + 1) * 3;
@@ -1307,60 +1308,48 @@ unpack_base64(mrb_state *mrb, const void *src, mrb_int slen, mrb_value ary)
   char *dptr0 = RSTRING_PTR(dst);
   char *dptr = dptr0;
 
-  int padding = 0;
-  int i = 0;
+  /* the characters of the group being read, and how many there are */
   unsigned char ch[4];
-  while (slen > 0) {
-    /* collect 4 valid base64 characters */
-    padding = 0;
-    for (i = 0; i < 4; i++) {
-      unsigned char c;
-      do {
-        if (slen-- == 0)
-          goto partial;
-        c = *sptr++;
-        if (c >= sizeof(base64_dec_tab))
-          continue;
-        ch[i] = base64_dec_tab[c];
-        if (ch[i] == PACK_BASE64_PADDING) {
-          ch[i] = 0;
-          padding++;
-        }
-      } while (c >= sizeof(base64_dec_tab) || ch[i] == PACK_BASE64_IGNORE);
-    }
+  int i = 0;
 
-    /* decode 4 characters to 3 bytes */
-    unsigned long l = (ch[0] << 18) + (ch[1] << 12) + (ch[2] << 6) + ch[3];
+  if (strict && slen % 4 != 0) goto invalid;
+  while (sptr < send) {
+    unsigned char c = *sptr < sizeof(base64_dec_tab) ? base64_dec_tab[*sptr] : PACK_BASE64_IGNORE;
 
-    if (padding == 0) {
-      *dptr++ = (l >> 16) & 0xff;
-      *dptr++ = (l >> 8) & 0xff;
-      *dptr++ = l & 0xff;
-    }
-    else if (padding == 1) {
-      *dptr++ = (l >> 16) & 0xff;
-      *dptr++ = (l >> 8) & 0xff;
+    if (c == PACK_BASE64_PADDING && i >= 2) {
+      /* the padding is left for the next directive, which skips it */
+      if (strict && (send - sptr != 4 - i || send[-1] != '=')) goto invalid;
       break;
     }
-    else {
-      *dptr++ = (l >> 16) & 0xff;
-      break;
+    if (c == PACK_BASE64_PADDING || c == PACK_BASE64_IGNORE) {
+      if (strict) goto invalid;
+      sptr++;
+      continue;
+    }
+    sptr++;
+    ch[i++] = c;
+    if (i == 4) {
+      *dptr++ = (char)(ch[0] << 2 | ch[1] >> 4);
+      *dptr++ = (char)(ch[1] << 4 | ch[2] >> 2);
+      *dptr++ = (char)(ch[2] << 6 | ch[3]);
+      i = 0;
     }
   }
 
-  goto done;
-
-partial:
-  /* input ended inside a group: keep the bytes its leading characters hold */
-  if (i - padding >= 2) {
-    unsigned long l = (ch[0] << 18) + (ch[1] << 12) + (i - padding > 2 ? ch[2] << 6 : 0);
-    *dptr++ = (l >> 16) & 0xff;
-    if (i - padding > 2) *dptr++ = (l >> 8) & 0xff;
+  /* the last group is short: keep the bytes its characters hold */
+  if (i >= 2) {
+    /* no bit may be set past the last byte */
+    if (strict && (i == 2 ? ch[1] & 0xf : ch[2] & 0x3)) goto invalid;
+    *dptr++ = (char)(ch[0] << 2 | ch[1] >> 4);
+    if (i == 3) *dptr++ = (char)(ch[1] << 4 | ch[2] >> 2);
   }
-done:
   dst = mrb_str_resize(mrb, dst, (mrb_int)(dptr - dptr0));
   mrb_ary_push(mrb, ary, dst);
-  return sptr - sptr0;
+  return (mrb_int)(sptr - sptr0);
+
+invalid:
+  mrb_raise(mrb, E_ARGUMENT_ERROR, "invalid base64");
+  return 0;                     /* not reached */
 }
 
 static mrb_int
@@ -2082,7 +2071,7 @@ pack_unpack(mrb_state *mrb, mrb_value str, mrb_bool single)
 
     /* String formats without flags - (mrb, sptr, len, result) */
     case PACK_DIR_BASE64:
-      srcidx += unpack_base64(mrb, sptr, srclen - srcidx, result);
+      srcidx += unpack_base64(mrb, sptr, srclen - srcidx, result, count == 0);
       unpacked_binary(mrb, result);
       if (single) goto single_return;
       continue;
