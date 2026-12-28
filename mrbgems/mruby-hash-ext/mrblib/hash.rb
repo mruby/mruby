@@ -211,7 +211,8 @@ class Hash
   #     hsh.to_h                 -> hsh
   #     hsh.to_h {|k, v| ... }   -> new_hash
   #
-  #  Returns `self`. If a block is given, it is called with each
+  #  Returns `self`, or a Hash with the same content when `self` is of a
+  #  subclass of Hash. If a block is given, it is called with each
   #  key and value, and it should return a `[key, value]` pair to
   #  construct a new hash.
   #
@@ -219,7 +220,7 @@ class Hash
   #       # => {1 => :a}
   #
   def to_h(&blk)
-    return self unless blk
+    return instance_of?(Hash) ? self : {}.replace(self) unless blk
     h = {}
     self.each do |k, v|
       pair = blk.call(k, v)

@@ -344,6 +344,23 @@ assert("Hash#to_h") do
   assert_equal h, h.to_h
 end
 
+assert("Hash#to_h of a subclass") do
+  c = Class.new(Hash)
+  h = c.new(5)
+  h["a"] = 100
+  r = h.to_h
+  assert_equal Hash, r.class
+  assert_equal [["a", 100]], r.to_a
+  assert_equal 5, r["b"]
+  assert_equal :b, c.new { |_, k| k }.to_h[:b]
+  assert_true c.new.compare_by_identity.to_h.compare_by_identity?
+  r["b"] = 200
+  assert_equal ["a"], h.keys
+
+  plain = {}
+  assert_same plain, plain.to_h
+end
+
 assert("Hash#to_h with a block") do
   h = { "a" => 100, "b" => 200 }
   assert_equal({ 100 => "a", 200 => "b" }, h.to_h { |k, v| [v, k] })
