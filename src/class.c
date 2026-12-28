@@ -4731,7 +4731,10 @@ mrb_remove_method(mrb_state *mrb, struct RClass *c0, mrb_sym mid)
 
   MRB_CLASS_ORIGIN(c);
   mrb_mt_tbl *h = c->mt;
-  if (h) {
+  union mrb_mt_ptr ptr;
+  uint32_t flags;
+  /* `undef_method` leaves an entry without a method, which has to stay */
+  if (mt_get(mrb, h, mid, &ptr, &flags) && ptr.proc) {
     found = mt_del(mrb, h, mid);
     /* insert removed tombstone to block ROM chain lookup */
     if (h->next && mt_chain_has(h->next, mid)) {

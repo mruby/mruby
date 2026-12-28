@@ -583,6 +583,26 @@ assert 'Module#prepend + #singleton_methods' do
   assert_equal([], o.singleton_methods)
 end
 
+assert('Module#remove_method of an undefined method') do
+  parent = Class.new { def foo; :parent; end }
+  child = Class.new(parent) {
+    def foo; :child; end
+    undef_method :foo
+  }
+  assert_raise(NameError) { child.class_eval { remove_method :foo } }
+  assert_raise(NoMethodError) { child.new.foo }
+
+  # the same for a method of a builtin class
+  str = Class.new(String) { undef_method :upcase }
+  assert_raise(NameError) { str.class_eval { remove_method :upcase } }
+  assert_raise(NoMethodError) { str.new("a").upcase }
+
+  # a method that is defined again can be removed
+  child.class_eval { def foo; :again; end }
+  child.class_eval { remove_method :foo }
+  assert_equal :parent, child.new.foo
+end
+
 assert 'Module#prepend + #remove_method' do
   c = Class.new do
     prepend Module.new { def foo; end }
