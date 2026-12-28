@@ -9,34 +9,55 @@
 #include <mruby/time.h>
 #include <mruby/class.h>
 #include <time.h>
+#include <stdio.h>
 #include <string.h>
 
 #define MAX_BUFFER_SIZE 4096
 
-/* `format` with %s, and %z of a UTC time, replaced by what they stand for.
+/* The seconds since the Unix epoch of a struct tm in UTC. Not Time#to_i,
+   which cannot answer a time out of the range of Integer. */
+static long long
+utc_epoch(const struct tm *tm)
+{
+  /* the years are counted from March, so that a leap day ends one */
+  long long y = (long long)tm->tm_year + 1900 - (tm->tm_mon < 2);
+  long long era = (y >= 0 ? y : y - 399) / 400;
+  long long yoe = y - era * 400;
+  long long doy = (153 * ((tm->tm_mon + 10) % 12) + 2) / 5 + tm->tm_mday - 1;
+  long long days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+
+  return ((days * 24 + tm->tm_hour) * 60 + tm->tm_min) * 60 + tm->tm_sec;
+}
+
+/* `format` with %s and %z replaced by what they stand for in a UTC time.
    strftime(3) takes a struct tm for a local time in %s, and on some systems
-   in %z as well. */
+   in %z as well. One with a flag or a width is left to it. */
 static mrb_value
-expand_epoch_and_offset(mrb_state *mrb, mrb_value format, mrb_value epoch, mrb_bool utc)
+expand_utc_format(mrb_state *mrb, mrb_value format, const struct tm *tm)
 {
   const char *p = RSTRING_PTR(format);
   const char *e = p + RSTRING_LEN(format);
   const char *start = p;        /* what is not copied yet */
   mrb_value result = mrb_str_new(mrb, NULL, 0);
 
-  while (p < e && (p = (const char*)memchr(p, '%', e - p)) != NULL && e - p > 1) {
-    char c = p[1];
-    if (c == 's' || (c == 'z' && utc)) {
-      mrb_str_cat(mrb, result, start, p - start);
-      if (c == 's') {
-        mrb_str_cat_str(mrb, result, epoch);
+  while (p < e && (p = (const char*)memchr(p, '%', e - p)) != NULL) {
+    const char *directive = p++;
+    /* the flags, width and modifier, so that the % of %5% starts nothing */
+    while (p < e && *p != '\0' && strchr("-_0^#+: 123456789EO", *p)) p++;
+    if (p == e) break;
+    if (p - directive == 1 && (*p == 's' || *p == 'z')) {
+      mrb_str_cat(mrb, result, start, directive - start);
+      if (*p == 's') {
+        char buf[24];
+        int len = snprintf(buf, sizeof(buf), "%lld", utc_epoch(tm));
+        mrb_str_cat(mrb, result, buf, len);
       }
       else {
         mrb_str_cat_lit(mrb, result, "+0000");
       }
-      start = p + 2;
+      start = p + 1;
     }
-    p += 2;
+    p++;
   }
   return mrb_str_cat(mrb, result, start, e - start);
 }
@@ -73,10 +94,9 @@ mrb_time_strftime(mrb_state *mrb, mrb_value self)
   mrb_value format;
 
   mrb_get_args(mrb, "S", &format);
-  mrb_value epoch = mrb_obj_as_string(mrb, mrb_funcall_argv(mrb, self, MRB_SYM(to_i), 0, NULL));
   mrb_bool utc = mrb_test(mrb_funcall_argv(mrb, self, MRB_SYM_Q(utc), 0, NULL));
-  format = expand_epoch_and_offset(mrb, format, epoch, utc);
   struct tm *tm = mrb_time_get_tm(mrb, self);
+  if (utc) format = expand_utc_format(mrb, format, tm);
 
   mrb_value result = mrb_str_new(mrb, NULL, 0);
   const char *fmt_ptr = RSTRING_PTR(format);

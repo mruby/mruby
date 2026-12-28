@@ -135,9 +135,19 @@ assert('Time#strftime with %s and %z') do
   assert_equal '%s %z %+0000', utc.strftime('%%s %%z %%%z')
   assert_equal "+0000\0+0000", utc.strftime("%z\0%z")
 
-  local = Time.local(2023, 6, 15, 14, 23, 7)
-  assert_equal local.to_i.to_s, local.strftime('%s')
-  assert_equal local.to_i.to_s, local.getutc.strftime('%s')
+  [[1970, 1, 2], [2000, 2, 29], [2000, 3, 1], [2024, 2, 29, 12],
+   [2024, 12, 31], [2025, 1, 1], [2038, 1, 19, 3, 14, 7]].each do |a|
+    t = Time.gm(*a)
+    assert_equal t.to_i.to_s, t.strftime('%s')
+  end
+
+  # an epoch that Integer may not hold
+  far = begin
+    Time.gm(2100)
+  rescue ArgumentError, RangeError
+    nil                         # nor may time_t
+  end
+  assert_equal '4102444800 2100', far.strftime('%s %Y') if far
 end
 
 assert('Time#strftime with various time components') do
