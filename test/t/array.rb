@@ -784,6 +784,32 @@ assert('Array#unshift', '15.2.12.5.30') do
   assert_equal([0,1,2,3], d)
 end
 
+assert('Array#unshift of a long array') do
+  a = (0...100).to_a
+  300.times { |i| a.unshift(-1 - i) }
+  assert_equal (-300...100).to_a, a
+
+  # the free space may be on both sides, or used up
+  b = a.dup
+  a.push(100).unshift(-301)
+  assert_equal (-300...100).to_a, b
+  assert_equal (-301..100).to_a, a
+  assert_equal (91..100).to_a, a.pop(10)
+  a.unshift(*(-400..-302))
+  a[0] = :first
+  a.concat([91, 92])
+  assert_equal [:first] + (-399..92).to_a, a
+
+  a = (0...100).to_a
+  a.unshift(*a)
+  assert_equal (0...100).to_a * 2, a
+  assert_equal (0...100).to_a * 4, a.unshift(*a)
+
+  a.unshift(0).freeze
+  assert_raise(FrozenError) { a.unshift(1) }
+  assert_equal 401, a.size
+end
+
 assert("Array#unshift with shared arrays") do
   a = Array.new(16) { _1 }
   a0 = Array.new(16) { _1 }
