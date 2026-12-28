@@ -25,6 +25,7 @@ class Hash
   # ISO 15.2.13.4.8
   def delete(key, &block)
     if block && !self.has_key?(key)
+      __check_frozen
       return yield(key)
     end
     self.__delete(key)

@@ -418,6 +418,12 @@ assert('Hash#default_proc', '15.2.13.4.7') do
 end
 
 assert('Hash#delete', '15.2.13.4.8') do
+  yielded = false
+  assert_raise(FrozenError) do
+    {}.freeze.delete(:missing) { yielded = true }
+  end
+  assert_false yielded
+
   [ar_entries, ht_entries].each do |entries|
     h = entries.hash_for
     pairs = entries.dup
