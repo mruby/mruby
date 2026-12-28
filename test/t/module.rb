@@ -1148,6 +1148,21 @@ end
     assert_kind_of(b, c.new, bug8357)
   end
 
+  assert('Module#prepend a module that is already included') do
+    m = Module.new { def foo; [:m] + (defined?(super) ? super : []); end }
+    c = Class.new {
+      include m
+      def foo; [:c] + super; end
+    }
+    assert_equal [:c, :m], c.new.foo
+    c.prepend m
+    assert_equal [m, c, m], c.ancestors.first(3)
+    assert_equal [:m, :c, :m], c.new.foo
+    # but not twice
+    c.prepend m
+    assert_equal [m, c, m, Object], c.ancestors.first(4)
+  end
+
   assert 'Module#prepend + Class#ancestors' do
     bug6658 = '[ruby-core:45919]'
     m = labeled_module("m")
@@ -1178,8 +1193,9 @@ end
     assert_equal([c2, m0, m1, m2, c0], c2.ancestors[0, 5], bug6662)
     assert_equal([:c2, :m0, :m1, :m2, :c0], c2.new.x)
     #
+    # as of CRuby 3.1 [Bug #17423]
     m3 = labeled_module("m3") { include m1; prepend m1 }
-    assert_equal([m3, m0, m1], m3.ancestors)
+    assert_equal([m0, m1, m3, m0, m1], m3.ancestors)
     m3 = labeled_module("m3") { prepend m1; include m1 }
     assert_equal([m0, m1, m3], m3.ancestors)
     m3 = labeled_module("m3") { prepend m1; prepend m1 }
