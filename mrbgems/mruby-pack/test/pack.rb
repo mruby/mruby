@@ -269,6 +269,12 @@ assert('pack("B/b") uses each source byte low bit') do
   assert_equal [5], ["abc"].pack("b*").unpack("C*")
 end
 
+assert('pack("B/b") pads a short source to the requested count') do
+  assert_equal "\0", [""].pack("B")
+  assert_equal "\0\0", [""].pack("b3")
+  assert_equal "\x80" + "\0" * 8, ["1"].pack("B16")
+end
+
 # regression tests
 assert('issue #1') do
   assert_equal "\000\001\000\002", [1, 2].pack("nn")

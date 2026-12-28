@@ -1105,12 +1105,19 @@ pack_bstr(mrb_state *mrb, mrb_value src, mrb_value dst, mrb_int didx, int count,
   const char *sptr = RSTRING_PTR(src);
   mrb_int slen = RSTRING_LEN(src);
 
-  if (count != -1 && slen > count) {
-    slen = count;
+  mrb_int padding_bytes = 0;
+  if (count != -1) {
+    if (slen > count) {
+      slen = count;
+    }
+    else {
+      mrb_int missing = count - slen;
+      padding_bytes = missing / 2 + (missing & 1);
+    }
   }
 
-  /* calculate exact output size: (slen + 7) / 8 */
-  mrb_int output_bytes = (slen + 7) / 8;
+  /* CRuby pads a short source by one byte per two missing characters. */
+  mrb_int output_bytes = (slen + 7) / 8 + padding_bytes;
   dst = str_len_ensure(mrb, dst, didx + output_bytes);
   char *dptr = RSTRING_PTR(dst) + didx;
   char *dptr0 = dptr;
@@ -1136,6 +1143,8 @@ pack_bstr(mrb_state *mrb, mrb_value src, mrb_value dst, mrb_int didx, int count,
     *dptr++ = (char)pack_func(temp_chars);
   }
 
+  memset(dptr, 0, padding_bytes);
+  dptr += padding_bytes;
   return dptr - dptr0;
 }
 
