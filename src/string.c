@@ -4135,7 +4135,7 @@ mrb_str_len_to_dbl(mrb_state *mrb, const char *s, size_t len, mrb_bool badcheck,
 
         if (c == '_') {
           /* remove an underscore between digits */
-          if (n == buf || !ISDIGIT(prev) || p == pend) {
+          if (n == buf || !ISDIGIT(prev) || p == pend || !ISDIGIT(*p)) {
             if (badcheck) goto bad;
             break;
           }

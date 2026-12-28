@@ -1689,6 +1689,8 @@ assert('String#to_f', '15.2.10.5.38') do
   assert_operator(123.0, :eql?, '1_2_3'.to_f)
   assert_operator(68.0, :eql?, '68_'.to_f)
   assert_operator(68.0, :eql?, '68._7'.to_f)
+  assert_operator(1.0, :eql?, '1_.5'.to_f)
+  assert_operator(1.0, :eql?, '1_e2'.to_f)
   assert_operator(68.7, :eql?, '68.7_'.to_f)
   assert_operator(68.7, :eql?, '68.7_ '.to_f)
   assert_operator(6.0, :eql?, '6 8.7'.to_f)
