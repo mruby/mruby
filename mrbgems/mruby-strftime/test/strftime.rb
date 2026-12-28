@@ -150,6 +150,20 @@ assert('Time#strftime with %s and %z') do
   assert_equal '4102444800 2100', far.strftime('%s %Y') if far
 end
 
+assert('Time#strftime with %L and %N') do
+  t = Time.gm(2023, 6, 15, 14, 23, 7, 45678)
+  assert_equal '045', t.strftime('%L')
+  assert_equal '045678000', t.strftime('%N')
+  assert_equal '0 045 045678 045678000 045678000000', t.strftime('%1N %3N %6N %9N %12N')
+  assert_equal '04567', t.strftime('%5L')
+  assert_equal '07.045', t.strftime('%S.%L')
+  assert_equal '%L %N L N', t.strftime('%%L %%N L N')
+  assert_equal "045\0" + "045", t.strftime("%L\0%L")
+  assert_equal '000', Time.gm(2023).strftime('%L')
+  assert_equal '14:23:07.045', Time.local(2023, 6, 15, 14, 23, 7, 45678).strftime('%H:%M:%S.%L')
+  assert_raise(ArgumentError) { t.strftime('%99999999999N') }
+end
+
 assert('Time#strftime with various time components') do
   t = Time.gm(2023, 6, 15, 14, 23, 7)
 
