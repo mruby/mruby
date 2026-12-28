@@ -111,6 +111,9 @@ module Enumerable
     self.each {|*val|
       # __svalue is an internal method
       ary.push val.__svalue
+      # `each` of an Enumerator passes the value of this block on to the
+      # method it iterates with, and `delete_if` would delete on a true one
+      nil
     }
     ary
   end

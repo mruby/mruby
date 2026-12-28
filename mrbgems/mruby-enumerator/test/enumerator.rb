@@ -755,6 +755,14 @@ assert("Enumerator#size") do
   assert_nil "abc".to_enum(:foo).size
 end
 
+assert("Enumerator#to_a of a method that looks at the value of its block") do
+  assert_equal [1, 2, 3], [1, 2, 3].find.to_a
+  assert_equal [1, 2, 3], (1..3).find.entries
+  h = {a: 1, b: 2}
+  assert_equal [[:a, 1], [:b, 2]], h.reject!.to_a
+  assert_equal({a: 1, b: 2}, h)
+end
+
 assert("Enumerator#size of the enumerators of Integer and String") do
   assert_equal 5, 5.times.size
   assert_equal 0, -5.times.size
