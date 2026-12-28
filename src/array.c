@@ -2178,12 +2178,17 @@ mrb_ary_cmp(mrb_state *mrb, mrb_value ary1)
   if (mrb_obj_equal(mrb, ary1, ary2)) return mrb_fixnum_value(0);
   if (!mrb_array_p(ary2)) return mrb_nil_value();
 
-  mrb_int len = RARRAY_LEN(ary1);
-  if (len > RARRAY_LEN(ary2)) len = RARRAY_LEN(ary2);
-  for (mrb_int i=0; i<len; i++) {
-    mrb_int n = mrb_cmp(mrb, mrb_ary_entry(ary1, i), mrb_ary_entry(ary2, i));
-    if (n == -2) return mrb_nil_value();
-    if (n != 0) return mrb_fixnum_value(n);
+  mrb_int len;
+  /* a pair already being compared is told apart by the lengths alone, as in
+     CRuby */
+  if (!MRB_RECURSIVE_BINARY_FUNC_P(mrb, MRB_OPSYM(cmp), ary1, ary2)) {
+    len = RARRAY_LEN(ary1);
+    if (len > RARRAY_LEN(ary2)) len = RARRAY_LEN(ary2);
+    for (mrb_int i=0; i<len; i++) {
+      mrb_int n = mrb_cmp(mrb, mrb_ary_entry(ary1, i), mrb_ary_entry(ary2, i));
+      if (n == -2) return mrb_nil_value();
+      if (n != 0) return mrb_fixnum_value(n);
+    }
   }
   len = RARRAY_LEN(ary1) - RARRAY_LEN(ary2);
   if (len == 0) return mrb_fixnum_value(0);

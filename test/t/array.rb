@@ -946,6 +946,12 @@ assert('Array#<=> keeps the original comparison length during callbacks') do
   assert_equal([], a)
 end
 
+assert('Array#<=> handles recursive arrays') do
+  a = []; a << a
+  b = []; b << b
+  assert_equal 0, a <=> b
+end
+
 # Not ISO specified
 
 assert("Array (Longish inline array)") do
