@@ -1420,7 +1420,7 @@ str_codepoints(mrb_state *mrb, mrb_value self)
   mrb->c->ci->mid = 0;
   mrb_value result = mrb_ary_new(mrb);
   while (p < e) {
-    mrb_ary_push(mrb, result, mrb_int_value(mrb, (mrb_int)*p));
+    mrb_ary_push(mrb, result, mrb_int_value(mrb, (mrb_int)(unsigned char)*p));
     p++;
   }
   return result;

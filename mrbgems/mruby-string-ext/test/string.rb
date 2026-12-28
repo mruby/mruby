@@ -1777,6 +1777,7 @@ end if UTF8STRING
 assert('String#codepoints') do
   expect = [104, 101, 108, 108, 111, 33]
   assert_equal expect, "hello!".codepoints
+  assert_equal [128, 255], "\x80\xff".codepoints unless UTF8STRING
   cp = []
   "hello!".codepoints do |x|
     cp << x
