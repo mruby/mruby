@@ -721,6 +721,21 @@ assert("Set#==") do
   assert_equal(set1.clone, set1)
 end
 
+assert('Set - rebuilding a table of many elements') do
+  # used to overflow the arena under MRB_GC_FIXED_ARENA on 32-bit platforms
+  s = Set.new
+  500.times { |i| s << i }
+  assert_equal 500, s.size
+  assert_true s.include?(499)
+
+  c = Class.new do
+    def initialize(n); @s = "k#{n}"; end
+    def hash; "#{@s}!".hash; end
+  end
+  a = Array.new(300) { |i| c.new(i) }
+  assert_equal 300, Set.new(a).size
+end
+
 assert("Set#classify") do
   set = Set.new(1..10)
   ret = set.classify { |i| i % 3 }

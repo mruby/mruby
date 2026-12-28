@@ -20,11 +20,19 @@
 KHASH_DECLARE(set_val, mrb_value, char, FALSE)  /* FALSE = set mode */
 
 /* Helper for protected hash computation */
+struct kset_hash_data {
+  mrb_value key;
+  uint32_t code;
+};
+
 static mrb_value
 kset_hash_body(mrb_state *mrb, void *data)
 {
-  mrb_value *key = (mrb_value*)data;
-  return mrb_int_value(mrb, mrb_obj_hash_code(mrb, *key));
+  struct kset_hash_data *d = (struct kset_hash_data*)data;
+  /* not returned as an Integer, which can be an object where mrb_int is
+     32 bits wide: a rebuild asks for the hash of every element */
+  d->code = (uint32_t)mrb_obj_hash_code(mrb, d->key);
+  return mrb_nil_value();
 }
 
 /* Helper for protected equality check */
@@ -45,13 +53,16 @@ kset_eql_body(mrb_state *mrb, void *data)
 static inline khint_t
 kset_hash_value(mrb_state *mrb, mrb_value key)
 {
+  struct kset_hash_data data = { key, 0 };
+  int ai = mrb_gc_arena_save(mrb);
   mrb_bool error;
-  mrb_value result = mrb_protect_error(mrb, kset_hash_body, &key, &error);
+  mrb_value result = mrb_protect_error(mrb, kset_hash_body, &data, &error);
+  mrb_gc_arena_restore(mrb, ai);
   if (error) {
     mrb->exc = mrb_obj_ptr(result);  /* Store exception to raise later */
     return 0;  /* Return default hash value */
   }
-  return (khint_t)mrb_integer(result);
+  return (khint_t)data.code;
 }
 
 static inline mrb_bool
@@ -77,7 +88,9 @@ kset_equal_value(mrb_state *mrb, mrb_value a, mrb_value b)
 
   struct kset_eql_data data = { a, b };
   mrb_bool error;
+  int ai = mrb_gc_arena_save(mrb);
   mrb_value result = mrb_protect_error(mrb, kset_eql_body, &data, &error);
+  mrb_gc_arena_restore(mrb, ai);
   if (error) {
     mrb->exc = mrb_obj_ptr(result);  /* Store exception to raise later */
     return FALSE;  /* Return not-equal */
