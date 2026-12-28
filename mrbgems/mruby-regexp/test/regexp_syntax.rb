@@ -3822,6 +3822,33 @@ assert("Regexp - a control escape names the same character however it is written
   end
 end
 
+assert("Regexp - the X of a control escape opens nothing") do
+  # The comment pass and the named-group scan stepped over `\c` alone and read
+  # the X as pattern text, where the parser has it as part of the escape.
+  x = Regexp::EXTENDED
+
+  # a `#` there is no comment
+  assert_equal "\x03a", "\x03a"[Regexp.new("\\c#a # comment", x)]
+  assert_equal "\x03a", "\x03a"[Regexp.new("\\C-#a # comment", x)]
+  assert_equal "\x03a", "\x03a"[Regexp.new("(?x)\\c#a")]
+  assert_equal "\x03", "\x03"[Regexp.new("[\\c#]", x)]
+
+  # a `[` opens no class for a comment to be kept in, and a `]` closes none
+  assert_equal "\eb", "\eb"[Regexp.new("\\c[ # comment\nb", x)]
+  assert_equal "\x1d#", "\x1d#"[Regexp.new("[\\c]#]+", x)]
+
+  # a `(` opens no group: neither a scope for `x` nor a named group, which
+  # would make the plain group before it non-capturing
+  assert_equal "\x08a # b", "\x08a # b"[Regexp.new("(?x: \\c( a ) # b")]
+  m = Regexp.new("(b)\\c(?<n>").match("b\x08<n>")
+  assert_equal ["b\x08<n>", "b"], m.to_a
+  assert_equal [], m.names
+
+  # a backslash there is an escape of its own, read whole
+  assert_equal "\x0a#", "\x0a#"[Regexp.new("\\c\\n\\# # comment", x)]
+  assert_equal "\x03a", "\x03a"[Regexp.new("\\c\\x43a # comment", x)]
+end
+
 assert("Regexp - a set cannot be an end of a range in a class") do
   # A shorthand and a POSIX bracket each name a set rather than a character,
   # so neither can open or close a range. Read as characters the class held
