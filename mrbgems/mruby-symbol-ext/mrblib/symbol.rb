@@ -49,7 +49,7 @@ class Symbol
 
   def casecmp(other)
     return nil unless Symbol === other
-    name.upcase <=> other.name.upcase
+    name.casecmp(other.name)
   end
 
   ##
@@ -60,9 +60,8 @@ class Symbol
   # false if they are not equal, and nil if other_sym is not a string.
 
   def casecmp?(sym)
-    c = self.casecmp(sym)
-    return nil if c.nil?
-    return c == 0
+    return nil unless Symbol === sym
+    name.casecmp?(sym.name)
   end
 
   ##
