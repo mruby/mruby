@@ -464,7 +464,20 @@ range_num_to_a(mrb_state *mrb, mrb_value range)
   }
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(beg)) {
-    end = mrb_as_bint(mrb, end);
+#ifndef MRB_NO_FLOAT
+    if (mrb_float_p(end)) {
+      mrb_float f = mrb_float(end);
+      if (isinf(f)) {
+        if (f < 0) return mrb_ary_new_capa(mrb, 0);
+        mrb_raise(mrb, E_RANGE_ERROR, "integer range too long");
+      }
+      end = mrb_bint_new_float(mrb, floor(f));
+    }
+    else
+#endif
+    {
+      end = mrb_as_bint(mrb, end);
+    }
     switch (mrb_bint_cmp(mrb, end, beg)) {
     case 0:
       if (RANGE_EXCL(r)) return mrb_ary_new_capa(mrb, 0);
