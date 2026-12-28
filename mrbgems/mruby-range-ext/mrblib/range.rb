@@ -50,6 +50,20 @@ class Range
     nv = args[0]
     n = Integer.__ensure(nv)
     raise ArgumentError, "negative array size (or size too big)" unless 0 <= n
+    if Integer === self.begin && Integer === self.end
+      ary = []
+      return ary if n == 0
+      val = self.end
+      val -= 1 if exclude_end?
+      return ary if val < self.begin
+      while n > 0
+        ary << val
+        break if val == self.begin
+        val -= 1
+        n -= 1
+      end
+      return ary.reverse
+    end
     return self.to_a.last(n)
   end
 

@@ -122,6 +122,10 @@ assert('Range#last') do
   assert_raise(RangeError) { (10...).last }
   assert_equal [18, 19, 20], (10..20).last(3)
   assert_equal [17, 18, 19], (10...20).last(3)
+  # too long to be walked from the begin
+  huge = 0x3fffffff
+  assert_equal [huge - 1, huge], (-huge..huge).last(2)
+  assert_equal [huge - 2, huge - 1], (-huge...huge).last(2)
 
   skip unless Object.const_defined?(:Float)
   assert_equal [18, 19, 20], (10..20).last(3.0)
