@@ -182,6 +182,27 @@ assert('Dir#seek') do
   end
 end
 
+assert('Dir position methods on a frozen directory') do
+  [:read, :rewind, :tell].each do |method|
+    d = Dir.open(DirTest.sandbox)
+    begin
+      d.freeze
+      assert_raise(FrozenError) { d.__send__(method) }
+    ensure
+      d.close
+    end
+  end
+
+  d = Dir.open(DirTest.sandbox)
+  begin
+    pos = d.tell
+    d.freeze
+    assert_raise(FrozenError) { d.seek(pos) }
+  ensure
+    d.close
+  end
+end
+
 assert('Dir methods take an object with to_path for a path') do
   # an object that stands for a path, as a Pathname does
   path = Object.new

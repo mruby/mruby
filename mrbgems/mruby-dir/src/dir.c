@@ -406,6 +406,7 @@ mrb_dir_read(mrb_state *mrb, mrb_value self)
   if (!mdir->handle) {
     mrb_raise(mrb, E_IO_ERROR, "closed directory");
   }
+  mrb_check_frozen(mrb, mrb_obj_ptr(self));
   name = mrb_hal_dir_read(mrb, mdir->handle);
   if (name != NULL) {
     return dir_name_str(mrb, name, mdir->binary);
@@ -436,6 +437,7 @@ mrb_dir_rewind(mrb_state *mrb, mrb_value self)
   if (!mdir->handle) {
     mrb_raise(mrb, E_IO_ERROR, "closed directory");
   }
+  mrb_check_frozen(mrb, mrb_obj_ptr(self));
   mrb_hal_dir_rewind(mrb, mdir->handle);
   return self;
 }
@@ -466,6 +468,7 @@ mrb_dir_seek(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_IO_ERROR, "closed directory");
   }
   mrb_get_args(mrb, "i", &pos);
+  mrb_check_frozen(mrb, mrb_obj_ptr(self));
   if (mrb_hal_dir_seek(mrb, mdir->handle, (long)pos) == -1) {
     mrb_sys_fail(mrb, "seekdir");
   }
@@ -501,6 +504,7 @@ mrb_dir_tell(mrb_state *mrb, mrb_value self)
   if (!mdir->handle) {
     mrb_raise(mrb, E_IO_ERROR, "closed directory");
   }
+  mrb_check_frozen(mrb, mrb_obj_ptr(self));
   pos = mrb_hal_dir_tell(mrb, mdir->handle);
   if (pos == -1) {
     mrb_sys_fail(mrb, "telldir");
