@@ -245,6 +245,12 @@ assert('Kernel#__callee__') do
 #  assert_equal(:m4, c.new.m4)
 end
 
+assert('Kernel#Integer of a string that was cut short') do
+  s = "0d10"
+  s.delete_suffix!("d10")
+  assert_equal 0, Integer(s, 10)
+end
+
 assert('Kernel#Integer') do
   assert_operator(26, :eql?, Integer("0x1a"))
   assert_operator(930, :eql?, Integer("0930", 10))

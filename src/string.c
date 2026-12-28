@@ -3776,8 +3776,8 @@ mrb_str_len_to_integer(mrb_state *mrb, const char *str, size_t len, mrb_int base
     sign = 0;
   }
   if (base <= 0) {
-    if (p[0] == '0') {
-      switch (p[1]) {
+    if (p < pend && p[0] == '0') {
+      switch (p+1 < pend ? p[1] : '\0') {
         case 'x': case 'X':
           base = 16;
           break;
@@ -3808,26 +3808,26 @@ mrb_str_len_to_integer(mrb_state *mrb, const char *str, size_t len, mrb_int base
   }
   switch (base) {
     case 2:
-      if (p[0] == '0' && (p[1] == 'b'||p[1] == 'B')) {
+      if (p+1 < pend && p[0] == '0' && (p[1] == 'b'||p[1] == 'B')) {
         p += 2;
       }
       break;
     case 3:
       break;
     case 8:
-      if (p[0] == '0' && (p[1] == 'o'||p[1] == 'O')) {
+      if (p+1 < pend && p[0] == '0' && (p[1] == 'o'||p[1] == 'O')) {
         p += 2;
       }
     case 4: case 5: case 6: case 7:
       break;
     case 10:
-      if (p[0] == '0' && (p[1] == 'd'||p[1] == 'D')) {
+      if (p+1 < pend && p[0] == '0' && (p[1] == 'd'||p[1] == 'D')) {
         p += 2;
       }
     case 9: case 11: case 12: case 13: case 14: case 15:
       break;
     case 16:
-      if (p[0] == '0' && (p[1] == 'x'||p[1] == 'X')) {
+      if (p+1 < pend && p[0] == '0' && (p[1] == 'x'||p[1] == 'X')) {
         p += 2;
       }
       break;
