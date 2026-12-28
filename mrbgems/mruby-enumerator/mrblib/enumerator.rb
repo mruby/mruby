@@ -132,6 +132,7 @@ class Enumerator
     @dst = nil
     @lookahead = nil
     @feedvalue = nil
+    @feedvalue_set = false
     @stop_exc = false
   end
 
@@ -156,6 +157,7 @@ class Enumerator
     @fib = nil
     @lookahead = nil
     @feedvalue = nil
+    @feedvalue_set = false
     self
   end
 
@@ -426,9 +428,10 @@ class Enumerator
         result = each do |*args|
           feedvalue = nil
           Fiber.yield args
-          if @feedvalue
+          if @feedvalue_set
             feedvalue = @feedvalue
             @feedvalue = nil
+            @feedvalue_set = false
           end
           feedvalue
         end
@@ -445,6 +448,7 @@ class Enumerator
       @dst = nil
       @lookahead = nil
       @feedvalue = nil
+      @feedvalue_set = false
       raise @stop_exc
     end
     vs
@@ -521,6 +525,7 @@ class Enumerator
     @dst = nil
     @lookahead = nil
     @feedvalue = nil
+    @feedvalue_set = false
     @stop_exc = false
     self
   end
@@ -571,8 +576,9 @@ class Enumerator
   #                       # (10)
   #
   def feed(value)
-    raise TypeError, "feed value already set" if @feedvalue
+    raise TypeError, "feed value already set" if @feedvalue_set
     @feedvalue = value
+    @feedvalue_set = true
     nil
   end
 
