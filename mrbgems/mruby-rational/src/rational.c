@@ -1080,7 +1080,8 @@ mrb_rational_mul(mrb_state *mrb, mrb_value x, mrb_value y)
 #endif
 
   default:
-    return mrb_funcall_argv(mrb, y, MRB_OPSYM(mul), 1, &x);
+    RAT_COERCE(mrb, x, y, MRB_OPSYM(mul));
+    rat_type_error(mrb, y);
   }
 }
 

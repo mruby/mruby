@@ -154,6 +154,7 @@ end
 
 assert 'Rational#*' do
   assert_rational(Rational(4, 9),    Rational(2, 3)  * Rational(2, 3))
+  assert_raise(TypeError) { Rational(2, 1) * "ab" }
   assert_rational(Rational(900, 1),  Rational(900)   * Rational(1))
   assert_rational(Rational(1, 1),    Rational(-2, 9) * Rational(-9, 2))
   assert_rational(Rational(9, 2),    Rational(9, 8)  * 4)
