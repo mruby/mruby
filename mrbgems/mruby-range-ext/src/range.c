@@ -186,11 +186,24 @@ range_size(mrb_state *mrb, mrb_value range)
   if (mrb_nil_p(beg)) {
     mrb_raise(mrb, E_TYPE_ERROR, "can't iterate from nil");
   }
+#ifdef MRB_USE_RATIONAL
+  if (mrb_type(beg) == MRB_TT_RATIONAL) {
+    mrb_raise(mrb, E_TYPE_ERROR, "can't iterate from Rational");
+  }
+#endif
   if (mrb_integer_p(beg) && mrb_nil_p(end)) {
     return mrb_float_value(mrb, INFINITY);
   }
 
   mrb_bool excl = RANGE_EXCL(r);
+#ifdef MRB_USE_RATIONAL
+  if (RANGE_INT_P(beg) && mrb_type(end) == MRB_TT_RATIONAL) {
+    /* the last element is at or before the floor of the end */
+    mrb_value last = mrb_funcall_argv(mrb, end, MRB_SYM(floor), 0, NULL);
+    if (excl && !mrb_equal(mrb, last, end)) excl = FALSE;
+    end = last;
+  }
+#endif
   mrb_float beg_f, end_f;
   mrb_bool num_p = TRUE;
 

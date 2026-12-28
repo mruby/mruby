@@ -605,6 +605,15 @@ assert 'Float#>=(Rational)' do
   assert_not_operator(0.6, :>=, Rational(2,3))
 end
 
+assert 'Range#size with a Rational' do
+  assert_equal 3, (1..Rational(7, 2)).size
+  assert_equal 3, (1...Rational(7, 2)).size
+  assert_equal 3, (1...Rational(4, 1)).size
+  assert_equal 0, (1..Rational(-1, 2)).size
+  skip 'no Float in this build' unless RATIONAL_FLOAT
+  assert_raise(TypeError) { (Rational(1, 3)..Rational(4, 3)).size }
+end
+
 assert 'Rational#negative?' do
   assert_predicate(Rational(-2,3), :negative?)
   assert_predicate(Rational(2,-3), :negative?)
