@@ -1681,7 +1681,7 @@ has_tmpl(const struct tmpl *tmpl)
 static enum pack_dir
 read_tmpl(mrb_state *mrb, struct tmpl *tmpl, enum pack_type *typep, mrb_int *sizep, mrb_int *countp, unsigned int *flagsp)
 {
-  mrb_int t, tlen;
+  mrb_int t, directive, tlen;
   int ch, size = 0;
   enum pack_dir dir;
   enum pack_type type;
@@ -1694,7 +1694,7 @@ read_tmpl(mrb_state *mrb, struct tmpl *tmpl, enum pack_type *typep, mrb_int *siz
 
  restart:
   if (tmpl->idx >= tlen) return PACK_DIR_NONE;
-  t = tptr[tmpl->idx++];
+  directive = t = tptr[tmpl->idx++];
  alias:
 
   /* Handle whitespace - skip and restart */
@@ -1805,6 +1805,16 @@ read_tmpl(mrb_state *mrb, struct tmpl *tmpl, enum pack_type *typep, mrb_int *siz
       break;
     }
     tmpl->idx++;
+  }
+
+  if ((flags & PACK_FLAG_s) && (directive == 'l' || directive == 'L')) {
+    switch (sizeof(long)) {
+      case 2: dir = PACK_DIR_SHORT; size = 2; break;
+      case 4: dir = PACK_DIR_LONG; size = 4; break;
+      case 8: dir = PACK_DIR_QUAD; size = 8; break;
+      default:
+        mrb_raisef(mrb, E_RUNTIME_ERROR, "mruby-pack does not support sizeof(long) == %d", (int)sizeof(long));
+    }
   }
 
   if ((flags & PACK_FLAG_LT) || (!(flags & PACK_FLAG_GT) && littleendian)) {

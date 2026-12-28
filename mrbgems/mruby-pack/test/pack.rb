@@ -283,6 +283,17 @@ assert('unpack position directives with * use the remaining byte count') do
   assert_raise(ArgumentError) { "abcdef".unpack("X*C") }
 end
 
+assert('pack/unpack native long modifiers on LP64') do
+  skip unless [0].pack("j").bytesize == 8
+  skip if MRUBY_PLATFORM.include?("mingw") || MRUBY_PLATFORM.include?("mswin") ||
+          MRUBY_PLATFORM.include?("windows") || MRUBY_PLATFORM.include?("wasm")
+
+  ["L_", "L!", "l_", "l!"].each do |t|
+    assert_equal 8, [0].pack(t).bytesize, t
+  end
+  assert_equal [-1], ([0xff] * 8).pack("C*").unpack("l!")
+end
+
 # regression tests
 assert('issue #1') do
   assert_equal "\000\001\000\002", [1, 2].pack("nn")
