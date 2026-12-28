@@ -9,12 +9,14 @@
 #include <mruby/class.h>
 #include <mruby/internal.h>
 #include <mruby/data.h>
+#include <mruby/error.h>
 #include <mruby/array.h>
 #include <mruby/istruct.h>
 #include <mruby/range.h>
 #include <mruby/string.h>
 #include <mruby/internal.h>
 
+#include <errno.h>
 #include <math.h>
 #include <time.h>
 
@@ -262,6 +264,10 @@ rand_range_float(mrb_state *mrb, rand_state *t,
                  mrb_float begin, mrb_float end,
                  mrb_bool excl) {
   mrb_float span = end - begin;
+  if (!isfinite(begin) || !isfinite(end)) {
+    errno = EDOM;
+    mrb_sys_fail(mrb, "Numerical argument out of domain");
+  }
   /* an inclusive range of one value has that value in it */
   if (span < 0.0 || (span == 0.0 && excl))
     return mrb_nil_value();

@@ -211,6 +211,21 @@ assert("Random#rand with big Integer ranges") do
   assert_nil rand(big...big)
 end
 
+assert("Random#rand with an infinite range") do
+  skip unless Object.const_defined?(:Float)
+  r = Random.new(1)
+  [-Float::INFINITY..Float::INFINITY, 0.0..Float::INFINITY].each do |range|
+    # Errno::EDOM needs mruby-errno
+    refused = begin
+      r.rand(range)
+      false
+    rescue StandardError
+      true
+    end
+    assert_true refused, range.inspect
+  end
+end
+
 assert("Kernel#rand integer range overflow") do
   # Width-independent guard behaviour for reversed/empty/single ranges.
   assert_equal(5, rand(5..5))   # single-element inclusive range
