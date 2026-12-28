@@ -91,7 +91,8 @@ struct slice_bang_i_arg {
  * Iterator for `slice!`.
  *
  * Iterates over a hash, identifying keys that are not present in the `keep_keys`
- * hash. Keys identified for removal are appended to the `keys_to_remove` array.
+ * hash. Keys identified for removal are appended to the `keys_to_remove` array,
+ * each followed by a slot for its value.
  *
  * @param mrb   The mruby state.
  * @param key   The key of the current hash entry.
@@ -112,7 +113,9 @@ slice_bang_i(mrb_state *mrb, mrb_value key, mrb_value val, void *data)
      holds it, and this frame is all that holds it in between. */
   mrb_gc_protect(mrb, key);
   if (!mrb_hash_key_p(mrb, args->keep_keys, key)) {
+    /* the key, and a slot for the value the delete will hand back */
     mrb_ary_push(mrb, args->keys_to_remove, key);
+    mrb_ary_push(mrb, args->keys_to_remove, mrb_nil_value());
   }
   mrb_gc_arena_restore(mrb, ai);
   return 0; /* Continue iteration */
@@ -151,15 +154,18 @@ hash_slice_bang(mrb_state *mrb, mrb_value self)
   mrb_hash_foreach(mrb, mrb_hash_ptr(self), slice_bang_i, &args);
 
   mrb_int len = RARRAY_LEN(args.keys_to_remove);
-  mrb_value removed_hash = mrb_hash_new_capa(mrb, len);
+  mrb_value removed_hash = mrb_hash_new_capa(mrb, len / 2);
   mrb_hash_ptr(removed_hash)->c = NULL;
   int ai = mrb_gc_arena_save(mrb);
-  for (mrb_int i = 0; i < len; i++) {
+  for (mrb_int i = 0; i < len; i += 2) {
     mrb_value key = mrb_ary_ref(mrb, args.keys_to_remove, i);
     mrb_value val = mrb_hash_delete_key(mrb, self, key);
-    /* the delete has taken the pair out of `self`, so this frame is what holds
-       the value while the set asks the key for its hash code */
-    mrb_gc_protect(mrb, val);
+    /* The delete has taken the pair out of `self`. Store the value in its slot
+       at once: the store allocates nothing, so no GC can run first, and the
+       slot keeps it while the set asks the key for its hash code. Putting it
+       on the arena instead could grow the arena, and a refused allocation
+       there runs a full GC that would collect it. */
+    mrb_ary_set(mrb, args.keys_to_remove, i + 1, val);
     mrb_hash_set(mrb, removed_hash, key, val);
     mrb_gc_arena_restore(mrb, ai);
   }
