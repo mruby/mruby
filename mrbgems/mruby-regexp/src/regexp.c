@@ -19,6 +19,7 @@
 
 #include <string.h>
 
+#if MRB_REGEXP_CACHE_SIZE > 0
 /* The patterns compiled last. A regexp literal makes a new Regexp each time it
    is run, and one made of a source and flags found here takes the pattern over
    instead of compiling it again. A pattern counts the Regexps it belongs to
@@ -43,9 +44,11 @@ re_pattern_release(mrb_state *mrb, mrb_regexp_pattern *pat)
 {
   if (pat && --pat->refs == 0) mrb_re_free(mrb, pat);
 }
+#endif
 
 /* Regexp data type */
 static void regexp_free(mrb_state *mrb, void *ptr) {
+#if MRB_REGEXP_CACHE_SIZE > 0
   mrb_regexp_pattern *pat = (mrb_regexp_pattern*)ptr;
   if (pat && pat->refs == 2 && pat->cached) {
     /* only the cache is left: keep the program, not what a search needs */
@@ -53,8 +56,12 @@ static void regexp_free(mrb_state *mrb, void *ptr) {
     pat->cached_vm = NULL;
   }
   re_pattern_release(mrb, pat);
+#else
+  mrb_re_free(mrb, (mrb_regexp_pattern*)ptr);
+#endif
 }
 
+#if MRB_REGEXP_CACHE_SIZE > 0
 static void
 re_cache_free(mrb_state *mrb, void *ptr)
 {
@@ -68,6 +75,7 @@ re_cache_free(mrb_state *mrb, void *ptr)
 }
 
 static const struct mrb_data_type re_cache_type = { "Regexp cache", re_cache_free };
+#endif
 
 static mrb_bool re_pattern_binary(mrb_value str);
 
@@ -259,6 +267,7 @@ re_source_flags(mrb_state *mrb, mrb_value pattern, uint32_t flags)
   return flags | RE_FLAG_FIXEDENCODING;
 }
 
+#if MRB_REGEXP_CACHE_SIZE > 0
 /* The object holding the cache hangs off the `Regexp` class, which may be a
    superclass of the one `re` is of. */
 static struct RData*
@@ -325,6 +334,7 @@ re_cache_put(mrb_state *mrb, struct RData *d, mrb_regexp_pattern *pat,
   e->hash = hash;
   e->flags = flags;
 }
+#endif
 
 /* Compile `pattern` under `flags` into `self` and publish everything a Regexp
    answers from. `Regexp.new` and `dup`/`clone` differ only in where the two
@@ -352,6 +362,7 @@ re_initialize(mrb_state *mrb, mrb_value self, mrb_value pattern, uint32_t flags)
   mrb_iv_set(mrb, self, MRB_IVSYM(flags), mrb_int_value(mrb, (mrb_int)flags));
 
   mrb_bool binary = re_pattern_binary(pattern);
+#if MRB_REGEXP_CACHE_SIZE > 0
   struct RData *cache = re_cache_data(mrb, self);
   uint32_t hash = mrb_str_hash(mrb, pattern);
   uint32_t cflags = binary ? flags | RE_CACHED_BINARY : flags;
@@ -361,7 +372,9 @@ re_initialize(mrb_state *mrb, mrb_value self, mrb_value pattern, uint32_t flags)
     DATA_TYPE(self) = &regexp_type;
     DATA_PTR(self) = pat;
   }
-  else {
+  else
+#endif
+  {
     /* Hand the pattern over before the compile starts. mrb_re_compile() raises
        to report a bad pattern and mrb_realloc() raises to report an allocation
        it cannot make, and either longjmps past the compiler's frame with
@@ -369,12 +382,16 @@ re_initialize(mrb_state *mrb, mrb_value self, mrb_value pattern, uint32_t flags)
        however the compile ends. Until the compile finishes, code_len is zero
        and re_uninitialized_p() refuses what it holds. */
     pat = (mrb_regexp_pattern*)mrb_calloc(mrb, 1, sizeof(mrb_regexp_pattern));
+#if MRB_REGEXP_CACHE_SIZE > 0
     pat->refs = 1;
+#endif
     DATA_TYPE(self) = &regexp_type;
     DATA_PTR(self) = pat;
 
     mrb_re_compile(mrb, pat, RSTRING_PTR(pattern), RSTRING_LEN(pattern), flags, binary);
+#if MRB_REGEXP_CACHE_SIZE > 0
     re_cache_put(mrb, cache, pat, pattern, hash, cflags);
+#endif
   }
   /* the compile adds what the escapes fixed the encoding to */
   if (pat->flags != flags) {
@@ -4246,8 +4263,10 @@ mrb_mruby_regexp_gem_init(mrb_state *mrb)
   mrb_define_method(mrb, re, "initialize_copy", regexp_init_copy, MRB_ARGS_REQ(1));
   mrb_define_alias_id(mrb, mrb_singleton_class_ptr(mrb, mrb_obj_value(re)),
                       MRB_SYM(compile), MRB_SYM(new));
+#if MRB_REGEXP_CACHE_SIZE > 0
   mrb_iv_set(mrb, mrb_obj_value(re), MRB_SYM(__patterns),
              mrb_obj_value(mrb_data_object_alloc(mrb, NULL, NULL, &re_cache_type)));
+#endif
   mrb_define_class_method(mrb, re, "escape", regexp_escape, MRB_ARGS_REQ(1));
   mrb_define_class_method(mrb, re, "quote", regexp_escape, MRB_ARGS_REQ(1));
   mrb_define_class_method(mrb, re, "last_match", regexp_s_last_match, MRB_ARGS_OPT(1));

@@ -58,8 +58,9 @@ MRuby::Build.new('bintest') do |conf|
   # include all core GEMs
   conf.gembox 'full-core'
   conf.gem :core => 'mruby-bin-debugger'
+  # The pattern cache of mruby-regexp is off by default, and compiled only here.
   conf.compilers.each do |c|
-    c.defines += %w(MRB_GC_FIXED_ARENA)
+    c.defines += %w(MRB_GC_FIXED_ARENA MRB_REGEXP_CACHE_SIZE=32)
   end
   conf.enable_bintest
   conf.enable_test

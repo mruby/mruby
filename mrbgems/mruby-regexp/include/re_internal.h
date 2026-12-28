@@ -263,6 +263,15 @@ typedef union {
 #define RE_PAT_REQUIRED(pat) \
   ((pat)->required_len <= RE_INLINE_BYTES ? (pat)->required.inl : (pat)->required.ptr)
 
+/* How many compiled patterns are kept for the next Regexp of the same source
+   and flags. 0 leaves the cache out: what it keeps is not freed by a GC. */
+#ifndef MRB_REGEXP_CACHE_SIZE
+#define MRB_REGEXP_CACHE_SIZE 0
+#endif
+#if MRB_REGEXP_CACHE_SIZE < 0
+#error MRB_REGEXP_CACHE_SIZE must be 0 or more
+#endif
+
 /* Compiled regexp pattern, ordered by field alignment to minimize padding. */
 typedef struct mrb_regexp_pattern {
   re_inst *code;          /* bytecode array (NULL when is_literal) */
@@ -286,7 +295,9 @@ typedef struct mrb_regexp_pattern {
                               cached visited[] with: the next search's
                               keys start above it */
   int cached_list_capa;    /* capacity of cached thread lists */
+#if MRB_REGEXP_CACHE_SIZE > 0
   uint32_t refs;           /* the Regexps it belongs to, and the cache */
+#endif
   uint16_t num_classes;
   uint16_t num_captures;   /* number of capture groups (including group 0) */
   uint16_t num_named;
@@ -319,7 +330,9 @@ typedef struct mrb_regexp_pattern {
   mrb_bool has_first_bytes; /* true if first_byte[] or first_bytes is usable */
   uint8_t is_literal;      /* 0 = none, 1 = exact literal, 2 = case-insensitive ASCII literal */
   mrb_bool cache_in_use;   /* re-entrancy guard */
+#if MRB_REGEXP_CACHE_SIZE > 0
   mrb_bool cached;         /* the cache of regexp.c holds it */
+#endif
   mrb_bool no_trial;       /* a backtracking trial ran out of its budget once:
                               the Pike VM runs this pattern's searches alone
                               from then on (see exec_range()) */
@@ -352,15 +365,6 @@ typedef struct mrb_regexp_pattern {
 
 /* Note: Ruby's /m flag means BOTH multiline anchors AND dotall.
    Ruby's /i flag is ignorecase.  Ruby's /x flag is extended. */
-
-/* How many compiled patterns are kept for the next Regexp of the same source
-   and flags. */
-#ifndef MRB_REGEXP_CACHE_SIZE
-#define MRB_REGEXP_CACHE_SIZE 32
-#endif
-#if MRB_REGEXP_CACHE_SIZE < 1
-#error MRB_REGEXP_CACHE_SIZE must be 1 or more
-#endif
 
 /* Step limit for ReDoS protection */
 #ifndef MRB_REGEXP_STEP_LIMIT
