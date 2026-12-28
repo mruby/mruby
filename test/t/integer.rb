@@ -85,6 +85,17 @@ if Object.const_defined?(:Float)
   end
 end
 
+assert('Integer#fdiv rounds once') do
+  skip unless Object.const_defined?(:Float)
+  # not written as literals, which not every mrb_int holds
+  x, y = begin
+    ["3704010261027798901".to_i, "4628239782443872510".to_i]
+  rescue RangeError
+    skip "no Integer here is wide enough"
+  end
+  assert_equal 0.8003064739813355, x.fdiv(y)
+end
+
 assert('Integer#%', '15.2.8.3.5') do
   a = 1%1
   b = 2%4

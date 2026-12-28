@@ -476,6 +476,79 @@ int_idiv(mrb_state *mrb, mrb_value x)
 }
 
 #ifndef MRB_NO_FLOAT
+/* Double a remainder below d, returning the next bit of the quotient without
+   overflowing mrb_uint. */
+static int
+int_fdiv_bit(mrb_uint *r, mrb_uint d)
+{
+  if (*r >= d - *r) {
+    *r -= d - *r;
+    return 1;
+  }
+  *r <<= 1;
+  return 0;
+}
+
+/* Correctly rounded a / b for two inline Integers. Converting each operand to
+   Float first can round them in opposite directions before the division. */
+static mrb_float
+int_fdiv_ii(mrb_int a, mrb_int b)
+{
+  if (a == 0 || b == 0) {
+    return mrb_div_float((mrb_float)a, (mrb_float)b);
+  }
+
+  mrb_bool neg = (a < 0) != (b < 0);
+  mrb_uint x = a < 0 ? (mrb_uint)0 - (mrb_uint)a : (mrb_uint)a;
+  mrb_uint y = b < 0 ? (mrb_uint)0 - (mrb_uint)b : (mrb_uint)b;
+  mrb_uint d, r;
+  int e;
+
+  if ((uint64_t)(x | y) >> MRB_FLT_MANT_DIG == 0) {
+    /* both are exact as a Float, so the division rounds only once */
+    return mrb_div_float((mrb_float)a, (mrb_float)b);
+  }
+
+  if (x >= y) {
+    int xb = 0, yb = 0;
+    for (mrb_uint u = x; u; u >>= 1) xb++;
+    for (mrb_uint u = y; u; u >>= 1) yb++;
+    e = xb - yb;
+    if (y > (mrb_uint)~(mrb_uint)0 >> e || (d = y << e) > x) {
+      e--;
+      d = y << e;
+    }
+    r = x - d;
+  }
+  else {
+    d = y;
+    r = x;
+    e = 0;
+    do {
+      e--;
+    } while (!int_fdiv_bit(&r, d));
+  }
+
+  uint64_t m = 1;
+  for (int i = 1; i < MRB_FLT_MANT_DIG; i++) {
+    m = (m << 1) | (uint64_t)int_fdiv_bit(&r, d);
+  }
+  int guard = int_fdiv_bit(&r, d);
+  if (guard && (r != 0 || (m & 1))) {
+    m++;
+    if (m == (UINT64_C(1) << MRB_FLT_MANT_DIG)) {
+      m >>= 1;
+      e++;
+    }
+  }
+#ifdef MRB_USE_FLOAT32
+  mrb_float q = ldexpf((float)m, e - (MRB_FLT_MANT_DIG - 1));
+#else
+  mrb_float q = ldexp((double)m, e - (MRB_FLT_MANT_DIG - 1));
+#endif
+  return neg ? -q : q;
+}
+
 #ifdef MRB_USE_BIGINT
 /* The number of bits in the magnitude of the Integer x. */
 static mrb_int
@@ -583,6 +656,9 @@ int_fdiv(mrb_state *mrb, mrb_value x)
 {
   mrb_value other = mrb_get_arg1(mrb);
   NUM_COERCE(mrb, x, other, MRB_SYM(fdiv));
+  if (mrb_integer_p(x) && mrb_integer_p(other)) {
+    return mrb_float_value(mrb, int_fdiv_ii(mrb_integer(x), mrb_integer(other)));
+  }
   mrb_float y = mrb_as_float(mrb, other);
 
 #ifdef MRB_USE_BIGINT
