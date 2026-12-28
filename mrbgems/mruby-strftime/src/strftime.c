@@ -29,79 +29,62 @@ utc_epoch(const struct tm *tm)
   return ((days * 24 + tm->tm_hour) * 60 + tm->tm_min) * 60 + tm->tm_sec;
 }
 
-/* `format` with %s and %z replaced by what they stand for in a UTC time.
-   strftime(3) takes a struct tm for a local time in %s, and on some systems
-   in %z as well. One with a flag or a width is left to it. */
-static mrb_value
-expand_utc_format(mrb_state *mrb, mrb_value format, const struct tm *tm)
-{
-  const char *p = RSTRING_PTR(format);
-  const char *e = p + RSTRING_LEN(format);
-  const char *start = p;        /* what is not copied yet */
-  mrb_value result = mrb_str_new(mrb, NULL, 0);
+/* A directive: `%`, the flags, width and modifier, and the conversion */
+struct directive {
+  const char *beg;
+  const char *end;
+  int width;                    /* 0 if it has none */
+  mrb_bool plain;               /* nothing between `%` and the conversion */
+  char conv;
+};
 
-  while (p < e && (p = (const char*)memchr(p, '%', e - p)) != NULL) {
-    const char *directive = p++;
-    /* the flags, width and modifier, so that the % of %5% starts nothing */
-    while (p < e && *p != '\0' && strchr("-_0^#+: 123456789EO", *p)) p++;
-    if (p == e) break;
-    if (p - directive == 1 && (*p == 's' || *p == 'z')) {
-      mrb_str_cat(mrb, result, start, directive - start);
-      if (*p == 's') {
-        char buf[24];
-        int len = snprintf(buf, sizeof(buf), "%lld", utc_epoch(tm));
-        mrb_str_cat(mrb, result, buf, len);
-      }
-      else {
-        mrb_str_cat_lit(mrb, result, "+0000");
-      }
-      start = p + 1;
-    }
+/* Find the first directive in the `e - p` bytes at `p`. An `E` or `O` that no
+   directive of this file takes is given as the conversion. */
+static mrb_bool
+next_directive(const char *p, const char *e, struct directive *d)
+{
+  if (p >= e || (p = (const char*)memchr(p, '%', e - p)) == NULL) return FALSE;
+  d->beg = p++;
+  d->width = 0;
+  while (p < e && *p != '\0' && strchr("-_^#+: 0123456789", *p)) {
+    if (ISDIGIT(*p) && d->width < MAX_BUFFER_SIZE) d->width = d->width * 10 + (*p - '0');
     p++;
   }
-  return mrb_str_cat(mrb, result, start, e - start);
+  if (p == e) return FALSE;
+  d->plain = (p - d->beg == 1);
+  d->conv = *p;
+  d->end = p + 1;
+  return TRUE;
 }
 
-/*
- * call-seq:
- *   time.strftime(format) -> string
- *
- * Formats time according to the directives in the given format string.
- *
- * The format string may contain NUL bytes, which will be preserved in
- * the output string.
- *
- * Common format directives:
- *   %Y - Year with century (e.g., 2023)
- *   %m - Month of the year (01-12)
- *   %d - Day of the month (01-31)
- *   %H - Hour of the day, 24-hour clock (00-23)
- *   %M - Minute of the hour (00-59)
- *   %S - Second of the minute (00-60)
- *   %z - Offset from UTC (e.g., +0900)
- *   %s - Seconds since the Unix epoch
- *   %% - Literal % character
- *
- * See your system's strftime(3) documentation for a complete list.
- *
- *   t = Time.new(2023, 12, 25, 10, 30, 45)
- *   t.strftime("%Y-%m-%d %H:%M:%S")  #=> "2023-12-25 10:30:45"
- *   t.strftime("%A, %B %d, %Y")      #=> "Monday, December 25, 2023"
- */
-static mrb_value
-mrb_time_strftime(mrb_state *mrb, mrb_value self)
+static mrb_bool
+fraction_p(const struct directive *d)
 {
-  mrb_value format;
+  return d->conv == 'L' || d->conv == 'N';
+}
 
-  mrb_get_args(mrb, "S", &format);
-  mrb_bool utc = mrb_test(mrb_funcall_argv(mrb, self, MRB_SYM_Q(utc), 0, NULL));
-  struct tm *tm = mrb_time_get_tm(mrb, self);
-  if (utc) format = expand_utc_format(mrb, format, tm);
+/* Append the first digits of the fraction of the second, cut off and not
+   rounded. The digits past the nanoseconds are zeros. */
+static void
+cat_fraction(mrb_state *mrb, mrb_value str, long nsec, const struct directive *d)
+{
+  int width = d->width > 0 ? d->width : d->conv == 'L' ? 3 : 9;
+  char buf[16];
 
-  mrb_value result = mrb_str_new(mrb, NULL, 0);
-  const char *fmt_ptr = RSTRING_PTR(format);
-  mrb_int remaining = RSTRING_LEN(format);
+  if (width >= MAX_BUFFER_SIZE) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "strftime width too big");
+  }
+  snprintf(buf, sizeof(buf), "%09ld", nsec);
+  mrb_str_cat(mrb, str, buf, width < 9 ? width : 9);
+  for (; width > 9; width--) {
+    mrb_str_cat_lit(mrb, str, "0");
+  }
+}
 
+/* Append what strftime(3) makes of the `remaining` bytes at `fmt_ptr`. */
+static void
+cat_strftime(mrb_state *mrb, mrb_value result, const char *fmt_ptr, mrb_int remaining, const struct tm *tm)
+{
   /* Process format string in segments, handling NUL bytes */
   while (remaining > 0) {
     const char *nul_pos = (const char *)memchr(fmt_ptr, '\0', (size_t)remaining);
@@ -109,6 +92,7 @@ mrb_time_strftime(mrb_state *mrb, mrb_value self)
 
     /* Process this segment (up to NUL or end of string) */
     if (segment_len > 0) {
+      int ai = mrb_gc_arena_save(mrb);
       char *segment;
       char *buf;
       size_t n;
@@ -139,6 +123,7 @@ mrb_time_strftime(mrb_state *mrb, mrb_value self)
 
       /* Append formatted output to result */
       mrb_str_cat(mrb, result, buf, n);
+      mrb_gc_arena_restore(mrb, ai);
     }
 
     /* If there was a NUL, append it to result and advance past it */
@@ -151,6 +136,87 @@ mrb_time_strftime(mrb_state *mrb, mrb_value self)
       break;
     }
   }
+}
+
+/*
+ * call-seq:
+ *   time.strftime(format) -> string
+ *
+ * Formats time according to the directives in the given format string.
+ *
+ * The format string may contain NUL bytes, which will be preserved in
+ * the output string.
+ *
+ * Common format directives:
+ *   %Y - Year with century (e.g., 2023)
+ *   %m - Month of the year (01-12)
+ *   %d - Day of the month (01-31)
+ *   %H - Hour of the day, 24-hour clock (00-23)
+ *   %M - Minute of the hour (00-59)
+ *   %S - Second of the minute (00-60)
+ *   %L - Millisecond of the second (000-999)
+ *   %N - Nanosecond of the second, or %3N, %6N for its first digits
+ *   %z - Offset from UTC (e.g., +0900)
+ *   %s - Seconds since the Unix epoch
+ *   %% - Literal % character
+ *
+ * See your system's strftime(3) documentation for a complete list.
+ *
+ *   t = Time.new(2023, 12, 25, 10, 30, 45)
+ *   t.strftime("%Y-%m-%d %H:%M:%S")  #=> "2023-12-25 10:30:45"
+ *   t.strftime("%A, %B %d, %Y")      #=> "Monday, December 25, 2023"
+ */
+static mrb_value
+mrb_time_strftime(mrb_state *mrb, mrb_value self)
+{
+  mrb_value format;
+  struct directive d;
+  long nsec = 0;
+
+  mrb_get_args(mrb, "S", &format);
+  mrb_bool utc = mrb_test(mrb_funcall_argv(mrb, self, MRB_SYM_Q(utc), 0, NULL));
+  const char *p = RSTRING_PTR(format);
+  const char *e = p + RSTRING_LEN(format);
+  while (next_directive(p, e, &d)) {
+    if (fraction_p(&d)) {
+      mrb_value v = mrb_funcall_argv(mrb, self, MRB_SYM(nsec), 0, NULL);
+      if (mrb_integer_p(v)) nsec = (long)mrb_integer(v);
+      break;
+    }
+    p = d.end;
+  }
+
+  struct tm *tm = mrb_time_get_tm(mrb, self);
+  mrb_value result = mrb_str_new(mrb, NULL, 0);
+
+  /* strftime(3) cannot answer %L and %N from a struct tm. It takes the
+     struct tm for a local time in %s, and on some systems in %z as well, so
+     these are written here for a UTC time, unless a flag or a width is with
+     them. */
+  p = RSTRING_PTR(format);
+  e = p + RSTRING_LEN(format);
+  const char *start = p;        /* what is not formatted yet */
+  while (next_directive(p, e, &d)) {
+    if (fraction_p(&d)) {
+      cat_strftime(mrb, result, start, d.beg - start, tm);
+      cat_fraction(mrb, result, nsec, &d);
+      start = d.end;
+    }
+    else if (utc && d.plain && d.conv == 's') {
+      char buf[24];
+      int len = snprintf(buf, sizeof(buf), "%lld", utc_epoch(tm));
+      cat_strftime(mrb, result, start, d.beg - start, tm);
+      mrb_str_cat(mrb, result, buf, len);
+      start = d.end;
+    }
+    else if (utc && d.plain && d.conv == 'z') {
+      cat_strftime(mrb, result, start, d.beg - start, tm);
+      mrb_str_cat_lit(mrb, result, "+0000");
+      start = d.end;
+    }
+    p = d.end;
+  }
+  cat_strftime(mrb, result, start, e - start, tm);
 
   return result;
 }

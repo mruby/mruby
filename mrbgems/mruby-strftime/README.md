@@ -42,6 +42,8 @@ Common directives include:
 - `%I` - Hour of the day, 12-hour clock (01-12)
 - `%M` - Minute of the hour (00-59)
 - `%S` - Second of the minute (00-60)
+- `%L` - Millisecond of the second (000-999)
+- `%N` - Nanosecond of the second; a width gives the number of digits, as in `%3N` or `%6N`
 - `%p` - AM/PM indicator
 - `%Z` - Timezone name or abbreviation
 - `%z` - Offset from UTC (e.g., "+0900")
