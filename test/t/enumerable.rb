@@ -102,6 +102,15 @@ end
 assert('Enumerable#inject', '15.3.2.2.11') do
   assert_equal 21, [1,2,3,4,5,6].inject() {|s, n| s + n}
   assert_equal 22, [1,2,3,4,5,6].inject(1) {|s, n| s + n}
+  assert_equal 21, [1,2,3,4,5,6].inject(:+)
+  assert_equal 22, [1,2,3,4,5,6].inject(1, :+)
+end
+
+assert('Enumerable#inject - a Symbol as the initial value') do
+  assert_equal [[:a, 1], 2], [1,2].inject(:a) {|s, n| [s, n]}
+  assert_equal :a, [].inject(:a) {|s, n| n}
+  # the operator is used, not the block
+  assert_equal 6, [2,3].inject(1, :+) {|s, n| 0}
 end
 
 assert('Enumerable#map', '15.3.2.2.12') do
