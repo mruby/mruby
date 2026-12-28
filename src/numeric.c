@@ -1298,8 +1298,7 @@ flo_rounding(mrb_state *mrb, mrb_value num, double (*func)(double),
       return ndigits > 0 ? mrb_float_value(mrb, f) : mrb_fixnum_value(0);
     }
     if (ndigits > 0) {
-      if (ndigits > fprec) return num;
-      mrb_check_num_exact(mrb, f);
+      if (ndigits > fprec || !isfinite(f)) return num;
       if (flo_no_digits_p(f, ndigits)) return num;
       /* scale in double: a float32 product can round up to the next
          integer, and floor would then exceed the receiver */
