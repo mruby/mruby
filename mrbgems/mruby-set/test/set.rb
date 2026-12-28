@@ -196,6 +196,9 @@ end
 
 assert("Set#replace") do
   set = Set[1,2]
+  assert_same set, set.replace(set)
+  assert_equal Set[1,2], set
+
   ret = set.replace(['a','b','c'])
 
   assert_true set.equal?(ret) # assert_same

@@ -62,6 +62,7 @@ class Set
   #   set                     #=> #<Set: {4, 5, 6}>
   #
   def replace(enum)
+    return self if enum.equal?(self) && !frozen?
     clear
     __compare_like(enum)
     merge(enum)
