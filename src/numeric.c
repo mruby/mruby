@@ -250,8 +250,8 @@ mrb_int_pow(mrb_state *mrb, mrb_value x, mrb_value y)
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(x)) {
 #ifndef MRB_NO_FLOAT
-    if (mrb_float_p(y)) {
-      return mrb_float_value(mrb, pow(mrb_bint_as_float(mrb, x), mrb_float(y)));
+    if (mrb_float_p(y) || (mrb_integer_p(y) && mrb_integer(y) < 0)) {
+      return mrb_float_value(mrb, pow(mrb_bint_as_float(mrb, x), mrb_as_float(mrb, y)));
     }
 #endif
     NUM_COERCE(mrb, x, y, MRB_OPSYM(pow));
