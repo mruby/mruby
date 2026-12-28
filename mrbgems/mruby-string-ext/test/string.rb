@@ -1887,6 +1887,7 @@ assert('String#delete_prefix') do
   assert_equal "hello", "hello".delete_prefix("llo")
   assert_equal "llo", "hello".delete_prefix!("he")
   assert_nil "hello".delete_prefix!("llo")
+  assert_nil "hello".delete_prefix!("")
 end
 
 assert('String#delete_suffix') do
@@ -1894,6 +1895,7 @@ assert('String#delete_suffix') do
   assert_equal "hello", "hello".delete_suffix("he")
   assert_equal "he", "hello".delete_suffix!("llo")
   assert_nil "hello".delete_suffix!("he")
+  assert_nil "hello".delete_suffix!("")
 end
 
 assert('String#delete_prefix and #delete_suffix around a multibyte character') do

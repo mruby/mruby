@@ -1514,6 +1514,7 @@ str_del_prefix_bang(mrb_state *mrb, mrb_value self)
 
   mrb_get_args(mrb, "s", &ptr, &plen);
   struct RString *str = RSTRING(self);
+  if (plen == 0) return mrb_nil_value();
   mrb_int slen = RSTR_LEN(str);
   if (plen > slen) return mrb_nil_value();
   char *s = RSTR_PTR(str);
@@ -1586,6 +1587,7 @@ str_del_suffix_bang(mrb_state *mrb, mrb_value self)
   mrb_get_args(mrb, "s", &ptr, &plen);
   struct RString *str = RSTRING(self);
   mrb_check_frozen(mrb, str);
+  if (plen == 0) return mrb_nil_value();
   mrb_int slen = RSTR_LEN(str);
   if (plen > slen) return mrb_nil_value();
   if (!str_suffix_p(mrb, self, ptr, plen)) return mrb_nil_value();
