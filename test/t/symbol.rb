@@ -57,6 +57,29 @@ assert('Symbol#to_sym', '15.2.11.3.4') do
   assert_equal :abc, :abc.to_sym
 end
 
+assert('Symbol#inspect') do
+  %w[a A _a a1 a? A? a! A! a= A= @a @@a $a $1 $-w $_ + -@ ! != | & [] []= <=> ===].each do |name|
+    assert_equal ":#{name}", name.to_sym.inspect
+  end
+
+  # these do not read back without the quotes
+  ["", "9a", "a b", "a?=", "a!=", "a==", "@", "@1", "@a=", "$", "$-", "$a?", "&&", "||", "="].each do |name|
+    assert_equal ":\"#{name}\"", name.to_sym.inspect
+  end
+  assert_equal ':"a\x00"', "a\0".to_sym.inspect
+  assert_equal ':"$~\x00"', "$~\0".to_sym.inspect
+  assert_equal ':"+\x00a"', "+\0a".to_sym.inspect
+end
+
+assert('Symbol#inspect with characters outside ASCII') do
+  skip unless "\u3042".size == 1
+  ["\u3042", "a\u3042", "\u30421", "\u3042?", "\u3042=", "@\u3042", "$\u3042"].each do |name|
+    assert_equal ":#{name}", name.to_sym.inspect
+  end
+  assert_equal ":\"\u3042 \"", "\u3042 ".to_sym.inspect
+  assert_equal ':"\xE3"', "\xE3".to_sym.inspect
+end
+
 assert('Symbol#to_proc') do
   assert_equal 5, :abs.to_proc[-5]
 end

@@ -1270,7 +1270,8 @@ is_special_global_name(const char* m)
       break;
     case '-':
       m++;
-      if (is_identchar(*m)) m += 1;
+      if (!is_identchar(*m)) return FALSE;
+      m++;
       break;
     default:
       if (!ISDIGIT(*m)) return FALSE;
@@ -1301,11 +1302,33 @@ mrb_sym_writer_p(mrb_state *mrb, mrb_sym sym)
   return TRUE;
 }
 
+/* The byte length of the character at `p` when a name can have it anywhere:
+   a letter, `_`, or with `utf8` a whole character outside ASCII. 0 for any
+   other, a digit included. */
+static mrb_int
+name_char_len(const char *p, const char *e, mrb_bool utf8)
+{
+  if (p < e) {
+    if (*p == '_' || ISALPHA(*p)) return 1;
+#ifdef MRB_UTF8_STRING
+    if (utf8 && !ISASCII(*p)) {
+      mrb_int len = mrb_utf8len(p, e);
+      if (len > 1) return len;
+    }
+#endif
+  }
+  return 0;
+}
+
+/* Whether `:` and the name is a symbol literal without quotes. A name with
+   characters outside ASCII is one only if `utf8` is given. */
 static mrb_bool
-symname_p(const char *name)
+symname_p(const char *name, mrb_int len, mrb_bool utf8)
 {
   const char *m = name;
-  mrb_bool localid = FALSE;
+  const char *e = name + len;
+  mrb_bool suffix = FALSE;
+  mrb_int clen;
 
   if (!m) return FALSE;
   switch (*m) {
@@ -1313,7 +1336,7 @@ symname_p(const char *name)
       return FALSE;
 
     case '$':
-      if (is_special_global_name(++m)) return TRUE;
+      if (is_special_global_name(++m)) return strlen(name) == (size_t)len;
       goto id;
 
     case '@':
@@ -1354,13 +1377,8 @@ symname_p(const char *name)
     case '+': case '-':
       if (*++m == '@') m++;
       break;
-    case '|':
-      if (*++m == '|') m++;
-      break;
-    case '&':
-      if (*++m == '&') m++;
-      break;
 
+    case '|': case '&':
     case '^': case '/': case '%': case '~': case '`':
       m++;
       break;
@@ -1371,19 +1389,17 @@ symname_p(const char *name)
       break;
 
     default:
-      localid = !ISUPPER(*m);
+      suffix = TRUE;
 id:
-      if (*m != '_' && !ISALPHA(*m)) return FALSE;
-      while (is_identchar(*m)) m += 1;
-      if (localid) {
-        switch (*m) {
-          case '!': case '?': case '=': m++;
-          default: break;
-        }
-      }
+      if ((clen = name_char_len(m, e, utf8)) == 0) return FALSE;
+      do {
+        m += clen;
+        while (ISDIGIT(*m)) m++;
+      } while ((clen = name_char_len(m, e, utf8)) > 0);
+      if (suffix && (*m == '!' || *m == '?' || *m == '=')) m++;
       break;
   }
-  return *m ? FALSE : TRUE;
+  return m == e;
 }
 
 static mrb_value
@@ -1398,7 +1414,7 @@ sym_inspect(mrb_state *mrb, mrb_value sym)
   sp[0] = ':';
   memcpy(sp+1, name, len);
   mrb_assert_int_fit(mrb_int, len, size_t, SIZE_MAX);
-  if (!symname_p(name) || strlen(name) != (size_t)len) {
+  if (!symname_p(name, len, TRUE)) {
     str = mrb_str_inspect(mrb, str);
     sp = RSTRING_PTR(str);
     sp[0] = ':';
@@ -1447,7 +1463,7 @@ sym_cstr(mrb_state *mrb, mrb_sym sym, mrb_bool dump)
   const char *name = mrb_sym_name_len(mrb, sym, &len);
 
   if (!name) return NULL;
-  if (strlen(name) == (size_t)len && (!dump || symname_p(name))) {
+  if (strlen(name) == (size_t)len && (!dump || symname_p(name, len, FALSE))) {
     return name;
   }
   else {
