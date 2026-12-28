@@ -17,6 +17,14 @@
 #include <mruby/presym.h>
 #include "process_internal.h"
 #include "process_spawn_hal.h"
+/* IO.popen is left as mruby-io has it where the port starts no child */
+#if defined(MRB_PROCESS_SPAWN_POPEN) && !defined(MRB_HAL_PROCESS_HAS_SPAWN)
+#undef MRB_PROCESS_SPAWN_POPEN
+#endif
+#ifdef MRB_PROCESS_SPAWN_POPEN
+#include <mruby/data.h>
+#include <mruby/io.h>
+#endif
 
 #include <errno.h>
 #include <limits.h>
@@ -170,12 +178,42 @@ process_spawn(mrb_state *mrb, mrb_value self)
 # define process_spawn mrb_notimplement_m
 #endif
 
+#ifdef MRB_PROCESS_SPAWN_POPEN
+/*
+ * call-seq:
+ *   Process.__popen_io(io, pid, fd) -> io
+ *
+ * Makes io, opened on the pipe of a child with autoclose: false, the
+ * stream IO.popen returns: it owns its descriptor, writes to fd unless that
+ * is -1, and waits for the child when it is closed.
+ */
+static mrb_value
+process_popen_io(mrb_state *mrb, mrb_value self)
+{
+  mrb_value io;
+  mrb_int pid, fd;
+
+  mrb_get_args(mrb, "oii", &io, &pid, &fd);
+  mrb_io_fileno(mrb, io);       /* raises unless io is an open IO */
+
+  struct mrb_io *fptr = (struct mrb_io*)DATA_PTR(io);
+  fptr->pid = (int)pid;
+  fptr->fd2 = (int)fd;
+  fptr->close_fd = 1;
+  fptr->close_fd2 = 1;
+  return io;
+}
+#endif
+
 void
 mrb_mruby_process_spawn_gem_init(mrb_state *mrb)
 {
   struct RClass *process = mrb_define_module_id(mrb, MRB_SYM(Process));
 
   mrb_define_module_function_id(mrb, process, MRB_SYM(__spawn), process_spawn, MRB_ARGS_REQ(5));
+#ifdef MRB_PROCESS_SPAWN_POPEN
+  mrb_define_module_function_id(mrb, process, MRB_SYM(__popen_io), process_popen_io, MRB_ARGS_REQ(3));
+#endif
 }
 
 void
