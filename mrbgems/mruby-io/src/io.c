@@ -714,6 +714,7 @@ io_init_copy(mrb_state *mrb, mrb_value copy)
   fptr_orig = io_get_open_fptr(mrb, orig);
   fptr_copy = (struct mrb_io*)DATA_PTR(copy);
   if (fptr_orig == fptr_copy) return copy;
+  mrb_check_frozen(mrb, mrb_obj_ptr(copy));
   if (fptr_copy != NULL) {
     fptr_finalize(mrb, fptr_copy, FALSE);
     mrb_free(mrb, fptr_copy);

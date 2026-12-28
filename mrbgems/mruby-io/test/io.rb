@@ -709,6 +709,15 @@ assert('IO#<<') do
   io.close
 end
 
+assert('IO#initialize_copy of a frozen IO') do
+  File.open($mrbtest_io_rfname) do |source|
+    File.open($mrbtest_io_rfname) do |io|
+      io.freeze
+      assert_raise(FrozenError) { io.__send__(:initialize_copy, source) }
+    end
+  end
+end
+
 assert('IO#dup for readable') do
   io = IO.new(IO.sysopen($mrbtest_io_rfname))
   dup = io.dup
