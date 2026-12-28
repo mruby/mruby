@@ -321,6 +321,11 @@ assert('File#size and File#truncate') do
 end
 
 assert('File.join') do
+  assert_equal "a/b", File.join("a//", "/b")
+  assert_equal "a/", File.join("a//", "/")
+  assert_equal "/a/b/", File.join("/a//", "/b/")
+  assert_equal "a//b", File.join("a//", "b")
+
   assert_equal "", File.join()
   assert_equal "a", File.join("a")
   assert_equal "/a", File.join("/a")

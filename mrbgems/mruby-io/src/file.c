@@ -1183,6 +1183,35 @@ mrb_file_join_flatten(mrb_state *mrb, mrb_value names, mrb_value seen, mrb_value
   }
 }
 
+static void
+mrb_file_join_append(mrb_state *mrb, mrb_value result, mrb_value component,
+                     const char *sep, mrb_int sep_len)
+{
+  mrb_int result_len = RSTRING_LEN(result);
+  mrb_int component_len = RSTRING_LEN(component);
+  mrb_bool result_sep = result_len >= sep_len &&
+    memcmp(RSTRING_PTR(result) + result_len - sep_len, sep, sep_len) == 0;
+  mrb_bool component_sep = component_len >= sep_len &&
+    memcmp(RSTRING_PTR(component), sep, sep_len) == 0;
+
+  if (component_len == 0) {
+    if (!result_sep) mrb_str_cat(mrb, result, sep, sep_len);
+    return;
+  }
+  if (component_sep) {
+    while (result_sep) {
+      result_len -= sep_len;
+      result_sep = result_len >= sep_len &&
+        memcmp(RSTRING_PTR(result) + result_len - sep_len, sep, sep_len) == 0;
+    }
+    mrb_str_resize(mrb, result, result_len);
+  }
+  else if (!result_sep) {
+    mrb_str_cat(mrb, result, sep, sep_len);
+  }
+  mrb_str_cat(mrb, result, RSTRING_PTR(component), component_len);
+}
+
 /*
  * call-seq:
  *   File.join(string, ...) -> string
@@ -1230,57 +1259,10 @@ mrb_file_join(mrb_state *mrb, mrb_value klass)
   mrb_value first = RARRAY_PTR(names)[0];
   mrb_value result = mrb_str_dup(mrb, first);
 
-  // Remove trailing separator from first component
   const char *sep = FILE_SEPARATOR;
   mrb_int sep_len = strlen(sep);
-  if (RSTRING_LEN(result) > 0 &&
-      RSTRING_LEN(result) >= sep_len &&
-      memcmp(RSTRING_PTR(result) + RSTRING_LEN(result) - sep_len, sep, sep_len) == 0) {
-    mrb_str_resize(mrb, result, RSTRING_LEN(result) - sep_len);
-  }
-
-  // Process middle components
-  for (mrb_int i = 1; i < names_len - 1; i++) {
-    mrb_value component = RARRAY_PTR(names)[i];
-    const char *comp_str = RSTRING_PTR(component);
-    mrb_int comp_len = RSTRING_LEN(component);
-
-    // Skip empty components
-    if (comp_len == 0) continue;
-
-    // Remove leading separator
-    if (comp_len >= sep_len && memcmp(comp_str, sep, sep_len) == 0) {
-      comp_str += sep_len;
-      comp_len -= sep_len;
-    }
-
-    // Remove trailing separator
-    if (comp_len >= sep_len && memcmp(comp_str + comp_len - sep_len, sep, sep_len) == 0) {
-      comp_len -= sep_len;
-    }
-
-    // Add separator and component if not empty
-    if (comp_len > 0) {
-      mrb_str_cat_cstr(mrb, result, sep);
-      mrb_str_cat(mrb, result, comp_str, comp_len);
-    }
-  }
-
-  // Process last component
-  if (names_len > 1) {
-    mrb_value last = RARRAY_PTR(names)[names_len - 1];
-    const char *last_str = RSTRING_PTR(last);
-    mrb_int last_len = RSTRING_LEN(last);
-
-    // Remove leading separator from last component
-    if (last_len >= sep_len && memcmp(last_str, sep, sep_len) == 0) {
-      last_str += sep_len;
-      last_len -= sep_len;
-    }
-
-    // Add separator and last component
-    mrb_str_cat_cstr(mrb, result, sep);
-    mrb_str_cat(mrb, result, last_str, last_len);
+  for (mrb_int i = 1; i < names_len; i++) {
+    mrb_file_join_append(mrb, result, RARRAY_PTR(names)[i], sep, sep_len);
   }
 
   return result;
