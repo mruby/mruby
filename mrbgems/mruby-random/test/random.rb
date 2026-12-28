@@ -104,6 +104,9 @@ assert("Array#shuffle") do
 end
 
 assert('Array#shuffle!') do
+  assert_raise(FrozenError) { [].freeze.shuffle! }
+  assert_raise(FrozenError) { [1].freeze.shuffle! }
+
   orig = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
   ary = orig.dup
   assert_same(ary, ary.shuffle!)

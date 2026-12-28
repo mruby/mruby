@@ -597,6 +597,7 @@ check_random_arg(mrb_state *mrb, mrb_value r)
 static mrb_value
 mrb_ary_shuffle_bang(mrb_state *mrb, mrb_value ary)
 {
+  mrb_check_frozen(mrb, mrb_ary_ptr(ary));
   if (RARRAY_LEN(ary) > 1) {
     mrb_sym kname = MRB_SYM(random);
     mrb_value r;
