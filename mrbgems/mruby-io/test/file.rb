@@ -462,6 +462,13 @@ else
   end
 end
 
+assert('File.expand_path, File.absolute_path and File.realpath take nil for no directory') do
+  assert_equal File.expand_path("x"), File.expand_path("x", nil)
+  assert_equal File.absolute_path("x"), File.absolute_path("x", nil)
+  assert_equal File.realpath("."), File.realpath(".", nil)
+  assert_raise(TypeError) { File.expand_path(nil, nil) }
+end
+
 assert('File.expand_path (with getenv(3))') do
   skip unless MRubyIOTestUtil.const_defined?(:ENV_HOME)
 

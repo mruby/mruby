@@ -360,7 +360,7 @@ mrb_file_realpath(mrb_state *mrb, mrb_value klass)
 
   mrb_int argc = mrb_get_args(mrb, "o|o", &pathname, &dir_string);
   pathname = mrb_io_path(mrb, pathname);
-  if (argc == 2) {
+  if (argc == 2 && !mrb_nil_p(dir_string)) {
     mrb_value s = mrb_str_dup(mrb, mrb_io_path(mrb, dir_string));
     s = mrb_str_cat_cstr(mrb, s, FILE_SEPARATOR);
     s = mrb_str_append(mrb, s, pathname);
@@ -608,7 +608,7 @@ mrb_file_expand_path(mrb_state *mrb, mrb_value self)
   /* both to_path calls run before either string is read: one can change
      the other */
   pathv = mrb_io_path(mrb, pathv);
-  if (argc == 2) {
+  if (argc == 2 && !mrb_nil_p(dirv)) {
     default_dir = RSTRING_CSTR(mrb, mrb_io_path(mrb, dirv));
   }
   return path_expand(mrb, RSTRING_CSTR(mrb, pathv), default_dir, TRUE);
@@ -630,7 +630,7 @@ mrb_file_absolute_path(mrb_state *mrb, mrb_value self)
   mrb_int argc = mrb_get_args(mrb, "o|o", &pathv, &dirv);
   /* as in File.expand_path */
   pathv = mrb_io_path(mrb, pathv);
-  if (argc == 2) {
+  if (argc == 2 && !mrb_nil_p(dirv)) {
     default_dir = RSTRING_CSTR(mrb, mrb_io_path(mrb, dirv));
   }
   return path_expand(mrb, RSTRING_CSTR(mrb, pathv), default_dir, FALSE);
