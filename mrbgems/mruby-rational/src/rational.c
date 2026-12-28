@@ -408,7 +408,9 @@ rat_float(mrb_state *mrb, mrb_value x)
 
 #ifdef RAT_BIGINT
   if (RAT_BIGINT_P(x)) {
-    return mrb_bint_as_float(mrb, mrb_obj_value(p->b.num)) / mrb_bint_as_float(mrb, mrb_obj_value(p->b.den));
+    mrb_value den = mrb_obj_value(p->b.den);
+    mrb_value f = mrb_funcall_argv(mrb, mrb_obj_value(p->b.num), MRB_SYM(fdiv), 1, &den);
+    return mrb_float(f);
   }
 #endif
   return (mrb_float)p->numerator / (mrb_float)p->denominator;

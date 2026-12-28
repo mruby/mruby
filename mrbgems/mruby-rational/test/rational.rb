@@ -79,6 +79,16 @@ assert 'Rational#to_f' do
   assert_float(6.666666666666667, Rational(20, 3).to_f)
 end
 
+assert 'Rational#to_f with bigint numerator and denominator' do
+  skip 'no Float in this build' unless RATIONAL_FLOAT
+  begin
+    big = 10 ** 400
+  rescue RangeError
+    skip 'requires mruby-bigint'
+  end
+  assert_equal(1.0, Rational(big + 1, big + 3).to_f)
+end
+
 assert 'Float#to_r and Rational(Float) for a float below 2**-10' do
   skip 'no Float in this build' unless RATIONAL_FLOAT
   # The denominator of 2**-64 is wider than any mrb_int, so a build without
