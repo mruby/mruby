@@ -626,6 +626,13 @@ assert("Set#merge") do
   ret = set.merge([2,4,6])
   assert_true set.equal?(ret) # assert_same
   assert_equal(Set[1,2,3,4,6], set)
+
+  ret = set.merge([7], Set[8], 9..10)
+  assert_true set.equal?(ret) # assert_same
+  assert_equal(Set[1,2,3,4,6,7,8,9,10], set)
+
+  assert_true set.equal?(set.merge)
+  assert_raise(ArgumentError) { set.merge([11], 12) }
 end
 
 assert("Set#subtract") do
