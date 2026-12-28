@@ -1439,8 +1439,10 @@ obj_free(mrb_state *mrb, struct RBasic *obj, mrb_bool end)
   case MRB_TT_SCLASS:
     mrb_gc_free_mt(mrb, (struct RClass*)obj);
     mrb_gc_free_iv(mrb, (struct RObject*)obj);
-    if (!end)
+    if (!end) {
       mrb_mc_clear_by_class(mrb, (struct RClass*)obj);
+      mrb_const_cache_forget_class(mrb, (struct RClass*)obj);
+    }
     break;
   case MRB_TT_ICLASS:
     if (MRB_FLAG_TEST(obj, MRB_FL_CLASS_IS_ORIGIN))

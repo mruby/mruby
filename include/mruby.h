@@ -323,6 +323,7 @@ struct mrb_const_cache_entry {
   const struct mrb_irep *irep;
   mrb_sym sym;
   mrb_value value;
+  struct RClass *scope;         /* the class the entry is for, NULL for any */
 };
 #endif
 

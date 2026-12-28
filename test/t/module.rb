@@ -1759,6 +1759,38 @@ assert('shared empty iv_tbl (prepend)') do
   assert_equal 2, c::CONST2
 end
 
+assert('constant lookup: the body of a singleton class run for several objects') do
+  mod = Module.new do
+    def self.included(base)
+      class << base
+        LIST = []
+        def list; LIST; end
+        def list_in_block; [1].map { [1].map { LIST } }[0][0]; end
+      end
+    end
+  end
+  a = Class.new { include mod }
+  b = Class.new { include mod }
+  a.list << 1
+  assert_equal [[1], []], [a.list, b.list]
+  assert_equal [[1], []], [a.list_in_block, b.list_in_block]
+  assert_same a.list, a.list_in_block
+
+  # the constants of the object's class
+  c1 = Class.new
+  c2 = Class.new
+  c1.const_set(:NAME, 1)
+  c2.const_set(:NAME, 2)
+  objs = [c1, c2, c1].map do |c|
+    o = c.new
+    class << o
+      def name; NAME; end
+    end
+    o
+  end
+  2.times { assert_equal [1, 2, 1], objs.map(&:name) }
+end
+
 assert('constant lookup #6506') do
   Module.new do
     module X
