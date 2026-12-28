@@ -467,6 +467,40 @@ assert "Method#initialize_copy" do
   assert_equal(m1, m2)
 end
 
+assert 'Method#===' do
+  c = Class.new do
+    def even(x) = x % 2 == 0
+    def two(a, b) = [a, b]
+  end
+  even = c.new.method(:even)
+  assert_true even === 2
+  assert_false even === 3
+  assert_equal :even, (case 4 when even then :even else :odd end)
+  assert_equal [2, 4], [1, 2, 3, 4].grep(even)
+  assert_raise(ArgumentError) { c.new.method(:two) === 1 }
+end
+
+assert 'Method#curry' do
+  c = Class.new do
+    def two(a, b) = [a, b]
+    def opt(a, b = :b, *c) = [a, b, c]
+    def none() = :none
+  end
+  two = c.new.method(:two)
+  assert_equal [1, 2], two.curry[1][2]
+  assert_equal [1, 2], two.curry[1, 2]
+  assert_equal [1, 2], two.curry(2)[1][2]
+  assert_true two.curry[1].lambda?
+  assert_raise(ArgumentError) { two.curry(1) }
+  assert_raise(ArgumentError) { two.curry(3) }
+  assert_raise(ArgumentError) { two.curry[1, 2, 3] }
+
+  opt = c.new.method(:opt)
+  assert_equal [1, :b, []], opt.curry[1]
+  assert_equal [1, 2, [3]], opt.curry(3)[1][2][3]
+  assert_equal :none, c.new.method(:none).curry[]
+end
+
 assert "Method#<< and Method#>>" do
   obj = Object.new
   class << obj

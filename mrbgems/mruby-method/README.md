@@ -40,6 +40,8 @@ end
 - `Method#source_location`: Returns a two-element array `[filename, line_number]` indicating where the method was defined in Ruby code, or `nil` if not available. (Requires debug mode).
 - `Method#call(*args, **opts, &block)`: Invokes the method with the given arguments and block, returning the result.
 - `Method#[](*args, **opts, &block)`: Alias for `call`. Invokes the method.
+- `Method#===(*args, **opts, &block)`: Alias for `call`, which lets a method be the target of a `when` clause.
+- `Method#curry(arity)`: Returns a curried Proc based on this method.
 - `Method#super_method`: Returns a Method object representing the superclass's version of this method. Returns `nil` if no superclass method exists.
 - `Method#unbind`: Returns an UnboundMethod object based on this method.
 - `Method#to_proc`: Converts the Method object into a Proc object that can be called.

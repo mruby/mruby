@@ -65,17 +65,24 @@ class Proc
   #   p b.curry(5)[1][2][3][4][5]  #=> 6
   #
   def curry(arity=self.arity)
+    __curry(self, arity)
+  end
+
+  # Curries callable, which is this proc or the Method that it was made from.
+  # The proc of a Method takes any arguments, so arity and parameters are asked
+  # of the callable.
+  def __curry(callable, arity)
     type = :proc
     abs = lambda {|a| a < 0 ? -a - 1 : a}
     arity = abs[arity]
     if lambda?
       type = :lambda
-      self_arity = self.arity
+      self_arity = callable.arity
       min_req = abs[self_arity]
       if self_arity < 0
         max_arity = 0
         has_rest = false
-        self.parameters.each do |p|
+        callable.parameters.each do |p|
           case p[0]
           when :rest, :keyrest then has_rest = true
           when :req, :opt then max_arity += 1
@@ -90,12 +97,11 @@ class Proc
       end
     end
 
-    pproc = self
     make_curry = proc do |given_args=[]|
       __send__(type) do |*args|
         new_args = given_args + args
         if new_args.size >= arity
-          pproc[*new_args]
+          callable[*new_args]
         else
           make_curry[new_args]
         end

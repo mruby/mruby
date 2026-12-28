@@ -1036,6 +1036,7 @@ static const mrb_mt_entry method_mtd_rom_entries[] = {
   MRB_MT_ENTRY(method_to_s,           MRB_SYM(inspect),      MRB_ARGS_NONE()),
   MRB_MT_ENTRY(method_call,           MRB_SYM(call), MRB_ARGS_ANY()),
   MRB_MT_ENTRY(method_call,           MRB_OPSYM(aref), MRB_ARGS_ANY()),
+  MRB_MT_ENTRY(method_call,           MRB_OPSYM(eqq), MRB_ARGS_ANY()),
   MRB_MT_ENTRY(method_unbind,         MRB_SYM(unbind),       MRB_ARGS_NONE()),
   MRB_MT_ENTRY(method_super_method,   MRB_SYM(super_method), MRB_ARGS_NONE()),
   MRB_MT_ENTRY(method_arity,          MRB_SYM(arity),        MRB_ARGS_NONE()),
