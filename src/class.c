@@ -2783,6 +2783,31 @@ visibility_result(mrb_state *mrb, const mrb_value *argv, mrb_int argc)
   return mrb_ary_new_from_values(mrb, argc, argv);
 }
 
+/* The method `m`, found under the name `mid` in `owner`, as an entry for
+   another class or another name. A method written in Ruby is wrapped in an
+   alias proc, which runs it under the name and the class it was found with,
+   so that a `super` in it goes on from there, not from the class that holds
+   the entry. */
+static mrb_method_t
+method_alias(mrb_state *mrb, mrb_method_t m, mrb_sym mid, struct RClass *owner)
+{
+  if (MRB_METHOD_CFUNC_P(m)) return m;
+
+  const struct RProc *p = MRB_METHOD_PROC(m);
+  if (MRB_PROC_CFUNC_P(p) || MRB_PROC_ALIAS_P(p)) return m;
+
+  struct RProc *pnew = MRB_OBJ_ALLOC(mrb, MRB_TT_PROC, mrb->proc_class);
+  int vis = MRB_METHOD_VISIBILITY(m);
+
+  pnew->body.mid = mid;
+  pnew->upper = p;
+  pnew->e.target_class = owner;
+  pnew->flags |= MRB_PROC_ALIAS;
+  MRB_METHOD_FROM_PROC(m, pnew);
+  MRB_METHOD_SET_VISIBILITY(m, vis);
+  return m;
+}
+
 /* Gives each named method of `c` the visibility `vis`. */
 static void
 mod_set_visibility(mrb_state *mrb, struct RClass *c, mrb_int argc, const mrb_value *argv, int vis)
@@ -2795,11 +2820,10 @@ mod_set_visibility(mrb_state *mrb, struct RClass *c, mrb_int argc, const mrb_val
 
      On a prepended class that table is the origin's, not `c`'s: `c` only
      has the prepended module in front of it, and a copy written to `c`
-     would outrank the module instead of falling behind it. The frozen
-     check still runs on `c`, the class the caller named and the one
-     `mrb_check_frozen()` can see the flag on; `mrb_method_search()` still
-     starts its walk from `c` too, exactly as it would without this
-     change. */
+     would outrank the module instead of falling behind it. The search
+     starts there as well: the method the module has under that name is not
+     the one to change. The frozen check still runs on `c`, the class the
+     caller named and the one `mrb_check_frozen()` can see the flag on. */
   struct RClass *t = c;
   MRB_CLASS_ORIGIN(t);
   mrb_mt_tbl *h = mt_writable(mrb, c, t);
@@ -2808,10 +2832,21 @@ mod_set_visibility(mrb_state *mrb, struct RClass *c, mrb_int argc, const mrb_val
     argc = RARRAY_LEN(argv[0]);
     argv = RARRAY_PTR(argv[0]);
   }
+  int ai = mrb_gc_arena_save(mrb);
   for (int i=0; i<argc; i++) {
     /* a Symbol or a String, as in CRuby */
     mrb_sym mid = mrb_obj_to_sym(mrb, argv[i]);
-    mrb_method_t m = mrb_method_search(mrb, c, mid);
+    struct RClass *owner = t;
+    mrb_method_t m = mrb_method_search_vm(mrb, &owner, mid);
+    if (MRB_METHOD_UNDEF_P(m)) {
+      mrb_name_error(mrb, mid, "undefined method '%n' for class %C", mid, c);
+    }
+    if (owner != t) {
+      /* an inherited method that has the visibility already stays where it
+         is, and a copy of one goes on from there in a `super` */
+      if (MRB_METHOD_VISIBILITY(m) == (uint32_t)vis) continue;
+      m = method_alias(mrb, m, mid, owner);
+    }
     MRB_METHOD_SET_VISIBILITY(m, vis);
     union mrb_mt_ptr ptr;
     if (MRB_METHOD_PROC_P(m)) {
@@ -2829,6 +2864,7 @@ mod_set_visibility(mrb_state *mrb, struct RClass *c, mrb_int argc, const mrb_val
       ptr.func = MRB_METHOD_FUNC(m);
     }
     mt_put(mrb, h, mid, m.flags, ptr);
+    mrb_gc_arena_restore(mrb, ai);
     mc_clear_by_id(mrb, mid);
     mrb_builtin_op_update(mrb, mid);
   }
@@ -4429,24 +4465,7 @@ mrb_alias_method(mrb_state *mrb, struct RClass *c, mrb_sym a, mrb_sym b)
   if (MRB_METHOD_UNDEF_P(m)) {
     mrb_name_error(mrb, b, "undefined method '%n' for class %C", b, c);
   }
-
-  if (!MRB_METHOD_CFUNC_P(m)) {
-    const struct RProc *p = MRB_METHOD_PROC(m);
-    if (!MRB_PROC_CFUNC_P(p) && !MRB_PROC_ALIAS_P(p)) {
-      struct RProc *pnew = MRB_OBJ_ALLOC(mrb, MRB_TT_PROC, mrb->proc_class);
-      int vis = MRB_METHOD_VISIBILITY(m);
-
-      pnew->body.mid = b;
-      pnew->upper = p;
-      /* the class the original method was found in: a `super` in it goes
-         on from there, not from the class that holds the alias */
-      pnew->e.target_class = owner;
-      pnew->flags |= MRB_PROC_ALIAS;
-      MRB_METHOD_FROM_PROC(m, pnew);
-      MRB_METHOD_SET_VISIBILITY(m, vis);
-    }
-  }
-  mrb_define_method_raw(mrb, c, a, m);
+  mrb_define_method_raw(mrb, c, a, method_alias(mrb, m, b, owner));
 }
 
 /*

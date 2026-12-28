@@ -314,6 +314,10 @@ assert 'to_s' do
   assert_match("#<Method: #{ c.inspect }#foo*>", m.inspect)
   m = c.instance_method(:foo)
   assert_match("#<UnboundMethod: #{ c.inspect }#foo*>", m.inspect)
+
+  # one made private in a subclass is no alias
+  m = Class.new(c) { private :foo }.instance_method(:foo)
+  assert_not_include(m.inspect, "foo(foo)")
 end
 
 assert 'owner' do

@@ -71,6 +71,34 @@ assert('Module#alias_method super in an alias of a module method') do
   assert_equal("MA", Class.new(base) { include n }.new.m4)
 end
 
+assert('Module#public and #private of an inherited method that calls super') do
+  a = Class.new { def m(x = 0); [:a, x]; end }
+  b = Class.new(a) { def m(x = 0); [:b, *super(x + 1)]; end }
+  hidden = Class.new(b) { private :m; def call_m; m; end }
+  assert_equal([:b, :a, 1], hidden.new.call_m)
+  assert_raise(NoMethodError) { hidden.new.m }
+  assert_equal([:b, :a, 1], Class.new(hidden) { public :m }.new.m)
+
+  # a method of a module
+  k = Module.new { def m(x = 0); [:k, *super]; end }
+  hidden = Class.new(b) { include k; private :m; def call_m; m; end }
+  assert_equal([:k, :b, :a, 1], hidden.new.call_m)
+
+  # a class method
+  c = Class.new { def self.make; [:c]; end }
+  d = Class.new(c) { def self.make; [:d, *super]; end }
+  e = Class.new(d) { private_class_method :make; def self.call_make; make; end }
+  assert_equal([:d, :c], e.call_make)
+  assert_equal([:d, :c], Class.new(e) { public_class_method :make }.make)
+end
+
+assert('Module#public of an inherited method that is public already') do
+  a = Class.new { def m; :old; end }
+  b = Class.new(a) { public :m }
+  a.class_eval { def m; :new; end }
+  assert_equal(:new, b.new.m)
+end
+
 # TODO not implemented ATM assert('Module.constants', '15.2.2.3.1') do
 
 assert('Module#ancestors', '15.2.2.4.9') do
@@ -1319,6 +1347,16 @@ end
       m.module_eval { remove_method :foo }
       assert_raise(NoMethodError) { c.new.foo }
     end
+  end
+
+  assert 'Module#private keeps the method of a class a module is prepended to' do
+    m = Module.new { def foo; [:prepended, *super]; end }
+    a = Class.new { def foo; [:base]; end }
+    c = Class.new(a) { def foo; [:own, *super]; end; prepend m; private :foo }
+    assert_equal [:prepended, :own, :base], c.new.foo
+
+    d = Class.new(a) { prepend m; private :foo }
+    assert_equal [:prepended, :base], d.new.foo
   end
 # @!endgroup prepend
 
