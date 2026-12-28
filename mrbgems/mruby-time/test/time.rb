@@ -57,6 +57,25 @@ assert('Time.at with a fractional microsecond argument') do
   assert_equal 999999500, Time.at(1, -0.5).nsec
 end
 
+assert('Time.at, Time#+ and Time#- keep the nanoseconds of a Float') do
+  skip unless Object.const_defined?(:Float)
+  f = 0.001953125 # 2.0**-9, 1953125 nanoseconds
+  assert_equal 1953125, Time.at(f).nsec
+  assert_equal 1953625, Time.at(f, 0.5).nsec
+  t = Time.at(5 - f)
+  assert_equal [4, 998046875], [t.to_i, t.nsec]
+
+  t = Time.at(5, 1)
+  assert_equal 1954125, (t + f).nsec
+  assert_equal [4, 998047875], [(t - f).to_i, (t - f).nsec]
+  assert_equal t, t + f - f
+
+  # less than a microsecond
+  t += 0.0000005
+  assert_operator t, :>, Time.at(5, 1)
+  assert_operator t, :<, Time.at(5, 2)
+end
+
 assert('Time.gm', '15.2.19.6.2') do
   t = Time.gm(2012, 9, 23)
   assert_operator(2012, :eql?, t.year)
