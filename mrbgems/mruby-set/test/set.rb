@@ -45,6 +45,35 @@ assert("Set.[]") do
   assert_equal([[]], set.to_a)
 end
 
+assert("Set of a subclass whose initialize does not call super") do
+  klass = Class.new(Set) do
+    def initialize(*args)
+      super unless args.empty?
+    end
+  end
+
+  set = klass[1, 2]
+  assert_equal(klass, set.class)
+  assert_equal(Set[1, 2], set)
+
+  set = klass.new([1, 2])
+  intersection = set & Set[2, 3]
+  assert_equal(klass, intersection.class)
+  assert_equal(Set[2], intersection)
+
+  xor = set ^ Set[2, 3]
+  assert_equal(klass, xor.class)
+  assert_equal(Set[1, 3], xor)
+
+  nested = klass.new([Set[1], 2])
+  flattened = nested.flatten
+  assert_equal(klass, flattened.class)
+  assert_equal(Set[1, 2], flattened)
+
+  assert_same(nested, nested.flatten!)
+  assert_equal(Set[1, 2], nested)
+end
+
 assert("Set#clone") do
   set1 = Set.new
   set2 = set1.clone

@@ -221,11 +221,22 @@ kset_compare_as(mrb_state *mrb, kset_t *set, mrb_bool identity)
   else kset_to_rset(set)->flags &= ~MRB_SET_COMPARE_BY_IDENTITY;
 }
 
+/* A new empty Set of class c. The initialize of a subclass may not call super,
+   which leaves the table to be made here. */
+static mrb_value
+set_new(mrb_state *mrb, struct RClass *c)
+{
+  mrb_value obj = mrb_obj_new(mrb, c, 0, NULL);
+  kset_t *set = set_get_kset(mrb, obj);
+  if (kset_is_uninitialized(set)) kset_init_data(mrb, set, KSET_INITIAL_SIZE);
+  return obj;
+}
+
 /* A new empty Set of the class of self that compares as self does */
 static mrb_value
 set_new_like(mrb_state *mrb, mrb_value self)
 {
-  mrb_value obj = mrb_obj_new(mrb, mrb_obj_class(mrb, self), 0, NULL);
+  mrb_value obj = set_new(mrb, mrb_obj_class(mrb, self));
   kset_compare_as(mrb, set_get_kset(mrb, obj), kset_identity_p(set_get_kset(mrb, self)));
   return obj;
 }
@@ -1658,7 +1669,7 @@ set_s_create(mrb_state *mrb, mrb_value klass)
   mrb_get_args(mrb, "*", &argv, &argc);
 
   /* Optimized direct creation */
-  mrb_value set = mrb_obj_new(mrb, mrb_class_ptr(klass), 0, NULL);
+  mrb_value set = set_new(mrb, mrb_class_ptr(klass));
   kset_t *ks = set_get_kset(mrb, set);
 
   for (mrb_int i = 0; i < argc; i++) {
