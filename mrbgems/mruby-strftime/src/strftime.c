@@ -29,13 +29,51 @@ utc_epoch(const struct tm *tm)
   return ((days * 24 + tm->tm_hour) * 60 + tm->tm_min) * 60 + tm->tm_sec;
 }
 
-/* Append the first `width` digits of the fraction of the second, cut off and
-   not rounded. The digits past the nanoseconds are zeros. */
-static void
-cat_fraction(mrb_state *mrb, mrb_value str, long nsec, int width)
+/* A directive: `%`, the flags, width and modifier, and the conversion */
+struct directive {
+  const char *beg;
+  const char *end;
+  int width;                    /* 0 if it has none */
+  mrb_bool plain;               /* nothing between `%` and the conversion */
+  char conv;
+};
+
+/* Find the first directive in the `e - p` bytes at `p`. An `E` or `O` that no
+   directive of this file takes is given as the conversion. */
+static mrb_bool
+next_directive(const char *p, const char *e, struct directive *d)
 {
+  if (p >= e || (p = (const char*)memchr(p, '%', e - p)) == NULL) return FALSE;
+  d->beg = p++;
+  d->width = 0;
+  while (p < e && *p != '\0' && strchr("-_^#+: 0123456789", *p)) {
+    if (ISDIGIT(*p) && d->width < MAX_BUFFER_SIZE) d->width = d->width * 10 + (*p - '0');
+    p++;
+  }
+  if (p == e) return FALSE;
+  d->plain = (p - d->beg == 1);
+  d->conv = *p;
+  d->end = p + 1;
+  return TRUE;
+}
+
+static mrb_bool
+fraction_p(const struct directive *d)
+{
+  return d->conv == 'L' || d->conv == 'N';
+}
+
+/* Append the first digits of the fraction of the second, cut off and not
+   rounded. The digits past the nanoseconds are zeros. */
+static void
+cat_fraction(mrb_state *mrb, mrb_value str, long nsec, const struct directive *d)
+{
+  int width = d->width > 0 ? d->width : d->conv == 'L' ? 3 : 9;
   char buf[16];
 
+  if (width >= MAX_BUFFER_SIZE) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "strftime width too big");
+  }
   snprintf(buf, sizeof(buf), "%09ld", nsec);
   mrb_str_cat(mrb, str, buf, width < 9 ? width : 9);
   for (; width > 9; width--) {
@@ -43,49 +81,61 @@ cat_fraction(mrb_state *mrb, mrb_value str, long nsec, int width)
   }
 }
 
-/* `format` with what strftime(3) cannot answer from a struct tm written out:
-   %L and %N, and %s and %z of a UTC time. It takes the struct tm for a local
-   time in %s, and on some systems in %z as well. A %s or %z with a flag or a
-   width is left to it. */
-static mrb_value
-expand_format(mrb_state *mrb, mrb_value format, const struct tm *tm, long nsec, mrb_bool utc)
+/* Append what strftime(3) makes of the `remaining` bytes at `fmt_ptr`. */
+static void
+cat_strftime(mrb_state *mrb, mrb_value result, const char *fmt_ptr, mrb_int remaining, const struct tm *tm)
 {
-  const char *p = RSTRING_PTR(format);
-  const char *e = p + RSTRING_LEN(format);
-  const char *start = p;        /* what is not copied yet */
-  mrb_value result = mrb_str_new(mrb, NULL, 0);
+  /* Process format string in segments, handling NUL bytes */
+  while (remaining > 0) {
+    const char *nul_pos = (const char *)memchr(fmt_ptr, '\0', (size_t)remaining);
+    mrb_int segment_len = nul_pos ? (nul_pos - fmt_ptr) : remaining;
 
-  while (p < e && (p = (const char*)memchr(p, '%', e - p)) != NULL) {
-    const char *directive = p++;
-    int width = 0;
-    /* the flags, width and modifier, so that the % of %5% starts nothing */
-    while (p < e && *p != '\0' && strchr("-_^#+: EO0123456789", *p)) {
-      if (ISDIGIT(*p) && width < MAX_BUFFER_SIZE) width = width * 10 + (*p - '0');
-      p++;
-    }
-    if (p == e) break;
-    mrb_bool fraction = (*p == 'L' || *p == 'N');
-    if (fraction || (utc && p - directive == 1 && (*p == 's' || *p == 'z'))) {
-      mrb_str_cat(mrb, result, start, directive - start);
-      if (fraction) {
-        if (width >= MAX_BUFFER_SIZE) {
-          mrb_raise(mrb, E_ARGUMENT_ERROR, "strftime width too big");
+    /* Process this segment (up to NUL or end of string) */
+    if (segment_len > 0) {
+      int ai = mrb_gc_arena_save(mrb);
+      char *segment;
+      char *buf;
+      size_t n;
+
+      /* Create null-terminated copy of this segment */
+      /* Use mrb_temp_alloc for exception safety - GC will clean up on exception */
+      segment = (char *)mrb_temp_alloc(mrb, (size_t)segment_len + 1);
+      memcpy(segment, fmt_ptr, (size_t)segment_len);
+      segment[segment_len] = '\0';
+
+#ifdef _MSC_VER
+      /* Check for GNU extension %-flag which crashes on MSVC */
+      /* Scan for %- patterns in the format string */
+      for (const char *p = segment; *p != '\0'; p++) {
+        if (p[0] == '%' && p[1] == '-') {
+          mrb_raisef(mrb, E_ARGUMENT_ERROR,
+                     "strftime format flag '%-' not supported on this platform (use '%%#' on Windows)");
         }
-        cat_fraction(mrb, result, nsec, width > 0 ? width : *p == 'L' ? 3 : 9);
       }
-      else if (*p == 's') {
-        char buf[24];
-        int len = snprintf(buf, sizeof(buf), "%lld", utc_epoch(tm));
-        mrb_str_cat(mrb, result, buf, len);
-      }
-      else {
-        mrb_str_cat_lit(mrb, result, "+0000");
-      }
-      start = p + 1;
+#endif
+
+      /* Allocate buffer for formatted output */
+      /* Use mrb_temp_alloc with max size for exception safety */
+      buf = (char *)mrb_temp_alloc(mrb, MAX_BUFFER_SIZE);
+
+      /* Try formatting with max buffer size */
+      n = strftime(buf, MAX_BUFFER_SIZE, segment, tm);
+
+      /* Append formatted output to result */
+      mrb_str_cat(mrb, result, buf, n);
+      mrb_gc_arena_restore(mrb, ai);
     }
-    p++;
+
+    /* If there was a NUL, append it to result and advance past it */
+    if (nul_pos) {
+      mrb_str_cat(mrb, result, "\0", 1);
+      fmt_ptr = nul_pos + 1;
+      remaining -= segment_len + 1;
+    }
+    else {
+      break;
+    }
   }
-  return mrb_str_cat(mrb, result, start, e - start);
 }
 
 /*
@@ -120,72 +170,53 @@ static mrb_value
 mrb_time_strftime(mrb_state *mrb, mrb_value self)
 {
   mrb_value format;
+  struct directive d;
+  long nsec = 0;
 
   mrb_get_args(mrb, "S", &format);
   mrb_bool utc = mrb_test(mrb_funcall_argv(mrb, self, MRB_SYM_Q(utc), 0, NULL));
-  mrb_bool fraction = memchr(RSTRING_PTR(format), 'L', RSTRING_LEN(format)) ||
-                      memchr(RSTRING_PTR(format), 'N', RSTRING_LEN(format));
-  long nsec = 0;
-  if (fraction) {
-    mrb_value v = mrb_funcall_argv(mrb, self, MRB_SYM(nsec), 0, NULL);
-    if (mrb_integer_p(v)) nsec = (long)mrb_integer(v);
-  }
-  struct tm *tm = mrb_time_get_tm(mrb, self);
-  if (utc || fraction) format = expand_format(mrb, format, tm, nsec, utc);
-
-  mrb_value result = mrb_str_new(mrb, NULL, 0);
-  const char *fmt_ptr = RSTRING_PTR(format);
-  mrb_int remaining = RSTRING_LEN(format);
-
-  /* Process format string in segments, handling NUL bytes */
-  while (remaining > 0) {
-    const char *nul_pos = (const char *)memchr(fmt_ptr, '\0', (size_t)remaining);
-    mrb_int segment_len = nul_pos ? (nul_pos - fmt_ptr) : remaining;
-
-    /* Process this segment (up to NUL or end of string) */
-    if (segment_len > 0) {
-      char *segment;
-      char *buf;
-      size_t n;
-
-      /* Create null-terminated copy of this segment */
-      /* Use mrb_temp_alloc for exception safety - GC will clean up on exception */
-      segment = (char *)mrb_temp_alloc(mrb, (size_t)segment_len + 1);
-      memcpy(segment, fmt_ptr, (size_t)segment_len);
-      segment[segment_len] = '\0';
-
-#ifdef _MSC_VER
-      /* Check for GNU extension %-flag which crashes on MSVC */
-      /* Scan for %- patterns in the format string */
-      for (const char *p = segment; *p != '\0'; p++) {
-        if (p[0] == '%' && p[1] == '-') {
-          mrb_raisef(mrb, E_ARGUMENT_ERROR,
-                     "strftime format flag '%-' not supported on this platform (use '%%#' on Windows)");
-        }
-      }
-#endif
-
-      /* Allocate buffer for formatted output */
-      /* Use mrb_temp_alloc with max size for exception safety */
-      buf = (char *)mrb_temp_alloc(mrb, MAX_BUFFER_SIZE);
-
-      /* Try formatting with max buffer size */
-      n = strftime(buf, MAX_BUFFER_SIZE, segment, tm);
-
-      /* Append formatted output to result */
-      mrb_str_cat(mrb, result, buf, n);
-    }
-
-    /* If there was a NUL, append it to result and advance past it */
-    if (nul_pos) {
-      mrb_str_cat(mrb, result, "\0", 1);
-      fmt_ptr = nul_pos + 1;
-      remaining -= segment_len + 1;
-    }
-    else {
+  const char *p = RSTRING_PTR(format);
+  const char *e = p + RSTRING_LEN(format);
+  while (next_directive(p, e, &d)) {
+    if (fraction_p(&d)) {
+      mrb_value v = mrb_funcall_argv(mrb, self, MRB_SYM(nsec), 0, NULL);
+      if (mrb_integer_p(v)) nsec = (long)mrb_integer(v);
       break;
     }
+    p = d.end;
   }
+
+  struct tm *tm = mrb_time_get_tm(mrb, self);
+  mrb_value result = mrb_str_new(mrb, NULL, 0);
+
+  /* strftime(3) cannot answer %L and %N from a struct tm. It takes the
+     struct tm for a local time in %s, and on some systems in %z as well, so
+     these are written here for a UTC time, unless a flag or a width is with
+     them. */
+  p = RSTRING_PTR(format);
+  e = p + RSTRING_LEN(format);
+  const char *start = p;        /* what is not formatted yet */
+  while (next_directive(p, e, &d)) {
+    if (fraction_p(&d)) {
+      cat_strftime(mrb, result, start, d.beg - start, tm);
+      cat_fraction(mrb, result, nsec, &d);
+      start = d.end;
+    }
+    else if (utc && d.plain && d.conv == 's') {
+      char buf[24];
+      int len = snprintf(buf, sizeof(buf), "%lld", utc_epoch(tm));
+      cat_strftime(mrb, result, start, d.beg - start, tm);
+      mrb_str_cat(mrb, result, buf, len);
+      start = d.end;
+    }
+    else if (utc && d.plain && d.conv == 'z') {
+      cat_strftime(mrb, result, start, d.beg - start, tm);
+      mrb_str_cat_lit(mrb, result, "+0000");
+      start = d.end;
+    }
+    p = d.end;
+  }
+  cat_strftime(mrb, result, start, e - start, tm);
 
   return result;
 }

@@ -162,6 +162,14 @@ assert('Time#strftime with %L and %N') do
   assert_equal '000', Time.gm(2023).strftime('%L')
   assert_equal '14:23:07.045', Time.local(2023, 6, 15, 14, 23, 7, 45678).strftime('%H:%M:%S.%L')
   assert_raise(ArgumentError) { t.strftime('%99999999999N') }
+
+  # longer than the buffer for strftime(3)
+  assert_equal '045678000' * 500, t.strftime('%N' * 500)
+  assert_equal 4096, t.strftime('%4095N!').size
+
+  # nsec is not asked for text
+  def t.nsec; raise 'nsec'; end
+  assert_equal '%L L N 2023', t.strftime('%%L L N %Y')
 end
 
 assert('Time#strftime with various time components') do
