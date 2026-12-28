@@ -630,7 +630,10 @@ end
 
 assert("Set#subtract") do
   set = Set[1,2,3]
+  assert_same set, set.subtract(set)
+  assert_true set.empty?
 
+  set = Set[1,2,3]
   ret = set.subtract([2,4,6])
   assert_true set.equal?(ret) # assert_same
   assert_equal(Set[1,3], set)

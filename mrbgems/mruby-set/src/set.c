@@ -604,6 +604,12 @@ set_core_subtract(mrb_state *mrb, mrb_value self)
   kset_t *other_set = set_get_kset(mrb, other);
   if (kset_is_empty(other_set)) return mrb_true_value();
 
+  if (mrb_obj_equal(mrb, self, other)) {
+    /* the loop below would delete from the table it walks */
+    kset_clear(mrb, self_set);
+    return mrb_true_value();
+  }
+
   /* Remove all elements that are in other set */
   KSET_FOREACH(other_set, k) {
     mrb_value key = kset_key(other_set, k);
