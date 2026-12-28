@@ -381,3 +381,24 @@ assert("Thread#fetch takes one default and passes the key to its block") do
   assert_same Thread.current, e.receiver
   assert_equal :missing, e.key
 end
+
+assert("a bare raise in a rescue clause raises the exception of its own thread") do
+  threads = [2, 6, 4].map do |ms|
+    Thread.new do
+      Thread.current.report_on_exception = false
+      begin
+        raise "failed #{ms}"
+      rescue
+        sleep_ms ms
+        raise
+      end
+    end
+  end
+  assert_equal ["failed 2", "failed 6", "failed 4"], threads.map { |t|
+    begin
+      t.join
+    rescue => e
+      e.message
+    end
+  }
+end

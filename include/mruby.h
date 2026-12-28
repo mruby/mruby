@@ -235,6 +235,11 @@ struct mrb_context {
      frames of this context.  Sits in the padding before `fib`. */
   uint16_t base_level;
   struct RFiber *fib;
+
+  /* The exception `$!` names in this context, NULL for nil. A fiber or a task
+     that stops in a rescue clause keeps its own: the code that runs meanwhile
+     neither sees it nor replaces it. */
+  struct RObject *errinfo;
 };
 
 #ifdef MRB_METHOD_CACHE_SIZE

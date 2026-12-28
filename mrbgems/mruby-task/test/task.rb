@@ -562,6 +562,14 @@ assert("a task that resumed a fiber runs a new body after reset_context") do
   assert_equal :fourth, t.value
 end
 
+assert("a task terminated in a rescue clause runs a new body with $! unset") do
+  t = Task.new { begin; raise "first"; rescue; Task.current.terminate; end }
+  Task.run
+  TaskTest.rerun(t) { $!.inspect }
+  Task.run
+  assert_equal "nil", t.value
+end
+
 assert("exception raised from C after blocking is not leaked into Task#value") do
   child = nil
 

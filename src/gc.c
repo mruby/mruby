@@ -1121,6 +1121,7 @@ mark_context(mrb_state *mrb, struct mrb_context *c)
       }
     }
   }
+  mrb_gc_mark(mrb, (struct RBasic*)c->errinfo);
   /* mark fibers */
   mrb_gc_mark(mrb, (struct RBasic*)c->fib);
   if (c->prev) {
