@@ -333,6 +333,22 @@ assert('Integer#^', '15.2.8.3.11') do
   assert_equal 6, 5 ^ 3
 end
 
+assert('big Integer bitwise ops reject non-Integer operands') do
+  shift = 100
+  big = begin
+    1 << shift
+  rescue RangeError
+    skip "requires mruby-bigint"
+  end
+  assert_raise(TypeError) { big & :sym }
+  if Object.const_defined?(:Float)
+    assert_raise(TypeError) { big & 1.5 }
+    assert_raise(TypeError) { big | 1.5 }
+    assert_raise(TypeError) { big ^ 1.5 }
+  end
+  assert_raise(TypeError) { big & Rational(1, 2) } if Object.const_defined?(:Rational)
+end
+
 assert('Integer bitwise ops reject non-Integer operands') do
   # A non-Integer operand has no bit pattern to combine, so &, |, ^ raise
   # TypeError instead of silently reading garbage (Float used to return a

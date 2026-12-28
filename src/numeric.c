@@ -1914,8 +1914,14 @@ int_rev(mrb_state *mrb, mrb_value num)
   return mrb_int_value(mrb, ~val);
 }
 
+#ifdef MRB_USE_BIGINT
+#define bit_integer_p(v) (mrb_integer_p(v) || mrb_bigint_p(v))
+#else
+#define bit_integer_p(v) mrb_integer_p(v)
+#endif
+
 #define bit_op(x,y,op1,op2) do {\
-  if (!mrb_integer_p(y)) mrb_int_noconv(mrb, y);\
+  if (!bit_integer_p(y)) mrb_int_noconv(mrb, y);\
   return mrb_int_value(mrb, (mrb_integer(x) op2 mrb_integer(y)));\
 } while(0)
 
@@ -1932,6 +1938,7 @@ int_and(mrb_state *mrb, mrb_value x)
 {
   mrb_value y = mrb_get_arg1(mrb);
 
+  if (!bit_integer_p(y)) mrb_int_noconv(mrb, y);
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(x)) {
     return mrb_bint_and(mrb, x, y);
@@ -1956,6 +1963,7 @@ int_or(mrb_state *mrb, mrb_value x)
 {
   mrb_value y = mrb_get_arg1(mrb);
 
+  if (!bit_integer_p(y)) mrb_int_noconv(mrb, y);
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(x)) {
     return mrb_bint_or(mrb, x, y);
@@ -1980,6 +1988,7 @@ int_xor(mrb_state *mrb, mrb_value x)
 {
   mrb_value y = mrb_get_arg1(mrb);
 
+  if (!bit_integer_p(y)) mrb_int_noconv(mrb, y);
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(x)) {
     return mrb_bint_xor(mrb, x, y);
