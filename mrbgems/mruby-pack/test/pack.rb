@@ -275,6 +275,14 @@ assert('pack("B/b") pads a short source to the requested count') do
   assert_equal "\x80" + "\0" * 8, ["1"].pack("B16")
 end
 
+assert('unpack position directives with * use the remaining byte count') do
+  assert_equal [nil], "abcdef".unpack("@*C")
+  assert_equal [97, 102], "abcdef".unpack("C@*C")
+  assert_equal [97, nil], "abcdef".unpack("Cx*C")
+  assert_equal [97, 98, 99, 100, 99], "abcdef".unpack("CCCCX*C")
+  assert_raise(ArgumentError) { "abcdef".unpack("X*C") }
+end
+
 # regression tests
 assert('issue #1') do
   assert_equal "\000\001\000\002", [1, 2].pack("nn")

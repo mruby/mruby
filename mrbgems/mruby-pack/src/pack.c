@@ -91,6 +91,7 @@ enum pack_type {
 #define PACK_FLAG_LSB           0x00000080      /* LSB / low nibble first */
 #define PACK_FLAG_COUNT2        0x00000100      /* "count" is special... */
 #define PACK_FLAG_LITTLEENDIAN  0x00000200      /* little endian actually */
+#define PACK_FLAG_STAR          0x00000400      /* count was "*" */
 
 #define PACK_BASE64_IGNORE      0xff
 #define PACK_BASE64_PADDING     0xfe
@@ -1780,6 +1781,7 @@ read_tmpl(mrb_state *mrb, struct tmpl *tmpl, enum pack_type *typep, mrb_int *siz
       continue;
     }
     else if (ch == '*')  {
+      flags |= PACK_FLAG_STAR;
       if (type == PACK_TYPE_NONE)
         count = 0;
       else
@@ -2052,6 +2054,10 @@ pack_unpack(mrb_state *mrb, mrb_value str, mrb_bool single)
     enum pack_dir dir = read_tmpl(mrb, &tmpl, &type, &size, &count, &flags);
 
     if (dir == PACK_DIR_NONE) break;
+    if ((flags & PACK_FLAG_STAR) &&
+        (dir == PACK_DIR_NUL || dir == PACK_DIR_BACK || dir == PACK_DIR_ABS)) {
+      count = srclen - srcidx;
+    }
     if (dir == PACK_DIR_NUL) {
       check_x(mrb, srclen-srcidx, count, 'x');
       srcidx += count;
