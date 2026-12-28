@@ -896,6 +896,8 @@ module Enumerable
   #     c                               #=> [11, 13, 15]
   #
 
+  # The one of mruby-enumerator takes an infinite sequence too, so it is left
+  # in place when that gem comes first.
   def zip(*arg, &block)
     result = block ? nil : []
     arg = arg.map do |a|
@@ -922,7 +924,7 @@ module Enumerable
       end
     end
     result
-  end
+  end unless method_defined?(:zip)
 
   ##
   #  call-seq:
