@@ -191,7 +191,7 @@ range_size(mrb_state *mrb, mrb_value range)
     mrb_raise(mrb, E_TYPE_ERROR, "can't iterate from Rational");
   }
 #endif
-  if (mrb_integer_p(beg) && mrb_nil_p(end)) {
+  if (RANGE_INT_P(beg) && mrb_nil_p(end)) {
     return mrb_float_value(mrb, INFINITY);
   }
 

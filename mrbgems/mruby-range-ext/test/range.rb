@@ -176,6 +176,18 @@ assert('Range#size of an Integer range wider than the inline Integers') do
   assert_equal big, (0...big.to_f).size
 end
 
+assert('Range#size of an endless range from a big Integer') do
+  skip unless Object.const_defined?(:Float)
+  shift = 70
+  big = begin
+    1 << shift
+  rescue RangeError
+    skip "no Integer here is wider than mrb_int"
+  end
+  assert_equal Float::INFINITY, (big..).size
+  assert_equal Float::INFINITY, (big...).size
+end
+
 assert('Range#max') do
   # returns the maximum value in the range when called with no arguments
   assert_equal 10, (1..10).max
