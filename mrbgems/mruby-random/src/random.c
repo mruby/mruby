@@ -208,7 +208,7 @@ rand_u(rand_state *t, mrb_uint span)
 static mrb_value
 rand_range_int(mrb_state *mrb, rand_state *t, mrb_int begin,
                mrb_int end, mrb_bool excl) {
-  /* Reversed or empty range -> nil (as CRuby does). Compare before
+  /* Reversed or empty range -> nil. Compare before
      subtracting so extreme bounds cannot overflow mrb_int. */
   if (begin > end || (excl && begin == end))
     return mrb_nil_value();
@@ -227,7 +227,8 @@ rand_range_float(mrb_state *mrb, rand_state *t,
                  mrb_float begin, mrb_float end,
                  mrb_bool excl) {
   mrb_float span = end - begin;
-  if (span <= 0.0)
+  /* an inclusive range of one value has that value in it */
+  if (span < 0.0 || (span == 0.0 && excl))
     return mrb_nil_value();
 
   return mrb_float_value(mrb, rand_real(t) * span + begin);
@@ -272,9 +273,11 @@ invalid_argument(mrb_state *mrb, mrb_value v)
 }
 
 /*
- * Random.rand and Random#rand reject a negative limit, and draw a Float
- * below a Float limit, as CRuby does; Kernel#rand (kernel == TRUE) uses the
- * absolute value of a limit, and truncates a Float to an Integer.
+ * Random.rand and Random#rand reject a negative limit, an Integer limit of
+ * zero and an empty range, and draw a Float below a Float limit, as CRuby
+ * does; Kernel#rand (kernel == TRUE) uses the absolute value of a limit,
+ * truncates a Float to an Integer, takes zero as no limit, and answers nil
+ * for an empty range.
  */
 static mrb_value
 random_rand_impl(mrb_state *mrb, rand_state *t, mrb_bool kernel)
@@ -303,14 +306,18 @@ random_rand_impl(mrb_state *mrb, rand_state *t, mrb_bool kernel)
 
   if (mrb_integer_p(arg)) {
     mrb_int max = mrb_integer(arg);
-    if (max < 0 && !kernel) {
+    if (max <= 0 && !kernel) {
       invalid_argument(mrb, orig);
     }
     return random_rand(mrb, t, max);
   }
 
   if (mrb_range_p(arg)) {
-    return random_range(mrb, t, arg);
+    mrb_value v = random_range(mrb, t, arg);
+    if (mrb_nil_p(v) && !kernel) {
+      invalid_argument(mrb, orig);
+    }
+    return v;
   }
 
 #ifdef MRB_USE_BIGINT
@@ -388,8 +395,8 @@ random_m_init(mrb_state *mrb, mrb_value self)
  * random float between 0.0 and 1.0. When called with a positive integer,
  * returns a random integer between 0 and max-1. When called with a positive
  * float, returns a random float between 0.0 and max, max excluded. When
- * called with a range, returns a random number within that range. A negative
- * max raises ArgumentError.
+ * called with a range, returns a random number within that range. An integer
+ * max that is not positive and an empty range raise ArgumentError.
  *
  *   prng = Random.new
  *   prng.rand         #=> 0.2725926052826416
@@ -616,8 +623,9 @@ mrb_ary_sample(mrb_state *mrb, mrb_value ary)
  * Equivalent to Random.new.rand. When called without arguments, returns
  * a random float between 0.0 and 1.0. When called with a positive integer,
  * returns a random integer between 0 and max-1. When called with a range,
- * returns a random number within that range. A negative max raises
- * ArgumentError for Random.rand; Kernel#rand uses its absolute value.
+ * returns a random number within that range. A negative max, an integer max
+ * of 0 and an empty range raise ArgumentError for Random.rand; Kernel#rand
+ * uses the absolute value, takes 0 as no max, and returns nil.
  *
  *   Random.rand       #=> 0.8444218515250481
  *   Random.rand(10)   #=> 5
