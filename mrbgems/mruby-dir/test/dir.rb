@@ -102,6 +102,8 @@ end
 assert('Dir#close') do
   d = Dir.new(".")
   assert_nothing_raised{d.close}
+  assert_nil d.close            # closing it again does nothing
+  assert_raise(IOError) { d.read }
 end
 
 assert('Dir#each_child') do
