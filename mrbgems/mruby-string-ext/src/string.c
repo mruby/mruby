@@ -334,7 +334,7 @@ static mrb_int
 tr_next(const char **p, const char *end, mrb_bool binary)
 {
 #ifdef MRB_UTF8_STRING
-  if (!binary) {
+  if (!binary && (unsigned char)**p >= 0x80) {
     mrb_int len;
     mrb_int cp = (mrb_int)mrb_utf8_decode(*p, end, &len);
     *p += len;
@@ -398,10 +398,15 @@ tr_parse_pattern(mrb_state *mrb, mrb_value str, mrb_bool reverse)
 static mrb_int
 tr_find_character(const struct tr_pattern *pat, mrb_int ch)
 {
+  /* the ranges need no look for a byte that is in none of them */
+  if (ch < 256 && !(pat->bitmap[ch / 8] & (1u << (ch % 8)))) {
+    return pat->reverse ? MRB_INT_MAX : -1;
+  }
+
   const mrb_value *r = RARRAY_PTR(pat->ranges);
   mrb_int len = RARRAY_LEN(pat->ranges), found = -1, offset = 0;
   for (mrb_int i = 0; i < len; i += 2) {
-    mrb_int first = mrb_integer(r[i]), last = mrb_integer(r[i+1]);
+    mrb_int first = mrb_fixnum(r[i]), last = mrb_fixnum(r[i+1]);
     if (first <= ch && ch <= last) found = offset + (ch - first);
     offset += last - first + 1;
   }
@@ -463,7 +468,7 @@ tr_get_character(const struct tr_pattern *pat, mrb_int index)
   const mrb_value *r = RARRAY_PTR(pat->ranges);
   mrb_int len = RARRAY_LEN(pat->ranges), last = -1;
   for (mrb_int i = 0; i < len; i += 2) {
-    mrb_int first = mrb_integer(r[i]), rlast = mrb_integer(r[i+1]);
+    mrb_int first = mrb_fixnum(r[i]), rlast = mrb_fixnum(r[i+1]);
     mrb_int n = rlast - first + 1;
     if (index < n) return first + index;
     index -= n;
@@ -472,14 +477,47 @@ tr_get_character(const struct tr_pattern *pat, mrb_int index)
   return last;
 }
 
+/* The new contents of the receiver. The characters gather in `buf`: appending
+ * them to the string one by one takes several times longer. */
+struct tr_result {
+  mrb_value str;
+  mrb_int len;
+  char buf[128];
+};
+
+static void
+tr_result_init(mrb_state *mrb, struct tr_result *res, mrb_value str)
+{
+  res->str = mrb_str_new(mrb, NULL, 0);
+  RSTR_ENC_COPY(mrb_str_ptr(res->str), mrb_str_ptr(str));
+  res->len = 0;
+}
+
+static void
+tr_result_flush(mrb_state *mrb, struct tr_result *res)
+{
+  mrb_str_cat(mrb, res->str, res->buf, res->len);
+  res->len = 0;
+}
+
+static inline void
+tr_result_add(mrb_state *mrb, struct tr_result *res, const char *p, mrb_int len)
+{
+  if (res->len + len > (mrb_int)sizeof(res->buf)) tr_result_flush(mrb, res);
+  for (mrb_int i = 0; i < len; i++) {
+    res->buf[res->len++] = p[i];
+  }
+}
+
 /* Commit only after reading the receiver and patterns in full: any of the
  * arguments may be the receiver itself, and replacements may grow in bytes. */
 static void
-tr_commit(mrb_state *mrb, mrb_value str, mrb_value result)
+tr_commit(mrb_state *mrb, mrb_value str, struct tr_result *res)
 {
-  mrb_str_resize(mrb, str, RSTRING_LEN(result));
-  memcpy(RSTRING_PTR(str), RSTRING_PTR(result), RSTRING_LEN(result));
-  RSTR_ENC_COPY(mrb_str_ptr(str), mrb_str_ptr(result));
+  tr_result_flush(mrb, res);
+  mrb_str_resize(mrb, str, RSTRING_LEN(res->str));
+  memcpy(RSTRING_PTR(str), RSTRING_PTR(res->str), RSTRING_LEN(res->str));
+  RSTR_ENC_COPY(mrb_str_ptr(str), mrb_str_ptr(res->str));
 }
 
 static mrb_bool
@@ -489,17 +527,17 @@ str_tr(mrb_state *mrb, mrb_value str, mrb_value p1, mrb_value p2, mrb_bool squee
   tr_validate(mrb, str);
   struct tr_pattern pat = tr_parse_pattern(mrb, p1, TRUE);
   struct tr_pattern rep = tr_parse_pattern(mrb, p2, FALSE);
-  mrb_value result = mrb_str_new(mrb, NULL, 0);
-  RSTR_ENC_COPY(mrb_str_ptr(result), mrb_str_ptr(str));
-  mrb_bool changed = FALSE;
+  struct tr_result res;
+  tr_result_init(mrb, &res, str);
+  mrb_bool binary = RSTR_BINARY_P(mrb_str_ptr(str)), changed = FALSE;
   mrb_int last = -1;
   const char *p = RSTRING_PTR(str), *end = p + RSTRING_LEN(str);
   while (p < end) {
     const char *start = p;
-    mrb_int ch = tr_next(&p, end, RSTR_BINARY_P(mrb_str_ptr(str)));
+    mrb_int ch = tr_next(&p, end, binary);
     mrb_int index = tr_find_character(&pat, ch);
     if (index < 0) {
-      mrb_str_cat(mrb, result, start, p - start);
+      tr_result_add(mrb, &res, start, p - start);
       last = -1;
       continue;
     }
@@ -514,13 +552,13 @@ str_tr(mrb_state *mrb, mrb_value str, mrb_value p1, mrb_value p2, mrb_bool squee
     else
 #endif
       buf[0] = (char)ch;
-    mrb_str_cat(mrb, result, buf, len);
+    tr_result_add(mrb, &res, buf, len);
     if (RSTR_BINARY_P(mrb_str_ptr(p2)) && ch >= 0x80) {
-      RSTR_ENCODING_SET(mrb_str_ptr(result), MRB_STR_ENCODING_BINARY);
+      RSTR_ENCODING_SET(mrb_str_ptr(res.str), MRB_STR_ENCODING_BINARY);
     }
   }
   if (changed) {
-    tr_commit(mrb, str, result);
+    tr_commit(mrb, str, &res);
   }
   return changed;
 }
@@ -641,21 +679,33 @@ str_filter(mrb_state *mrb, mrb_value str, const mrb_value *args, mrb_int len, mr
   tr_validate(mrb, str);
   struct tr_sets sets;
   tr_parse_sets(mrb, &sets, args, len);
-  mrb_value result = mrb_str_new(mrb, NULL, 0);
-  RSTR_ENC_COPY(mrb_str_ptr(result), mrb_str_ptr(str));
-  mrb_bool changed = FALSE;
+  /* The sets hold no pointer into the arguments, any of which may be the
+   * receiver, and what is left is never longer: the characters move down in
+   * place, once there is one to drop. */
+  mrb_bool binary = RSTR_BINARY_P(mrb_str_ptr(str));
   mrb_int last = -1;
+  char *dst = NULL;
   const char *p = RSTRING_PTR(str), *end = p + RSTRING_LEN(str);
   while (p < end) {
     const char *start = p;
-    mrb_int ch = tr_next(&p, end, RSTR_BINARY_P(mrb_str_ptr(str)));
-    mrb_bool matches = tr_sets_match(&sets, ch);
-    if (matches && (!squeeze || ch == last)) changed = TRUE;
-    else mrb_str_cat(mrb, result, start, p - start);
+    mrb_int ch = tr_next(&p, end, binary);
+    if ((!squeeze || ch == last) && tr_sets_match(&sets, ch)) {
+      if (!dst) {
+        mrb_int pos = start - RSTRING_PTR(str), next = p - RSTRING_PTR(str);
+        mrb_str_modify(mrb, mrb_str_ptr(str));
+        dst = RSTRING_PTR(str) + pos;
+        p = RSTRING_PTR(str) + next;
+        end = RSTRING_PTR(str) + RSTRING_LEN(str);
+      }
+    }
+    else if (dst) {
+      while (start < p) *dst++ = *start++;
+    }
     last = ch;
   }
-  if (changed) tr_commit(mrb, str, result);
-  return changed;
+  if (!dst) return FALSE;
+  mrb_str_resize(mrb, str, dst - RSTRING_PTR(str));
+  return TRUE;
 }
 
 /*
