@@ -54,6 +54,22 @@ assert("Symbol#casecmp") do
   assert_equal 1, :HELLO.casecmp(:hEllN)
   assert_equal(-1, :HELLO.casecmp(:hEllP))
   assert_nil :HELLO.casecmp("hEllO")
+  # the characters between "Z" and "a" come before the letters, as in String
+  assert_equal(-1, :foo_bar.casecmp(:foobar))
+  assert_equal(-1, :_.casecmp(:A))
+  assert_equal 1, :a.casecmp(:_)
+end
+
+assert("Symbol#casecmp?") do
+  assert_true :HELLO.casecmp?(:hEllO)
+  assert_false :HELLO.casecmp?(:hEllN)
+  assert_nil :HELLO.casecmp?("hEllO")
+end
+
+assert("Symbol#casecmp, #casecmp? - Unicode") do
+  skip unless "ä".upcase == "Ä"
+  assert_equal 1, :"ä".casecmp(:"Ä")
+  assert_true :"ä".casecmp?(:"Ä")
 end
 
 assert("Symbol#succ") do
