@@ -516,6 +516,10 @@ fiber_transfer(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_FIBER_ERROR, "attempt to transfer to a resuming fiber");
   }
 
+  /* `a` is on the stack of the fiber that is left, and there may be no other
+     reference to that fiber */
+  if (mrb->c->fib) mrb_gc_protect(mrb, mrb_obj_value(mrb->c->fib));
+
   if (c == mrb->root_c) {
     fiber_leave(mrb, c);
     fiber_switch_context(mrb, c);

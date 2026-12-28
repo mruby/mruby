@@ -228,6 +228,43 @@ begin
     assert_equal [:leaf, :outer, :inner, :middle], ary
   end
 
+  # needs MRB_GC_STRESS and AddressSanitizer to show for sure
+  assert('Fiber#transfer goes back to a fiber that nothing else refers to') do
+    root = Fiber.current
+    ary = []
+    # ends in a fiber that only the `prev` of another one refers to
+    run = ->(&blk) {
+      inner = nil
+      Fiber.new {
+        Fiber.new {
+          inner = Fiber.new {
+            Fiber.new { }.transfer
+            ary << :inner
+          }
+          inner.resume
+          blk.call
+        }.transfer
+      }.resume
+      GC.start
+      ary.clear
+      inner.transfer
+    }
+
+    run.call { ary << :middle }
+    assert_equal [:inner, :middle], ary
+
+    # the arguments are on the stack of the fiber that is left
+    assert_equal ["a1", "a2"], run.call { i = 0; root.transfer("a#{i += 1}", "a#{i += 1}") }
+    run.call {
+      args = Array.new(20) { |i| "a#{i}" }
+      Fiber.new { |*a| ary << a.size << a[19] }.transfer(*args)
+    }
+    assert_equal [:inner, 20, "a19"], ary
+
+    e = assert_raise(RuntimeError) { run.call { raise "middle" } }
+    assert_equal "middle", e.message
+  end
+
   assert('Fiber#transfer goes back to the innermost resumed fiber on an exception') do
     f = Fiber.new {
       begin
