@@ -13,6 +13,34 @@
 
 #define MAX_BUFFER_SIZE 4096
 
+/* `format` with %s, and %z of a UTC time, replaced by what they stand for.
+   strftime(3) takes a struct tm for a local time in %s, and on some systems
+   in %z as well. */
+static mrb_value
+expand_epoch_and_offset(mrb_state *mrb, mrb_value format, mrb_value epoch, mrb_bool utc)
+{
+  const char *p = RSTRING_PTR(format);
+  const char *e = p + RSTRING_LEN(format);
+  const char *start = p;        /* what is not copied yet */
+  mrb_value result = mrb_str_new(mrb, NULL, 0);
+
+  while (p < e && (p = (const char*)memchr(p, '%', e - p)) != NULL && e - p > 1) {
+    char c = p[1];
+    if (c == 's' || (c == 'z' && utc)) {
+      mrb_str_cat(mrb, result, start, p - start);
+      if (c == 's') {
+        mrb_str_cat_str(mrb, result, epoch);
+      }
+      else {
+        mrb_str_cat_lit(mrb, result, "+0000");
+      }
+      start = p + 2;
+    }
+    p += 2;
+  }
+  return mrb_str_cat(mrb, result, start, e - start);
+}
+
 /*
  * call-seq:
  *   time.strftime(format) -> string
@@ -29,6 +57,8 @@
  *   %H - Hour of the day, 24-hour clock (00-23)
  *   %M - Minute of the hour (00-59)
  *   %S - Second of the minute (00-60)
+ *   %z - Offset from UTC (e.g., +0900)
+ *   %s - Seconds since the Unix epoch
  *   %% - Literal % character
  *
  * See your system's strftime(3) documentation for a complete list.
@@ -40,15 +70,17 @@
 static mrb_value
 mrb_time_strftime(mrb_state *mrb, mrb_value self)
 {
-  const char *format;
-  mrb_int format_len;
+  mrb_value format;
 
-  mrb_get_args(mrb, "s", &format, &format_len);
+  mrb_get_args(mrb, "S", &format);
+  mrb_value epoch = mrb_obj_as_string(mrb, mrb_funcall_argv(mrb, self, MRB_SYM(to_i), 0, NULL));
+  mrb_bool utc = mrb_test(mrb_funcall_argv(mrb, self, MRB_SYM_Q(utc), 0, NULL));
+  format = expand_epoch_and_offset(mrb, format, epoch, utc);
   struct tm *tm = mrb_time_get_tm(mrb, self);
 
   mrb_value result = mrb_str_new(mrb, NULL, 0);
-  const char *fmt_ptr = format;
-  mrb_int remaining = format_len;
+  const char *fmt_ptr = RSTRING_PTR(format);
+  mrb_int remaining = RSTRING_LEN(format);
 
   /* Process format string in segments, handling NUL bytes */
   while (remaining > 0) {

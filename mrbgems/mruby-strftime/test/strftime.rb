@@ -126,6 +126,20 @@ assert('Time#strftime preserves timezone') do
   assert_equal '12', t_local.strftime('%H')
 end
 
+assert('Time#strftime with %s and %z') do
+  # the zone the test runs in must not show in a UTC time
+  utc = Time.gm(2023, 6, 15, 14, 23, 7)
+  assert_equal utc.to_i.to_s, utc.strftime('%s')
+  assert_equal '+0000', utc.strftime('%z')
+  assert_equal '14:23 +0000', utc.strftime('%H:%M %z')
+  assert_equal '%s %z %+0000', utc.strftime('%%s %%z %%%z')
+  assert_equal "+0000\0+0000", utc.strftime("%z\0%z")
+
+  local = Time.local(2023, 6, 15, 14, 23, 7)
+  assert_equal local.to_i.to_s, local.strftime('%s')
+  assert_equal local.to_i.to_s, local.getutc.strftime('%s')
+end
+
 assert('Time#strftime with various time components') do
   t = Time.gm(2023, 6, 15, 14, 23, 7)
 

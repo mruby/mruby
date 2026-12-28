@@ -44,6 +44,8 @@ Common directives include:
 - `%S` - Second of the minute (00-60)
 - `%p` - AM/PM indicator
 - `%Z` - Timezone name or abbreviation
+- `%z` - Offset from UTC (e.g., "+0900")
+- `%s` - Seconds since the Unix epoch
 
 ### Weekday
 
