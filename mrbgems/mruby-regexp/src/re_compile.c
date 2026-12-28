@@ -4884,6 +4884,9 @@ skip_posix_bracket(const char *src, const char *end)
  *   whole and written it at full width before it reaches the comment. *pad
  *   says how many '0' bytes bring the escape to full width, for the pass to
  *   write after the letter; a full-width or non-numeric escape sets it to 0.
+ * - `\cX` and `\C-X` take the X, whatever it is: `\c#` starts no comment, and
+ *   `\c[` and `\c(` open nothing. A backslash there starts an escape of its
+ *   own, which the next call reads.
  *
  * `\1`-`\9` are the backslash and the digit, and the digits after them are
  * plain bytes, as they are to CRuby's pre-pass: a removed comment does join
@@ -4924,6 +4927,10 @@ skip_uninterpreted(const char *src, const char *end, uint32_t *class_depth, int 
       int n = 0;
       while (n < 2 && src < end && *src >= '0' && *src <= '7') { src++; n++; }
       *pad = 2 - n;
+    }
+    else if (kind == 'c' || (kind == 'C' && src < end && *src == '-')) {
+      if (kind == 'C') src++;
+      if (src < end && *src != '\\') src++;
     }
     return src;
   }
