@@ -2082,6 +2082,11 @@ assert('String#bytesplice') do
   # check the negative length
   assert_raise(IndexError) { "0123456789".bytesplice(3, -4, "ab") }
 
+  # a Range outside the receiver or replacement raises RangeError
+  assert_raise(RangeError) { "a".bytesplice(7..7, "") }
+  assert_raise(RangeError) { "a".bytesplice(-6..3, "") }
+  assert_raise(RangeError) { "a".bytesplice(0..0, "b", 7..7) }
+
   # with an empty string
   assert_equal "012789", "0123456789".bytesplice(3, 4, "")
 end
