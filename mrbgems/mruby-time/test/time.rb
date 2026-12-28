@@ -444,6 +444,13 @@ end
 
 # Not ISO specified
 
+assert('Time#hash agrees with equality across timezones') do
+  utc = Time.at(0).utc
+  local = Time.at(0).localtime
+  assert_equal utc, local
+  assert_equal utc.hash, local.hash
+end
+
 assert('Time#to_s') do
   assert_equal("2003-04-05 06:07:08 UTC", Time.gm(2003,4,5,6,7,8,9).to_s)
 end

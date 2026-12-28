@@ -1640,7 +1640,6 @@ time_hash(mrb_state *mrb, mrb_value self)
   struct mrb_time *tm = time_get_ptr(mrb, self);
   uint32_t hash = mrb_byte_hash((uint8_t*)&tm->sec, sizeof(time_t));
   hash = mrb_byte_hash_step((uint8_t*)&tm->nsec, sizeof(time_t), hash);
-  hash = mrb_byte_hash_step((uint8_t*)&tm->timezone, sizeof(tm->timezone), hash);
   return mrb_int_value(mrb, hash);
 }
 
