@@ -217,6 +217,12 @@ assert("Enumerable#zip") do
   assert_raise(TypeError) { [1].zip(1) }
 end
 
+assert("Enumerable#zip with an infinite sequence") do
+  skip unless Object.const_defined?(:Enumerator)
+  assert_equal [["a", 1], ["b", 2]], %w[a b].zip(1..)
+  assert_equal [["a", 1], ["b", 2], ["c", 1]], %w[a b c].zip([1, 2].cycle)
+end
+
 assert("Enumerable#to_h") do
   c = Class.new {
     include Enumerable

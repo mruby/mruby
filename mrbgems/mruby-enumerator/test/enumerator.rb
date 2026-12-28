@@ -553,6 +553,8 @@ end
 
 assert 'Enumerable#zip' do
   assert_equal [[1, 10], [2, 11], [3, 12]], [1,2,3].zip(10..)
+  assert_equal [[1, 4, 7], [2, 5, 8], [3, 6, nil]], (1..3).zip([4, 5, 6, 0], 7..8)
+  assert_equal [[1, 4], [2, nil], [3, nil]], [1,2,3].zip([4])
 
   ret = []
   assert_equal nil, [1,2,3].zip(10..) { |i| ret << i }
