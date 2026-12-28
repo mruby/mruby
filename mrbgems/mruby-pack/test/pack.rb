@@ -100,6 +100,31 @@ assert('pack("M")') do
   assert_equal ["あ"], "=E3=81=82=\n".unpack("M")
 end
 
+assert('pack("M") writes any object as its to_s') do
+  assert_equal "12=\n", [12].pack("M")
+  assert_equal "sym=\n", [:sym].pack("M")
+  assert_equal "", [nil].pack("M")
+end
+
+assert('pack takes nil as an empty string') do
+  assert_equal "\0\0\0", [nil].pack("a3")
+  assert_equal "   ", [nil].pack("A3")
+  assert_equal "\0", [nil].pack("Z*")
+  assert_equal "\0\0", [nil].pack("H4")
+  assert_equal "\0\0", [nil].pack("h4")
+  assert_equal "", [nil].pack("B*")
+  assert_equal "", [nil].pack("b*")
+  assert_equal "ab\0\0cd", ["ab", nil, "cd"].pack("a2a2a2")
+  assert_raise(TypeError) { [nil].pack("m") }
+  assert_raise(TypeError) { [nil].pack("u") }
+end
+
+assert('pack refuses an object that is neither a string nor nil') do
+  assert_raise(TypeError) { [1].pack("a") }
+  assert_raise(TypeError) { [:a].pack("H*") }
+  assert_raise(TypeError) { [1].pack("m") }
+end
+
 assert('unpack("M") keeps the input from an = that starts no escape') do
   # decoding stops there, as in CRuby, but the rest is not dropped
   assert_equal ["abcd=zz=41"], "abc=\r\nd=zz=41".unpack("M")

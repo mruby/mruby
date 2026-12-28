@@ -1811,6 +1811,21 @@ read_tmpl(mrb_state *mrb, struct tmpl *tmpl, enum pack_type *typep, mrb_int *siz
   return dir;
 }
 
+/* The string a string directive takes from an element that is not one. As in
+   CRuby, `M` writes any object as its to_s; `nil` is an empty string to the
+   directives that fill a field (a A Z B b H h), but not to m and u. */
+static mrb_value
+pack_to_str(mrb_state *mrb, mrb_value o, enum pack_dir dir)
+{
+  if (dir == PACK_DIR_QENC) return mrb_obj_as_string(mrb, o);
+  if (mrb_nil_p(o) &&
+      (dir == PACK_DIR_STR || dir == PACK_DIR_HEX || dir == PACK_DIR_BSTR)) {
+    return mrb_str_new(mrb, NULL, 0);
+  }
+  mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %T into String", o);
+  return mrb_nil_value();       /* not reached */
+}
+
 /*
  * call-seq:
  *   array.pack(template) -> string
@@ -1924,7 +1939,7 @@ mrb_pack_pack(mrb_state *mrb, mrb_value ary)
 #endif
       else if (type == PACK_TYPE_STRING) {
         if (!mrb_string_p(o)) {
-          mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %T into String", o);
+          o = pack_to_str(mrb, o, dir);
         }
       }
 
