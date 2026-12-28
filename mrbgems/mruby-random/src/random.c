@@ -214,6 +214,48 @@ rand_range_int(mrb_state *mrb, rand_state *t, mrb_int begin,
   return mrb_int_value(mrb, (mrb_int)((mrb_uint)begin + r));
 }
 
+#ifdef MRB_USE_BIGINT
+static mrb_value
+random_bigint_below(mrb_state *mrb, rand_state *t, mrb_value max)
+{
+  if (mrb_integer_p(max)) {
+    return random_rand(mrb, t, mrb_integer(max));
+  }
+
+  mrb_int size = mrb_bint_bytes_size(mrb, max);
+  mrb_value bytes = mrb_str_new(mrb, NULL, size);
+  uint8_t *p = (uint8_t*)RSTRING_PTR(bytes);
+  for (mrb_int i = 0; i < size; i++) {
+    p[i] = (uint8_t)rand_uint32(t);
+  }
+  return mrb_bint_mod(mrb, mrb_bint_new_bytes(mrb, p, size), max);
+}
+
+static mrb_value
+rand_range_bigint(mrb_state *mrb, rand_state *t, mrb_value begin,
+                  mrb_value end, mrb_bool excl)
+{
+  int ai = mrb_gc_arena_save(mrb);
+  begin = mrb_as_bint(mrb, begin);
+  mrb_gc_protect(mrb, begin);
+  end = mrb_as_bint(mrb, end);
+  mrb_gc_protect(mrb, end);
+  mrb_int cmp = mrb_bint_cmp(mrb, begin, end);
+  if (cmp > 0 || (excl && cmp == 0)) {
+    mrb_gc_arena_restore(mrb, ai);
+    return mrb_nil_value();
+  }
+
+  mrb_value span = mrb_bint_sub(mrb, end, begin);
+  if (!excl) span = mrb_bint_add(mrb, mrb_as_bint(mrb, span), mrb_fixnum_value(1));
+  mrb_gc_protect(mrb, span);
+  mrb_value offset = random_bigint_below(mrb, t, span);
+  mrb_value result = mrb_bint_add(mrb, begin, offset);
+  mrb_gc_arena_restore(mrb, ai);
+  return result;
+}
+#endif
+
 #ifndef MRB_NO_FLOAT
 static mrb_value
 rand_range_float(mrb_state *mrb, rand_state *t,
@@ -242,6 +284,13 @@ random_range(mrb_state *mrb, rand_state *t, mrb_value rv)
     return rand_range_int(mrb, t, mrb_integer(RANGE_BEG(r)),
                           mrb_integer(RANGE_END(r)), RANGE_EXCL(r));
   }
+
+#ifdef MRB_USE_BIGINT
+  if ((mrb_integer_p(RANGE_BEG(r)) || mrb_bigint_p(RANGE_BEG(r))) &&
+      (mrb_integer_p(RANGE_END(r)) || mrb_bigint_p(RANGE_END(r)))) {
+    return rand_range_bigint(mrb, t, RANGE_BEG(r), RANGE_END(r), RANGE_EXCL(r));
+  }
+#endif
 
 #ifdef MRB_NO_FLOAT
   /* Without float support only integer ranges are meaningful. */

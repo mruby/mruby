@@ -193,6 +193,24 @@ assert("Kernel#rand()") do
   assert_equal(rand(1..0), nil)
 end
 
+assert("Random#rand with big Integer ranges") do
+  shift = 100
+  big = begin
+    1 << shift
+  rescue RangeError
+    skip
+  end
+  r = Random.new(1)
+  10.times do
+    value = r.rand(1..big)
+    assert_kind_of Integer, value
+    assert_true 1 <= value && value <= big
+  end
+  assert_equal big, r.rand(big..big)
+  assert_raise(ArgumentError) { r.rand(big...big) }
+  assert_nil rand(big...big)
+end
+
 assert("Kernel#rand integer range overflow") do
   # Width-independent guard behaviour for reversed/empty/single ranges.
   assert_equal(5, rand(5..5))   # single-element inclusive range
