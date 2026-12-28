@@ -469,6 +469,12 @@ assert('Array#join nested arrays') do
   assert_equal('12345', [[1, 2], [3, [4, 5]]].join)
 end
 
+assert('Array#join of many elements that are not strings') do
+  # more than the arena holds with MRB_GC_FIXED_ARENA
+  assert_equal "7" * 200, Array.new(200, 7).join
+  assert_equal "7" * 200, Array.new(200) { [7] }.join
+end
+
 assert('Array#join detects recursion') do
   a = []
   a << a

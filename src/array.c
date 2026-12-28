@@ -1918,6 +1918,7 @@ join_ary(mrb_state *mrb, mrb_value ary, mrb_value sep)
   mrb_ary_ptr(stack)->c = NULL; /* hide from ObjectSpace.each_object */
   mrb_str_ptr(result)->c = NULL; /* and the string under construction */
   mrb_ary_push(mrb, stack, ary);
+  int ai = mrb_gc_arena_save(mrb);
   for (;;) {
     while (idx < RARRAY_LEN(ary)) {
       mrb_value val = RARRAY_PTR(ary)[idx];
@@ -1969,6 +1970,8 @@ join_ary(mrb_state *mrb, mrb_value ary, mrb_value sep)
       else {
         mrb_str_cat_str(mrb, result, val);
       }
+      /* the converted element is copied, or pinned by the stack */
+      mrb_gc_arena_restore(mrb, ai);
     }
 
     mrb_ary_pop(mrb, stack);    /* the array just walked */
