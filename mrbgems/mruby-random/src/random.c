@@ -62,13 +62,6 @@ typedef struct rand_state {
 # define SET_STATE(t, val) ((t)->state = (val))
 #endif
 
-static void
-rand_init(rand_state *t)
-{
-  SET_STATE(t, 0x853c49e6748fea9bULL);
-  t->seed_value = 521288629;
-}
-
 static uint32_t rand_uint32(rand_state *state);
 
 static uint32_t
@@ -358,12 +351,21 @@ random_default(mrb_state *mrb)
 #define random_ptr(v) (rand_state*)mrb_istruct_ptr(v)
 #define random_default_state(mrb) random_ptr(random_default(mrb))
 
+/* A seed for a generator that is given none; the counter tells apart those
+   made at one address within a second. */
+static uint32_t
+random_system_seed(rand_state *t)
+{
+  static uint32_t counter;
+  return (uint32_t)time(NULL) ^ (uint32_t)(uintptr_t)t ^ (++counter * 0x9e3779b9U);
+}
+
 /*
  * call-seq:
  *   Random.new(seed = nil) -> random
  *
  * Creates a new random number generator. If seed is omitted or nil,
- * the generator is initialized with a default seed. Otherwise,
+ * the generator is initialized with a system-generated seed. Otherwise,
  * the generator is initialized with the given seed.
  *
  *   Random.new        #=> #<Random:0x...>
@@ -376,7 +378,7 @@ random_m_init(mrb_state *mrb, mrb_value self)
   rand_state *t = random_ptr(self);
 
   if (mrb_get_args(mrb, "|i", &seed) == 0) {
-    rand_init(t);
+    rand_seed(t, random_system_seed(t));
   }
   else {
     rand_seed(t, (uint32_t)seed);

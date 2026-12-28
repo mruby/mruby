@@ -9,6 +9,12 @@ assert("Random.new") do
   assert_not_equal(r1.rand, r3.rand)
 end
 
+assert("Random.new without a seed") do
+  r1 = Random.new
+  r2 = Random.new
+  assert_not_equal(Array.new(4) { r1.rand(1 << 30) }, Array.new(4) { r2.rand(1 << 30) })
+end
+
 assert("Kernel#srand") do
   # Kernel#rand with no argument yields a Float in [0, 1); without float
   # support it falls back to an integer in [0, 100), where distinct seeds can
