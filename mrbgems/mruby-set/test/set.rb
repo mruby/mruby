@@ -1059,6 +1059,13 @@ assert('Set - #eql? that adds an element') do
   assert_false s.include?(c.new)
 end
 
+assert("Set#join joins nested arrays") do
+  assert_equal("1-2-3", Set[[1, [2, 3]]].join("-"))
+  assert_equal("123", Set[[1, [2, 3]]].join)
+  assert_equal("123", Set[[1, [2, 3]]].join(nil))
+  assert_equal("", Set[[]].join("-"))
+end
+
 assert("Set#inspect and Set#join keep the string they build out of reach") do
   skip unless Object.const_defined?(:ObjectSpace)
   seen = []
