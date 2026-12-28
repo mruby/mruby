@@ -188,6 +188,7 @@ assert('Time#-', '15.2.19.7.2') do
   assert_equal("Sun Mar 13 07:05:40 2011", t2.utc.asctime)
 
   skip unless Object.const_defined?(:Float)
+  assert_equal(-0.000001, Time.at(0, -1) - Time.at(0))
   assert_raise(FloatDomainError) { Time.at(0) - Float::NAN }
   assert_raise(FloatDomainError) { Time.at(0) - Float::INFINITY }
   assert_raise(FloatDomainError) { Time.at(0) - -Float::INFINITY }

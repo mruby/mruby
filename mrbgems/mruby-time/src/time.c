@@ -1011,9 +1011,17 @@ time_minus(mrb_state *mrb, mrb_value self)
 
   if (tm2) {
 #ifndef MRB_NO_FLOAT
-    mrb_float f;
-    f = (mrb_float)(tm->sec - tm2->sec)
-      + (mrb_float)(tm->nsec - tm2->nsec) / 1.0e9;
+    mrb_float f = (mrb_float)tm->sec - (mrb_float)tm2->sec;
+    time_t nsec = tm->nsec - tm2->nsec;
+    if (f < 0 && nsec > 0) {
+      f = (f + 1) - (mrb_float)(NSECS_PER_SEC - nsec) / 1.0e9;
+    }
+    else if (f > 0 && nsec < 0) {
+      f = (f - 1) + (mrb_float)(NSECS_PER_SEC + nsec) / 1.0e9;
+    }
+    else {
+      f += (mrb_float)nsec / 1.0e9;
+    }
     return mrb_float_value(mrb, f);
 #else
     mrb_int f = tm->sec - tm2->sec;
