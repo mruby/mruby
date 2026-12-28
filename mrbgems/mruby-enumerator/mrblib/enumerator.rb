@@ -718,15 +718,16 @@ end
 module Enumerable
   # use Enumerator to use infinite sequence
   def zip(*args, &block)
+    # an Array has no use for more elements than it has now
+    max = size if Array === self
     args = args.map do |a|
       next a if Array === a
       unless a.respond_to?(:each)
         raise TypeError, "wrong argument type #{a.class} (must respond to :each)"
       end
-      next a.to_enum(:each) unless Array === self
-      # an Array has no use for more elements than its own
+      next a.to_enum(:each) unless max
       items = []
-      a.each { |*v| items.push(v.__svalue); break if items.size >= size } unless empty?
+      a.each { |*v| items.push(v.__svalue); break if items.size >= max } if max > 0
       items
     end
 

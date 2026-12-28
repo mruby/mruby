@@ -561,6 +561,12 @@ assert 'Enumerable#zip' do
   assert_equal [[1, 10], [2, 11], [3, 12]], ret
 
   assert_raise(TypeError) { [1].zip(1) }
+
+  # the argument adds to the receiver while it is read
+  a = [1]
+  e = Enumerator.new { |y| 5.times { |i| a << i; y << i } }
+  assert_equal [1, 0], a.zip(e) { |v| break v }
+  assert_equal [1, 0], a
 end
 
 assert 'Enumerator.produce' do
