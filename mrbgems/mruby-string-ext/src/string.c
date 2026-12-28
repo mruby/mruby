@@ -1513,6 +1513,7 @@ str_del_prefix_bang(mrb_state *mrb, mrb_value self)
   const char *ptr;
 
   mrb_get_args(mrb, "s", &ptr, &plen);
+  mrb_check_frozen(mrb, mrb_obj_ptr(self));
   struct RString *str = RSTRING(self);
   if (plen == 0) return mrb_nil_value();
   mrb_int slen = RSTR_LEN(str);

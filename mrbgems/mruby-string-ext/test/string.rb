@@ -1888,6 +1888,8 @@ assert('String#delete_prefix') do
   assert_equal "llo", "hello".delete_prefix!("he")
   assert_nil "hello".delete_prefix!("llo")
   assert_nil "hello".delete_prefix!("")
+  assert_raise(FrozenError) { "hello".freeze.delete_prefix!("llo") }
+  assert_raise(FrozenError) { "hello".freeze.delete_prefix!("longer") }
 end
 
 assert('String#delete_suffix') do
