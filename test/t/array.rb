@@ -928,6 +928,24 @@ assert('Array#<=>', '15.2.12.5.36') do
   assert_equal(0, r3)
 end
 
+assert('Array#<=> keeps the original comparison length during callbacks') do
+  element = Class.new do
+    def initialize(array)
+      @array = array
+    end
+
+    def <=>(other)
+      @array.clear
+      0
+    end
+  end
+  a = []
+  a << element.new(a) << 2
+
+  assert_nil(a <=> [1, 2])
+  assert_equal([], a)
+end
+
 # Not ISO specified
 
 assert("Array (Longish inline array)") do
