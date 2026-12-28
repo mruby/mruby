@@ -2233,4 +2233,10 @@ assert("IO#reopen with a path keeps the binary mode of the descriptor") do
   end
 end
 
+assert('IO includes File::Constants') do
+  assert_true IO.include?(File::Constants)
+  assert_equal File::NULL, IO::NULL
+  assert_equal File::RDONLY, IO::RDONLY
+end
+
 MRubyIOTestUtil.io_test_cleanup
