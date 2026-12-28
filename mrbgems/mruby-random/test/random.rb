@@ -15,6 +15,22 @@ assert("Random.new without a seed") do
   assert_not_equal(Array.new(4) { r1.rand(1 << 30) }, Array.new(4) { r2.rand(1 << 30) })
 end
 
+assert("Random.new with a seed of more than 32 bits") do
+  shift = 32
+  high = begin
+    1 << shift
+  rescue RangeError
+    skip "no Integer here is wider than 32 bits"
+  end
+  assert_not_equal Random.new(1).rand(1 << 30), Random.new(1 + high).rand(1 << 30)
+  assert_equal Random.new(1 + high).rand(1 << 30), Random.new(1 + high).rand(1 << 30)
+end
+
+assert("Random.new with a Float seed") do
+  skip unless Object.const_defined?(:Float)
+  assert_equal Random.new(1).rand(1 << 30), Random.new(1.5).rand(1 << 30)
+end
+
 assert("Kernel#srand") do
   # Kernel#rand with no argument yields a Float in [0, 1); without float
   # support it falls back to an integer in [0, 100), where distinct seeds can

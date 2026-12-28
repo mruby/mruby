@@ -65,7 +65,7 @@ typedef struct rand_state {
 static uint32_t rand_uint32(rand_state *state);
 
 static uint32_t
-rand_seed(rand_state *t, uint32_t seed)
+rand_seed(rand_state *t, uint64_t seed)
 {
   uint32_t old_seed = t->seed_value;
 
@@ -77,7 +77,7 @@ rand_seed(rand_state *t, uint32_t seed)
     rand_uint32(t);
   }
 
-  t->seed_value = seed;
+  t->seed_value = (uint32_t)seed;
   return old_seed;
 }
 
@@ -351,6 +351,35 @@ random_default(mrb_state *mrb)
 #define random_ptr(v) (rand_state*)mrb_istruct_ptr(v)
 #define random_default_state(mrb) random_ptr(random_default(mrb))
 
+/* The state to start from. A seed of 32 bits gives what it always has. */
+static uint64_t
+random_seed_value(mrb_state *mrb, mrb_value seed)
+{
+  seed = mrb_ensure_integer_type(mrb, seed);
+  if (mrb_integer_p(seed)) {
+    mrb_int i = mrb_integer(seed);
+#if defined(MRB_INT64)
+    if ((i < 0 && i >= INT32_MIN) ||
+        (i >= 0 && (mrb_uint)i <= UINT32_MAX)) {
+      return (uint32_t)i;
+    }
+#endif
+    return (uint64_t)(mrb_uint)i;
+  }
+#ifdef MRB_USE_BIGINT
+  if (mrb_bigint_p(seed)) {
+    int ai = mrb_gc_arena_save(mrb);
+    mrb_value magnitude = mrb_bint_abs(mrb, seed);
+    mrb_gc_protect(mrb, magnitude);
+    uint64_t value = (uint32_t)mrb_integer(mrb_bint_hash(mrb, magnitude));
+    value ^= mrb_bint_abs_bit_length(magnitude) * 0x9e3779b97f4a7c15ULL;
+    mrb_gc_arena_restore(mrb, ai);
+    return value;
+  }
+#endif
+  return 0;                     /* not reached */
+}
+
 /* A seed for a generator that is given none; the counter tells apart those
    made at one address within a second. */
 static uint32_t
@@ -374,14 +403,14 @@ random_system_seed(rand_state *t)
 static mrb_value
 random_m_init(mrb_state *mrb, mrb_value self)
 {
-  mrb_int seed;
+  mrb_value seed;
   rand_state *t = random_ptr(self);
 
-  if (mrb_get_args(mrb, "|i", &seed) == 0) {
+  if (mrb_get_args(mrb, "|o", &seed) == 0) {
     rand_seed(t, random_system_seed(t));
   }
   else {
-    rand_seed(t, (uint32_t)seed);
+    rand_seed(t, random_seed_value(mrb, seed));
   }
 
   return self;
@@ -428,15 +457,15 @@ random_m_rand(mrb_state *mrb, mrb_value self)
 static mrb_value
 random_m_srand(mrb_state *mrb, mrb_value self)
 {
-  uint32_t seed;
-  mrb_int i;
+  mrb_value arg;
   rand_state *t = random_ptr(self);
+  uint64_t seed;
 
-  if (mrb_get_args(mrb, "|i", &i) == 0) {
+  if (mrb_get_args(mrb, "|o", &arg) == 0) {
     seed = (uint32_t)time(NULL) ^ rand_uint32(t) ^ (uint32_t)(uintptr_t)t;
   }
   else {
-    seed = (uint32_t)i;
+    seed = random_seed_value(mrb, arg);
   }
 
   uint32_t old_seed = rand_seed(t, seed);
