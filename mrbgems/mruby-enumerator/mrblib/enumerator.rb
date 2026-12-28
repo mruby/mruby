@@ -648,6 +648,9 @@ class Enumerator
       end
     end
   end
+
+  # `$~` is the caller's in these, as in `s.to_enum(:scan, /\d/).map { $~ }`
+  __share_svar
 end
 
 module Kernel
@@ -981,4 +984,6 @@ module Enumerable
     pattern = args[0]
     ->(element) { pattern === element }
   end
+
+  __share_svar
 end

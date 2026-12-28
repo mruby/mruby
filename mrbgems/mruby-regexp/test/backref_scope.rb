@@ -216,6 +216,34 @@ assert("$~ - a gsub block reads the match being replaced") do
   assert_equal "b", $~ && $~[0]
 end
 
+def backref_scope_grep(&block)
+  "outer" =~ /outer/
+  [%w[a1 b c2].grep(/([a-z])\d/, &block), $~ && $~[0]]
+end
+
+assert("$~ - Enumerable#grep publishes into its caller") do
+  "outer" =~ /outer/
+  assert_equal ["a", "c"], %w[a1 b c2].grep(/([a-z])\d/) { $1 }
+  assert_equal "c2", $~ && $~[0]
+
+  # the scope that calls it, not that of the block
+  "block" =~ /block/
+  assert_equal [["block", "block"], "c2"], backref_scope_grep { $~[0] }
+  assert_equal "block", $~ && $~[0]
+
+  # without a block it leaves the match alone
+  assert_equal ["a1", "c2"], %w[a1 b c2].grep(/([a-z])\d/)
+  assert_equal "block", $~ && $~[0]
+end
+
+assert("$~ - an Enumerator publishes into its caller") do
+  skip unless Object.const_defined?(:Enumerator)
+  "outer" =~ /outer/
+  assert_equal [["a1", "a"], ["b2", "b"]], "a1 b2".to_enum(:scan, /(\w)\d/).map { [$~[0], $1] }
+  assert_equal ["a0", "b1"], "aa bb".to_enum(:gsub, /(\w)\w/).each_with_index.map { |_, i| "#{$1}#{i}" }
+  assert_equal "bb", $~ && $~[0]
+end
+
 assert("$~ - a proc called elsewhere writes its defining scope, not its caller") do
   # `backref_scope_run` calls a proc whose defining frame has returned: the
   # write lands nowhere `run` can see, so `run` answers its own untouched

@@ -144,6 +144,11 @@ struct RProc {
   (MRB_PROC_SCOPE_P(p) && (!MRB_PROC_ENV_P(p) || ((p)->flags & 16384) != 0))
 #define MRB_PROC_NOARG 4096 /* for MRB_PROC_CFUNC_FL, aspec == MRB_ARGS_NONE() */
 #define MRB_PROC_NOARG_P(p) (((p)->flags & MRB_PROC_NOARG) != 0)
+/* A method written in Ruby where CRuby has a C function: its frame has no
+   special variables, those of its caller are used (`Module#__share_svar`).
+   The bit is MRB_PROC_NOARG on a cfunc proc. */
+#define MRB_PROC_SHARE_SVAR 4096
+#define MRB_PROC_SHARE_SVAR_P(p) (((p)->flags & (MRB_PROC_SHARE_SVAR | MRB_PROC_CFUNC_FL)) == MRB_PROC_SHARE_SVAR)
 #define MRB_PROC_ALIAS 8192
 /* A proc the VM made as a lexical scope: a class or module body, a method
    body, or an eval string given a class to run under.  What a `def` written

@@ -572,7 +572,9 @@ svar_slot_ensure(mrb_state *mrb, struct REnv *e)
 
 /* The owner of the frame-scoped special variables, resolved the way CRuby
  * resolves its svar: walking down from the top, a C frame has no slot of
- * its own, a scope frame owns its own slot (see `svar_own_scope_p()`), a
+ * its own, nor has that of a method standing in for a C function
+ * (MRB_PROC_SHARE_SVAR), a scope frame owns its own slot (see
+ * `svar_own_scope_p()`), a
  * frame with no scope of its own is as transparent as a C frame (see
  * `svar_scopeless_frame_p()`), and a block or lambda frame resolves to the
  * scope it was defined in, wherever that scope now is: a live frame on
@@ -622,6 +624,10 @@ svar_owner_from(struct mrb_context *c, mrb_callinfo *top, mrb_callinfo **cip, st
 
     if (p && !MRB_PROC_CFUNC_P(p)) {
       if (svar_own_scope_p(p)) {
+        if (MRB_PROC_SHARE_SVAR_P(p)) {
+          ci--;
+          continue;
+        }
         *cip = ci;
         *ocp = wc;
         return;
@@ -671,11 +677,13 @@ svar_owner_from(struct mrb_context *c, mrb_callinfo *top, mrb_callinfo **cip, st
         if (s == oc->cibase) return;
         s--;
       }
-      if (s > oc->cibase && svar_scopeless_frame_p(s)) {
+      if (s > oc->cibase && (svar_scopeless_frame_p(s) ||
+                               (s->proc && MRB_PROC_SHARE_SVAR_P(s->proc)))) {
         /* The scope the block was defined in is itself scopeless: the block
            was written inside a nested load, so its special variables belong
            to the scope that load runs against, further down, on whichever
-           context that load's frame still stands. */
+           context that load's frame still stands. Or it is a method that
+           shares those of its caller. */
         wc = oc;
         ci = s - 1;
         continue;

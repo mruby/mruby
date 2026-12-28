@@ -1002,12 +1002,10 @@ module Enumerable
   alias filter select
 
   def grep_v(pattern, &block)
+    return Enumerable.__grep(self, pattern, false) unless block
     ary = []
     self.each {|*val|
-      sv = val.__svalue
-      unless pattern === sv
-        ary.push((block)? block.call(*val.__svalue_args(block)): sv)
-      end
+      ary.push(block.call(*val.__svalue_args(block))) unless pattern === val.__svalue
     }
     ary
   end
@@ -1105,6 +1103,9 @@ module Enumerable
     end
     return self
   end
+
+  # `$~` is the caller's in these, as in core
+  __share_svar
 end
 
 class Array
