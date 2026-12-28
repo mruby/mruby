@@ -1652,7 +1652,9 @@ io_sysseek(mrb_state *mrb, mrb_value io)
   mrb_int offset, whence;
 
   io_seek_args(mrb, &offset, &whence);
-  return io_seek_to(mrb, io_get_open_fptr(mrb, io), offset, whence);
+  struct mrb_io *fptr = io_get_open_fptr(mrb, io);
+  mrb_check_frozen(mrb, mrb_obj_ptr(io));
+  return io_seek_to(mrb, fptr, offset, whence);
 }
 
 static mrb_value
@@ -1663,6 +1665,7 @@ io_seek(mrb_state *mrb, mrb_value io)
   io_seek_args(mrb, &offset, &whence);
 
   struct mrb_io *fptr = io_get_open_fptr(mrb, io);
+  mrb_check_frozen(mrb, mrb_obj_ptr(io));
   if (whence == MRB_IO_SEEK_CUR && fptr->buf && fptr->buf->len > 0) {
     /* The descriptor sits at the end of what was read ahead, and the caller
        sits at the front of it. A relative seek counts from where the caller
@@ -2459,6 +2462,7 @@ io_set_close_on_exec(mrb_state *mrb, mrb_value io)
   mrb_bool b;
 
   mrb_get_args(mrb, "b", &b);
+  mrb_check_frozen(mrb, mrb_obj_ptr(io));
 
   int flag = b ? FD_CLOEXEC : 0;
   int ret;
@@ -2505,6 +2509,7 @@ io_set_sync(mrb_state *mrb, mrb_value io)
   mrb_bool b;
 
   mrb_get_args(mrb, "b", &b);
+  mrb_check_frozen(mrb, mrb_obj_ptr(io));
   fptr->sync = b;
   return mrb_bool_value(b);
 }
@@ -2540,6 +2545,7 @@ static mrb_value
 io_binmode(mrb_state *mrb, mrb_value io)
 {
   struct mrb_io *fptr = io_get_open_fptr(mrb, io);
+  mrb_check_frozen(mrb, mrb_obj_ptr(io));
   fptr->binmode = 1;
   io_fd_binmode(fptr);
   return io;
@@ -3341,6 +3347,7 @@ io_set_autoclose(mrb_state *mrb, mrb_value io)
   mrb_bool b;
 
   mrb_get_args(mrb, "b", &b);
+  mrb_check_frozen(mrb, mrb_obj_ptr(io));
   fptr->close_fd = b;
   fptr->close_fd2 = b;
   return mrb_bool_value(b);

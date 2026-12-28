@@ -718,6 +718,23 @@ assert('IO#initialize_copy of a frozen IO') do
   end
 end
 
+assert('changing a frozen IO') do
+  [
+    ->(io) { io.sync = true },
+    ->(io) { io.binmode },
+    ->(io) { io.autoclose = false },
+    ->(io) { io.close_on_exec = true },
+    ->(io) { io.sysseek(0) },
+    ->(io) { io.seek(0) },
+    ->(io) { io.rewind },
+  ].each do |call|
+    File.open($mrbtest_io_rfname) do |io|
+      io.freeze
+      assert_raise(FrozenError) { call.call(io) }
+    end
+  end
+end
+
 assert('IO#dup for readable') do
   io = IO.new(IO.sysopen($mrbtest_io_rfname))
   dup = io.dup
