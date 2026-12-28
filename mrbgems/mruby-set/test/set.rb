@@ -262,6 +262,11 @@ assert("Set#flatten") do
     set1.flatten
   }
 
+  # A finite nesting depth is not recursion.
+  deep = Set[0]
+  32.times { deep = Set[deep] }
+  assert_equal Set[0], deep.flatten
+
   # test4; miscellaneous
   empty = Set[]
   set = Set[Set[empty, "a"], Set[empty, "b"]]
