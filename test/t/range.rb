@@ -275,6 +275,17 @@ assert('Range#to_a') do
   assert_raise(RangeError) { (1..).to_a }
 end
 
+assert('Range#to_a with a big Integer') do
+  shift = 70
+  big = begin
+    1 << shift
+  rescue RangeError
+    skip "no Integer here is wider than mrb_int"
+  end
+  assert_equal([big], (big..big).to_a)
+  assert_equal([], (big...big).to_a)
+end
+
 assert('Range#to_a with a Float end') do
   skip unless Object.const_defined?(:Float)
 

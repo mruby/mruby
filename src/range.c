@@ -466,7 +466,10 @@ range_num_to_a(mrb_state *mrb, mrb_value range)
   if (mrb_bigint_p(beg)) {
     end = mrb_as_bint(mrb, end);
     switch (mrb_bint_cmp(mrb, end, beg)) {
-    case 0: case -1:
+    case 0:
+      if (RANGE_EXCL(r)) return mrb_ary_new_capa(mrb, 0);
+      break;
+    case -1:
       return mrb_ary_new_capa(mrb, 0);
     case -2:
       return mrb_nil_value();
