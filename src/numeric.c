@@ -3119,7 +3119,7 @@ num_finite_p(mrb_state *mrb, mrb_value self)
 static mrb_value
 num_infinite_p(mrb_state *mrb, mrb_value self)
 {
-  return mrb_false_value();
+  return mrb_nil_value();
 }
 
 #ifndef MRB_NO_FLOAT

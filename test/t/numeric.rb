@@ -18,6 +18,10 @@ assert('Numeric', '15.2.7') do
   assert_equal(Class, Numeric.class)
 end
 
+assert('Numeric#infinite?') do
+  assert_nil 1.infinite?
+end
+
 assert('Numeric#+@', '15.2.7.4.1') do
   assert_equal(+1, +1)
 end
