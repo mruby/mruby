@@ -184,7 +184,8 @@ module Enumerable
   # ISO 15.3.2.2.11
   def inject(*args, &block)
     raise ArgumentError, "too many arguments" if args.size > 2
-    if Symbol === args[-1]
+    # with a block, a single argument is the initial value even if it is a Symbol
+    if Symbol === args[-1] && (args.size == 2 || !block)
       sym = args[-1]
       block = ->(x,y){x.__public_send(sym,y)}
       args.pop
