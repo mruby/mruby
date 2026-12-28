@@ -277,6 +277,9 @@ mrb_int_pow(mrb_state *mrb, mrb_value x, mrb_value y)
   }
   if (exp < 0) {
 #ifndef MRB_NO_FLOAT
+    if (base == 0) {
+      mrb_raise(mrb, E_ZERODIV_ERROR, "divided by 0");
+    }
     return mrb_float_value(mrb, pow((double)base, (double)exp));
 #else
     mrb_int_overflow(mrb, "negative power");

@@ -35,6 +35,11 @@ assert('Integer#*', '15.2.8.3.3') do
   assert_raise(TypeError){ 1*nil }
 end
 
+assert('Integer#** of zero to a negative power') do
+  skip unless Object.const_defined?(:Float)
+  assert_raise(ZeroDivisionError) { 0 ** -1 }
+end
+
 assert('Integer#/', '15.2.8.3.4') do
   a = 2/1
   assert_equal 2, a
