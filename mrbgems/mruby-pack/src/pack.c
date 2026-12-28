@@ -1822,11 +1822,8 @@ pack_to_str(mrb_state *mrb, mrb_value o, enum pack_dir dir)
       (dir == PACK_DIR_STR || dir == PACK_DIR_HEX || dir == PACK_DIR_BSTR)) {
     return mrb_str_new(mrb, NULL, 0);
   }
-  mrb_value str = mrb_type_convert_check(mrb, o, MRB_TT_STRING, MRB_SYM(to_str));
-  if (!mrb_string_p(str)) {
-    mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %T into String", o);
-  }
-  return str;
+  mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %T into String", o);
+  return mrb_nil_value();       /* not reached */
 }
 
 /*

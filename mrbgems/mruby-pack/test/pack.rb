@@ -119,16 +119,10 @@ assert('pack takes nil as an empty string') do
   assert_raise(TypeError) { [nil].pack("u") }
 end
 
-assert('pack calls to_str on an object that is not a string') do
-  obj = Object.new
-  def obj.to_str; "abc"; end
-  assert_equal "ab", [obj].pack("a2")
-  assert_equal "YWJj\n", [obj].pack("m")
-  assert_equal [0xAB, 0xC0], [obj].pack("H*").bytes
+assert('pack refuses an object that is neither a string nor nil') do
   assert_raise(TypeError) { [1].pack("a") }
-  assert_raise(TypeError) { [:a].pack("a") }
-  def obj.to_str; 1; end
-  assert_raise(TypeError) { [obj].pack("a") }
+  assert_raise(TypeError) { [:a].pack("H*") }
+  assert_raise(TypeError) { [1].pack("m") }
 end
 
 assert('unpack("M") keeps the input from an = that starts no escape') do
