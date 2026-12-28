@@ -688,6 +688,10 @@ assert('Hash#merge', '15.2.13.4.22') do
     assert_equal({a:1,b:2}, {a:1}.merge({b:2}))
     # multiple arguments
     assert_equal({a:1,b:2,c:3}, {a:1}.merge({b:2},{c:3}))
+    # no arguments
+    h = {a:1}
+    assert_equal({a:1}, h.merge)
+    assert_not_same(h, h.merge)
   end
 end
 
