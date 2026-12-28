@@ -47,6 +47,25 @@ thread_s_step(mrb_state *mrb, mrb_value self)
   return mrb_true_value();
 }
 
+/* Thread.__own_fiber -> what Fiber.current answers on the current task (or
+   the root context) itself, for a caller that may be in a fiber resumed
+   from it */
+static mrb_value
+thread_s_own_fiber(mrb_state *mrb, mrb_value self)
+{
+  mrb_task *t = mrb_task_running(mrb);
+  struct mrb_context *c = t ? &t->c : mrb->root_c;
+
+  if (!c->fib) {
+    struct RFiber *f = MRB_OBJ_ALLOC(mrb, MRB_TT_FIBER, mrb_class_get_id(mrb, MRB_SYM(Fiber)));
+
+    f->flags |= MRB_FL_FIBER_BORROWED;
+    f->cxt = c;
+    c->fib = f;
+  }
+  return mrb_obj_value(c->fib);
+}
+
 /* Thread.__schedulable? -> false inside a synchronous execution
    (mrb_execute_proc_synchronously), whose temporary task the scheduler takes
    back when it ends: a thread started there would outlive its main thread. */
@@ -224,6 +243,7 @@ mrb_mruby_task_thread_gem_init(mrb_state *mrb)
 {
   struct RClass *th = mrb_define_class_id(mrb, MRB_SYM(Thread), mrb->object_class);
   mrb_define_class_method_id(mrb, th, MRB_SYM_Q(__on_task), thread_s_on_task_p, MRB_ARGS_NONE());
+  mrb_define_class_method_id(mrb, th, MRB_SYM(__own_fiber), thread_s_own_fiber, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, th, MRB_SYM(__step), thread_s_step, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, th, MRB_SYM_Q(__schedulable), thread_s_schedulable_p, MRB_ARGS_NONE());
   mrb_define_class_method_id(mrb, th, MRB_SYM_Q(__live_tasks), thread_s_live_tasks_p, MRB_ARGS_NONE());
