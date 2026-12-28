@@ -538,7 +538,7 @@ mrb_fiber_yield(mrb_state *mrb, mrb_int len, const mrb_value *a)
   if (!c->prev) {
     return fiber_error(mrb, "attempt to yield on a not resumed fiber");
   }
-  if (c == mrb->root_c) {
+  if (fiber_base_p(c)) {
     return fiber_error(mrb, "can't yield from root fiber");
   }
   if (c->prev->status == MRB_FIBER_TRANSFERRED) {

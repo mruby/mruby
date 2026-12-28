@@ -947,6 +947,22 @@ assert("a fiber that was transferred to ends in its task") do
   assert_equal :task, task.value
 end
 
+assert("Fiber.yield in a task outside of a fiber") do
+  skip unless Object.const_defined?(:Fiber)
+  after = nil
+  task = Task.new do
+    begin
+      Fiber.yield 1
+    rescue FiberError => e
+      after = e.class
+    end
+    :done
+  end
+  Task.run
+  assert_equal FiberError, after
+  assert_equal :done, task.value
+end
+
 assert("a task cannot switch to Fiber.current of another task") do
   skip unless Object.const_defined?(:Fiber)
   fib = nil
