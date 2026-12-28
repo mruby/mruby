@@ -1994,6 +1994,33 @@ mrb_const_cache_clear(mrb_state *mrb)
   }
 }
 
+/* The class an entry of the cache made in the frame is for. The body of a
+   `class << obj` can be run for one object after the other, and the constants
+   that the same code reads are not the same then. NULL outside of such a body,
+   where the entry is for each frame of the irep, as in CRuby. */
+struct RClass*
+mrb_const_cache_scope(mrb_state *mrb, mrb_callinfo *ci)
+{
+  for (const struct RProc *p = ci->proc; p && !MRB_PROC_CFUNC_P(p); p = p->upper) {
+    if (!MRB_PROC_CREF_P(p) || MRB_PROC_GIVEN_P(p)) continue;
+    const struct RClass *c = MRB_PROC_TARGET_CLASS(p);
+    if (c && c->tt == MRB_TT_SCLASS) return mrb_vm_cref_class(mrb, ci);
+  }
+  return NULL;
+}
+
+/* Forget the entries for a class before it is freed, for the same reason as
+   those of an irep below. */
+void
+mrb_const_cache_forget_class(mrb_state *mrb, const struct RClass *c)
+{
+  struct mrb_const_cache_entry *cc = mrb->const_cache;
+
+  for (int i=0; i<MRB_CONST_CACHE_SIZE; cc++,i++) {
+    if (cc->scope == c) cc->irep = NULL;
+  }
+}
+
 /* Forget the entries of one irep before its memory is freed. The cache is
    keyed by the irep's address, so the next irep allocated at that address
    would otherwise inherit answers resolved in another scope. */
