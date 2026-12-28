@@ -30,7 +30,7 @@ end
 **_NOTE_**
 
 - Use common definitions (`conf.defines`) instead of per-compiler definitions (e.g., `conf.cc.defines`) unless there is a special reason not to.
-- It is now deprecated to edit the `include/mruby/mrbconf.h` file or give it directly as a compiler flag, as was the case before.
+- It is now deprecated to edit the `include/mrbconf.h` file or give it directly as a compiler flag, as was the case before.
 
 ## stdio setting
 
