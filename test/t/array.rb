@@ -820,6 +820,24 @@ assert('Array#==', '15.2.12.5.33') do
   assert_false(["a", "c", 7] == ["a", "d", "f"])
 end
 
+assert('Array#== checks lengths after an element callback') do
+  element = Class.new do
+    def initialize(array)
+      @array = array
+    end
+
+    def ==(other)
+      @array.clear
+      true
+    end
+  end
+  a = []
+  a << element.new(a) << 2
+
+  assert_false(a == [1, 2])
+  assert_equal([], a)
+end
+
 assert('Array#== takes an element for equal to itself') do
   # `a == b` is answered by `OP_EQ`, which takes two values for equal where
   # they are the same object and dispatches `==` only after. Comparing the

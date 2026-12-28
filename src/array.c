@@ -2104,7 +2104,8 @@ mrb_ary_eq(mrb_state *mrb, mrb_value ary1)
   }
 
   int ai = mrb_gc_arena_save(mrb);
-  for (mrb_int i=0; i<RARRAY_LEN(ary1); i++) {
+  mrb_int len = RARRAY_LEN(ary1);
+  for (mrb_int i=0; i<len; i++) {
     /* `OP_EQ` takes two values for equal where they are the same object and
        dispatches `==` only after, and so does the search `#index` and
        `#delete` make. The same pair of steps is written out here rather than
@@ -2115,6 +2116,8 @@ mrb_ary_eq(mrb_state *mrb, mrb_value ary1)
     if (!mrb_obj_eq(mrb, a, b)) {
       mrb_value eq = mrb_funcall_argv1(mrb, a, MRB_OPSYM(eq), b);
       if (!mrb_test(eq)) return mrb_false_value();
+      len = RARRAY_LEN(ary1);
+      if (len != RARRAY_LEN(ary2)) return mrb_false_value();
     }
     mrb_gc_arena_restore(mrb, ai);
   }
