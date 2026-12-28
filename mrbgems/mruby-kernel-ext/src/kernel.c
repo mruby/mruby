@@ -422,7 +422,7 @@ integer_convert(mrb_state *mrb, mrb_value val, mrb_int base)
       break;
   }
   if (base != 0) {
-    tmp = mrb_obj_as_string(mrb, val);
+    tmp = mrb_type_convert_check(mrb, val, MRB_TT_STRING, MRB_SYM(to_str));
     if (mrb_string_p(tmp)) {
       val = tmp;
       goto string_conv;
