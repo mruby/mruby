@@ -232,7 +232,7 @@ Here's a list of commonly used methods available in `mruby-set`:
 - `collect! { |o| ... }`, `map! { |o| ... }`
 - `reject! { |o| ... }`
 - `select! { |o| ... }`, `filter! { |o| ... }`
-- `merge(enum)`
+- `merge(*enums)`
 - `subtract(enum)`
 - `|(enum)`, `+(enum)`, `union(enum)`
 - `-(enum)`, `difference(enum)`
