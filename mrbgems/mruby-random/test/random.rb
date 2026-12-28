@@ -31,6 +31,12 @@ assert("Random.new with a Float seed") do
   assert_equal Random.new(1).rand(1 << 30), Random.new(1.5).rand(1 << 30)
 end
 
+assert("Random#initialize refuses a frozen receiver") do
+  r = Random.new(1).freeze
+  assert_raise(FrozenError) { r.__send__(:initialize, 2) }
+  assert_raise(FrozenError) { r.__send__(:initialize) }
+end
+
 assert("Kernel#srand") do
   # Kernel#rand with no argument yields a Float in [0, 1); without float
   # support it falls back to an integer in [0, 100), where distinct seeds can

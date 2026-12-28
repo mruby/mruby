@@ -406,6 +406,7 @@ random_m_init(mrb_state *mrb, mrb_value self)
   mrb_value seed;
   rand_state *t = random_ptr(self);
 
+  mrb_check_frozen_value(mrb, self);
   if (mrb_get_args(mrb, "|o", &seed) == 0) {
     rand_seed(t, random_system_seed(t));
   }
