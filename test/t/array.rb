@@ -1133,6 +1133,24 @@ assert('Array#delete') do
   assert_equal [], a
 end
 
+assert('Array#delete accounts for callback changes after the loop') do
+  element = Class.new do
+    def initialize(array)
+      @array = array
+    end
+
+    def ==(other)
+      @array.clear
+      true
+    end
+  end
+  a = []
+  a << element.new(a) << 2
+
+  assert_nil(a.delete(1))
+  assert_equal([], a)
+end
+
 assert('Array#delete when the last == empties the array') do
   # the kept count was written back as the length of the emptied array, whose
   # slots then held the freed buffer's pointer

@@ -2289,7 +2289,7 @@ mrb_ary_delete(mrb_state *mrb, mrb_value self)
     j++;
   }
 
-  if (i == j) {
+  if (ARY_LEN(ary) == j) {
     if (mrb_nil_p(blk)) return mrb_nil_value();
     return mrb_yield(mrb, blk, obj);
   }
