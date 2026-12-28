@@ -24,7 +24,7 @@ class File
   end
 end
 
-class File
-  # Include Constants module to make FNM_* constants available directly on File class
+class IO
+  # Make the constants available on IO, and on File, which inherits them
   include File::Constants
 end
