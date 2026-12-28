@@ -82,7 +82,7 @@ The `rand` instance method behaves similarly to `Kernel#rand`, but operates on t
   p rng.rand # => 0.123456789
   ```
 
-- Called with an integer `max` argument, it returns a pseudo-random integer between 0 (inclusive) and `max` (exclusive).
+- Called with an integer `max` argument, it returns a pseudo-random integer between 0 (inclusive) and `max` (exclusive). A `max` of 0 raises `ArgumentError`.
 
   ```ruby
   rng = Random.new
@@ -96,7 +96,7 @@ The `rand` instance method behaves similarly to `Kernel#rand`, but operates on t
   p rng.rand(1.5) # => 1.23456789
   ```
 
-- Called with a `Range` argument (`min..max` or `min...max`), it returns a pseudo-random integer within that range (inclusive of `min`, and inclusive or exclusive of `max` depending on the range type).
+- Called with a `Range` argument (`min..max` or `min...max`), it returns a pseudo-random integer within that range (inclusive of `min`, and inclusive or exclusive of `max` depending on the range type). An empty range raises `ArgumentError`; `Kernel#rand` returns `nil` for it.
 
   ```ruby
   rng = Random.new
@@ -140,7 +140,7 @@ The `Random` class also provides class methods that operate on a global, default
 
 #### `Random.rand`
 
-This method is equivalent to `Kernel.rand` (or simply `rand`), except for a float or a negative `max`, which it takes as `Random#rand` does.
+This method is equivalent to `Kernel.rand` (or simply `rand`), except for a float, zero or negative `max` and an empty range, which it takes as `Random#rand` does.
 
 - With no arguments, returns a float between 0.0 and 1.0 (exclusive of 1.0):
 

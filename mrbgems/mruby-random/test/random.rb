@@ -263,6 +263,31 @@ assert("Random#rand with a negative limit") do
   end
 end
 
+assert("Random#rand with a limit of zero or an empty range") do
+  # Kernel#rand takes zero as no limit, and answers nil for an empty range
+  [Random, Random.new(1)].each do |r|
+    [0, 5...5, 5..4, 5...4].each do |max|
+      assert_raise(ArgumentError) { r.rand(max) }
+    end
+    assert_equal 5, r.rand(5..5)
+  end
+  assert_nil rand(5...5)
+  assert_nil rand(5..4)
+end
+
+assert("Random#rand with an empty Float range") do
+  skip unless Object.const_defined?(:Float)
+  [Random, Random.new(1)].each do |r|
+    [1.5...1.5, 1.5..0.5, 1.5...0.5, 2..1.5].each do |range|
+      assert_raise(ArgumentError) { r.rand(range) }
+    end
+    # an inclusive range of one value is not empty
+    assert_equal 1.5, r.rand(1.5..1.5)
+  end
+  assert_nil rand(1.5...1.5)
+  assert_equal 1.5, rand(1.5..1.5)
+end
+
 assert("Random#rand with a negative big integer limit") do
   k = 100
   big = begin
