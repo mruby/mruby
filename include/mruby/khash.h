@@ -140,6 +140,13 @@ static const uint8_t __m_either[] = {0x03, 0x0c, 0x30, 0xc0};
    __hash_equal: hash comparison function
 */
 #define KHASH_DEFINE(name, khkey_t, khval_t, kh_is_map, __hash_func, __hash_equal) \
+  KHASH_DEFINE_BASE(name, khkey_t, khval_t, kh_is_map, __hash_func, __hash_equal) \
+  KHASH_DEFINE_REBUILD(name, khkey_t, khval_t, kh_is_map)
+
+/* All but kh__rebuild_name(), which moves the elements to a new table. The one
+   KHASH_DEFINE_REBUILD makes leaks that table when a hash or comparison
+   function raises; a file whose functions can do that has one of its own. */
+#define KHASH_DEFINE_BASE(name, khkey_t, khval_t, kh_is_map, __hash_func, __hash_equal) \
   mrb_noreturn void mrb_raise_nomemory(mrb_state *mrb);                 \
   /* Internal helper functions */                                       \
   static inline size_t kh__kv_size_##name(khint_t count) {              \
@@ -194,39 +201,7 @@ static const uint8_t __m_either[] = {0x03, 0x0c, 0x30, 0xc0};
     }                                                                   \
     return h->size;  /* Not found - return end position */              \
   }                                                                     \
-  static inline void kh__rebuild_##name(mrb_state *mrb, kh_##name##_t *h, khint_t new_n_buckets) { \
-    kh_##name##_t hh;                                                   \
-    hh.data = NULL;                                                     \
-    hh.size = 0;                                                        \
-    kh_init_data_##name(mrb, &hh, new_n_buckets);                       \
-    /* Rehash from old 'h' to 'hh' */                                   \
-    khkey_t *old_keys = kh_keys_##name(h);                              \
-    khval_t *old_vals = kh_vals_##name(h);                              \
-    uint8_t *old_flags = kh__is_small_##name(h) ? NULL : kh_flags_##name(h); \
-    khint_t limit = old_flags ? h->n_buckets : h->size;                 \
-    void *kh__data = h->data;                                           \
-    khint_t kh__n = h->n_buckets, kh__size = h->size;                   \
-    for (khint_t i = 0; i < limit; i++) {                               \
-      if (old_flags && __ac_iseither(old_flags, i)) continue;           \
-      khint_t k = kh_put_##name(mrb, &hh, old_keys[i], NULL);           \
-      /* Hashing an old key can call back into Ruby, which can change   \
-         'h' under the loop; 'limit' and the old pointers are then      \
-         stale, so give up on the copy rather than read through them. */ \
-      if (h->data != kh__data || h->n_buckets != kh__n ||               \
-          h->size != kh__size) {                                        \
-        mrb_free(mrb, hh.data);                                         \
-        mrb_raise(mrb, E_RUNTIME_ERROR, "hash table modified during callback"); \
-      }                                                                 \
-      if (kh_is_map) {                                                  \
-        kh_val(name, &hh, k) = old_vals[i];                             \
-      }                                                                 \
-    }                                                                   \
-    /* Final Swap */                                                    \
-    mrb_free(mrb, h->data);                                             \
-    h->data = hh.data;                                                  \
-    h->n_buckets = hh.n_buckets;                                        \
-    h->size = hh.size;                                                  \
-  }                                                                     \
+  static void kh__rebuild_##name(mrb_state *mrb, kh_##name##_t *h, khint_t new_n_buckets); \
   static inline khint_t kh__put_small_##name(mrb_state *mrb, kh_##name##_t *h, khkey_t key, int *ret) { \
     /* First check if key exists */                                     \
     khint_t pos = kh__get_small_##name(mrb, h, key);                    \
@@ -447,6 +422,40 @@ static const uint8_t __m_either[] = {0x03, 0x0c, 0x30, 0xc0};
     }                                                                   \
   }
 
+#define KHASH_DEFINE_REBUILD(name, khkey_t, khval_t, kh_is_map)         \
+  static void kh__rebuild_##name(mrb_state *mrb, kh_##name##_t *h, khint_t new_n_buckets) { \
+    kh_##name##_t hh;                                                   \
+    hh.data = NULL;                                                     \
+    hh.size = 0;                                                        \
+    kh_init_data_##name(mrb, &hh, new_n_buckets);                       \
+    /* Rehash from old 'h' to 'hh' */                                   \
+    khkey_t *old_keys = kh_keys_##name(h);                              \
+    khval_t *old_vals = kh_vals_##name(h);                              \
+    uint8_t *old_flags = kh__is_small_##name(h) ? NULL : kh_flags_##name(h); \
+    khint_t limit = old_flags ? h->n_buckets : h->size;                 \
+    void *kh__data = h->data;                                           \
+    khint_t kh__n = h->n_buckets, kh__size = h->size;                   \
+    for (khint_t i = 0; i < limit; i++) {                               \
+      if (old_flags && __ac_iseither(old_flags, i)) continue;           \
+      khint_t k = kh_put_##name(mrb, &hh, old_keys[i], NULL);           \
+      /* Hashing an old key can call back into Ruby, which can change   \
+         'h' under the loop; 'limit' and the old pointers are then      \
+         stale, so give up on the copy rather than read through them. */ \
+      if (h->data != kh__data || h->n_buckets != kh__n ||               \
+          h->size != kh__size) {                                        \
+        mrb_free(mrb, hh.data);                                         \
+        mrb_raise(mrb, E_RUNTIME_ERROR, "hash table modified during callback"); \
+      }                                                                 \
+      if (kh_is_map) {                                                  \
+        kh_val(name, &hh, k) = old_vals[i];                             \
+      }                                                                 \
+    }                                                                   \
+    /* Final Swap */                                                    \
+    mrb_free(mrb, h->data);                                             \
+    h->data = hh.data;                                                  \
+    h->n_buckets = hh.n_buckets;                                        \
+    h->size = hh.size;                                                  \
+  }
 
 #define khash_t(name) kh_##name##_t
 

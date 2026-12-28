@@ -19,50 +19,16 @@
 /* Use khash.h for set implementation - set mode (no values, only keys) */
 KHASH_DECLARE(set_val, mrb_value, char, FALSE)  /* FALSE = set mode */
 
-/* Helper for protected hash computation */
-struct kset_hash_data {
-  mrb_value key;
-  uint32_t code;
-};
-
-static mrb_value
-kset_hash_body(mrb_state *mrb, void *data)
-{
-  struct kset_hash_data *d = (struct kset_hash_data*)data;
-  /* not returned as an Integer, which can be an object where mrb_int is
-     32 bits wide: a rebuild asks for the hash of every element */
-  d->code = (uint32_t)mrb_obj_hash_code(mrb, d->key);
-  return mrb_nil_value();
-}
-
-/* Helper for protected equality check */
-struct kset_eql_data {
-  mrb_value a;
-  mrb_value b;
-};
-
-static mrb_value
-kset_eql_body(mrb_state *mrb, void *data)
-{
-  struct kset_eql_data *d = (struct kset_eql_data*)data;
-  return mrb_bool_value(mrb_eql(mrb, d->a, d->b));
-}
-
-/* Hash and equality functions for mrb_value keys */
-/* These use mrb_protect_error to catch exceptions and prevent leaks in khash rebuild */
+/* Hash and equality functions for mrb_value keys. #hash and #eql? can raise,
+   so nothing may be left halfway where one of these is called. What they leave
+   in the arena is released: a rebuild calls them for every element. */
 static inline khint_t
 kset_hash_value(mrb_state *mrb, mrb_value key)
 {
-  struct kset_hash_data data = { key, 0 };
   int ai = mrb_gc_arena_save(mrb);
-  mrb_bool error;
-  mrb_value result = mrb_protect_error(mrb, kset_hash_body, &data, &error);
+  khint_t code = (khint_t)mrb_obj_hash_code(mrb, key);
   mrb_gc_arena_restore(mrb, ai);
-  if (error) {
-    mrb->exc = mrb_obj_ptr(result);  /* Store exception to raise later */
-    return 0;  /* Return default hash value */
-  }
-  return (khint_t)data.code;
+  return code;
 }
 
 static inline mrb_bool
@@ -86,19 +52,13 @@ kset_equal_value(mrb_state *mrb, mrb_value a, mrb_value b)
     break;
   }
 
-  struct kset_eql_data data = { a, b };
-  mrb_bool error;
   int ai = mrb_gc_arena_save(mrb);
-  mrb_value result = mrb_protect_error(mrb, kset_eql_body, &data, &error);
+  mrb_bool eql = mrb_eql(mrb, a, b);
   mrb_gc_arena_restore(mrb, ai);
-  if (error) {
-    mrb->exc = mrb_obj_ptr(result);  /* Store exception to raise later */
-    return FALSE;  /* Return not-equal */
-  }
-  return mrb_test(result);
+  return eql;
 }
 
-KHASH_DEFINE(set_val, mrb_value, char, FALSE, kset_hash_value, kset_equal_value)
+KHASH_DEFINE_BASE(set_val, mrb_value, char, FALSE, kset_hash_value, kset_equal_value)
 
 #define GOLDEN_RATIO_PRIME 0x9e3779b97f4a7c15ULL
 
@@ -183,6 +143,35 @@ set_get_kset_mut(mrb_state *mrb, mrb_value self)
 /* Flag of a Set that compares its elements by identity */
 #define MRB_SET_COMPARE_BY_IDENTITY (1 << 0)
 #define kset_identity_p(s) ((mrb_bool)((kset_to_rset(s)->flags & MRB_SET_COMPARE_BY_IDENTITY) != 0))
+
+/* Move the elements of h to a new table. That calls #hash and #eql?, which can
+   raise. Until it is done the new table belongs to a Set of its own, which the
+   GC marks, and frees when the move is given up. */
+static void
+kh__rebuild_set_val(mrb_state *mrb, kset_t *h, khint_t new_n_buckets)
+{
+  void *data = h->data;
+  khint_t n_buckets = h->n_buckets, size = h->size;
+  int ai = mrb_gc_arena_save(mrb);
+  struct RSet *to = MRB_OBJ_ALLOC(mrb, MRB_TT_SET, NULL);
+  int ai2 = mrb_gc_arena_save(mrb);
+
+  kset_init_data(mrb, &to->set, new_n_buckets);
+  KSET_FOREACH(h, k) {
+    mrb_value key = kset_key(h, k);
+    mrb_gc_protect(mrb, key);
+    kh_put(set_val, mrb, &to->set, key);
+    mrb_field_write_barrier_value(mrb, (struct RBasic*)to, key);
+    if (h->data != data || h->n_buckets != n_buckets || h->size != size) {
+      mrb_raise(mrb, E_RUNTIME_ERROR, "hash table modified during callback");
+    }
+    mrb_gc_arena_restore(mrb, ai2);
+  }
+  *h = to->set;
+  to->set.data = NULL;
+  mrb_free(mrb, data);
+  mrb_gc_arena_restore(mrb, ai);
+}
 
 /* The operations that hash or compare; every kset_t is one inside a Set */
 static kset_iter_t
