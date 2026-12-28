@@ -735,6 +735,15 @@ assert('changing a frozen IO') do
   end
 end
 
+assert('IO#sysread accepts an explicit nil buffer') do
+  io = IO.new(IO.sysopen($mrbtest_io_rfname))
+  begin
+    assert_equal $mrbtest_io_msg[0, 2], io.sysread(2, nil)
+  ensure
+    io.close
+  end
+end
+
 assert('IO#dup for readable') do
   io = IO.new(IO.sysopen($mrbtest_io_rfname))
   dup = io.dup

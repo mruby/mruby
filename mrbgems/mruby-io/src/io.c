@@ -1411,7 +1411,7 @@ io_sysread(mrb_state *mrb, mrb_value io)
   mrb_value buf = mrb_nil_value();
   mrb_int maxlen;
 
-  mrb_get_args(mrb, "i|S", &maxlen, &buf);
+  mrb_get_args(mrb, "i|S!", &maxlen, &buf);
 
   mrb_bool given = !mrb_nil_p(buf);
   struct mrb_io *fptr;
