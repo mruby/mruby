@@ -297,6 +297,7 @@ end
 assert('Time#to_f', '15.2.19.7.24') do
   skip unless Object.const_defined?(:Float)
   assert_operator(2.0, :eql?, Time.at(2).to_f)
+  assert_operator(-1.0e-6, :eql?, Time.at(0, -1).to_f)
 end
 
 assert('Time#to_i', '15.2.19.7.25') do

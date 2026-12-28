@@ -1451,6 +1451,9 @@ static mrb_value
 time_to_f(mrb_state *mrb, mrb_value self)
 {
   struct mrb_time *tm = time_get_ptr(mrb, self);
+  if (tm->sec < 0 && tm->nsec > 0) {
+    return mrb_float_value(mrb, (mrb_float)(tm->sec + 1) - (mrb_float)(NSECS_PER_SEC - tm->nsec)/1.0e9);
+  }
   return mrb_float_value(mrb, (mrb_float)tm->sec + (mrb_float)tm->nsec/1.0e9);
 }
 #endif
