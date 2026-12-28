@@ -3113,12 +3113,15 @@ io_complete_char(mrb_state *mrb, struct mrb_io *fptr, mrb_value line)
 
   const unsigned char c = (unsigned char)*p;
   const int have = (int)(e - p);
-  const int want = (c < 0xc0) ? 1 : (c < 0xe0) ? 2 : (c < 0xf0) ? 3 : 4;
+  const int want = (c < 0xc2 || c > 0xf4) ? 1 : (c < 0xe0) ? 2 : (c < 0xf0) ? 3 : 4;
   if (have >= want) return line;
 
+  /* Stops at a byte that cannot go on with the character, so that a pipe is
+     not waited on for more than that. */
   const int rest = want - have;
-  while (buf->len < rest) {
-    if (io_fill_buf_comp(mrb, fptr) == 0) return line;
+  for (int i=0; i<rest; i++) {
+    if (buf->len <= i && io_fill_buf_comp(mrb, fptr) == 0) return line;
+    if (((unsigned char)buf->mem[buf->start+i] & 0xc0) != 0x80) return line;
   }
   char ch[4];
   memcpy(ch, p, have);
@@ -3172,8 +3175,8 @@ io_gets_line(mrb_state *mrb, struct mrb_io *fptr, const struct io_gets_args *arg
           const mrb_int len = RSTRING_LEN(outbuf) + n;
           io_buf_cat(mrb, outbuf, buf, limit);
           outbuf = io_complete_char(mrb, fptr, outbuf);
-          /* unless its last character was cut */
-          if (RSTRING_LEN(outbuf) < len) return outbuf;
+          /* unless the character that was cut ends with it */
+          if (RSTRING_LEN(outbuf) != len) return outbuf;
           return chomp ? io_chomp_rs(mrb, outbuf, rs) : outbuf;
         }
         io_buf_cat(mrb, outbuf, buf, n);

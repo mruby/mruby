@@ -1081,6 +1081,29 @@ assert('IO#gets(limit) does not cut a character') do
   assert_equal "x" * 4095 + "\u3042", io.gets(4096)
   assert_equal 1, io.gets(1).bytesize
   io.close
+
+  # a separator that is a part of a character is not chomped off the whole
+  IO.open(IO.sysopen($mrbtest_io_wfname, "w"), "w") { |io| io.write "\u3042Z" }
+  io = IO.new(IO.sysopen($mrbtest_io_wfname))
+  assert_equal "\u3042", io.gets("\xe3\x81", 1, chomp: true)
+  io.close
+end
+
+assert('IO#gets(limit) does not wait for more after an invalid byte') do
+  skip unless __ENCODING__ == "UTF-8"
+  begin
+    r, w = IO.pipe
+  rescue NotImplementedError => e
+    skip e.message
+  end
+  # the pipe stays open, so waiting for another byte would never end
+  w.syswrite "\xff"
+  assert_equal 1, r.gets(1).bytesize
+  w.syswrite "\xe3a"
+  assert_equal 1, r.gets(1).bytesize
+  assert_equal "a", r.gets(1)
+  r.close
+  w.close
 end
 
 assert('IO#gets - paragraph mode') do
