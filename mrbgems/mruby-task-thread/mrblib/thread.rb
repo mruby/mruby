@@ -75,9 +75,11 @@ class Thread
     end
 
     # In a child, called by Thread.__fork (C) before any task switch: when a
-    # thread forked, the program on the root context is not to go on here
+    # thread forked, the program on the root context is not to go on here.
+    # There is none when the main program is a task: what runs on the root
+    # context then is the at_exit blocks of the child itself.
     def __note_child_main
-      @child_main = current if __on_task?
+      @child_main = current if __on_task? && (@child_main || !@main_on_task)
     end
 
     # Root context: nothing, but in a child that a thread forked. There the
@@ -88,10 +90,10 @@ class Thread
     def __end_with_child_main
       return unless @child_main
       failure = nil
-      until @child_main.__done?
+      until @child_main.__task_done?
         next if __step
         # as in __wait_until: a false step may have ended a task
-        next if @child_main.__done? || __live_tasks?
+        next if @child_main.__task_done? || __live_tasks?
         failure = ThreadError.new("No live threads left. Deadlock?")
         break
       end
@@ -227,16 +229,32 @@ class Thread
 
     # The main thread is the program's own task, adopted on first use. When
     # it was a task and that task ended, the next program in this VM is the
-    # main thread now.
+    # main thread now. The root context is not another program but what that
+    # one left to run after it, its at_exit blocks: the same thread goes on.
     def __main!
       main = @main
-      if main.nil? || (@main_on_task && main.__ended_task?)
+      if main && __main_task_left? && main.__ended_task?
+        @by_task.delete(main.__task)
+        @main_on_task = false
+        main.__go_on_at_root
+        @by_task[main.__task] = main
+        # the threads made so far end with the task, which its watchdog may
+        # not have seen to yet; __kill_all passes over those made from here on
+        __kill_all(main)
+      elsif main.nil? || (@main_on_task && main.__ended_task?)
         @by_task.delete(main.__task) if main
         @main_on_task = __on_task?
         task = Task.current
         main = @main = (@by_task[task] || __adopt(task))
       end
       main
+    end
+
+    # On the root context, whether the main thread was last a task's and is
+    # to go on here once that ended. In a child that a thread forked, the
+    # program here is another one.
+    def __main_task_left?
+      @main_on_task && !@child_main && !__on_task?
     end
 
     # the main thread as recorded, without adopting one
@@ -473,14 +491,16 @@ class Thread
       nil
     end
 
-    # End the threads a main program made
+    # End the threads a main program made while its task ran. The watchdog
+    # may get here late, when that program has gone on on the root context
+    # and made others.
     def __kill_all(program)
       threads = @by_task.values
       i = 0
       n = threads.size
       while i < n
         th = threads[i]
-        th.kill if th.__program.equal?(program)
+        th.kill if th.__program.equal?(program) && !th.__made_at_root?
         i += 1
       end
     end
@@ -607,7 +627,9 @@ class Thread
       end
       # the main thread is adopted once a task could be made: a synchronous
       # execution's temporary task must not become it
-      @program = Thread.__main!
+      program = Thread.__main!
+      @made_at_root = program.__at_root?   # first: __kill_all asks for both
+      @program = program
       # the new task may have run and ended before this line (a timeslice tick)
       Thread.__by_task[@task] = self unless @done
       Thread.__watch
@@ -620,7 +642,9 @@ class Thread
     @task = task
     @owned = false        # a Task this gem did not make is never closed by it
     @program = nil
-    @fiber = task ? Fiber.current : nil   # an adopted task is the current one
+    @at_root = false      # the main thread, moved there: __go_on_at_root
+    @made_at_root = false # a thread that one made since
+    @fiber = task ? Thread.__own_fiber : nil   # an adopted task is the current one
     @done_q = Task::Queue.new
     @wake_q = Task::Queue.new
     @sleeping = false
@@ -642,6 +666,29 @@ class Thread
   # the main thread of the program that made this thread
   def __program
     @program
+  end
+
+  # The main thread, on the root context once its task has ended: alive
+  # again, with its variables, and the locals of its own fiber
+  def __go_on_at_root
+    locals = @locals.delete(@fiber)
+    @task = Task.current
+    @fiber = Thread.__own_fiber
+    @locals[@fiber] = locals if locals
+    @at_root = true
+    @sleeping = false     # a task terminated in its sleep leaves it set
+    @done_q = Task::Queue.new
+    @done = false
+    @killed = false
+    @exception = nil
+  end
+
+  def __at_root?
+    @at_root
+  end
+
+  def __made_at_root?
+    @made_at_root
   end
 
   # The block runs at the raise mode a new thread has, and the rest holds
@@ -708,7 +755,14 @@ class Thread
     true
   end
 
+  # Whether the thread has ended. The main thread whose task did goes on on
+  # the root context (Thread.__main!), so for a caller there it has not.
   def __done?
+    Thread.__main! if equal?(Thread.__main) && Thread.__main_task_left?
+    __task_done?
+  end
+
+  def __task_done?
     task = @task
     return @done unless task
     unless @done
@@ -974,6 +1028,7 @@ class Thread
   end
 
   def __locals!
+    key = __locals_key   # first: it may move the entry of a fiber that ended
     locals = @locals
     fibers = locals.keys
     i = 0
@@ -983,7 +1038,7 @@ class Thread
       locals.delete(f) if f.is_a?(Fiber) && !f.alive?
       i += 1
     end
-    locals[__locals_key] ||= {}
+    locals[key] ||= {}
   end
 
   def [](key)
