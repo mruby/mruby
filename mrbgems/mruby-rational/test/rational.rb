@@ -133,6 +133,15 @@ assert 'Rational#to_i' do
   assert_equal(-15, Rational(-30, 2).to_i)
 end
 
+assert 'Rational#to_i truncates a negative bigint rational toward zero' do
+  begin
+    big = 10 ** 30
+  rescue RangeError
+    skip 'requires mruby-bigint'
+  end
+  assert_equal(-142857142857142857142857142857, Rational(-big, 7).to_i)
+end
+
 assert 'Rational#*' do
   assert_rational(Rational(4, 9),    Rational(2, 3)  * Rational(2, 3))
   assert_rational(Rational(900, 1),  Rational(900)   * Rational(1))

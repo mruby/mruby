@@ -438,7 +438,12 @@ mrb_rational_to_i(mrb_state *mrb, mrb_value self)
   struct mrb_rational *p = rat_ptr(mrb, self);
 #ifdef RAT_BIGINT
   if (RAT_BIGINT_P(self)) {
-    return mrb_bint_div(mrb, mrb_obj_value(p->b.num), mrb_obj_value(p->b.den));
+    mrb_value num = mrb_obj_value(p->b.num);
+    mrb_value den = mrb_obj_value(p->b.den);
+    if (mrb_bint_sign(mrb, num) < 0) {
+      return mrb_bint_neg(mrb, mrb_bint_div(mrb, mrb_bint_neg(mrb, num), den));
+    }
+    return mrb_bint_div(mrb, num, den);
   }
 #endif
   return mrb_int_value(mrb, p->numerator / p->denominator);
