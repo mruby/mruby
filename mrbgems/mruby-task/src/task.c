@@ -462,22 +462,15 @@ task_init_context(mrb_state *mrb, mrb_task *t, const struct RProc *proc)
 
 /* The task whose slice this is, or NULL on the root context. mrb->c is the
    task's own context, or a fiber the task is running: a fiber's context
-   lies in no mrb_task, so it is followed back through its resumers to the
-   task's, or to the root context when the fiber was resumed outside any
-   task. A transferred fiber has no resumer to follow, so the running task
-   is read off the ready queue, the way mrb_tick does. */
+   lies in no mrb_task, so it is followed back to the task's, or to the root
+   context when the fiber was resumed outside any task. */
 mrb_task*
 mrb_task_running(mrb_state *mrb)
 {
   struct mrb_context *c = mrb->c;
 
   while (c->fib && !MRB_FLAG_TEST(c->fib, MRB_FL_FIBER_BORROWED)) {
-    if (!c->prev) {
-      for (mrb_task *t = q_ready_; t; t = t->next) {
-        if (t->status == MRB_TASK_STATUS_RUNNING) return t;
-      }
-      return NULL;
-    }
+    if (!c->prev) return NULL;
     c = c->prev;
   }
   if (c == mrb->root_c) return NULL;

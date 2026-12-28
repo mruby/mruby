@@ -930,6 +930,23 @@ assert("a fiber transfers back to Fiber.current of its own task") do
   assert_equal :back, got
 end
 
+assert("a fiber that was transferred to ends in its task") do
+  skip unless Object.const_defined?(:Fiber)
+  ary = []
+  task = Task.new do
+    back = Fiber.current
+    f = Fiber.new { ary << 1; back.transfer; ary << 3; :f }
+    f.transfer
+    ary << 2
+    ary << f.transfer
+    ary << (Fiber.new { raise "foo" }.transfer rescue $!.message)
+    :task
+  end
+  Task.run
+  assert_equal [1, 2, 3, :f, "foo"], ary
+  assert_equal :task, task.value
+end
+
 assert("a task cannot switch to Fiber.current of another task") do
   skip unless Object.const_defined?(:Fiber)
   fib = nil

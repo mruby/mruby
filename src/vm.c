@@ -2775,7 +2775,7 @@ reduction_expire(mrb_state *mrb)
    footing, and the scheduler resumes the task in the fiber it stopped in.
    The walk answers TRUE for what it cannot vouch for: a fiber running under
    an mrb_vm_exec of its own (c->vmexec, from mrb_fiber_resume()), a fiber
-   with no resumer to follow (Fiber#transfer), and a fiber resumed outside
+   that was not resumed (Fiber#transfer), and a fiber resumed outside
    any task, whose chain ends on the root context. cibase is excluded: it is
    the entry frame of an mrb_vm_exec or of a fiber. */
 mrb_bool
@@ -2789,7 +2789,7 @@ mrb_task_across_c_boundary(mrb_state *mrb)
     if (!c->fib || MRB_FLAG_TEST(c->fib, MRB_FL_FIBER_BORROWED)) {
       return c == mrb->root_c && c != mrb->c;
     }
-    if (c->vmexec || !c->prev) return TRUE;
+    if (c->vmexec || !c->prev || c->prev->status == MRB_FIBER_TRANSFERRED) return TRUE;
   }
 }
 

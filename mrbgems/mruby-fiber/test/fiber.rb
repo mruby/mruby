@@ -191,6 +191,65 @@ begin
     assert_false f1.alive?
   end
 
+  assert('Fiber#transfer goes back to the innermost resumed fiber at the end') do
+    ary = []
+    f = Fiber.new {
+      Fiber.new { ary << 1 }.transfer
+      ary << 2
+      Fiber.yield 3
+      ary << 4
+      5
+    }
+    assert_equal 3, f.resume
+    assert_equal 5, f.resume
+    assert_equal [1, 2, 4], ary
+    assert_false f.alive?
+
+    # not to the one that transferred, which is left as it is
+    ary = []
+    inner = nil
+    outer = Fiber.new {
+      middle = Fiber.new {
+        inner = Fiber.new {
+          Fiber.new { ary << :leaf }.transfer
+          ary << :inner
+        }
+        inner.resume
+        ary << :middle
+      }
+      middle.transfer
+      ary << :outer
+    }
+    outer.resume
+    assert_equal [:leaf, :outer], ary
+    assert_false outer.alive?
+    # here the one that was resumed is gone
+    inner.transfer
+    assert_equal [:leaf, :outer, :inner, :middle], ary
+  end
+
+  assert('Fiber#transfer goes back to the innermost resumed fiber on an exception') do
+    f = Fiber.new {
+      begin
+        Fiber.new { raise "foo" }.transfer
+      rescue => e
+        [e.message, Fiber.yield(1)]
+      end
+    }
+    assert_equal 1, f.resume
+    assert_equal ["foo", 2], f.resume(2)
+  end
+
+  assert('Fiber.yield after a transfer there and back') do
+    f = Fiber.new {
+      Fiber.new { f.transfer(1) }.transfer
+      Fiber.yield 2
+      3
+    }
+    assert_equal 2, f.resume
+    assert_equal 3, f.resume
+  end
+
   assert('CRuby Fiber#transfer test.') do
     ary = []
     f2 = nil
