@@ -451,6 +451,14 @@ assert('Time#hash agrees with equality across timezones') do
   assert_equal utc.hash, local.hash
 end
 
+assert('Time#utc and #localtime of a frozen Time') do
+  assert_raise(FrozenError) { Time.utc(2020).freeze.localtime }
+  assert_raise(FrozenError) { Time.local(2020).freeze.utc }
+  # nothing changes where the zone is the one asked for
+  assert_nothing_raised { Time.utc(2020).freeze.utc }
+  assert_nothing_raised { Time.local(2020).freeze.localtime }
+end
+
 assert('Time#to_s') do
   assert_equal("2003-04-05 06:07:08 UTC", Time.gm(2003,4,5,6,7,8,9).to_s)
 end

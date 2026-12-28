@@ -1384,6 +1384,8 @@ static mrb_value
 time_localtime(mrb_state *mrb, mrb_value self)
 {
   struct mrb_time *tm = time_get_ptr(mrb, self);
+  if (tm->timezone == MRB_TIMEZONE_LOCAL) return self;
+  mrb_check_frozen(mrb, mrb_obj_ptr(self));
   tm->timezone = MRB_TIMEZONE_LOCAL;
   time_update_datetime(mrb, tm, FALSE);
   return self;
@@ -1535,6 +1537,8 @@ static mrb_value
 time_utc(mrb_state *mrb, mrb_value self)
 {
   struct mrb_time *tm = time_get_ptr(mrb, self);
+  if (tm->timezone == MRB_TIMEZONE_UTC) return self;
+  mrb_check_frozen(mrb, mrb_obj_ptr(self));
   tm->timezone = MRB_TIMEZONE_UTC;
   time_update_datetime(mrb, tm, FALSE);
   return self;
