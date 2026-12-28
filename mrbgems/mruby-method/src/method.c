@@ -265,6 +265,37 @@ module_iclass(struct RClass *c, struct RClass *m)
   return NULL;
 }
 
+/* Where a `super` in the method goes on from: the place of its owner among the
+   ancestors of the class the method was taken from, else of the receiver's
+   class. `*start` is set to that class. A class that has been prepended to
+   keeps its methods in its origin. `recv` is undef for an unbound method. */
+static struct RClass*
+method_place(mrb_state *mrb, mrb_value self, mrb_value recv, struct RClass **start)
+{
+  struct RClass *tc = method_extract_owner(mrb, self);
+  mrb_value klass = mrb_iv_get(mrb, self, MRB_SYM(_klass));
+
+  *start = mrb_class_ptr(klass);
+  if (tc->tt == MRB_TT_MODULE) {
+    struct RClass *ic = NULL;
+    if (mrb_undef_p(recv)) {
+      ic = module_iclass(*start, tc);
+    }
+    else {
+      if (mrb_class_p(klass) || mrb_sclass_p(klass)) {
+        ic = module_iclass(*start, tc);
+      }
+      if (!ic || !mrb_obj_is_kind_of(mrb, recv, ic)) {
+        *start = mrb_class(mrb, recv);
+        ic = module_iclass(*start, tc);
+      }
+    }
+    if (ic) tc = ic;
+  }
+  MRB_CLASS_ORIGIN(tc);
+  return tc;
+}
+
 static mrb_value
 mcall(mrb_state *mrb, mrb_value self, mrb_value recv)
 {
@@ -282,15 +313,9 @@ mcall(mrb_state *mrb, mrb_value self, mrb_value recv)
   if (!proc) {
     proc = method_missing_prepare(mrb, &mid, recv, &tc);
   }
-  else if (tc->tt == MRB_TT_MODULE) {
-    /* a `super` in a module method goes on from where the module was
-       found: the class the method was taken from, else the receiver's */
-    mrb_value klass = mrb_iv_get(mrb, self, MRB_SYM(_klass));
-    struct RClass *ic = mrb_class_p(klass) || mrb_sclass_p(klass) ? module_iclass(mrb_class_ptr(klass), tc) : NULL;
-    if (!ic || !mrb_obj_is_kind_of(mrb, recv, ic)) {
-      ic = module_iclass(mrb_class(mrb, recv), tc);
-    }
-    if (ic) tc = ic;
+  else {
+    struct RClass *start;
+    tc = method_place(mrb, self, recv, &start);
   }
   mrb->c->ci->mid = mid;
   mrb->c->ci->u.target_class = tc;
@@ -429,36 +454,30 @@ static mrb_value
 method_super_method(mrb_state *mrb, mrb_value self)
 {
   mrb_value recv = mrb_iv_get(mrb, self, MRB_SYM(_recv));
-  mrb_value klass = mrb_iv_get(mrb, self, MRB_SYM(_klass));
-  mrb_value owner = mrb_iv_get(mrb, self, MRB_SYM(_owner));
   mrb_value name = mrb_iv_get(mrb, self, MRB_SYM(_name));
-  struct RClass *super, *rklass;
+  mrb_bool unbound = mrb_obj_is_instance_of(mrb, self, mrb_class_get_id(mrb, MRB_SYM(UnboundMethod)));
+  struct RClass *klass;
+  struct RClass *super = method_place(mrb, self, unbound ? mrb_undef_value() : recv, &klass)->super;
 
-  if (mrb_type(owner) == MRB_TT_MODULE) {
-    struct RClass *m = mrb_class_ptr(owner);
-    rklass = mrb_class_ptr(klass)->super;
-    while (rklass && rklass->c != m) {
-      rklass = rklass->super;
-    }
-    if (!rklass) return mrb_nil_value();
-    super = rklass->super;
-  }
-  else {
-    super = mrb_class_ptr(owner)->super;
-  }
+  if (!super) return mrb_nil_value();
 
   const struct RProc *proc = method_search_vm(mrb, &super, mrb_symbol(name));
   if (!proc) return mrb_nil_value();
 
-  if (!super) return mrb_nil_value();
-  super = mrb_class_real(super);
+  /* a module can be among the ancestors more than once; the class nearest
+     below tells which place is meant */
+  for (struct RClass *c = klass; c && c != super; c = c->super) {
+    if (c->tt != MRB_TT_ICLASS) klass = c;
+  }
+  if (super->tt == MRB_TT_ICLASS) super = super->c;
+  else klass = super;
 
   struct RObject *me = method_object_alloc(mrb, mrb_obj_class(mrb, self));
   mrb_obj_iv_set(mrb, me, MRB_SYM(_owner), mrb_obj_value(super));
   mrb_obj_iv_set(mrb, me, MRB_SYM(_recv), recv);
   mrb_obj_iv_set(mrb, me, MRB_SYM(_name), name);
   mrb_obj_iv_set(mrb, me, MRB_SYM(_proc), mrb_obj_value((void*)proc));
-  mrb_obj_iv_set(mrb, me, MRB_SYM(_klass), mrb_obj_value(super));
+  mrb_obj_iv_set(mrb, me, MRB_SYM(_klass), mrb_obj_value(klass));
 
   return mrb_obj_value(me);
 }
