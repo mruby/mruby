@@ -117,7 +117,13 @@ class Complex < Numeric
   #
   def <=>(other)
     return nil unless Numeric === other
-    self.to_f <=> other.to_f
+    return nil unless imaginary == 0
+    if Complex === other
+      return nil unless other.imaginary == 0
+      real <=> other.real
+    else
+      real <=> other
+    end
   rescue
     nil
   end

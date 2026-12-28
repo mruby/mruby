@@ -88,6 +88,16 @@ assert 'Complex#==' do
   assert_true  0.0 == Complex(0)
 end
 
+assert 'Complex#<=> compares exact real parts' do
+  begin
+    big = 2 ** 1000
+  rescue RangeError
+    skip 'requires mruby-bigint'
+  end
+  assert_equal(-1, Complex(big, 0) <=> Complex(big + 1, 0))
+  assert_nil Complex(1, 1) <=> Complex(2, 1)
+end
+
 assert 'Complex#eql?' do
   assert_true  Complex(1, 2).eql?(Complex(1, 2))
   assert_false Complex(1, 0).eql?(1)
