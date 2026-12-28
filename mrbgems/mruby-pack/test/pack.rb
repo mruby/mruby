@@ -100,6 +100,37 @@ assert('pack("M")') do
   assert_equal ["あ"], "=E3=81=82=\n".unpack("M")
 end
 
+assert('pack("M") writes any object as its to_s') do
+  assert_equal "12=\n", [12].pack("M")
+  assert_equal "sym=\n", [:sym].pack("M")
+  assert_equal "", [nil].pack("M")
+end
+
+assert('pack takes nil as an empty string') do
+  assert_equal "\0\0\0", [nil].pack("a3")
+  assert_equal "   ", [nil].pack("A3")
+  assert_equal "\0", [nil].pack("Z*")
+  assert_equal "\0\0", [nil].pack("H4")
+  assert_equal "\0\0", [nil].pack("h4")
+  assert_equal "", [nil].pack("B*")
+  assert_equal "", [nil].pack("b*")
+  assert_equal "ab\0\0cd", ["ab", nil, "cd"].pack("a2a2a2")
+  assert_raise(TypeError) { [nil].pack("m") }
+  assert_raise(TypeError) { [nil].pack("u") }
+end
+
+assert('pack calls to_str on an object that is not a string') do
+  obj = Object.new
+  def obj.to_str; "abc"; end
+  assert_equal "ab", [obj].pack("a2")
+  assert_equal "YWJj\n", [obj].pack("m")
+  assert_equal [0xAB, 0xC0], [obj].pack("H*").bytes
+  assert_raise(TypeError) { [1].pack("a") }
+  assert_raise(TypeError) { [:a].pack("a") }
+  def obj.to_str; 1; end
+  assert_raise(TypeError) { [obj].pack("a") }
+end
+
 assert('unpack("M") keeps the input from an = that starts no escape') do
   # decoding stops there, as in CRuby, but the rest is not dropped
   assert_equal ["abcd=zz=41"], "abc=\r\nd=zz=41".unpack("M")
