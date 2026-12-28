@@ -207,6 +207,10 @@ void mrb_keep_backtrace(mrb_state *mrb, mrb_value exc);
 static void
 set_backtrace(mrb_state *mrb, mrb_value exc, mrb_value backtrace)
 {
+  if (mrb_nil_p(backtrace)) {   /* as if it was not raised yet */
+    mrb_exc_ptr(exc)->backtrace = NULL;
+    return;
+  }
   if (!mrb_array_p(backtrace)) {
   type_err:
     mrb_raise(mrb, E_TYPE_ERROR, "backtrace must be Array of String");
