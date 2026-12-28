@@ -5240,6 +5240,25 @@ mrb_mod_eqq(mrb_state *mrb, mrb_value mod)
   return mrb_bool_value(eqq);
 }
 
+static int
+share_svar_i(mrb_state *mrb, mrb_sym mid, mrb_method_t m, void *data)
+{
+  if (MRB_METHOD_PROC_P(m) && !MRB_METHOD_UNDEF_P(m)) {
+    struct RProc *p = (struct RProc*)MRB_METHOD_PROC(m);
+    if (!MRB_PROC_CFUNC_P(p) && !MRB_PROC_ALIAS_P(p)) p->flags |= MRB_PROC_SHARE_SVAR;
+  }
+  return 0;
+}
+
+/* For mrblib. The methods the module has so far take the special variables,
+   `$~` that is, of their caller, as the C functions of CRuby do. */
+static mrb_value
+mrb_mod_share_svar(mrb_state *mrb, mrb_value mod)
+{
+  mrb_mt_foreach(mrb, mrb_class_ptr(mod), share_svar_i, NULL);
+  return mrb_nil_value();
+}
+
 static mrb_value
 mrb_mod_module_function(mrb_state *mrb, mrb_value mod)
 {
@@ -5824,6 +5843,7 @@ static const mrb_mt_entry mod_rom_entries[] = {
   MRB_MT_ENTRY(mrb_mod_public_class_method, MRB_SYM(public_class_method), MRB_ARGS_ANY()),
   MRB_MT_ENTRY(mrb_mod_public_constant, MRB_SYM(public_constant), MRB_ARGS_ANY()),
   MRB_MT_ENTRY(mrb_mod_remove_const,    MRB_SYM(remove_const),     MRB_ARGS_REQ(1) | MRB_MT_PRIVATE),  /* 15.2.2.4.40 */
+  MRB_MT_ENTRY(mrb_mod_share_svar,      MRB_SYM(__share_svar),     MRB_ARGS_NONE() | MRB_MT_PRIVATE),   /* internal */
   MRB_MT_ENTRY(mrb_mod_to_s,            MRB_SYM(to_s),             MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_mod_undef,           MRB_SYM(undef_method),     MRB_ARGS_ANY()),                    /* 15.2.2.4.41 */
 };
