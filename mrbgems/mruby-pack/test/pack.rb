@@ -263,6 +263,12 @@ assert('pack("B0") and pack("H0") consume an argument') do
   end
 end
 
+assert('pack("B/b") uses each source byte low bit') do
+  assert_equal [1], ["a"].pack("b*").unpack("C*")
+  assert_equal [128], ["a"].pack("B*").unpack("C*")
+  assert_equal [5], ["abc"].pack("b*").unpack("C*")
+end
+
 # regression tests
 assert('issue #1') do
   assert_equal "\000\001\000\002", [1, 2].pack("nn")

@@ -141,13 +141,9 @@ static const int le_idx32[4] = {0, 1, 2, 3};    /* little-endian 32-bit: LSB...M
 static const int be_idx64[8] = {7, 6, 5, 4, 3, 2, 1, 0};  /* big-endian 64-bit: MSB...LSB */
 static const int le_idx64[8] = {0, 1, 2, 3, 4, 5, 6, 7};  /* little-endian 64-bit: LSB...MSB */
 /* lookup tables for binary string optimization */
-/* Convert character to bit value (0 or 1) */
+/* Each source byte contributes its low bit, as in CRuby. */
 static inline uint8_t char_to_bit(unsigned char c) {
-  switch (c) {
-    case '0': return 0;
-    case '1': return 1;
-    default: return 0;
-  }
+  return c & 1;
 }
 
 static const char bit_to_char[2] = {'0', '1'};
