@@ -202,6 +202,7 @@ module Enumerable
       args.pop
     end
     if args.empty?
+      raise ArgumentError, "wrong number of arguments (given 0, expected 1..2)" unless block
       flag = true  # no initial argument
       result = nil
     else
