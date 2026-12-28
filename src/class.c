@@ -2047,15 +2047,19 @@ get_args_v(mrb_state *mrb, mrb_args_format format, void** ptr, va_list *ap)
             if (!mrb_hash_key_p(mrb, ksrc, k)) {
               mrb_raisef(mrb, E_ARGUMENT_ERROR, "missing keyword: %n", *kname);
             }
-            *values = mrb_hash_delete_key(mrb, ksrc, k);
+            /* protect before the delete: the protect can run a full GC, and
+               once deleted the value is held by `values` alone */
+            *values = mrb_hash_fetch(mrb, ksrc, k, mrb_nil_value());
             mrb_gc_protect(mrb, *values);
+            mrb_hash_delete_key(mrb, ksrc, k);
           }
 
           for (mrb_int j = kwnum - required; j > 0; j--, kname++, values++) {
             mrb_value k = mrb_symbol_value(*kname);
             if (mrb_hash_key_p(mrb, ksrc, k)) {
-              *values = mrb_hash_delete_key(mrb, ksrc, k);
+              *values = mrb_hash_fetch(mrb, ksrc, k, mrb_nil_value());
               mrb_gc_protect(mrb, *values);
+              mrb_hash_delete_key(mrb, ksrc, k);
             }
             else {
               *values = mrb_undef_value();
