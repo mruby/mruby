@@ -2272,6 +2272,7 @@ include_module_at(mrb_state *mrb, struct RClass *c, struct RClass *ins_pos, stru
   struct RClass *ic;
   struct RClass *m0 = m;
   void *klass_mt = find_origin(c)->mt;
+  mrb_bool prepend = c == ins_pos && (c->flags & MRB_FL_CLASS_IS_PREPENDED);
 
   while (m) {
     struct RClass *p = c->super;
@@ -2286,6 +2287,8 @@ include_module_at(mrb_state *mrb, struct RClass *c, struct RClass *ins_pos, stru
 
     while (p) {
       if (c == p) original_seen = TRUE;
+      /* a module that is included in the class can be prepended to it too */
+      if (prepend && (p->flags & MRB_FL_CLASS_IS_ORIGIN)) break;
       if (p->tt == MRB_TT_ICLASS) {
         if (p->mt == m->mt) {
           if (!superclass_seen && original_seen) {
