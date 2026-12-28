@@ -3030,6 +3030,8 @@ io_get_gets_args(mrb_state *mrb, struct io_gets_args *args)
 {
   mrb_value rs = mrb_nil_value();
   mrb_bool rs_given = FALSE;    /* newline break */
+  mrb_value lim = mrb_nil_value();
+  mrb_bool lim_given = FALSE;
   mrb_int limit = 0;
   mrb_bool limit_given = FALSE; /* no limit */
   mrb_bool paragraph = FALSE;
@@ -3040,20 +3042,22 @@ io_get_gets_args(mrb_state *mrb, struct io_gets_args *args)
   /* ":" makes a Hash also where no keyword is given, which a #gets for each
      line of a file has no use for */
   if (mrb->c->ci->kw) {
-    mrb_get_args(mrb, "|o?i?:", &rs, &rs_given, &limit, &limit_given, &kw);
+    mrb_get_args(mrb, "|o?o?:", &rs, &rs_given, &lim, &lim_given, &kw);
   }
   else {
-    mrb_get_args(mrb, "|o?i?", &rs, &rs_given, &limit, &limit_given);
+    mrb_get_args(mrb, "|o?o?", &rs, &rs_given, &lim, &lim_given);
   }
 
-  if (limit_given == FALSE) {
-    if (rs_given) {
-      if (!mrb_nil_p(rs) && !mrb_string_p(rs)) {
-        limit = mrb_as_int(mrb, rs);
-        limit_given = TRUE;
-        rs_given = FALSE;       /* a limit alone keeps the default separator */
-      }
+  if (lim_given) {
+    if (!mrb_nil_p(lim)) {      /* nil is no limit */
+      limit = mrb_as_int(mrb, lim);
+      limit_given = TRUE;
     }
+  }
+  else if (rs_given && !mrb_nil_p(rs) && !mrb_string_p(rs)) {
+    limit = mrb_as_int(mrb, rs);
+    limit_given = TRUE;
+    rs_given = FALSE;           /* a limit alone keeps the default separator */
   }
   if (rs_given) {
     if (!mrb_nil_p(rs)) {
@@ -3093,6 +3097,39 @@ io_skip_newlines(mrb_state *mrb, struct mrb_io *fptr)
   }
 }
 
+/* Reads the rest of the character that a limit has cut in two at the end of
+   the line. */
+static mrb_value
+io_complete_char(mrb_state *mrb, struct mrb_io *fptr, mrb_value line)
+{
+#ifdef MRB_UTF8_STRING
+  struct mrb_io_buf *buf = fptr->buf;
+  const char *s = RSTRING_PTR(line);
+  const char *e = s + RSTRING_LEN(line);
+  const char *p = e - 1;
+
+  if (fptr->binmode) return line;          /* binary mode reads bytes */
+  while (p > s && e - p < 4 && ((unsigned char)*p & 0xc0) == 0x80) p--;
+
+  const unsigned char c = (unsigned char)*p;
+  const int have = (int)(e - p);
+  const int want = (c < 0xc0) ? 1 : (c < 0xe0) ? 2 : (c < 0xf0) ? 3 : 4;
+  if (have >= want) return line;
+
+  const int rest = want - have;
+  while (buf->len < rest) {
+    if (io_fill_buf_comp(mrb, fptr) == 0) return line;
+  }
+  char ch[4];
+  memcpy(ch, p, have);
+  memcpy(ch+have, buf->mem+buf->start, rest);
+  if (mrb_utf8len(ch, ch+want) == want) {
+    io_buf_cat(mrb, line, buf, rest);
+  }
+#endif
+  return line;
+}
+
 static mrb_value
 io_gets_line(mrb_state *mrb, struct mrb_io *fptr, const struct io_gets_args *args)
 {
@@ -3101,7 +3138,14 @@ io_gets_line(mrb_state *mrb, struct mrb_io *fptr, const struct io_gets_args *arg
   const mrb_bool rs_given = !mrb_nil_p(rs);
   const mrb_bool limit_given = args->limit_given;
   mrb_int limit = args->limit;
-  mrb_bool chomp = args->chomp;
+  const mrb_bool chomp = args->chomp;
+
+  if (limit_given) {
+    if (limit < 0) {
+      mrb_raisef(mrb, E_ARGUMENT_ERROR, "negative length %i given", limit);
+    }
+    if (limit == 0) return mrb_str_new(mrb, NULL, 0);
+  }
 
   io_fill_buf(mrb, fptr);
   if (fptr->eof) return mrb_nil_value();
@@ -3112,10 +3156,6 @@ io_gets_line(mrb_state *mrb, struct mrb_io *fptr, const struct io_gets_args *arg
 
   mrb_value outbuf;
   if (limit_given) {
-    if (limit < 0) {
-      mrb_raisef(mrb, E_ARGUMENT_ERROR, "negative length %i given", limit);
-    }
-    if (limit == 0) return mrb_str_new(mrb, NULL, 0);
     outbuf = mrb_str_new_capa(mrb, limit);
   }
   else {
@@ -3128,9 +3168,13 @@ io_gets_line(mrb_state *mrb, struct mrb_io *fptr, const struct io_gets_args *arg
       mrb_int idx = io_find_index(fptr, RSTRING_PTR(rs), rslen);
       if (idx >= 0) {              /* found */
         mrb_int n = idx+rslen;
-        if (limit_given && limit < n) {
-          n = limit;            /* the separator is not read whole */
-          chomp = FALSE;
+        if (limit_given && limit < n) {  /* the separator is not read whole */
+          const mrb_int len = RSTRING_LEN(outbuf) + n;
+          io_buf_cat(mrb, outbuf, buf, limit);
+          outbuf = io_complete_char(mrb, fptr, outbuf);
+          /* unless its last character was cut */
+          if (RSTRING_LEN(outbuf) < len) return outbuf;
+          return chomp ? io_chomp_rs(mrb, outbuf, rs) : outbuf;
         }
         io_buf_cat(mrb, outbuf, buf, n);
         return chomp ? io_chomp_rs(mrb, outbuf, rs) : outbuf;
@@ -3149,7 +3193,7 @@ io_gets_line(mrb_state *mrb, struct mrb_io *fptr, const struct io_gets_args *arg
     mrb_int avail = buf->len - keep;
     if (limit_given && limit <= avail) {
       io_buf_cat(mrb, outbuf, buf, limit);
-      return outbuf;
+      return io_complete_char(mrb, fptr, outbuf);
     }
     if (limit_given) limit -= avail;
     io_buf_cat(mrb, outbuf, buf, avail);
@@ -3158,7 +3202,7 @@ io_gets_line(mrb_state *mrb, struct mrb_io *fptr, const struct io_gets_args *arg
          seam ends the last line rather than starting a separator. */
       if (limit_given && limit < buf->len) {
         io_buf_cat(mrb, outbuf, buf, limit);
-        return outbuf;
+        return io_complete_char(mrb, fptr, outbuf);
       }
       io_buf_cat_all(mrb, outbuf, buf);
       if (RSTRING_LEN(outbuf) == 0) return mrb_nil_value();
