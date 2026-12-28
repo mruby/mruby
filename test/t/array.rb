@@ -792,6 +792,14 @@ assert("Array#unshift taking shared self") do
   a.unshift(*a1)
   assert_equal(a0 * 2, a)
   assert_equal(a0, a1)
+
+  # the argument shares the buffer and has more elements
+  a = Array.new(32) { _1 }
+  a1 = a.dup
+  a.pop(2)
+  a.unshift(*a1)
+  assert_equal(a0 + a0[0, 30], a)
+  assert_equal(a0, a1)
 end
 
 
