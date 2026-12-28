@@ -2636,12 +2636,17 @@ mrb_hash_rassoc(mrb_state *mrb, mrb_value hash)
 {
   mrb_value value = mrb_get_arg1(mrb);
   struct RHash *h = mrb_hash_ptr(hash);
+  int ai = mrb_gc_arena_save(mrb);
   H_EACH(h, entry) {
     mrb_value stored = entry->key;
-    if (obj_eql(mrb, entry->val, value, h)) {
+    /* eql? may replace the entry's value; return the value it matched. */
+    mrb_value matched = entry->val;
+    mrb_gc_protect(mrb, matched);
+    if (obj_eql(mrb, matched, value, h)) {
       entry_check_vacated(mrb, entry, stored);
-      return mrb_assoc_new(mrb, stored, entry->val);
+      return mrb_assoc_new(mrb, stored, matched);
     }
+    mrb_gc_arena_restore(mrb, ai);
   }
   return mrb_nil_value();
 }

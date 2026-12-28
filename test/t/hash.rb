@@ -1354,6 +1354,30 @@ assert('Hash#assoc, Hash#rassoc') do
   assert_nil(h.rassoc(4))
 end
 
+assert('Hash#rassoc returns the value matched before an eql? callback replaces it') do
+  value_class = Class.new do
+    def initialize(hash, key, replacement)
+      @hash, @key, @replacement = hash, key, replacement
+    end
+    def eql?(other)
+      @hash[@key] = @replacement
+      GC.start
+      true
+    end
+    def ==(other)
+      eql?(other)
+    end
+  end
+
+  h = {}
+  matched = value_class.new(h, :key, :replacement)
+  h[:key] = matched
+  pair = h.rassoc(value_class.new(h, :key, :unused))
+  assert_equal(:key, pair[0])
+  assert_same(matched, pair[1])
+  assert_equal(:replacement, h[:key])
+end
+
 assert('#== receiver should be specified value') do
   [ar_entries, ht_entries].each do |entries|
     h = entries.hash_for
