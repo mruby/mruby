@@ -889,6 +889,10 @@ assert("Set#hash") do
   assert_equal(hash, Set[3, 1, 2].hash)
   assert_not_equal(hash, Set[1, 2, 4].hash)
   assert_not_equal(hash, Set[].hash)
+
+  recursive = Set.new
+  recursive.add(recursive)
+  assert_kind_of Integer, recursive.hash
 end
 
 assert('Set reentrant mutation during #eql? is rejected, not a use-after-free') do

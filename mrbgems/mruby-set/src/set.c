@@ -882,6 +882,10 @@ set_hash_m(mrb_state *mrb, mrb_value self)
   size_t size = kset_size(set);
   hash ^= size * GOLDEN_RATIO_PRIME;
 
+  if (MRB_RECURSIVE_UNARY_P(mrb, MRB_SYM(hash), self)) {
+    return mrb_fixnum_value((mrb_int)hash);
+  }
+
   if (!kset_is_uninitialized(set) && size > 0) {
     /* Process each element - order independent using XOR */
     int ai = mrb_gc_arena_save(mrb);
