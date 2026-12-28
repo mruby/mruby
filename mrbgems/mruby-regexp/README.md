@@ -409,12 +409,21 @@ Every entry is a place this engine answers a pattern differently from CRuby.
 #ifndef MRB_REGEXP_PARSE_DEPTH_LIMIT
 #define MRB_REGEXP_PARSE_DEPTH_LIMIT 4096
 #endif
+
+/* Compiled patterns kept for the next Regexp of the same source (1 or more) */
+#ifndef MRB_REGEXP_CACHE_SIZE
+#define MRB_REGEXP_CACHE_SIZE 32
+#endif
 ```
 
 A limit outside its range fails the build, and so does
 `MRB_REGEXP_RECURSION_LIMIT`, the stack limit's old name. The values are
 `Regexp::STEP_LIMIT`, `Regexp::STACK_LIMIT` and `Regexp::PARSE_DEPTH_LIMIT`;
 CRuby's counterpart to the first two is `Regexp.timeout`.
+
+A regexp literal makes a new `Regexp` each time it is run. Where a pattern of
+the same source and flags is among those compiled last, the `Regexp` takes it
+over instead of compiling it again.
 
 ### The two search limits
 

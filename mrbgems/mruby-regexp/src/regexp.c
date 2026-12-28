@@ -19,10 +19,55 @@
 
 #include <string.h>
 
+/* The patterns compiled last. A regexp literal makes a new Regexp each time it
+   is run, and one made of a source and flags found here takes the pattern over
+   instead of compiling it again. A pattern counts the Regexps it belongs to
+   and its place here (`refs`), and the last of them to go frees it. */
+typedef struct {
+  mrb_regexp_pattern *pat;
+  char *source;
+  mrb_int len;
+  uint32_t hash;
+  uint32_t flags;           /* as given to the compile, which may add to them */
+} re_cached;
+
+#define RE_CACHED_BINARY (1U << 31)  /* in `flags`: of a binary String */
+
+typedef struct {
+  re_cached entry[MRB_REGEXP_CACHE_SIZE];
+  unsigned int next;        /* the entry to replace, the oldest one */
+} re_cache;
+
+static void
+re_pattern_release(mrb_state *mrb, mrb_regexp_pattern *pat)
+{
+  if (pat && --pat->refs == 0) mrb_re_free(mrb, pat);
+}
+
 /* Regexp data type */
 static void regexp_free(mrb_state *mrb, void *ptr) {
-  mrb_re_free(mrb, (mrb_regexp_pattern*)ptr);
+  mrb_regexp_pattern *pat = (mrb_regexp_pattern*)ptr;
+  if (pat && pat->refs == 2 && pat->cached) {
+    /* only the cache is left: keep the program, not what a search needs */
+    mrb_free(mrb, pat->cached_vm);
+    pat->cached_vm = NULL;
+  }
+  re_pattern_release(mrb, pat);
 }
+
+static void
+re_cache_free(mrb_state *mrb, void *ptr)
+{
+  re_cache *cache = (re_cache*)ptr;
+  if (!cache) return;
+  for (int i = 0; i < MRB_REGEXP_CACHE_SIZE; i++) {
+    re_pattern_release(mrb, cache->entry[i].pat);
+    mrb_free(mrb, cache->entry[i].source);
+  }
+  mrb_free(mrb, cache);
+}
+
+static const struct mrb_data_type re_cache_type = { "Regexp cache", re_cache_free };
 
 static mrb_bool re_pattern_binary(mrb_value str);
 
@@ -214,6 +259,73 @@ re_source_flags(mrb_state *mrb, mrb_value pattern, uint32_t flags)
   return flags | RE_FLAG_FIXEDENCODING;
 }
 
+/* The object holding the cache hangs off the `Regexp` class, which may be a
+   superclass of the one `re` is of. */
+static struct RData*
+re_cache_data(mrb_state *mrb, mrb_value re)
+{
+  for (struct RClass *c = mrb_obj_class(mrb, re); c; c = c->super) {
+    mrb_value v = mrb_iv_get(mrb, mrb_obj_value(c), MRB_SYM(__patterns));
+    if (mrb_type(v) == MRB_TT_CDATA) return RDATA(v);
+  }
+  return NULL;
+}
+
+static mrb_regexp_pattern*
+re_cache_get(const struct RData *d, mrb_value source, uint32_t hash, uint32_t flags)
+{
+  if (!d || !d->data) return NULL;
+
+  const re_cache *cache = (const re_cache*)d->data;
+  mrb_int len = RSTRING_LEN(source);
+  for (int i = 0; i < MRB_REGEXP_CACHE_SIZE; i++) {
+    const re_cached *e = &cache->entry[i];
+    if (e->hash == hash && e->pat && e->flags == flags && e->len == len &&
+        memcmp(e->source, RSTRING_PTR(source), len) == 0) {
+      return e->pat;
+    }
+  }
+  return NULL;
+}
+
+/* Nothing here raises: a pattern there is no memory to keep is not kept. */
+static void
+re_cache_put(mrb_state *mrb, struct RData *d, mrb_regexp_pattern *pat,
+             mrb_value source, uint32_t hash, uint32_t flags)
+{
+  if (!d) return;
+
+  mrb_int len = RSTRING_LEN(source);
+  char *copy = (char*)mrb_malloc_simple(mrb, len + 1);
+  if (!copy) return;
+  memcpy(copy, RSTRING_PTR(source), len);
+
+  re_cache *cache = (re_cache*)d->data;
+  if (!cache) {
+    cache = (re_cache*)mrb_malloc_simple(mrb, sizeof(re_cache));
+    if (!cache) {
+      mrb_free(mrb, copy);
+      return;
+    }
+    memset(cache, 0, sizeof(re_cache));
+    d->data = cache;
+  }
+  re_cached *e = &cache->entry[cache->next];
+  cache->next = (cache->next + 1) % MRB_REGEXP_CACHE_SIZE;
+  if (e->pat) {
+    e->pat->cached = FALSE;
+    re_pattern_release(mrb, e->pat);
+    mrb_free(mrb, e->source);
+  }
+  pat->refs++;
+  pat->cached = TRUE;
+  e->pat = pat;
+  e->source = copy;
+  e->len = len;
+  e->hash = hash;
+  e->flags = flags;
+}
+
 /* Compile `pattern` under `flags` into `self` and publish everything a Regexp
    answers from. `Regexp.new` and `dup`/`clone` differ only in where the two
    come from, so they share this and cannot drift apart in what they leave
@@ -239,18 +351,31 @@ re_initialize(mrb_state *mrb, mrb_value self, mrb_value pattern, uint32_t flags)
   mrb_iv_set(mrb, self, MRB_IVSYM(source), pattern);
   mrb_iv_set(mrb, self, MRB_IVSYM(flags), mrb_int_value(mrb, (mrb_int)flags));
 
-  /* Hand the pattern over before the compile starts. mrb_re_compile() raises
-     to report a bad pattern and mrb_realloc() raises to report an allocation
-     it cannot make, and either longjmps past the compiler's frame with
-     nothing left to unwind it; what the object holds, regexp_free() reaches
-     however the compile ends. Until the compile finishes, code_len is zero
-     and re_uninitialized_p() refuses what it holds. */
-  pat = (mrb_regexp_pattern*)mrb_calloc(mrb, 1, sizeof(mrb_regexp_pattern));
-  DATA_TYPE(self) = &regexp_type;
-  DATA_PTR(self) = pat;
+  mrb_bool binary = re_pattern_binary(pattern);
+  struct RData *cache = re_cache_data(mrb, self);
+  uint32_t hash = mrb_str_hash(mrb, pattern);
+  uint32_t cflags = binary ? flags | RE_CACHED_BINARY : flags;
+  pat = re_cache_get(cache, pattern, hash, cflags);
+  if (pat) {
+    pat->refs++;
+    DATA_TYPE(self) = &regexp_type;
+    DATA_PTR(self) = pat;
+  }
+  else {
+    /* Hand the pattern over before the compile starts. mrb_re_compile() raises
+       to report a bad pattern and mrb_realloc() raises to report an allocation
+       it cannot make, and either longjmps past the compiler's frame with
+       nothing left to unwind it; what the object holds, regexp_free() reaches
+       however the compile ends. Until the compile finishes, code_len is zero
+       and re_uninitialized_p() refuses what it holds. */
+    pat = (mrb_regexp_pattern*)mrb_calloc(mrb, 1, sizeof(mrb_regexp_pattern));
+    pat->refs = 1;
+    DATA_TYPE(self) = &regexp_type;
+    DATA_PTR(self) = pat;
 
-  mrb_re_compile(mrb, pat, RSTRING_PTR(pattern), RSTRING_LEN(pattern), flags,
-                 re_pattern_binary(pattern));
+    mrb_re_compile(mrb, pat, RSTRING_PTR(pattern), RSTRING_LEN(pattern), flags, binary);
+    re_cache_put(mrb, cache, pat, pattern, hash, cflags);
+  }
   /* the compile adds what the escapes fixed the encoding to */
   if (pat->flags != flags) {
     mrb_iv_set(mrb, self, MRB_IVSYM(flags), mrb_int_value(mrb, (mrb_int)pat->flags));
@@ -4119,7 +4244,10 @@ mrb_mruby_regexp_gem_init(mrb_state *mrb)
   /* Class methods */
   mrb_define_method(mrb, re, "initialize", regexp_init, MRB_ARGS_ARG(1, 2));
   mrb_define_method(mrb, re, "initialize_copy", regexp_init_copy, MRB_ARGS_REQ(1));
-  /* compile is defined in Ruby (mrblib) as alias for new */
+  mrb_define_alias_id(mrb, mrb_singleton_class_ptr(mrb, mrb_obj_value(re)),
+                      MRB_SYM(compile), MRB_SYM(new));
+  mrb_iv_set(mrb, mrb_obj_value(re), MRB_SYM(__patterns),
+             mrb_obj_value(mrb_data_object_alloc(mrb, NULL, NULL, &re_cache_type)));
   mrb_define_class_method(mrb, re, "escape", regexp_escape, MRB_ARGS_REQ(1));
   mrb_define_class_method(mrb, re, "quote", regexp_escape, MRB_ARGS_REQ(1));
   mrb_define_class_method(mrb, re, "last_match", regexp_s_last_match, MRB_ARGS_OPT(1));
