@@ -459,6 +459,12 @@ assert('Time#utc and #localtime of a frozen Time') do
   assert_nothing_raised { Time.local(2020).freeze.localtime }
 end
 
+assert('Time#initialize and #initialize_copy of a frozen Time') do
+  t = Time.at(0).freeze
+  assert_raise(FrozenError) { t.__send__(:initialize, 2020) }
+  assert_raise(FrozenError) { t.__send__(:initialize_copy, Time.at(1)) }
+end
+
 assert('Time#to_s') do
   assert_equal("2003-04-05 06:07:08 UTC", Time.gm(2003,4,5,6,7,8,9).to_s)
 end

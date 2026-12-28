@@ -1320,6 +1320,7 @@ time_init(mrb_state *mrb, mrb_value self)
 
   mrb_int n = mrb_get_args(mrb, "|iiiiioo", /* year, month, day, hour, minute, second, microsecond (all optional) */
                            &ayear, &amonth, &aday, &ahour, &amin, &asec, &ausec);
+  mrb_check_frozen(mrb, mrb_obj_ptr(self));
   struct mrb_time *tm;
 
   if (n == 0) { /* Time.new (no arguments) */
@@ -1355,6 +1356,7 @@ time_init_copy(mrb_state *mrb, mrb_value copy)
   if (!mrb_obj_is_instance_of(mrb, src, mrb_obj_class(mrb, copy))) {
     mrb_raise(mrb, E_TYPE_ERROR, "wrong argument class");
   }
+  mrb_check_frozen(mrb, mrb_obj_ptr(copy));
   struct mrb_time *t1 = (struct mrb_time*)DATA_PTR(copy);
   struct mrb_time *t2 = (struct mrb_time*)DATA_PTR(src);
 
