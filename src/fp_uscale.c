@@ -624,6 +624,81 @@ emit_fixed(char *s, const char *digs, int nd, int exp, int prec, int alt_form)
   return s;
 }
 
+/* ======== exact decimal conversion ======== */
+
+#define BIG_LIMBS 33            /* 2**1024 takes 1025 bits */
+
+struct big {
+  int n;                        /* limbs in use; the top one is not 0 */
+  uint32_t w[BIG_LIMBS];        /* least significant first */
+};
+
+/* b = b * mul + add */
+static void
+big_muladd(struct big *b, uint32_t mul, uint32_t add)
+{
+  uint64_t c = add;
+
+  for (int i = 0; i < b->n; i++) {
+    c += (uint64_t)b->w[i] * mul;
+    b->w[i] = (uint32_t)c;
+    c >>= 32;
+  }
+  if (c) {
+    mrb_assert(b->n < BIG_LIMBS);
+    b->w[b->n++] = (uint32_t)c;
+  }
+}
+
+static void
+big_set(struct big *b, uint64_t v)
+{
+  b->n = 0;
+  if (v) b->w[b->n++] = (uint32_t)v;
+  if (v >> 32) b->w[b->n++] = (uint32_t)(v >> 32);
+}
+
+static void
+big_shl(struct big *b, int k)
+{
+  for (; k >= 31; k -= 31) big_muladd(b, (uint32_t)1 << 31, 0);
+  big_muladd(b, (uint32_t)1 << k, 0);
+}
+
+/* Write the integer m * 2**e in decimal; e is not negative. */
+static char*
+emit_big_int(char *s, uint64_t m, int e)
+{
+  struct big b;
+  uint32_t part[35];            /* nine digits each: 309 for DBL_MAX */
+  int n = 0;
+
+  big_set(&b, m);
+  big_shl(&b, e);
+  while (b.n > 0) {
+    uint64_t r = 0;
+    for (int i = b.n - 1; i >= 0; i--) {
+      r = (r << 32) | b.w[i];
+      b.w[i] = (uint32_t)(r / 1000000000);
+      r %= 1000000000;
+    }
+    while (b.n > 0 && b.w[b.n-1] == 0) b.n--;
+    part[n++] = (uint32_t)r;
+  }
+  int nd = count_digits(part[--n]);
+  format_base10(s, nd, part[n]);
+  s += nd;
+  while (n > 0) {
+    uint32_t v = part[--n];
+    for (int i = 8; i >= 0; i--) {
+      s[i] = (char)('0' + v % 10);
+      v /= 10;
+    }
+    s += 9;
+  }
+  return s;
+}
+
 /* ======== mrb_format_float ======== */
 
 #ifdef MRB_USE_FLOAT32
@@ -867,6 +942,15 @@ mrb_format_float(mrb_float f, char *buf, size_t buf_size, char fmt, int prec, ch
               }
               goto done;
             }
+          }
+          else if (e >= -11) {
+            /* an integer from 2**53 up; the low 11 bits of m are 0 */
+            s = emit_big_int(s, m >> 11, e + 11);
+            if (prec > 0 || alt_form) {
+              *s++ = '.';
+              for (i = 0; i < prec; i++) *s++ = '0';
+            }
+            goto done;
           }
           if (exp_est + prec <= 17) {
             /* Direct uscale: compute round(f * 10^prec) */

@@ -231,7 +231,10 @@ assert("sprintf %g/%G/%f magnitude buffer sizing") do
   assert_equal "0.000000", "%f" % 0.0
   assert_equal "0.500000", "%f" % 0.5
   assert_equal "1.000000", "%f" % 1.0
+  assert_equal "9223372036854775808.000000", "%f" % (2.0 ** 63)
   unless 1e39.infinite?
+    assert_equal "99999999999999991611392", "%.0f" % 1e23
+    assert_equal "1234567890123456708408451792896.00", "%.2f" % 1.2345678901234567e30
     assert_equal "1e+308", "%g" % 1e308
     assert_equal "1E+308", "%G" % 1e308
     assert_equal "1e+308", "%.10g" % 1e308
