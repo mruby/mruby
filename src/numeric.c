@@ -239,6 +239,30 @@ mrb_int_float_cmp(mrb_int x, mrb_float y)
  * Handles negative exponents by returning a Float if MRB_NO_FLOAT is not defined,
  * or raising RangeError if it is.
  */
+#if defined(MRB_USE_BIGINT) && !defined(MRB_NO_FLOAT)
+static mrb_float int_fdiv_int(mrb_state *mrb, mrb_value x, mrb_value y);
+
+/* x to a negative power where x or y is a big Integer */
+static mrb_float
+bint_pow_negative(mrb_state *mrb, mrb_value x, mrb_value y)
+{
+  if (mrb_integer_p(x)) {
+    mrb_int base = mrb_integer(x);
+    if (base == 0) mrb_raise(mrb, E_ZERODIV_ERROR, "divided by 0");
+    if (base == 1) return 1.0;
+    if (base == -1) {
+      return mrb_integer(mrb_bint_and(mrb, y, mrb_fixnum_value(1))) ? -1.0 : 1.0;
+    }
+    return 0.0;                 /* 2 to it is too small for a Float already */
+  }
+  if (mrb_integer_p(y) && mrb_integer(y) == -1) {
+    /* x may be too large for a Float when its reciprocal is not too small */
+    return int_fdiv_int(mrb, mrb_fixnum_value(1), x);
+  }
+  return pow(mrb_bint_as_float(mrb, x), mrb_as_float(mrb, y));
+}
+#endif
+
 mrb_value
 mrb_int_pow(mrb_state *mrb, mrb_value x, mrb_value y)
 {
@@ -248,6 +272,12 @@ mrb_int_pow(mrb_state *mrb, mrb_value x, mrb_value y)
   }
 #endif
 #ifdef MRB_USE_BIGINT
+#ifndef MRB_NO_FLOAT
+  if (mrb_bigint_p(y) ? mrb_bint_sign(mrb, y) < 0
+                      : mrb_bigint_p(x) && mrb_integer_p(y) && mrb_integer(y) < 0) {
+    return mrb_float_value(mrb, bint_pow_negative(mrb, x, y));
+  }
+#endif
   if (mrb_bigint_p(x)) {
 #ifndef MRB_NO_FLOAT
     if (mrb_float_p(y)) {
@@ -277,6 +307,9 @@ mrb_int_pow(mrb_state *mrb, mrb_value x, mrb_value y)
   }
   if (exp < 0) {
 #ifndef MRB_NO_FLOAT
+    if (base == 0) {
+      mrb_raise(mrb, E_ZERODIV_ERROR, "divided by 0");
+    }
     return mrb_float_value(mrb, pow((double)base, (double)exp));
 #else
     mrb_int_overflow(mrb, "negative power");
@@ -473,6 +506,79 @@ int_idiv(mrb_state *mrb, mrb_value x)
 }
 
 #ifndef MRB_NO_FLOAT
+/* Double a remainder below d, returning the next bit of the quotient without
+   overflowing mrb_uint. */
+static int
+int_fdiv_bit(mrb_uint *r, mrb_uint d)
+{
+  if (*r >= d - *r) {
+    *r -= d - *r;
+    return 1;
+  }
+  *r <<= 1;
+  return 0;
+}
+
+/* Correctly rounded a / b for two inline Integers. Converting each operand to
+   Float first can round them in opposite directions before the division. */
+static mrb_float
+int_fdiv_ii(mrb_int a, mrb_int b)
+{
+  if (a == 0 || b == 0) {
+    return mrb_div_float((mrb_float)a, (mrb_float)b);
+  }
+
+  mrb_bool neg = (a < 0) != (b < 0);
+  mrb_uint x = a < 0 ? (mrb_uint)0 - (mrb_uint)a : (mrb_uint)a;
+  mrb_uint y = b < 0 ? (mrb_uint)0 - (mrb_uint)b : (mrb_uint)b;
+  mrb_uint d, r;
+  int e;
+
+  if ((uint64_t)(x | y) >> MRB_FLT_MANT_DIG == 0) {
+    /* both are exact as a Float, so the division rounds only once */
+    return mrb_div_float((mrb_float)a, (mrb_float)b);
+  }
+
+  if (x >= y) {
+    int xb = 0, yb = 0;
+    for (mrb_uint u = x; u; u >>= 1) xb++;
+    for (mrb_uint u = y; u; u >>= 1) yb++;
+    e = xb - yb;
+    if (y > (mrb_uint)~(mrb_uint)0 >> e || (d = y << e) > x) {
+      e--;
+      d = y << e;
+    }
+    r = x - d;
+  }
+  else {
+    d = y;
+    r = x;
+    e = 0;
+    do {
+      e--;
+    } while (!int_fdiv_bit(&r, d));
+  }
+
+  uint64_t m = 1;
+  for (int i = 1; i < MRB_FLT_MANT_DIG; i++) {
+    m = (m << 1) | (uint64_t)int_fdiv_bit(&r, d);
+  }
+  int guard = int_fdiv_bit(&r, d);
+  if (guard && (r != 0 || (m & 1))) {
+    m++;
+    if (m == (UINT64_C(1) << MRB_FLT_MANT_DIG)) {
+      m >>= 1;
+      e++;
+    }
+  }
+#ifdef MRB_USE_FLOAT32
+  mrb_float q = ldexpf((float)m, e - (MRB_FLT_MANT_DIG - 1));
+#else
+  mrb_float q = ldexp((double)m, e - (MRB_FLT_MANT_DIG - 1));
+#endif
+  return neg ? -q : q;
+}
+
 #ifdef MRB_USE_BIGINT
 /* The number of bits in the magnitude of the Integer x. */
 static mrb_int
@@ -580,6 +686,9 @@ int_fdiv(mrb_state *mrb, mrb_value x)
 {
   mrb_value other = mrb_get_arg1(mrb);
   NUM_COERCE(mrb, x, other, MRB_SYM(fdiv));
+  if (mrb_integer_p(x) && mrb_integer_p(other)) {
+    return mrb_float_value(mrb, int_fdiv_ii(mrb_integer(x), mrb_integer(other)));
+  }
   mrb_float y = mrb_as_float(mrb, other);
 
 #ifdef MRB_USE_BIGINT
@@ -1219,8 +1328,7 @@ flo_rounding(mrb_state *mrb, mrb_value num, double (*func)(double),
       return ndigits > 0 ? mrb_float_value(mrb, f) : mrb_fixnum_value(0);
     }
     if (ndigits > 0) {
-      if (ndigits > fprec) return num;
-      mrb_check_num_exact(mrb, f);
+      if (ndigits > fprec || !isfinite(f)) return num;
       if (flo_no_digits_p(f, ndigits)) return num;
       /* scale in double: a float32 product can round up to the next
          integer, and floor would then exceed the receiver */
@@ -1835,8 +1943,14 @@ int_rev(mrb_state *mrb, mrb_value num)
   return mrb_int_value(mrb, ~val);
 }
 
+#ifdef MRB_USE_BIGINT
+#define bit_integer_p(v) (mrb_integer_p(v) || mrb_bigint_p(v))
+#else
+#define bit_integer_p(v) mrb_integer_p(v)
+#endif
+
 #define bit_op(x,y,op1,op2) do {\
-  if (!mrb_integer_p(y)) mrb_int_noconv(mrb, y);\
+  if (!bit_integer_p(y)) mrb_int_noconv(mrb, y);\
   return mrb_int_value(mrb, (mrb_integer(x) op2 mrb_integer(y)));\
 } while(0)
 
@@ -1853,6 +1967,7 @@ int_and(mrb_state *mrb, mrb_value x)
 {
   mrb_value y = mrb_get_arg1(mrb);
 
+  if (!bit_integer_p(y)) mrb_int_noconv(mrb, y);
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(x)) {
     return mrb_bint_and(mrb, x, y);
@@ -1877,6 +1992,7 @@ int_or(mrb_state *mrb, mrb_value x)
 {
   mrb_value y = mrb_get_arg1(mrb);
 
+  if (!bit_integer_p(y)) mrb_int_noconv(mrb, y);
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(x)) {
     return mrb_bint_or(mrb, x, y);
@@ -1901,6 +2017,7 @@ int_xor(mrb_state *mrb, mrb_value x)
 {
   mrb_value y = mrb_get_arg1(mrb);
 
+  if (!bit_integer_p(y)) mrb_int_noconv(mrb, y);
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(x)) {
     return mrb_bint_xor(mrb, x, y);
@@ -3031,7 +3148,7 @@ num_finite_p(mrb_state *mrb, mrb_value self)
 static mrb_value
 num_infinite_p(mrb_state *mrb, mrb_value self)
 {
-  return mrb_false_value();
+  return mrb_nil_value();
 }
 
 #ifndef MRB_NO_FLOAT

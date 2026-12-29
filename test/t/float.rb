@@ -592,6 +592,14 @@ assert('Float comparison redefined on Float itself reaches the redefinition') do
   assert_true a >= b
 end
 
+assert('Float#floor, #ceil and #truncate keep non-finite values with positive ndigits') do
+  [Float::INFINITY, -Float::INFINITY, Float::NAN].each do |f|
+    assert_same f, f.floor(1)
+    assert_same f, f.ceil(1)
+    assert_same f, f.truncate(1)
+  end
+end
+
 assert('Float#round, #floor, #ceil, #truncate keep a value with no more digits') do
   # scaling these up falls just short of an integer
   assert_equal(4.35, 4.35.floor(2))

@@ -35,6 +35,51 @@ assert('Integer#*', '15.2.8.3.3') do
   assert_raise(TypeError){ 1*nil }
 end
 
+assert('Integer#** of zero to a negative power') do
+  skip unless Object.const_defined?(:Float)
+  assert_raise(ZeroDivisionError) { 0 ** -1 }
+end
+
+assert('Integer#** of a big Integer to a negative power') do
+  skip unless Object.const_defined?(:Float)
+  shift = 100
+  big = begin
+    1 << shift
+  rescue RangeError
+    skip "requires mruby-bigint"
+  end
+  assert_equal 2.0 ** -100, big ** -1
+end
+
+assert('Integer#** to a negative big Integer') do
+  skip unless Object.const_defined?(:Float)
+  shift = 100
+  big = begin
+    1 << shift
+  rescue RangeError
+    skip "requires mruby-bigint"
+  end
+  assert_raise(ZeroDivisionError) { 0 ** -big }
+  assert_equal 0.0, 2 ** -big
+  assert_equal 0.0, big ** -big
+  assert_equal 1.0, 1 ** -big
+  assert_equal 1.0, (-1) ** -big
+  assert_equal(-1.0, (-1) ** -(big + 1))
+end
+
+assert('Integer#** of a big Integer past the range of Float to -1') do
+  skip unless Object.const_defined?(:Float)
+  shift = 1e39.infinite? ? 128 : 1024
+  big = begin
+    1 << shift
+  rescue RangeError
+    skip "requires mruby-bigint"
+  end
+  # half of 2 ** -(shift - 1), which is still a Float
+  assert_equal 0.5 * 2.0 ** (1 - shift), big ** -1
+  assert_true big ** -1 > 0
+end
+
 assert('Integer#/', '15.2.8.3.4') do
   a = 2/1
   assert_equal 2, a
@@ -67,6 +112,17 @@ if Object.const_defined?(:Float)
     assert_equal(-inf, 3.fdiv(-0.0))
     assert_true 0.fdiv(0).nan?
   end
+end
+
+assert('Integer#fdiv rounds once') do
+  skip unless Object.const_defined?(:Float)
+  # not written as literals, which not every mrb_int holds
+  x, y = begin
+    ["3704010261027798901".to_i, "4628239782443872510".to_i]
+  rescue RangeError
+    skip "no Integer here is wide enough"
+  end
+  assert_equal 0.8003064739813355, x.fdiv(y)
 end
 
 assert('Integer#%', '15.2.8.3.5') do
@@ -304,6 +360,22 @@ assert('Integer#^', '15.2.8.3.11') do
   # ^ 0011 (3)
   # = 0110 (6)
   assert_equal 6, 5 ^ 3
+end
+
+assert('big Integer bitwise ops reject non-Integer operands') do
+  shift = 100
+  big = begin
+    1 << shift
+  rescue RangeError
+    skip "requires mruby-bigint"
+  end
+  assert_raise(TypeError) { big & :sym }
+  if Object.const_defined?(:Float)
+    assert_raise(TypeError) { big & 1.5 }
+    assert_raise(TypeError) { big | 1.5 }
+    assert_raise(TypeError) { big ^ 1.5 }
+  end
+  assert_raise(TypeError) { big & Rational(1, 2) } if Object.const_defined?(:Rational)
 end
 
 assert('Integer bitwise ops reject non-Integer operands') do
