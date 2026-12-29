@@ -1011,10 +1011,20 @@ time_minus(mrb_state *mrb, mrb_value self)
 
   if (tm2) {
 #ifndef MRB_NO_FLOAT
-    mrb_float f;
-    f = (mrb_float)(tm->sec - tm2->sec)
-      + (mrb_float)(tm->nsec - tm2->nsec) / 1.0e9;
-    return mrb_float_value(mrb, f);
+    /* Subtract the earlier from the later as Integers: a Float may not hold
+       the seconds, and is precise only near zero. The unsigned difference
+       fits whatever the two are. */
+    mrb_bool neg = tm->sec < tm2->sec || (tm->sec == tm2->sec && tm->nsec < tm2->nsec);
+    struct mrb_time *later = neg ? tm2 : tm;
+    struct mrb_time *earlier = neg ? tm : tm2;
+    uint64_t sec = (uint64_t)later->sec - (uint64_t)earlier->sec;
+    time_t nsec = later->nsec;
+    if (nsec < earlier->nsec) {
+      sec--;
+      nsec += NSECS_PER_SEC;
+    }
+    double f = (double)sec + (double)(nsec - earlier->nsec) / 1.0e9;
+    return mrb_float_value(mrb, (mrb_float)(neg ? -f : f));
 #else
     mrb_int f = tm->sec - tm2->sec;
     if (tm->nsec < tm2->nsec) f--;
@@ -1312,6 +1322,7 @@ time_init(mrb_state *mrb, mrb_value self)
 
   mrb_int n = mrb_get_args(mrb, "|iiiiioo", /* year, month, day, hour, minute, second, microsecond (all optional) */
                            &ayear, &amonth, &aday, &ahour, &amin, &asec, &ausec);
+  mrb_check_frozen(mrb, mrb_obj_ptr(self));
   struct mrb_time *tm;
 
   if (n == 0) { /* Time.new (no arguments) */
@@ -1347,6 +1358,7 @@ time_init_copy(mrb_state *mrb, mrb_value copy)
   if (!mrb_obj_is_instance_of(mrb, src, mrb_obj_class(mrb, copy))) {
     mrb_raise(mrb, E_TYPE_ERROR, "wrong argument class");
   }
+  mrb_check_frozen(mrb, mrb_obj_ptr(copy));
   struct mrb_time *t1 = (struct mrb_time*)DATA_PTR(copy);
   struct mrb_time *t2 = (struct mrb_time*)DATA_PTR(src);
 
@@ -1376,6 +1388,8 @@ static mrb_value
 time_localtime(mrb_state *mrb, mrb_value self)
 {
   struct mrb_time *tm = time_get_ptr(mrb, self);
+  if (tm->timezone == MRB_TIMEZONE_LOCAL) return self;
+  mrb_check_frozen(mrb, mrb_obj_ptr(self));
   tm->timezone = MRB_TIMEZONE_LOCAL;
   time_update_datetime(mrb, tm, FALSE);
   return self;
@@ -1451,6 +1465,9 @@ static mrb_value
 time_to_f(mrb_state *mrb, mrb_value self)
 {
   struct mrb_time *tm = time_get_ptr(mrb, self);
+  if (tm->sec < 0 && tm->nsec > 0) {
+    return mrb_float_value(mrb, (mrb_float)(tm->sec + 1) - (mrb_float)(NSECS_PER_SEC - tm->nsec)/1.0e9);
+  }
   return mrb_float_value(mrb, (mrb_float)tm->sec + (mrb_float)tm->nsec/1.0e9);
 }
 #endif
@@ -1524,6 +1541,8 @@ static mrb_value
 time_utc(mrb_state *mrb, mrb_value self)
 {
   struct mrb_time *tm = time_get_ptr(mrb, self);
+  if (tm->timezone == MRB_TIMEZONE_UTC) return self;
+  mrb_check_frozen(mrb, mrb_obj_ptr(self));
   tm->timezone = MRB_TIMEZONE_UTC;
   time_update_datetime(mrb, tm, FALSE);
   return self;
@@ -1629,7 +1648,6 @@ time_hash(mrb_state *mrb, mrb_value self)
   struct mrb_time *tm = time_get_ptr(mrb, self);
   uint32_t hash = mrb_byte_hash((uint8_t*)&tm->sec, sizeof(time_t));
   hash = mrb_byte_hash_step((uint8_t*)&tm->nsec, sizeof(time_t), hash);
-  hash = mrb_byte_hash_step((uint8_t*)&tm->timezone, sizeof(tm->timezone), hash);
   return mrb_int_value(mrb, hash);
 }
 

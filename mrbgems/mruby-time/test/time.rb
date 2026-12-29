@@ -188,6 +188,11 @@ assert('Time#-', '15.2.19.7.2') do
   assert_equal("Sun Mar 13 07:05:40 2011", t2.utc.asctime)
 
   skip unless Object.const_defined?(:Float)
+  assert_equal(-0.000001, Time.at(1, 999999) - Time.at(2))
+  assert_equal(0.000001, Time.at(2) - Time.at(1, 999999))
+  assert_equal(-1.5, Time.at(1) - Time.at(2, 500000))
+  # more seconds than a 32 bit Float tells apart
+  assert_equal(1.0, Time.at(1700000001) - Time.at(1700000000))
   assert_raise(FloatDomainError) { Time.at(0) - Float::NAN }
   assert_raise(FloatDomainError) { Time.at(0) - Float::INFINITY }
   assert_raise(FloatDomainError) { Time.at(0) - -Float::INFINITY }
@@ -297,6 +302,16 @@ end
 assert('Time#to_f', '15.2.19.7.24') do
   skip unless Object.const_defined?(:Float)
   assert_operator(2.0, :eql?, Time.at(2).to_f)
+end
+
+assert('Time#to_f before the epoch') do
+  skip unless Object.const_defined?(:Float)
+  t = begin
+    Time.at(0, -1)
+  rescue RangeError, ArgumentError
+    skip "no Time before the epoch here"
+  end
+  assert_operator(-1.0e-6, :eql?, t.to_f)
 end
 
 assert('Time#to_i', '15.2.19.7.25') do
@@ -441,6 +456,27 @@ assert('Time#zone', '15.2.19.7.33') do
 end
 
 # Not ISO specified
+
+assert('Time#hash agrees with equality across timezones') do
+  utc = Time.at(0).utc
+  local = Time.at(0).localtime
+  assert_equal utc, local
+  assert_equal utc.hash, local.hash
+end
+
+assert('Time#utc and #localtime of a frozen Time') do
+  assert_raise(FrozenError) { Time.utc(2020).freeze.localtime }
+  assert_raise(FrozenError) { Time.local(2020).freeze.utc }
+  # nothing changes where the zone is the one asked for
+  assert_nothing_raised { Time.utc(2020).freeze.utc }
+  assert_nothing_raised { Time.local(2020).freeze.localtime }
+end
+
+assert('Time#initialize and #initialize_copy of a frozen Time') do
+  t = Time.at(0).freeze
+  assert_raise(FrozenError) { t.__send__(:initialize, 2020) }
+  assert_raise(FrozenError) { t.__send__(:initialize_copy, Time.at(1)) }
+end
 
 assert('Time#to_s') do
   assert_equal("2003-04-05 06:07:08 UTC", Time.gm(2003,4,5,6,7,8,9).to_s)
