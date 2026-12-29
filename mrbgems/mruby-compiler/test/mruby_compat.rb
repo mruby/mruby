@@ -283,6 +283,7 @@ assert('literal and symbol deduplication past the index threshold') do
   if float
     assert_equal ["", "", 0.0, -0.0, 0.0, -0.0], misc[0, 6]
     # 0.0 and -0.0 are distinct pool entries
+    assert_equal "0.0", misc[2].to_s
     assert_equal "-0.0", misc[3].to_s
     assert_equal "0.0", misc[4].to_s
     assert_equal "-0.0", misc[5].to_s
