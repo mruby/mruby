@@ -207,6 +207,14 @@ void mrb_keep_backtrace(mrb_state *mrb, mrb_value exc);
 static void
 set_backtrace(mrb_state *mrb, mrb_value exc, mrb_value backtrace)
 {
+  if (mrb_nil_p(backtrace)) {   /* as if it was not raised yet */
+    mrb_exc_ptr(exc)->backtrace = NULL;
+    /* the strings that Exception#backtrace unpacked from the old one */
+    if (mrb_obj_iv_defined(mrb, mrb_obj_ptr(exc), MRB_SYM(__backtrace__))) {
+      mrb_obj_iv_set_force(mrb, mrb_obj_ptr(exc), MRB_SYM(__backtrace__), mrb_nil_value());
+    }
+    return;
+  }
   if (!mrb_array_p(backtrace)) {
   type_err:
     mrb_raise(mrb, E_TYPE_ERROR, "backtrace must be Array of String");

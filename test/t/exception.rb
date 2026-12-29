@@ -87,6 +87,42 @@ assert('Exception#==') do
   assert_false e == f
 end
 
+assert('Exception#set_backtrace with nil') do
+  e = RuntimeError.new('a')
+  e.set_backtrace(RuntimeError.new('b').backtrace)
+  assert_nil e.backtrace
+
+  # takes a backtrace away, and raise records a new one
+  e.set_backtrace(['x:1'])
+  assert_nil e.set_backtrace(nil)
+  assert_nil e.backtrace
+  begin
+    raise e
+  rescue => e
+  end
+  assert_kind_of Array, e.backtrace
+  assert_not_include e.backtrace, 'x:1'
+end
+
+assert('Exception#set_backtrace with nil after the backtrace was read') do
+  e = RuntimeError.new('a')
+  begin
+    raise e
+  rescue => e
+  end
+  # what was read is kept, and must not come back
+  e.backtrace << 'x:1'
+
+  e.set_backtrace(nil)
+  assert_nil e.backtrace
+  begin
+    raise e
+  rescue => e
+  end
+  assert_kind_of Array, e.backtrace
+  assert_not_include e.backtrace, 'x:1'
+end
+
 assert('Exception 1') do
 r=begin
     1+1
