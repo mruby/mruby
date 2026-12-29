@@ -275,12 +275,12 @@ module_iclass(struct RClass *c, struct RClass *m)
   return NULL;
 }
 
-/* Where a `super` in the method goes on from: the place that `super_method`
-   found it in if that is among the ancestors of the receiver, else the first
-   place of its owner among the ancestors of the class the method was taken
-   from, else of the receiver's class. `*start` is set to that class. A class
-   that has been prepended to keeps its methods in its origin. `recv` is undef
-   for an unbound method. */
+/* Where a `super` in the method goes on from. For a module that is the place
+   `super_method` found it in, else the first one among the ancestors of the
+   class the method was taken from. If the receiver does not have that place
+   among its ancestors, it is the first one there. `*start` is set to the class
+   whose ancestors were searched. A class that has been prepended to keeps its
+   methods in its origin. `recv` is undef for an unbound method. */
 static struct RClass*
 method_place(mrb_state *mrb, mrb_value self, mrb_value recv, struct RClass **start)
 {
@@ -289,26 +289,15 @@ method_place(mrb_state *mrb, mrb_value self, mrb_value recv, struct RClass **sta
 
   *start = mrb_class_ptr(klass);
   if (tc->tt == MRB_TT_MODULE) {
-    struct RClass *ic = NULL;
+    struct RClass *ancestors = mrb_undef_p(recv) ? *start : mrb_class(mrb, recv);
     mrb_value place = mrb_iv_get(mrb, self, MRB_SYM(_place));
-    if (!mrb_nil_p(place)) {
-      ic = mrb_undef_p(recv) ? *start : mrb_class(mrb, recv);
-      while (ic && ic != mrb_class_ptr(place)) ic = ic->super;
-    }
-    if (ic) {
-      /* the place is still there */
-    }
-    else if (mrb_undef_p(recv)) {
-      ic = module_iclass(*start, tc);
-    }
-    else {
-      if (mrb_class_p(klass) || mrb_sclass_p(klass)) {
-        ic = module_iclass(*start, tc);
-      }
-      if (!ic || !mrb_obj_is_kind_of(mrb, recv, ic)) {
-        *start = mrb_class(mrb, recv);
-        ic = module_iclass(*start, tc);
-      }
+    struct RClass *ic = mrb_nil_p(place) ? module_iclass(*start, tc) : mrb_class_ptr(place);
+    struct RClass *c = ancestors;
+
+    while (c && c != ic) c = c->super;
+    if (!c) {
+      *start = ancestors;
+      ic = module_iclass(ancestors, tc);
     }
     if (ic) tc = ic;
   }

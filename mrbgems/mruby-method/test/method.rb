@@ -601,6 +601,25 @@ assert 'Method#super_method with a module that one class has twice' do
   assert_nil umeth
 end
 
+assert 'Method of a module bound to an object of an unrelated class' do
+  root = Class.new { def foo; [:root]; end }
+  left = Class.new(root) { def foo; [:left] + super; end }
+  right = Class.new(root) { def foo; [:right] + super; end }
+  m = Module.new { def foo; [:m] + super; end }
+  source = Class.new(left) {
+    include m
+    def foo; [:source] + super; end
+  }
+  o = Class.new(right) { include m }.new
+
+  meth = source.new.method(:foo).super_method
+  assert_equal [:m, :left, :root], meth.call
+  assert_equal [:m, :right, :root], meth.unbind.bind(o).call
+  assert_equal right, meth.unbind.bind(o).super_method.owner
+  assert_equal [:m, :right, :root], source.instance_method(:foo).super_method.bind_call(o)
+  assert_equal [:m, :right, :root], Class.new(left) { include m }.instance_method(:foo).bind_call(o)
+end
+
 assert 'UnboundMethod#bind' do
   m = Module.new{ def meth() :meth end }.instance_method(:meth)
   assert_raise(ArgumentError) { m.bind }
