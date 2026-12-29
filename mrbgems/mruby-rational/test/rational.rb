@@ -79,6 +79,16 @@ assert 'Rational#to_f' do
   assert_float(6.666666666666667, Rational(20, 3).to_f)
 end
 
+assert 'Rational#to_f with bigint numerator and denominator' do
+  skip 'no Float in this build' unless RATIONAL_FLOAT
+  begin
+    big = 10 ** 400
+  rescue RangeError
+    skip 'requires mruby-bigint'
+  end
+  assert_equal(1.0, Rational(big + 1, big + 3).to_f)
+end
+
 assert 'Float#to_r and Rational(Float) for a float below 2**-10' do
   skip 'no Float in this build' unless RATIONAL_FLOAT
   # The denominator of 2**-64 is wider than any mrb_int, so a build without
@@ -133,8 +143,43 @@ assert 'Rational#to_i' do
   assert_equal(-15, Rational(-30, 2).to_i)
 end
 
+assert 'Rational#to_i truncates a negative bigint rational toward zero' do
+  begin
+    big = 10 ** 30
+  rescue RangeError
+    skip 'requires mruby-bigint'
+  end
+  assert_equal(-142857142857142857142857142857, Rational(-big, 7).to_i)
+  # quotients that are not big themselves
+  assert_equal(0, Rational(-1, big).to_i)
+  assert_equal(-34, Rational(-7 * big, 2 * (big / 10) + 1).to_i)
+  assert_equal(-10, Rational(-big, big / 10).to_i)
+end
+
+assert 'Rational#to_f with a redefined Integer#fdiv' do
+  skip unless RATIONAL_FLOAT
+  r = begin
+    Rational(10 ** 30, 7)
+  rescue RangeError
+    skip 'requires mruby-bigint'
+  end
+  begin
+    Integer.class_eval do
+      alias_method :__fdiv_orig, :fdiv
+      def fdiv(_other) = "not a number"
+    end
+    assert_raise(TypeError) { r.to_f }
+  ensure
+    Integer.class_eval do
+      alias_method :fdiv, :__fdiv_orig
+      undef_method :__fdiv_orig
+    end
+  end
+end
+
 assert 'Rational#*' do
   assert_rational(Rational(4, 9),    Rational(2, 3)  * Rational(2, 3))
+  assert_raise(TypeError) { Rational(2, 1) * "ab" }
   assert_rational(Rational(900, 1),  Rational(900)   * Rational(1))
   assert_rational(Rational(1, 1),    Rational(-2, 9) * Rational(-9, 2))
   assert_rational(Rational(9, 2),    Rational(9, 8)  * 4)

@@ -408,7 +408,9 @@ rat_float(mrb_state *mrb, mrb_value x)
 
 #ifdef RAT_BIGINT
   if (RAT_BIGINT_P(x)) {
-    return mrb_bint_as_float(mrb, mrb_obj_value(p->b.num)) / mrb_bint_as_float(mrb, mrb_obj_value(p->b.den));
+    mrb_value den = mrb_obj_value(p->b.den);
+    mrb_value f = mrb_funcall_argv(mrb, mrb_obj_value(p->b.num), MRB_SYM(fdiv), 1, &den);
+    return mrb_as_float(mrb, f); /* a redefined fdiv may return anything */
   }
 #endif
   return (mrb_float)p->numerator / (mrb_float)p->denominator;
@@ -438,7 +440,14 @@ mrb_rational_to_i(mrb_state *mrb, mrb_value self)
   struct mrb_rational *p = rat_ptr(mrb, self);
 #ifdef RAT_BIGINT
   if (RAT_BIGINT_P(self)) {
-    return mrb_bint_div(mrb, mrb_obj_value(p->b.num), mrb_obj_value(p->b.den));
+    mrb_value num = mrb_obj_value(p->b.num);
+    mrb_value den = mrb_obj_value(p->b.den);
+    if (mrb_bint_sign(mrb, num) < 0) {
+      mrb_value q = mrb_bint_div(mrb, mrb_bint_neg(mrb, num), den);
+      if (mrb_integer_p(q)) return mrb_int_value(mrb, -mrb_integer(q));
+      return mrb_bint_neg(mrb, q);
+    }
+    return mrb_bint_div(mrb, num, den);
   }
 #endif
   return mrb_int_value(mrb, p->numerator / p->denominator);
@@ -1073,7 +1082,8 @@ mrb_rational_mul(mrb_state *mrb, mrb_value x, mrb_value y)
 #endif
 
   default:
-    return mrb_funcall_argv(mrb, y, MRB_OPSYM(mul), 1, &x);
+    RAT_COERCE(mrb, x, y, MRB_OPSYM(mul));
+    rat_type_error(mrb, y);
   }
 }
 
