@@ -64,7 +64,7 @@ class Proc
   #   p b.curry[1, 2][3, 4]        #=> 6
   #   p b.curry(5)[1][2][3][4][5]  #=> 6
   #
-  def curry(arity=self.arity)
+  def curry(arity=nil)
     __curry(self, arity)
   end
 
@@ -74,7 +74,7 @@ class Proc
   def __curry(callable, arity)
     type = :proc
     abs = lambda {|a| a < 0 ? -a - 1 : a}
-    arity = abs[arity]
+    arity = abs[callable.arity] if arity.nil?
     if lambda?
       type = :lambda
       self_arity = callable.arity

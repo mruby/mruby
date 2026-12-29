@@ -39,7 +39,7 @@ class Method
   #
   #   method(:add).curry[1][2][3]   #=> 6
   #
-  def curry(arity=self.arity)
+  def curry(arity=nil)
     to_proc.__curry(self, arity)
   end
 

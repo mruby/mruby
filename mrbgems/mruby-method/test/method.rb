@@ -517,6 +517,10 @@ assert 'Method#curry' do
   assert_equal 1, key.curry[]
   assert_kind_of Proc, key.curry(1)
   assert_raise(ArgumentError) { key.curry(2) }
+  # as in CRuby, keywords arrive as a Hash
+  assert_raise(ArgumentError) { key.curry(1)[k: 2] }
+  assert_equal [1, 2], two.curry(nil)[1][2]
+  assert_raise(ArgumentError) { two.curry(-3) }
   assert_equal 12, c.new.method(:blk).curry[3][4] {|x, y| x * y }
 end
 
