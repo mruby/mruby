@@ -526,6 +526,100 @@ assert 'UnboundMethod#super_method' do
   assert_nil(m.super_method)
 end
 
+assert 'Method of a class or module that has been prepended to' do
+  base = Class.new { def foo; [:base]; end }
+  empty = Module.new
+  c = Class.new(base) {
+    prepend empty
+    def foo; [:c] + super; end
+    def bar; end
+  }
+  o = c.new
+  assert_equal [:c, :base], o.method(:foo).call
+  assert_equal [:c, :base], o.method(:foo).unbind.bind(o).call
+  assert_equal [:c, :base], c.instance_method(:foo).bind_call(o)
+  assert_equal base, o.method(:foo).super_method.owner
+  assert_nil o.method(:bar).super_method
+  assert_nil c.instance_method(:bar).super_method
+
+  m = Module.new {
+    prepend empty
+    def foo; [:m] + super; end
+  }
+  o = Class.new(base) { include m }.new
+  assert_equal [:m, :base], o.method(:foo).call
+  assert_equal base, o.method(:foo).super_method.owner
+end
+
+assert 'Method#super_method that is in a module' do
+  m = Module.new { def foo; [:m] + super; end }
+  base = Class.new { def foo; [:base]; end }
+  c1 = Class.new(base) {
+    include m
+    def foo; [:c1] + super; end
+  }
+  # the module is among the ancestors twice
+  c2 = Class.new(c1) {
+    prepend m
+    def foo; [:c2] + super; end
+  }
+  o = c2.new
+  meth = o.method(:foo)
+  owners, results = [], []
+  while meth
+    owners << meth.owner
+    results << meth.call
+    meth = meth.super_method
+  end
+  assert_equal [m, c2, c1, m, base], owners
+  assert_equal [[:m, :c2, :c1, :m, :base], [:c2, :c1, :m, :base], [:c1, :m, :base], [:m, :base], [:base]], results
+end
+
+assert 'Method#super_method with a module that one class has twice' do
+  b = Class.new { def foo; [:b]; end }
+  a = Module.new { def foo; [:a] + super; end }
+  m = Module.new { prepend a }
+  d = Class.new(b) {
+    include a
+    prepend m
+    def foo; [:d] + super; end
+  }
+  o = d.new
+  owners = [a, d, a, b]
+  results = [[:a, :d, :a, :b], [:d, :a, :b], [:a, :b], [:b]]
+
+  meth, umeth = o.method(:foo), d.instance_method(:foo)
+  4.times do |i|
+    assert_equal [owners[i], results[i]], [meth.owner, meth.call]
+    assert_equal [owners[i], results[i]], [umeth.owner, umeth.bind_call(o)]
+    assert_equal results[i], umeth.bind(o).call
+    assert_equal results[i], meth.unbind.bind(o).call
+    assert_equal results[i], meth.dup.call
+    meth, umeth = meth.super_method, umeth.super_method
+  end
+  assert_nil meth
+  assert_nil umeth
+end
+
+assert 'Method of a module bound to an object of an unrelated class' do
+  root = Class.new { def foo; [:root]; end }
+  left = Class.new(root) { def foo; [:left] + super; end }
+  right = Class.new(root) { def foo; [:right] + super; end }
+  m = Module.new { def foo; [:m] + super; end }
+  source = Class.new(left) {
+    include m
+    def foo; [:source] + super; end
+  }
+  o = Class.new(right) { include m }.new
+
+  meth = source.new.method(:foo).super_method
+  assert_equal [:m, :left, :root], meth.call
+  assert_equal [:m, :right, :root], meth.unbind.bind(o).call
+  assert_equal right, meth.unbind.bind(o).super_method.owner
+  assert_equal [:m, :right, :root], source.instance_method(:foo).super_method.bind_call(o)
+  assert_equal [:m, :right, :root], Class.new(left) { include m }.instance_method(:foo).bind_call(o)
+end
+
 assert 'UnboundMethod#bind' do
   m = Module.new{ def meth() :meth end }.instance_method(:meth)
   assert_raise(ArgumentError) { m.bind }
