@@ -1036,19 +1036,13 @@ pack_hex(mrb_state *mrb, mrb_value src, mrb_value dst, mrb_int didx, int count, 
   char *dptr = RSTRING_PTR(dst) + didx;
   char *dptr0 = dptr;
 
-  /* process pairs of hex characters */
-  while (slen >= 2) {
-    unsigned int a = char_to_nibble((unsigned char)*sptr++);
-    unsigned int b = char_to_nibble((unsigned char)*sptr++);
-
-    *dptr++ = (a << ashift) + (b << bshift);
-    slen -= 2;
+  /* one digit at a time: gcc -O3 vectorizes a loop over pairs into 1.5 KB */
+  for (mrb_int i=0; i<slen; i++) {
+    unsigned int n = char_to_nibble((unsigned char)*sptr++);
+    if (i & 1) *dptr++ |= n << bshift;
+    else *dptr = n << ashift;
   }
-
-  /* handle odd remaining character */
-  if (slen > 0) {
-    *dptr++ = char_to_nibble((unsigned char)*sptr) << ashift;
-  }
+  if (slen & 1) dptr++;
 
   /* a count is the number of digits to write, whatever the string has */
   if (count != -1) {
