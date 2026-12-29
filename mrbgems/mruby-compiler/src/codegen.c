@@ -2387,6 +2387,7 @@ gen_assignment(mrc_codegen_scope *s, mrc_node *tree, mrc_node *rhs, int sp, int 
       break;
     }
     case PM_CONSTANT_PATH_WRITE_NODE:
+    case PM_CONSTANT_PATH_TARGET_NODE:
       break;
     default:
     {
@@ -2427,7 +2428,6 @@ gen_assignment(mrc_codegen_scope *s, mrc_node *tree, mrc_node *rhs, int sp, int 
       break;
     }
     case PM_CONSTANT_PATH_WRITE_NODE:
-    case PM_CONSTANT_PATH_TARGET_NODE:
     {
       CAST(constant_path_write);
       if (sp) {
@@ -2450,6 +2450,24 @@ gen_assignment(mrc_codegen_scope *s, mrc_node *tree, mrc_node *rhs, int sp, int 
       }
       pop_n(2);
       genop_2(s, OP_SETMCNST, sp, idx);
+      break;
+    }
+    case PM_CONSTANT_PATH_TARGET_NODE:
+    {
+      CAST(constant_path_target);
+      /* OP_SETMCNST takes the value, which lives in sp, and next to it what
+         the path is looked up in */
+      genop_2(s, OP_MOVE, cursp(), sp);
+      push();
+      if (cast->parent) {
+        codegen(s, cast->parent, VAL);
+      }
+      else {
+        genop_1(s, OP_OCLASS, cursp());
+        push();
+      }
+      pop_n(2);
+      genop_2(s, OP_SETMCNST, cursp(), new_sym(s, cast->name));
       break;
     }
     case PM_GLOBAL_VARIABLE_WRITE_NODE:
