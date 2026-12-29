@@ -1665,6 +1665,22 @@ assert('Hash#== and #eql? overridden twice with super') do
   assert_false a.eql?(b)
 end
 
+assert('Hash with many keys whose #hash is not an immediate value') do
+  c = Class.new {
+    attr_reader :hash
+    def initialize(hash) @hash = hash end
+    def eql?(o) @hash == o.hash end
+  }
+  # boxed with 32 and with 64 bits; needs MRB_GC_FIXED_ARENA to fail
+  [30, 62].each do |bits|
+    base = (1 << bits rescue next)
+    h = {}
+    200.times { |i| h[c.new(base + i)] = i }
+    assert_equal 200, h.size
+    assert_equal 77, h[c.new(base + 77)]
+  end
+end
+
 assert('Hash#select and Hash#reject call the block with two arguments') do
   pair = ->(k, v) { v == [2] }
   h = {a: [1], b: [2]}
