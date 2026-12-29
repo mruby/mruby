@@ -150,6 +150,10 @@ assert 'Rational#to_i truncates a negative bigint rational toward zero' do
     skip 'requires mruby-bigint'
   end
   assert_equal(-142857142857142857142857142857, Rational(-big, 7).to_i)
+  # quotients that are not big themselves
+  assert_equal(0, Rational(-1, big).to_i)
+  assert_equal(-34, Rational(-7 * big, 2 * (big / 10) + 1).to_i)
+  assert_equal(-10, Rational(-big, big / 10).to_i)
 end
 
 assert 'Rational#*' do

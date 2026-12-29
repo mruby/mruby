@@ -443,7 +443,9 @@ mrb_rational_to_i(mrb_state *mrb, mrb_value self)
     mrb_value num = mrb_obj_value(p->b.num);
     mrb_value den = mrb_obj_value(p->b.den);
     if (mrb_bint_sign(mrb, num) < 0) {
-      return mrb_bint_neg(mrb, mrb_bint_div(mrb, mrb_bint_neg(mrb, num), den));
+      mrb_value q = mrb_bint_div(mrb, mrb_bint_neg(mrb, num), den);
+      if (mrb_integer_p(q)) return mrb_int_value(mrb, -mrb_integer(q));
+      return mrb_bint_neg(mrb, q);
     }
     return mrb_bint_div(mrb, num, den);
   }
