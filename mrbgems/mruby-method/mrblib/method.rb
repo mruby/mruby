@@ -27,6 +27,24 @@ class Method
 
   #
   # call-seq:
+  #   meth.curry        -> proc
+  #   meth.curry(arity) -> proc
+  #
+  # Returns a curried proc based on this method, as Proc#curry does for a
+  # lambda.
+  #
+  #   def add(x, y, z)
+  #     x + y + z
+  #   end
+  #
+  #   method(:add).curry[1][2][3]   #=> 6
+  #
+  def curry(arity=nil)
+    to_proc.__curry(self, arity)
+  end
+
+  #
+  # call-seq:
   #   meth << other_proc -> proc
   #
   # Returns a proc that is the composition of this method and the given
