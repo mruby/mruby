@@ -3087,6 +3087,13 @@ vm_op_argary(mrb_state *mrb, uint32_t a, uint16_t b)
   return VM_NEXT;
 }
 
+/* whether a block that takes its one argument apart looks at `v` */
+#ifdef MRB_USE_TO_ARY
+#define MASGN_ARY_P(v) TRUE
+#else
+#define MASGN_ARY_P(v) mrb_array_p(v)
+#endif
+
 static int
 vm_op_enter(mrb_state *mrb, uint32_t a)
 {
@@ -3128,7 +3135,7 @@ vm_op_enter(mrb_state *mrb, uint32_t a)
   */
   mrb_int const len = m1 + o + r + m2;
 
-  mrb_value * const argv0 = argv;
+  mrb_value *argv0 = argv;
   mrb_value blk = regs[ci_bidx(ci)];
 
   /* &nil: reject block */
@@ -3186,11 +3193,27 @@ vm_op_enter(mrb_state *mrb, uint32_t a)
   /* extract first argument array to arguments, if it is the only argument.
      Keywords passed along with it count as another one, and `|a=1, *b|`
      takes the array as `a`: one optional parameter does not extract it. */
-  else if (len > 1 && (m1 + m2 > 0 || o > 1) && argc == 1 && mrb_array_p(argv[0]) &&
+  else if (len > 1 && (m1 + m2 > 0 || o > 1) && argc == 1 && MASGN_ARY_P(argv[0]) &&
            (!mrb_hash_p(kdict) || mrb_hash_empty_p(mrb, kdict))) {
-    mrb_gc_protect(mrb, argv[0]);
-    argc = (int)RARRAY_LEN(argv[0]);
-    argv = RARRAY_PTR(argv[0]);
+    mrb_value ary = argv[0];
+#ifdef MRB_USE_TO_ARY
+    if (!mrb_array_p(ary)) {
+      mrb_bool packed = argv != argv0;
+
+      mrb_gc_protect(mrb, blk);
+      ary = mrb_masgn_ary(mrb, ary);
+      /* the call can move the stack and the frames */
+      ci = mrb->c->ci;
+      argv0 = regs+1;
+      argv = packed ? RARRAY_PTR(regs[1]) : argv0;
+    }
+    if (mrb_array_p(ary))
+#endif
+    {
+      mrb_gc_protect(mrb, ary);
+      argc = (int)RARRAY_LEN(ary);
+      argv = RARRAY_PTR(ary);
+    }
   }
 
   /* rest arguments */

@@ -166,6 +166,7 @@
 /* -DMRB_USE_XXXX to enable following features */
 //#define MRB_USE_DEBUG_HOOK /* hooks for debugger */
 //#define MRB_USE_ALL_SYMBOLS /* Symbol.all_symbols */
+//#define MRB_USE_TO_ARY /* multiple assignment and blocks call to_ary */
 
 /* Symbol table configuration */
 /* count reductions in the VM: one per method call and per taken jump */

@@ -103,6 +103,7 @@ Prism takes its memory in arena blocks. A parser has a metadata arena for its ow
 ### Generated code
 
 - `MRC_CALL_NIL_P`. `nil?` as the condition of an `if`, an `unless` or a ternary is a method call, so a class can redefine it. Not set by default: the compiler then emits a jump on nil and makes no call, which is smaller and faster but ignores a redefinition. The macro belongs to the compiler, so for Ruby files compiled into a cross build it has to be set in the build whose `mrbc` compiles them.
+- `MRB_USE_TO_ARY`. A multiple assignment first calls a method that asks its right side for `to_ary`. Not set by default. This is a macro of mruby itself (see `doc/guides/mrbconf.md` there) and has no effect on mruby/c. The build that runs the code needs it as well as the one that compiles it.
 
 ### Memory
 

@@ -402,9 +402,22 @@ call_nil_p_p(mrb_state *mrb, mrb_value self)
 #endif
 }
 
+/* Whether the compiler of this build converts what a multiple assignment
+   takes apart */
+static mrb_value
+use_to_ary_p(mrb_state *mrb, mrb_value self)
+{
+#ifdef MRB_USE_TO_ARY
+  return mrb_true_value();
+#else
+  return mrb_false_value();
+#endif
+}
+
 void
 mrb_mruby_compiler_gem_test(mrb_state *mrb)
 {
+  mrb_define_method(mrb, mrb->object_class, "__use_to_ary?", use_to_ary_p, MRB_ARGS_NONE());
   mrb_define_method(mrb, mrb->object_class, "__call_nil_p?", call_nil_p_p, MRB_ARGS_NONE());
 #ifndef MRB_NO_STDIO
   mrb_define_method(mrb, mrb->object_class, "load_file_exc", load_file_exc, MRB_ARGS_REQ(1));

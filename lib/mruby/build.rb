@@ -647,10 +647,14 @@ EOS
     # the comparison below, the name of a generated build and the defines it
     # carries all read the question from.
     #
+    # So does one that decides which methods the bytecode calls: under
+    # `MRB_USE_TO_ARY` a multiple assignment calls a method that only a target
+    # with the define has.
+    #
     # The list answers for what a build config writes. A target whose
     # integers are 32 bits wide without saying so (a 32-bit machine, or
     # `MRB_NAN_BOXING`) is not told apart from one whose integers are 64.
-    MRBC_DEFINES = %w[MRB_NO_FLOAT MRB_INT32].freeze
+    MRBC_DEFINES = %w[MRB_NO_FLOAT MRB_INT32 MRB_USE_TO_ARY].freeze
 
     # Bind this target to the build it borrows `mrbc` from, generating one
     # where none will do.

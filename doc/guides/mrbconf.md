@@ -378,6 +378,19 @@ end
   what every `mrb_open()` allocates. With the default sizes they take about
   14 KB on 64-bit and 9 KB on 32-bit.
 
+`MRB_USE_TO_ARY`
+
+- Multiple assignment (`a, b = obj`), a parameter in parentheses (`|(a, b)|`)
+  and a block that takes its one argument apart (`|a, b|`) call `to_ary` on an
+  object that is not an array, as in CRuby. Without it such an object is a
+  single value.
+- An object whose `to_ary` answers `nil` is a single value too, and an answer
+  that is neither `nil` nor an array raises `TypeError`.
+- The compiler emits a method call for each multiple assignment whose right
+  side is not a list of values, to a method that only a build with this macro
+  has. A cross build gets an `mrbc` that agrees with it on the macro; bytecode
+  compiled by an `mrbc` from elsewhere needs one built the same way.
+
 `MRB_USE_REFINEMENTS`
 
 - Adds refinements: `Module#refine`, `Module#refinements`, `main.using`,

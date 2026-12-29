@@ -156,3 +156,54 @@ RUBY
   # used as a value it is a call in every build
   assert_true value
 end
+
+assert('multiple assignment calls to_ary under MRB_USE_TO_ARY only') do
+  # Compiled here, by the compiler `__use_to_ary?` answers for: in a cross
+  # build this file itself is compiled by the `mrbc` of another build.
+  __load_string_keeping_frame(<<'RUBY')
+c = Class.new do
+  attr_reader :calls
+  def initialize(*a); @a = a; end
+  def to_ary; @calls = (@calls || 0) + 1; @a; end
+end
+on = __use_to_ary?
+o = c.new(1, 2, 3)
+
+a, b = o
+assert_equal(on ? [1, 2] : [o, nil], [a, b])
+a, *b = o
+assert_equal(on ? [1, [2, 3]] : [o, []], [a, b])
+*a, b = o
+assert_equal(on ? [[1, 2], 3] : [[], o], [a, b])
+a, = o
+assert_equal(on ? 1 : o, a)
+a, (b, d) = 0, o
+assert_equal(on ? [0, 1, 2] : [0, o, nil], [a, b, d])
+for a, b in [o] do end
+assert_equal(on ? [1, 2] : [o, nil], [a, b])
+[[0, o]].each { |x, (y, z)| a = [x, y, z] }
+assert_equal(on ? [0, 1, 2] : [0, o, nil], a)
+[o].each { |(x, y)| a = [x, y] }
+assert_equal(on ? [1, 2] : [o, nil], a)
+
+# asked once, and the value of the assignment is still the object
+o = c.new(1, 2, 3)
+v = (a, *b, d = o)
+assert_same o, v
+assert_equal(on ? 1 : nil, o.calls)
+assert_equal(on ? [1, [2], 3] : [o, [], nil], [a, b, d])
+
+# an array is not asked, nor is what a splat makes
+s = Class.new(Array) { def to_ary; [9, 9]; end }.new([1, 2])
+a, b = s
+assert_equal [1, 2], [a, b]
+a, b = *o
+assert_equal [o, nil], [a, b]
+
+# an object with no methods to ask
+q = Class.new(BasicObject).new
+a, b = q
+assert_true q.__id__ == a.__id__
+assert_nil b
+RUBY
+end

@@ -247,6 +247,9 @@ type itself, so they return the argument when it is a String, an
 Array or a Hash, and `nil` for anything else, without calling
 `to_str`, `to_ary` or `to_hash`.
 
+A build with `MRB_USE_TO_ARY` defined does call `to_ary` in multiple
+assignment and for the parameters of a block (see `doc/guides/mrbconf.md`).
+
 This is a deliberate trade-off: implicit conversion forces every
 coercion site to go through method dispatch and can silently mask
 type-mismatch bugs.

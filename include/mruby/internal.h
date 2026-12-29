@@ -85,6 +85,10 @@ struct RArray *mrb_refscope_at(mrb_state *mrb, uint32_t idx);
 struct RProc *mrb_scope_proc_new(mrb_state *mrb, const mrb_irep *irep);
 void mrb_gc_clear_dead_refscopes(mrb_state *mrb);
 #endif
+#ifdef MRB_USE_TO_ARY
+/* kernel.c */
+mrb_value mrb_masgn_ary(mrb_state *mrb, mrb_value v);
+#endif
 mrb_value mrb_mod_const_missing(mrb_state *mrb, mrb_value mod);
 int mrb_mod_method_visibility(mrb_state *mrb, mrb_value mod);
 mrb_value mrb_const_missing(mrb_state *mrb, mrb_value mod, mrb_sym sym);

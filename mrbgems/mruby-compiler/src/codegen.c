@@ -2996,6 +2996,31 @@ gen_aref_scratch(mrc_codegen_scope *s, int len)
   return scratch;
 }
 
+/* The mrbc a build makes for itself has neither target macro set, and compiles
+   for mruby. */
+#if defined(MRB_USE_TO_ARY) && !defined(MRC_TARGET_MRUBYC)
+# define MRC_CALL_TO_ARY
+#endif
+
+#ifdef MRC_CALL_TO_ARY
+/* Leave the array that the value at `rhs` stands for in cursp(): what its
+   `to_ary` answers, or the value itself. `Object` takes the call, as the
+   value may be a BasicObject. */
+static void
+gen_masgn_ary(mrc_codegen_scope *s, int rhs)
+{
+  static const char mid[] = "__masgn_ary";
+  int reg = cursp();
+
+  genop_1(s, OP_OCLASS, reg);
+  push();
+  gen_move(s, cursp(), rhs, 1);
+  push(); push(); pop();        /* argument and block slot */
+  pop(); pop();
+  genop_3(s, OP_SEND, reg, new_sym(s, nsym(s->c->p, (const uint8_t*)mid, sizeof(mid)-1)), 1);
+}
+#endif
+
 static void
 gen_massignment(mrc_codegen_scope *s, mrc_node *tree, int rhs, int val)
 {
@@ -3005,6 +3030,7 @@ gen_massignment(mrc_codegen_scope *s, mrc_node *tree, int rhs, int val)
   int base = rhs; /* the array the index below counts from */
   int idx = 0;    /* how far into `base` the pre targets have come */
   int scratch;
+  int held = 0;   /* registers taken for the converted array */
 
   /* The post count is the third operand of OP_APOST and cannot be rebased
      away: whether the post targets are filled from the front or from the back
@@ -3013,6 +3039,11 @@ gen_massignment(mrc_codegen_scope *s, mrc_node *tree, int rhs, int val)
   if (255 < post) {
     codegen_error(s, "too many post-splat assignment targets");
   }
+#ifdef MRC_CALL_TO_ARY
+  gen_masgn_ary(s, rhs);
+  base = cursp();
+  push(); held = 1;             /* kept until the targets are filled */
+#endif
   scratch = gen_aref_scratch(s, n);
   if (0 < n) { /* pre */
     for (int i = 0; i < n; i++) {
@@ -3049,6 +3080,8 @@ gen_massignment(mrc_codegen_scope *s, mrc_node *tree, int rhs, int val)
       pop();
       scratch = -1;
     }
+    pop_n(held);
+    held = 0;
     if (val) {
       gen_move(s, cursp(), rhs, 0);
     }
@@ -3056,6 +3089,7 @@ gen_massignment(mrc_codegen_scope *s, mrc_node *tree, int rhs, int val)
   if (0 <= scratch) {
     pop();
   }
+  pop_n(held);
 }
 
 /* Fail the match unless `value` answers `===` for the value at `target`: the
