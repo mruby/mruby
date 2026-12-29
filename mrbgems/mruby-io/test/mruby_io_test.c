@@ -249,7 +249,12 @@ mrb_io_test_stop_interval_timer(mrb_state *mrb, mrb_value klass)
      signal queued before the timer stops (QEMU user mode delivers them
      late) is taken by our handler on the way out of this setitimer. */
   setitimer(ITIMER_REAL, it, NULL);
-  sigaction(SIGALRM, &io_test_saved_action, NULL);
+  /* the default action is not put back at all: on macOS a signal the timer
+     had already sent can still arrive after setitimer returned */
+  if ((io_test_saved_action.sa_flags & SA_SIGINFO) ||
+      io_test_saved_action.sa_handler != SIG_DFL) {
+    sigaction(SIGALRM, &io_test_saved_action, NULL);
+  }
   return mrb_true_value();
 }
 #else
