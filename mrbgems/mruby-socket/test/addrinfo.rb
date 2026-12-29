@@ -60,6 +60,25 @@ assert('Addrinfo.getaddrinfo rejects a big integer hint') do
   assert_raise(RangeError) { Addrinfo.getaddrinfo("localhost", nil, nil, nil, big) }
 end
 
+assert('Addrinfo.getaddrinfo takes the names of a family and a socktype') do
+  skip "getaddrinfo is unreliable in Windows" if SocketTest.win?
+  [[:INET, :STREAM], ["INET", "STREAM"], [:AF_INET, :SOCK_STREAM], ["PF_INET", "SOCK_STREAM"]].each do |family, socktype|
+    ary = Addrinfo.getaddrinfo("127.0.0.1", 53, family, socktype)
+    assert_equal [[Socket::AF_INET, Socket::SOCK_STREAM]], ary.map { |ai| [ai.afamily, ai.socktype] }
+  end
+  assert_equal [Socket::SOCK_DGRAM], Addrinfo.getaddrinfo("127.0.0.1", 53, nil, :DGRAM).map(&:socktype)
+end
+
+assert('Addrinfo.getaddrinfo rejects an unknown name of a family or a socktype') do
+  assert_raise(SocketError) { Addrinfo.getaddrinfo("127.0.0.1", 53, :FOO) }
+  assert_raise(SocketError) { Addrinfo.getaddrinfo("127.0.0.1", 53, "SOL_SOCKET") }
+  assert_raise(SocketError) { Addrinfo.getaddrinfo("127.0.0.1", 53, nil, :FOO) }
+  assert_raise(SocketError) { Addrinfo.getaddrinfo("127.0.0.1", 53, "NO_SUCH_FAMILY_NAME") }
+  assert_raise(SocketError) { Addrinfo.getaddrinfo("127.0.0.1", 53, "") }
+  assert_raise(TypeError) { Addrinfo.getaddrinfo("127.0.0.1", 53, []) }
+  assert_raise(TypeError) { Addrinfo.getaddrinfo("127.0.0.1", 53, nil, nil, "tcp") }
+end
+
 assert('Addrinfo.foreach') do
   skip "localhost resolution unreliable in Windows getaddrinfo" if SocketTest.win?
   # assume Addrinfo.getaddrinfo works well

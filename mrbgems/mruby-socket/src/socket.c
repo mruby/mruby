@@ -222,6 +222,7 @@ socket_int(mrb_state *mrb, mrb_int val, const char *name)
  *
  *   Addrinfo.getaddrinfo("localhost", "http")
  *   Addrinfo.getaddrinfo("www.example.com", 80, Socket::AF_INET)
+ *   Addrinfo.getaddrinfo("www.example.com", 80, :INET, :STREAM)
  */
 static int
 getaddrinfo_hint(mrb_state *mrb, mrb_value val, const char *name)
@@ -232,13 +233,40 @@ getaddrinfo_hint(mrb_state *mrb, mrb_value val, const char *name)
   if (mrb_bigint_p(val)) {
     mrb_raisef(mrb, E_RANGE_ERROR, "getaddrinfo %s out of range: %v", name, val);
   }
-  mrb_int v = mrb_integer(val);
+  mrb_int v = mrb_integer(mrb_ensure_int_type(mrb, val));
 #if MRB_INT_MAX > INT_MAX
   if (v < INT_MIN || v > INT_MAX) {
     mrb_raisef(mrb, E_RANGE_ERROR, "getaddrinfo %s out of range: %v", name, val);
   }
 #endif
   return (int)v;
+}
+
+/* A family or a socktype, which can also be given by name: :INET and "AF_INET"
+   are Socket::AF_INET, :STREAM and "SOCK_STREAM" are Socket::SOCK_STREAM. */
+static int
+getaddrinfo_named_hint(mrb_state *mrb, mrb_value val, const char *name, const char *prefix, const char *what)
+{
+  if (!mrb_symbol_p(val) && !mrb_string_p(val)) {
+    return getaddrinfo_hint(mrb, val, name);
+  }
+
+  mrb_value sock = mrb_obj_value(mrb_class_get_id(mrb, MRB_SYM(Socket)));
+  mrb_value str = mrb_obj_as_string(mrb, val);
+  const char *p = RSTRING_PTR(str);
+  size_t len = (size_t)RSTRING_LEN(str);
+  size_t plen = strlen(prefix);
+
+  if (len < plen || (memcmp(p, prefix, plen) != 0 &&
+                     (prefix[0] != 'A' || memcmp(p, "PF_", plen) != 0))) {
+    str = mrb_str_cat_str(mrb, mrb_str_new_cstr(mrb, prefix), str);
+  }
+  /* a name that is no symbol yet is no constant either */
+  mrb_sym id = mrb_intern_check_str(mrb, str);
+  if (id == 0 || !mrb_const_defined(mrb, sock, id)) {
+    mrb_raisef(mrb, E_SOCKET_ERROR, "unknown socket %s: %v", what, val);
+  }
+  return getaddrinfo_hint(mrb, mrb_const_get(mrb, sock, id), name);
 }
 
 static mrb_value
@@ -268,18 +296,17 @@ mrb_addrinfo_getaddrinfo(mrb_state *mrb, mrb_value klass)
 
   hints.ai_flags = getaddrinfo_hint(mrb, mrb_int_value(mrb, flags), "flags");
 
-  /* an out of range hint reaches here as a big integer wherever bigint is
-     built in, and `mrb_integer_p` alone would leave the field at its default
-     rather than report the value as out of range */
-  if (mrb_integer_p(family) || mrb_bigint_p(family)) {
-    hints.ai_family = getaddrinfo_hint(mrb, family, "family");
+  /* only nil leaves a field at its default; anything else that is no hint is
+     reported, as an unhinted lookup is not what the caller asked for */
+  if (!mrb_nil_p(family)) {
+    hints.ai_family = getaddrinfo_named_hint(mrb, family, "family", "AF_", "domain");
   }
 
-  if (mrb_integer_p(socktype) || mrb_bigint_p(socktype)) {
-    hints.ai_socktype = getaddrinfo_hint(mrb, socktype, "socktype");
+  if (!mrb_nil_p(socktype)) {
+    hints.ai_socktype = getaddrinfo_named_hint(mrb, socktype, "socktype", "SOCK_", "type");
   }
 
-  if (mrb_integer_p(protocol) || mrb_bigint_p(protocol)) {
+  if (!mrb_nil_p(protocol)) {
     hints.ai_protocol = getaddrinfo_hint(mrb, protocol, "protocol");
   }
 
