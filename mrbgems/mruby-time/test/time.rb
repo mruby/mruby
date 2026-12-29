@@ -188,7 +188,11 @@ assert('Time#-', '15.2.19.7.2') do
   assert_equal("Sun Mar 13 07:05:40 2011", t2.utc.asctime)
 
   skip unless Object.const_defined?(:Float)
-  assert_equal(-0.000001, Time.at(0, -1) - Time.at(0))
+  assert_equal(-0.000001, Time.at(1, 999999) - Time.at(2))
+  assert_equal(0.000001, Time.at(2) - Time.at(1, 999999))
+  assert_equal(-1.5, Time.at(1) - Time.at(2, 500000))
+  # more seconds than a 32 bit Float tells apart
+  assert_equal(1.0, Time.at(1700000001) - Time.at(1700000000))
   assert_raise(FloatDomainError) { Time.at(0) - Float::NAN }
   assert_raise(FloatDomainError) { Time.at(0) - Float::INFINITY }
   assert_raise(FloatDomainError) { Time.at(0) - -Float::INFINITY }
@@ -298,7 +302,16 @@ end
 assert('Time#to_f', '15.2.19.7.24') do
   skip unless Object.const_defined?(:Float)
   assert_operator(2.0, :eql?, Time.at(2).to_f)
-  assert_operator(-1.0e-6, :eql?, Time.at(0, -1).to_f)
+end
+
+assert('Time#to_f before the epoch') do
+  skip unless Object.const_defined?(:Float)
+  t = begin
+    Time.at(0, -1)
+  rescue RangeError, ArgumentError
+    skip "no Time before the epoch here"
+  end
+  assert_operator(-1.0e-6, :eql?, t.to_f)
 end
 
 assert('Time#to_i', '15.2.19.7.25') do

@@ -1011,18 +1011,20 @@ time_minus(mrb_state *mrb, mrb_value self)
 
   if (tm2) {
 #ifndef MRB_NO_FLOAT
-    mrb_float f = (mrb_float)tm->sec - (mrb_float)tm2->sec;
-    time_t nsec = tm->nsec - tm2->nsec;
-    if (f < 0 && nsec > 0) {
-      f = (f + 1) - (mrb_float)(NSECS_PER_SEC - nsec) / 1.0e9;
+    /* Subtract the earlier from the later as Integers: a Float may not hold
+       the seconds, and is precise only near zero. The unsigned difference
+       fits whatever the two are. */
+    mrb_bool neg = tm->sec < tm2->sec || (tm->sec == tm2->sec && tm->nsec < tm2->nsec);
+    struct mrb_time *later = neg ? tm2 : tm;
+    struct mrb_time *earlier = neg ? tm : tm2;
+    uint64_t sec = (uint64_t)later->sec - (uint64_t)earlier->sec;
+    time_t nsec = later->nsec;
+    if (nsec < earlier->nsec) {
+      sec--;
+      nsec += NSECS_PER_SEC;
     }
-    else if (f > 0 && nsec < 0) {
-      f = (f - 1) + (mrb_float)(NSECS_PER_SEC + nsec) / 1.0e9;
-    }
-    else {
-      f += (mrb_float)nsec / 1.0e9;
-    }
-    return mrb_float_value(mrb, f);
+    double f = (double)sec + (double)(nsec - earlier->nsec) / 1.0e9;
+    return mrb_float_value(mrb, (mrb_float)(neg ? -f : f));
 #else
     mrb_int f = tm->sec - tm2->sec;
     if (tm->nsec < tm2->nsec) f--;
