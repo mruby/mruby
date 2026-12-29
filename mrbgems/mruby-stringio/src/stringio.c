@@ -717,6 +717,15 @@ strio_limit(mrb_state *mrb, mrb_value v)
   return 0;
 }
 
+/* The length of the newline at p: 1 for "\n", 2 for "\r\n", else 0 */
+static mrb_int
+strio_newline_len(const char *p, const char *e)
+{
+  if (p < e && p[0] == '\n') return 1;
+  if (p + 1 < e && p[0] == '\r' && p[1] == '\n') return 2;
+  return 0;
+}
+
 static mrb_value
 stringio_gets(mrb_state *mrb, mrb_value self)
 {
@@ -786,11 +795,15 @@ stringio_gets(mrb_state *mrb, mrb_value self)
       }
     }
     s = p;
-    while ((p = (const char *)memchr(p, '\n', e - p)) && (p != e)) {
-      if (*++p == '\n') {
-        e = p + 1;
-        break;
-      }
+    /* the paragraph ends with all the empty lines after it, "\n" or "\r\n" */
+    while (p < e && (p = (const char *)memchr(p, '\n', e - p)) != NULL) {
+      mrb_int nl = strio_newline_len(++p, e);
+      if (nl == 0) continue;
+      do {
+        p += nl;
+      } while ((nl = strio_newline_len(p, e)) > 0);
+      e = p;
+      break;
     }
     str = strio_substr(mrb, self, s - RSTRING_PTR(string), e - s);
   }
