@@ -206,6 +206,13 @@ assert('pack("H")') do
   assert_pack "H*", "\020", ["10"]
 end
 
+assert('pack("H/h") with characters that are not digits') do
+  assert_equal "\x03", ["gz"].pack("H*")
+  # "-" is 13 and ":" is 10, and the digits after them are kept
+  assert_equal "\xd1\xa2", ["-1:2"].pack("H*")
+  assert_equal "\x1d\x2a", ["-1:2"].pack("h*")
+end
+
 assert('pack("H") with a count past the end of the string') do
   assert_equal "\x61\x60\0\0", ["616"].pack("H8")
   assert_equal "\x16\x06\0", ["616"].pack("h5")

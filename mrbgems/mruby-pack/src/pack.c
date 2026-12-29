@@ -996,6 +996,15 @@ unpack_str(mrb_state *mrb, const void *src, mrb_int slen, mrb_value ary, int cou
 }
 
 
+/* The four bits a character stands for in "H" and "h". A character that is
+   not a hexadecimal digit has a value too, as in CRuby. */
+static unsigned int
+char_to_nibble(unsigned char c)
+{
+  if (ISALPHA(c)) return (c + 9) & 15;
+  return c & 15;
+}
+
 static mrb_int
 pack_hex(mrb_state *mrb, mrb_value src, mrb_value dst, mrb_int didx, int count, unsigned int flags)
 {
@@ -1029,10 +1038,8 @@ pack_hex(mrb_state *mrb, mrb_value src, mrb_value dst, mrb_int didx, int count, 
 
   /* process pairs of hex characters */
   while (slen >= 2) {
-    int a = hex2int((unsigned char)*sptr++);
-    if (a < 0) break;
-    int b = hex2int((unsigned char)*sptr++);
-    if (b < 0) break;
+    unsigned int a = char_to_nibble((unsigned char)*sptr++);
+    unsigned int b = char_to_nibble((unsigned char)*sptr++);
 
     *dptr++ = (a << ashift) + (b << bshift);
     slen -= 2;
@@ -1040,10 +1047,7 @@ pack_hex(mrb_state *mrb, mrb_value src, mrb_value dst, mrb_int didx, int count, 
 
   /* handle odd remaining character */
   if (slen > 0) {
-    int a = hex2int((unsigned char)*sptr);
-    if (a >= 0) {
-      *dptr++ = (a << ashift);
-    }
+    *dptr++ = char_to_nibble((unsigned char)*sptr) << ashift;
   }
 
   /* a count is the number of digits to write, whatever the string has */
