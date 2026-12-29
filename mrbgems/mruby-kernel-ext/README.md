@@ -182,8 +182,11 @@ String(:symbol)     #=> "symbol"
 
 Converts `arg` to an `Array`.
 
-- If `arg` responds to `to_a`, it calls `to_a` to convert.
+- If `arg` responds to `to_ary`, it calls `to_ary` to convert.
+- If not, or if that gives `nil`, it does the same with `to_a`.
 - Otherwise, it returns a new array containing `arg` as its single element.
+
+A `TypeError` is raised if either method gives anything else.
 
 Examples:
 
