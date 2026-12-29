@@ -122,6 +122,10 @@ assert('Range#last') do
   assert_raise(RangeError) { (10...).last }
   assert_equal [18, 19, 20], (10..20).last(3)
   assert_equal [17, 18, 19], (10...20).last(3)
+  # too long to be walked from the begin
+  huge = 0x3fffffff
+  assert_equal [huge - 1, huge], (-huge..huge).last(2)
+  assert_equal [huge - 2, huge - 1], (-huge...huge).last(2)
 
   skip unless Object.const_defined?(:Float)
   assert_equal [18, 19, 20], (10..20).last(3.0)
@@ -174,6 +178,18 @@ assert('Range#size of an Integer range wider than the inline Integers') do
     skip 'requires mruby-bigint'
   end
   assert_equal big, (0...big.to_f).size
+end
+
+assert('Range#size of an endless range from a big Integer') do
+  skip unless Object.const_defined?(:Float)
+  shift = 70
+  big = begin
+    1 << shift
+  rescue RangeError
+    skip "no Integer here is wider than mrb_int"
+  end
+  assert_equal Float::INFINITY, (big..).size
+  assert_equal Float::INFINITY, (big...).size
 end
 
 assert('Range#max') do
