@@ -190,9 +190,9 @@ mrb_time_strftime(mrb_state *mrb, mrb_value self)
   mrb_value result = mrb_str_new(mrb, NULL, 0);
 
   /* strftime(3) cannot answer %L and %N from a struct tm. It takes the
-     struct tm for a local time in %s, and on some systems in %z as well, so
-     these are written here for a UTC time, unless a flag or a width is with
-     them. */
+     struct tm for a local time in %s, and on some systems in %z as well, and
+     some name UTC "GMT" in %Z, so these are written here for a UTC time,
+     unless a flag or a width is with them. */
   p = RSTRING_PTR(format);
   e = p + RSTRING_LEN(format);
   const char *start = p;        /* what is not formatted yet */
@@ -212,6 +212,11 @@ mrb_time_strftime(mrb_state *mrb, mrb_value self)
     else if (utc && d.plain && d.conv == 'z') {
       cat_strftime(mrb, result, start, d.beg - start, tm);
       mrb_str_cat_lit(mrb, result, "+0000");
+      start = d.end;
+    }
+    else if (utc && d.plain && d.conv == 'Z') {
+      cat_strftime(mrb, result, start, d.beg - start, tm);
+      mrb_str_cat_lit(mrb, result, "UTC");
       start = d.end;
     }
     p = d.end;
