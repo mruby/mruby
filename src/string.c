@@ -4800,6 +4800,7 @@ mrb_str_bytesplice(mrb_state *mrb, mrb_value str)
 {
   mrb_int idx1, len1, idx2, len2;
   mrb_value range1, range2, replace;
+  enum mrb_range_beg_len result;
   switch (mrb_get_argc(mrb)) {
   case 3:
     mrb_get_args(mrb, "ooo", &range1, &replace, &range2);
@@ -4808,21 +4809,33 @@ mrb_str_bytesplice(mrb_state *mrb, mrb_value str)
       return str_bytesplice(mrb, str, idx1, len1, replace, 0, RSTRING_LEN(replace));
     }
     mrb_ensure_string_type(mrb, replace);
-    if (mrb_range_beg_len(mrb, range1, &idx1, &len1, RSTRING_LEN(str), FALSE) != MRB_RANGE_OK) break;
-    if (mrb_range_beg_len(mrb, range2, &idx2, &len2, RSTRING_LEN(replace), FALSE) != MRB_RANGE_OK) break;
+    result = mrb_range_beg_len(mrb, range1, &idx1, &len1, RSTRING_LEN(str), FALSE);
+    if (result == MRB_RANGE_OUT || (result == MRB_RANGE_OK && idx1 > RSTRING_LEN(str))) {
+      mrb_raisef(mrb, E_RANGE_ERROR, "%v out of range", range1);
+    }
+    if (result != MRB_RANGE_OK) break;
+    result = mrb_range_beg_len(mrb, range2, &idx2, &len2, RSTRING_LEN(replace), FALSE);
+    if (result == MRB_RANGE_OUT || (result == MRB_RANGE_OK && idx2 > RSTRING_LEN(replace))) {
+      mrb_raisef(mrb, E_RANGE_ERROR, "%v out of range", range2);
+    }
+    if (result != MRB_RANGE_OK) break;
     return str_bytesplice(mrb, str, idx1, len1, replace, idx2, len2);
   case 5:
     mrb_get_args(mrb, "iiSii", &idx1, &len1, &replace, &idx2, &len2);
     return str_bytesplice(mrb, str, idx1, len1, replace, idx2, len2);
   case 2:
     mrb_get_args(mrb, "oS", &range1, &replace);
-    if (mrb_range_beg_len(mrb, range1, &idx1, &len1, RSTRING_LEN(str), FALSE) == MRB_RANGE_OK) {
+    result = mrb_range_beg_len(mrb, range1, &idx1, &len1, RSTRING_LEN(str), FALSE);
+    if (result == MRB_RANGE_OUT || (result == MRB_RANGE_OK && idx1 > RSTRING_LEN(str))) {
+      mrb_raisef(mrb, E_RANGE_ERROR, "%v out of range", range1);
+    }
+    if (result == MRB_RANGE_OK) {
       return str_bytesplice(mrb, str, idx1, len1, replace, 0, RSTRING_LEN(replace));
     }
   default:
     break;
   }
-  mrb_raise(mrb, E_ARGUMENT_ERROR, "wrong number of arumgnts");
+  mrb_raise(mrb, E_ARGUMENT_ERROR, "wrong number of arguments");
 }
 
 static mrb_value
