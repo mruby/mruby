@@ -91,6 +91,7 @@ enum pack_type {
 #define PACK_FLAG_LSB           0x00000080      /* LSB / low nibble first */
 #define PACK_FLAG_COUNT2        0x00000100      /* "count" is special... */
 #define PACK_FLAG_LITTLEENDIAN  0x00000200      /* little endian actually */
+#define PACK_FLAG_STAR          0x00000400      /* count was "*" */
 
 #define PACK_BASE64_IGNORE      0xff
 #define PACK_BASE64_PADDING     0xfe
@@ -141,13 +142,9 @@ static const int le_idx32[4] = {0, 1, 2, 3};    /* little-endian 32-bit: LSB...M
 static const int be_idx64[8] = {7, 6, 5, 4, 3, 2, 1, 0};  /* big-endian 64-bit: MSB...LSB */
 static const int le_idx64[8] = {0, 1, 2, 3, 4, 5, 6, 7};  /* little-endian 64-bit: LSB...MSB */
 /* lookup tables for binary string optimization */
-/* Convert character to bit value (0 or 1) */
+/* Each source byte contributes its low bit, as in CRuby. */
 static inline uint8_t char_to_bit(unsigned char c) {
-  switch (c) {
-    case '0': return 0;
-    case '1': return 1;
-    default: return 0;
-  }
+  return c & 1;
 }
 
 static const char bit_to_char[2] = {'0', '1'};
@@ -1111,12 +1108,19 @@ pack_bstr(mrb_state *mrb, mrb_value src, mrb_value dst, mrb_int didx, int count,
   const char *sptr = RSTRING_PTR(src);
   mrb_int slen = RSTRING_LEN(src);
 
-  if (count != -1 && slen > count) {
-    slen = count;
+  mrb_int padding_bytes = 0;
+  if (count != -1) {
+    if (slen > count) {
+      slen = count;
+    }
+    else {
+      mrb_int missing = count - slen;
+      padding_bytes = missing / 2 + (missing & 1);
+    }
   }
 
-  /* calculate exact output size: (slen + 7) / 8 */
-  mrb_int output_bytes = (slen + 7) / 8;
+  /* CRuby pads a short source by one byte per two missing characters. */
+  mrb_int output_bytes = (slen + 7) / 8 + padding_bytes;
   dst = str_len_ensure(mrb, dst, didx + output_bytes);
   char *dptr = RSTRING_PTR(dst) + didx;
   char *dptr0 = dptr;
@@ -1142,6 +1146,8 @@ pack_bstr(mrb_state *mrb, mrb_value src, mrb_value dst, mrb_int didx, int count,
     *dptr++ = (char)pack_func(temp_chars);
   }
 
+  memset(dptr, 0, padding_bytes);
+  dptr += padding_bytes;
   return dptr - dptr0;
 }
 
@@ -1677,7 +1683,7 @@ has_tmpl(const struct tmpl *tmpl)
 static enum pack_dir
 read_tmpl(mrb_state *mrb, struct tmpl *tmpl, enum pack_type *typep, mrb_int *sizep, mrb_int *countp, unsigned int *flagsp)
 {
-  mrb_int t, tlen;
+  mrb_int t, directive, tlen;
   int ch, size = 0;
   enum pack_dir dir;
   enum pack_type type;
@@ -1690,7 +1696,7 @@ read_tmpl(mrb_state *mrb, struct tmpl *tmpl, enum pack_type *typep, mrb_int *siz
 
  restart:
   if (tmpl->idx >= tlen) return PACK_DIR_NONE;
-  t = tptr[tmpl->idx++];
+  directive = t = tptr[tmpl->idx++];
  alias:
 
   /* Handle whitespace - skip and restart */
@@ -1777,6 +1783,7 @@ read_tmpl(mrb_state *mrb, struct tmpl *tmpl, enum pack_type *typep, mrb_int *siz
       continue;
     }
     else if (ch == '*')  {
+      flags |= PACK_FLAG_STAR;
       if (type == PACK_TYPE_NONE)
         count = 0;
       else
@@ -1800,6 +1807,16 @@ read_tmpl(mrb_state *mrb, struct tmpl *tmpl, enum pack_type *typep, mrb_int *siz
       break;
     }
     tmpl->idx++;
+  }
+
+  if ((flags & PACK_FLAG_s) && (directive == 'l' || directive == 'L')) {
+    switch (sizeof(long)) {
+      case 2: dir = PACK_DIR_SHORT; size = 2; break;
+      case 4: dir = PACK_DIR_LONG; size = 4; break;
+      case 8: dir = PACK_DIR_QUAD; size = 8; break;
+      default:
+        mrb_raisef(mrb, E_RUNTIME_ERROR, "mruby-pack does not support sizeof(long) == %d", (int)sizeof(long));
+    }
   }
 
   if ((flags & PACK_FLAG_LT) || (!(flags & PACK_FLAG_GT) && littleendian)) {
@@ -2049,6 +2066,10 @@ pack_unpack(mrb_state *mrb, mrb_value str, mrb_bool single)
     enum pack_dir dir = read_tmpl(mrb, &tmpl, &type, &size, &count, &flags);
 
     if (dir == PACK_DIR_NONE) break;
+    if ((flags & PACK_FLAG_STAR) &&
+        (dir == PACK_DIR_NUL || dir == PACK_DIR_BACK || dir == PACK_DIR_ABS)) {
+      count = srclen - srcidx;
+    }
     if (dir == PACK_DIR_NUL) {
       check_x(mrb, srclen-srcidx, count, 'x');
       srcidx += count;

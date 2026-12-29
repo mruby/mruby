@@ -263,6 +263,37 @@ assert('pack("B0") and pack("H0") consume an argument') do
   end
 end
 
+assert('pack("B/b") uses each source byte low bit') do
+  assert_equal [1], ["a"].pack("b*").unpack("C*")
+  assert_equal [128], ["a"].pack("B*").unpack("C*")
+  assert_equal [5], ["abc"].pack("b*").unpack("C*")
+end
+
+assert('pack("B/b") pads a short source to the requested count') do
+  assert_equal "\0", [""].pack("B")
+  assert_equal "\0\0", [""].pack("b3")
+  assert_equal "\x80" + "\0" * 8, ["1"].pack("B16")
+end
+
+assert('unpack position directives with * use the remaining byte count') do
+  assert_equal [nil], "abcdef".unpack("@*C")
+  assert_equal [97, 102], "abcdef".unpack("C@*C")
+  assert_equal [97, nil], "abcdef".unpack("Cx*C")
+  assert_equal [97, 98, 99, 100, 99], "abcdef".unpack("CCCCX*C")
+  assert_raise(ArgumentError) { "abcdef".unpack("X*C") }
+end
+
+assert('pack/unpack native long modifiers on LP64') do
+  skip unless [0].pack("j").bytesize == 8
+  skip if MRUBY_PLATFORM.include?("mingw") || MRUBY_PLATFORM.include?("mswin") ||
+          MRUBY_PLATFORM.include?("windows") || MRUBY_PLATFORM.include?("wasm")
+
+  ["L_", "L!", "l_", "l!"].each do |t|
+    assert_equal 8, [0].pack(t).bytesize, t
+  end
+  assert_equal [-1], ([0xff] * 8).pack("C*").unpack("l!")
+end
+
 # regression tests
 assert('issue #1') do
   assert_equal "\000\001\000\002", [1, 2].pack("nn")
