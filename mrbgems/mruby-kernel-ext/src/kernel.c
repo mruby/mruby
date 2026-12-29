@@ -561,11 +561,23 @@ mrb_f_string(mrb_state *mrb, mrb_value self)
   return tmp;
 }
 
+/* the Array that `method` makes of `obj`, or nil if there is none */
+static mrb_value
+check_ary_convert(mrb_state *mrb, mrb_value obj, mrb_sym method)
+{
+  if (!mrb_respond_to(mrb, obj, method)) return mrb_nil_value();
+  mrb_value v = mrb_funcall_argv(mrb, obj, method, 0, NULL);
+  if (!mrb_nil_p(v) && !mrb_array_p(v)) {
+    mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %Y into Array (%Y#%n gives %Y)", obj, obj, method, v);
+  }
+  return v;
+}
+
 /*
  *  call-seq:
  *     Array(arg)    -> array
  *
- *  Returns `arg` as an Array using to_a method.
+ *  Returns `arg` as an Array. Tries `to_ary` first, and then `to_a`.
  *
  *     Array(1..5)   #=> [1, 2, 3, 4, 5]
  *
@@ -574,11 +586,11 @@ static mrb_value
 mrb_f_array(mrb_state *mrb, mrb_value self)
 {
   mrb_value arg = mrb_get_arg1(mrb);
-  mrb_value tmp = mrb_type_convert_check(mrb, arg, MRB_TT_ARRAY, MRB_SYM(to_a));
-  if (mrb_nil_p(tmp)) {
-    return mrb_ary_new_from_values(mrb, 1, &arg);
-  }
+  if (mrb_array_p(arg)) return arg;
 
+  mrb_value tmp = check_ary_convert(mrb, arg, MRB_SYM(to_ary));
+  if (mrb_nil_p(tmp)) tmp = check_ary_convert(mrb, arg, MRB_SYM(to_a));
+  if (mrb_nil_p(tmp)) return mrb_ary_new_from_values(mrb, 1, &arg);
   return tmp;
 }
 

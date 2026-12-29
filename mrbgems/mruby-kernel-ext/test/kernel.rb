@@ -409,6 +409,26 @@ assert('Kernel#Array') do
   assert_equal([[:a, 1], [:b, 2], [:c, 3]], Array({a:1, b:2, c:3}))
 end
 
+assert('Kernel#Array - to_ary comes before to_a') do
+  both = Class.new { def to_ary = [:ary]; def to_a = [:a] }.new
+  assert_equal [:ary], Array(both)
+  only = Class.new { def to_ary = [:ary] }.new
+  assert_equal [:ary], Array(only)
+
+  # nil means that the object is not an array
+  declines = Class.new { def to_ary = nil; def to_a = [:a] }.new
+  assert_equal [:a], Array(declines)
+  neither = Class.new { def to_ary = nil; def to_a = nil }.new
+  assert_equal [neither], Array(neither)
+end
+
+assert('Kernel#Array - a conversion that gives something else') do
+  bad = Class.new { def to_ary = 1; def to_a = [:a] }.new
+  assert_raise(TypeError) { Array(bad) }
+  bad = Class.new { def to_a = 1 }.new
+  assert_raise(TypeError) { Array(bad) }
+end
+
 assert('Kernel#Hash') do
   assert_equal({}, Hash([]))
   assert_equal({}, Hash(nil))
