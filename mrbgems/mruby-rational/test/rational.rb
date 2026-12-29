@@ -156,6 +156,27 @@ assert 'Rational#to_i truncates a negative bigint rational toward zero' do
   assert_equal(-10, Rational(-big, big / 10).to_i)
 end
 
+assert 'Rational#to_f with a redefined Integer#fdiv' do
+  skip unless RATIONAL_FLOAT
+  r = begin
+    Rational(10 ** 30, 7)
+  rescue RangeError
+    skip 'requires mruby-bigint'
+  end
+  begin
+    Integer.class_eval do
+      alias_method :__fdiv_orig, :fdiv
+      def fdiv(_other) = "not a number"
+    end
+    assert_raise(TypeError) { r.to_f }
+  ensure
+    Integer.class_eval do
+      alias_method :fdiv, :__fdiv_orig
+      undef_method :__fdiv_orig
+    end
+  end
+end
+
 assert 'Rational#*' do
   assert_rational(Rational(4, 9),    Rational(2, 3)  * Rational(2, 3))
   assert_raise(TypeError) { Rational(2, 1) * "ab" }

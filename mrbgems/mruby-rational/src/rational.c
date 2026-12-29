@@ -410,7 +410,7 @@ rat_float(mrb_state *mrb, mrb_value x)
   if (RAT_BIGINT_P(x)) {
     mrb_value den = mrb_obj_value(p->b.den);
     mrb_value f = mrb_funcall_argv(mrb, mrb_obj_value(p->b.num), MRB_SYM(fdiv), 1, &den);
-    return mrb_float(f);
+    return mrb_as_float(mrb, f); /* a redefined fdiv may return anything */
   }
 #endif
   return (mrb_float)p->numerator / (mrb_float)p->denominator;
