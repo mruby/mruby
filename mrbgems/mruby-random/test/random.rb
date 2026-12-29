@@ -253,6 +253,12 @@ assert("Random#rand with an infinite range") do
     end
     assert_true refused, range.inspect
   end
+  message = begin
+    r.rand(0.0..Float::INFINITY)
+  rescue StandardError => e
+    e.message
+  end
+  assert_not_include message, " - "     # the message of Errno::EDOM, once
 end
 
 assert("Kernel#rand integer range overflow") do

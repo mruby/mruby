@@ -275,7 +275,7 @@ rand_range_float(mrb_state *mrb, rand_state *t,
   mrb_float span = end - begin;
   if (!isfinite(begin) || !isfinite(end)) {
     errno = EDOM;
-    mrb_sys_fail(mrb, "Numerical argument out of domain");
+    mrb_sys_fail(mrb, NULL);
   }
   /* an inclusive range of one value has that value in it */
   if (span < 0.0 || (span == 0.0 && excl))
