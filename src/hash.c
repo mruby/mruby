@@ -534,10 +534,13 @@ entry_deleted_p(const hash_entry* entry)
   return mrb_undef_p(entry->key);
 }
 
+/* A deleted slot has no value.  In the first slot of an entry array, `val`
+   counts the slots `ht_shift` knows to be deleted from the start on. */
 static void
 entry_delete(hash_entry* entry)
 {
   entry->key = mrb_undef_value();
+  entry->val = mrb_fixnum_value(0);
 }
 
 /* Skip deleted slots without ever advancing past `end`, one past the last
@@ -1139,7 +1142,13 @@ static void
 ht_shift(mrb_state *mrb, struct RHash *h, mrb_value *keyp, mrb_value *valp)
 {
   hash_entry *ea = ht_ea(h);
-  EA_EACH(ea, ht_ea_capa(h), ht_size(h), entry) {
+  /* Entries are only added behind the used slots, so the slots that earlier
+     calls found deleted are still deleted.  Without skipping them, emptying a
+     Hash by shift takes quadratic time. */
+  uint32_t n_deleted = entry_deleted_p(ea) ? U32(mrb_fixnum(ea->val)) : 0;
+  EA_EACH(ea + n_deleted, ht_ea_capa(h) - n_deleted, ht_size(h), entry) {
+    /* before the cycle, whose #hash can call Ruby and change the entries */
+    if (entry != ea) ea->val = mrb_fixnum_value(entry - ea);
     IB_CYCLE_BY_KEY(mrb, h, entry->key, it) {
       if (ib_it_get(it) != U32(entry - ea)) continue;
       *keyp = entry->key;

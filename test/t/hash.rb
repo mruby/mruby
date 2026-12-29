@@ -833,6 +833,43 @@ assert('Hash#shift', '15.2.13.4.24') do
   assert_equal(nil, h.shift)
 end
 
+assert('Hash#shift among other changes of the entries') do
+  # the model is an Array of pairs in the order of insertion
+  h = {}
+  pairs = []
+  check = ->{
+    exp = pairs.shift
+    assert_equal(exp, h.shift)
+    assert_equal(pairs.size, h.size)
+  }
+  add = ->(keys){keys.each{|k| h[k] = -k; pairs << [k, -k]}}
+  del = ->(keys){keys.each{|k| h.delete(k); pairs = pairs.reject{|pk, _| pk == k}}}
+
+  add.(1..100)
+  30.times{check.()}
+  # behind the first entry, and the first entry itself
+  del.(35..40)
+  del.([31])
+  10.times{check.()}
+  # a copy goes on from the same place
+  copy = h.dup
+  assert_equal(pairs[0], copy.shift)
+  assert_equal(pairs[1..-1], copy.to_a)
+  # enough new entries to move the others to the front
+  add.(101..400)
+  20.times{check.()}
+  h.rehash
+  20.times{check.()}
+  del.([pairs[0][0]])
+  check.()
+  # empty it, and use it again
+  check.() until pairs.empty?
+  assert_nil(h.shift)
+  add.(1..50)
+  check.() until pairs.empty?
+  assert_equal({}, h)
+end
+
 # Not ISO specified
 
 %i[reject select].each do |meth|
