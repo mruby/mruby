@@ -52,12 +52,6 @@ mrb_malloc(mrb_state* mrb, size_t size)
 }
 
 void *
-mrb_malloc_simple(mrb_state* mrb, size_t size)
-{
-  return malloc(size);
-}
-
-void *
 mrb_calloc(mrb_state *mrb, size_t n, size_t size)
 {
   return calloc(n, size);

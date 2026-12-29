@@ -132,14 +132,9 @@ typedef struct scope {
   mrc_irep *irep;
   mrc_pool_value *pool;
   mrc_sym *syms;
-  /* Open-addressing indexes over pool/syms (entry index + 1, 0 = empty),
-     built once a table grows past a small threshold so that deduplicating
-     each new literal/symbol stays near-constant instead of rescanning the
-     whole table. NULL while the table is small enough to scan linearly. */
-  uint32_t *pool_index;
-  uint32_t pool_index_capa;
-  uint32_t *sym_index;
-  uint32_t sym_index_capa;
+  uint16_t *lit_index;     /* hash indexes over pool and syms; see find_lit() */
+  uint16_t *sym_index;
+  uint32_t lit_index_capa, sym_index_capa;
   mrc_irep **reps;
   struct mrc_irep_catch_handler *catch_table;
   uint32_t pcapa, scapa, rcapa;
@@ -191,7 +186,7 @@ scope_unwind(mrc_codegen_scope *s)
         mrc_free(s->c, s->pool);
       }
       mrc_free(s->c, s->syms);
-      mrc_free(s->c, s->pool_index);
+      mrc_free(s->c, s->lit_index);
       mrc_free(s->c, s->sym_index);
       mrc_free(s->c, s->catch_table);
       if (s->reps) {
@@ -1262,10 +1257,9 @@ scope_finish(mrc_codegen_scope *s)
   s->pool = NULL;
   irep->syms = (const mrc_sym *)simple_realloc(s->c, s->syms, sizeof(mrc_sym)*irep->slen);
   s->syms = NULL;
-  mrc_free(s->c, s->pool_index);
-  s->pool_index = NULL;
+  mrc_free(s->c, s->lit_index);
   mrc_free(s->c, s->sym_index);
-  s->sym_index = NULL;
+  s->lit_index = s->sym_index = NULL;
   irep->reps = (const mrc_irep **)simple_realloc(s->c, s->reps, sizeof(mrc_irep *)*irep->rlen);
   s->reps = NULL;
   if (s->filename) {
@@ -1281,269 +1275,6 @@ scope_finish(mrc_codegen_scope *s)
   mrc_gc_arena_restore(s->c, s->ai);
   scope_root(s)->innermost = s->prev;
   mrc_pool_close(s->mpool);
-}
-
-/* Deduplication indexes for the literal pool and the symbol table.
- *
- * Each new literal/symbol used to be deduplicated by scanning every entry
- * already in the scope, so compiling a scope with N distinct literals or
- * method names cost O(N^2) comparisons: 60,000 distinct short string
- * literals in one scope took seconds from under a megabyte of source,
- * while repeats of a few literals were linear. The tables can hold up to
- * 65,535 pool entries and 32,768 symbols, so the quadratic term is
- * reachable well inside the existing limits.
- *
- * Once a table passes DEDUP_THRESHOLD entries, one shared open-addressing
- * index implementation (entry index + 1 per slot, 0 = empty) answers the
- * same first-occurrence lookup in near-constant time for both tables; the
- * tables differ only in the hash/equality callbacks. Entry order and the
- * returned indices are unchanged, small scopes keep the linear scan and
- * allocate nothing, and if an index allocation fails the index is dropped
- * and the scan takes over. The lookup/insert paths are kept out of line
- * and the hash is a single 32-bit byte hash for every literal kind, to
- * keep the compiler small on embedded targets. */
-#define DEDUP_THRESHOLD 64
-
-#if defined(__GNUC__) || defined(__clang__)
-#define DEDUP_NOINLINE __attribute__((noinline))
-#elif defined(_MSC_VER)
-#define DEDUP_NOINLINE __declspec(noinline)
-#else
-#define DEDUP_NOINLINE
-#endif
-
-/* Hash of entry idx, or of key when idx < 0; equality of entry idx to key. */
-typedef uint32_t (*dedup_hash_fn)(mrc_codegen_scope *s, int idx, const void *key);
-typedef mrc_bool (*dedup_eq_fn)(mrc_codegen_scope *s, int idx, const void *key);
-
-static inline uint32_t
-dedup_hash_bytes(uint32_t h, const void *p, size_t len)
-{
-  const uint8_t *b = (const uint8_t *)p;
-
-  while (len--) h = (h ^ *b++) * 16777619u;   /* FNV-1a */
-  return h;
-}
-
-static inline uint32_t
-dedup_mix(uint32_t h)
-{
-  h ^= h >> 16;
-  h *= 0x7feb352du;
-  h ^= h >> 15;
-  return h;
-}
-
-/* The indexes are optional: a failed allocation must fall back to the
-   linear scan, so it must not raise the way mrc_calloc() does in the
-   default mruby build. */
-static uint32_t*
-dedup_try_calloc(mrc_codegen_scope *s, uint32_t capa)
-{
-  uint32_t *slots;
-#if defined(MRC_TARGET_MRUBY) && !defined(MRC_ALLOC_LIBC)
-  slots = (uint32_t *)mrb_malloc_simple(s->c->mrb, sizeof(uint32_t) * capa);
-#else
-  slots = (uint32_t *)mrc_calloc(s->c, capa, sizeof(uint32_t));
-#endif
-  if (slots) memset(slots, 0, sizeof(uint32_t) * capa);
-  return slots;
-}
-
-/* First-occurrence lookup of key among count entries, through the index
-   when built and by linear scan otherwise; -1 when absent. */
-static DEDUP_NOINLINE int
-dedup_lookup(mrc_codegen_scope *s, const uint32_t *slots, uint32_t capa,
-             int count, dedup_hash_fn hash, dedup_eq_fn eq, const void *key)
-{
-  int i;
-
-  if (!slots) {
-    for (i = 0; i < count; i++) {
-      if (eq(s, i, key)) return i;
-    }
-    return -1;
-  }
-  {
-    uint32_t mask = capa - 1;
-    uint32_t pos = hash(s, -1, key) & mask;
-
-    while (slots[pos]) {
-      i = (int)slots[pos] - 1;
-      if (eq(s, i, key)) return i;
-      pos = (pos + 1) & mask;
-    }
-    return -1;
-  }
-}
-
-/* Record entry idx, just appended as the count-th entry. Builds the index
-   once the table passes the threshold and grows it at half full. */
-static DEDUP_NOINLINE void
-dedup_insert(mrc_codegen_scope *s, uint32_t **slots, uint32_t *capa,
-             int count, int idx, dedup_hash_fn hash)
-{
-  uint32_t mask, pos;
-
-  if (count >= DEDUP_THRESHOLD && (uint32_t)count * 2 > *capa) {
-    uint32_t new_capa = *capa ? *capa * 2 : 256;
-    uint32_t *index;
-    int i;
-
-    while (new_capa < (uint32_t)count * 2) new_capa *= 2;
-    index = dedup_try_calloc(s, new_capa);
-    if (index) {
-      mask = new_capa - 1;
-      for (i = 0; i < count; i++) {
-        pos = hash(s, i, NULL) & mask;
-        while (index[pos]) pos = (pos + 1) & mask;
-        index[pos] = (uint32_t)i + 1;
-      }
-      mrc_free(s->c, *slots);
-      *slots = index;
-      *capa = new_capa;
-      return;
-    }
-    if ((uint32_t)count >= *capa) {   /* no room left: drop to the scan */
-      mrc_free(s->c, *slots);
-      *slots = NULL;
-      *capa = 0;
-      return;
-    }
-  }
-  if (!*slots) return;
-  mask = *capa - 1;
-  pos = hash(s, idx, NULL) & mask;
-  while ((*slots)[pos]) pos = (pos + 1) & mask;
-  (*slots)[pos] = (uint32_t)idx + 1;
-}
-
-/* A pool entry or search key, normalized so one byte hash and one equality
-   serve every literal kind. INT32/INT64 entries and int keys all carry the
-   sign-extended value in bits; float keys/entries carry the value in f
-   (bits is its representation, for hashing); strings carry their bytes and byte length in bits, bigints their bytes
-   and digit count/signed base in bits. */
-struct pool_key {
-  uint32_t tag;         /* IREP_TT_* of the kind, strings normalized to STR */
-  const char *bytes;    /* STR/BIGINT bytes, else NULL */
-  union {
-    uint64_t bits;
-    int64_t i;
-#ifndef MRC_NO_FLOAT
-    mrc_float f;
-#endif
-  } u;
-};
-
-/* Normalize pool entry pv into key; FALSE for entries no search can match
-   (unknown types, and bigints whose digit count overflows the signed char
-   it is stored in, which the linear scan never matched either). */
-static mrc_bool
-pool_entry_key(const mrc_pool_value *pv, struct pool_key *key)
-{
-  key->bytes = NULL;
-  key->u.bits = 0;
-  if (!(pv->tt & IREP_TT_NFLAG)) {
-    key->tag = IREP_TT_STR;
-    key->bytes = pv->u.str;
-    key->u.bits = pv->tt >> 2;   /* byte length */
-  }
-  else if (pv->tt == IREP_TT_INT32) {
-    key->tag = IREP_TT_INT64;
-    key->u.i = pv->u.i32;
-  }
-  else if (pv->tt == IREP_TT_INT64) {
-    key->tag = IREP_TT_INT64;
-    key->u.i = pv->u.i64;
-  }
-#ifndef MRC_NO_FLOAT
-  else if (pv->tt == IREP_TT_FLOAT) {
-    key->tag = IREP_TT_FLOAT;
-    key->u.f = pv->u.f;
-  }
-#endif
-  else if (pv->tt == IREP_TT_BIGINT && pv->u.str[0] >= 0) {
-    key->tag = IREP_TT_BIGINT;
-    key->bytes = pv->u.str + 2;
-    key->u.bits = (uint64_t)(uint8_t)pv->u.str[0] << 8 | (uint8_t)pv->u.str[1];
-  }
-  else {
-    return FALSE;
-  }
-  return TRUE;
-}
-
-static uint32_t
-pool_dedup_hash(mrc_codegen_scope *s, int idx, const void *keyp)
-{
-  struct pool_key entry;
-  const struct pool_key *key = (const struct pool_key *)keyp;
-  uint32_t h;
-
-  if (idx >= 0) {
-    if (!pool_entry_key(&s->pool[idx], &entry)) {
-      return (uint32_t)(uintptr_t)s ^ s->pool[idx].tt;
-    }
-    key = &entry;
-  }
-  /* Seeding with the scope address keeps the bucket layout from being
-     precomputable from the source alone. */
-  h = 2166136261u ^ (uint32_t)(uintptr_t)s ^ key->tag;
-  if (key->bytes) {
-    h = dedup_hash_bytes(h, key->bytes,
-                         key->tag == IREP_TT_BIGINT ? key->u.bits >> 8 : key->u.bits);
-  }
-  h = (h ^ (uint32_t)key->u.bits) * 16777619u;
-  h ^= (uint32_t)(key->u.bits >> 32);
-  return dedup_mix(h);
-}
-
-static mrc_bool
-pool_dedup_eq(mrc_codegen_scope *s, int idx, const void *keyp)
-{
-  struct pool_key entry;
-  const struct pool_key *key = (const struct pool_key *)keyp;
-
-  if (!pool_entry_key(&s->pool[idx], &entry) || entry.tag != key->tag) {
-    return FALSE;
-  }
-  /* bits equality keeps 0.0/-0.0 distinct; NaN still never deduplicates. */
-  if (entry.u.bits != key->u.bits) return FALSE;
-#ifndef MRC_NO_FLOAT
-  if (key->tag == IREP_TT_FLOAT && entry.u.f != entry.u.f) return FALSE;
-#endif
-  if (!entry.bytes || key->u.bits == 0) return TRUE;
-  return memcmp(entry.bytes, key->bytes,
-                key->tag == IREP_TT_BIGINT ? key->u.bits >> 8 : key->u.bits) == 0;
-}
-
-static uint32_t
-sym_dedup_hash(mrc_codegen_scope *s, int idx, const void *keyp)
-{
-  mrc_sym sym = idx >= 0 ? s->syms[idx] : *(const mrc_sym *)keyp;
-  return dedup_mix(2166136261u ^ (uint32_t)(uintptr_t)s ^ sym);
-}
-
-static mrc_bool
-sym_dedup_eq(mrc_codegen_scope *s, int idx, const void *keyp)
-{
-  return s->syms[idx] == *(const mrc_sym *)keyp;
-}
-
-static int
-pool_dedup_lookup(mrc_codegen_scope *s, uint32_t tag, const char *bytes,
-                  uint64_t bits)
-{
-  struct pool_key key = { tag, bytes, { bits } };
-  return dedup_lookup(s, s->pool_index, s->pool_index_capa, s->irep->plen,
-                      pool_dedup_hash, pool_dedup_eq, &key);
-}
-
-static void
-pool_dedup_insert(mrc_codegen_scope *s, int idx)
-{
-  dedup_insert(s, &s->pool_index, &s->pool_index_capa, s->irep->plen, idx,
-               pool_dedup_hash);
 }
 
 static mrc_pool_value*
@@ -1568,38 +1299,156 @@ lit_pool_extend(mrc_codegen_scope *s)
   return pv;
 }
 
+/* gcc -O3 copies the functions below into one another, which costs about 600
+   bytes and brings no speed. */
+#if defined(__GNUC__) || defined(__clang__)
+#define LIT_NOINLINE __attribute__((noinline))
+#elif defined(_MSC_VER)
+#define LIT_NOINLINE __declspec(noinline)
+#else
+#define LIT_NOINLINE
+#endif
+
+/* An entry of the pool, or a symbol in the shape of one. */
+static LIT_NOINLINE mrc_pool_value
+lit_entry(mrc_codegen_scope *s, mrc_bool sym, int i)
+{
+  if (!sym) return s->pool[i];
+  mrc_pool_value v = {IREP_TT_INT32, {0}};
+  v.u.i32 = (int32_t)s->syms[i];
+  return v;
+}
+
+/* The bytes that tell a literal from others with the same tt. */
+static LIT_NOINLINE const char*
+lit_bytes(const mrc_pool_value *v, size_t *len)
+{
+  switch (v->tt) {
+  case IREP_TT_INT32:
+    *len = sizeof(v->u.i32);
+    return (const char*)&v->u;
+  case IREP_TT_INT64:
+    *len = sizeof(v->u.i64);
+    return (const char*)&v->u;
+#ifndef MRC_NO_FLOAT
+  case IREP_TT_FLOAT:
+    *len = sizeof(v->u.f);
+    return (const char*)&v->u;
+#endif
+  case IREP_TT_BIGINT:
+    *len = (size_t)(uint8_t)v->u.str[0] + 2;
+    break;
+  default:                      /* a string */
+    *len = v->tt >> 2;
+    break;
+  }
+  return v->u.str;
+}
+
+static LIT_NOINLINE uint32_t
+lit_hash(const mrc_pool_value *v)
+{
+  size_t len;
+  const char *p = lit_bytes(v, &len);
+  uint32_t h = v->tt;
+
+  while (len--) h = (h ^ (uint8_t)*p++) * 16777619u;   /* FNV-1a */
+  return h ^ h >> 16;
+}
+
+#define LIT_INDEX_MIN 64
+
+/* The index of `key` among the n entries of the pool (or of the symbols), or
+   -1, and then the caller appends it.  A scan of the entries makes a scope
+   with many literals quadratic, so past LIT_INDEX_MIN they are looked up in a
+   hash table of entry numbers + 1 (at most 0xffff), at most half full. */
+static LIT_NOINLINE int
+find_lit(mrc_codegen_scope *s, mrc_bool sym, const mrc_pool_value *key)
+{
+  uint16_t **index = sym ? &s->sym_index : &s->lit_index;
+  uint32_t *capa = sym ? &s->sym_index_capa : &s->lit_index_capa;
+  uint32_t n = sym ? s->irep->slen : s->irep->plen;
+  uint32_t pos = 0, i;
+  size_t len, elen;
+  const char *p = lit_bytes(key, &len);
+  mrc_pool_value e;
+
+  if (n >= LIT_INDEX_MIN) {
+    if (n * 2 >= *capa) {
+      uint32_t c = *capa ? *capa * 2 : LIT_INDEX_MIN * 4;
+      *index = (uint16_t*)mrc_realloc(s->c, *index, sizeof(uint16_t) * c);
+      memset(*index, 0, sizeof(uint16_t) * c);
+      *capa = c;
+      for (i=0; i<n; i++) {
+        e = lit_entry(s, sym, i);
+        for (pos = lit_hash(&e); (*index)[pos & (c-1)]; pos++)
+          ;
+        (*index)[pos & (c-1)] = (uint16_t)(i + 1);
+      }
+    }
+    pos = lit_hash(key);
+  }
+  for (i=0; ; i++, pos++) {
+    uint32_t k = i;
+    if (n >= LIT_INDEX_MIN) {
+      uint16_t *slot = &(*index)[pos & (*capa-1)];
+      if (*slot == 0) {
+        *slot = (uint16_t)(n + 1);
+        return -1;
+      }
+      k = *slot - 1;
+    }
+    else if (i == n) return -1;
+    e = lit_entry(s, sym, k);
+    /* an empty string may be NULL, which memcmp() must not get */
+    if (e.tt == key->tt) {
+      const char *q = lit_bytes(&e, &elen);
+      if (elen == len && (len == 0 || memcmp(q, p, len) == 0)) return (int)k;
+    }
+  }
+}
+
+static LIT_NOINLINE int
+new_lit(mrc_codegen_scope *s, const mrc_pool_value *key)
+{
+  int i = find_lit(s, FALSE, key);
+  if (i >= 0) return i;
+
+  mrc_pool_value *pv = lit_pool_extend(s);
+  size_t len;
+  const char *p = lit_bytes(key, &len);
+
+  *pv = *key;
+  if (p != (const char*)&key->u) {
+    pv->u.str = NULL;           /* for scope_unwind() if this fails */
+    char *buf = (char*)mrc_realloc(s->c, NULL, len+1);
+    if (len) memcpy(buf, p, len);   /* p may be NULL for an empty literal */
+    buf[len] = '\0';
+    pv->u.str = buf;
+  }
+  return s->irep->plen - 1;
+}
+
 #ifndef MRC_NO_FLOAT
 static int
 new_lit_float(mrc_codegen_scope *s, mrc_float num)
 {
-  int i;
-  mrc_pool_value *pv;
-  uint64_t bits = 0;
-  memcpy(&bits, &num, sizeof(num));
-  i = pool_dedup_lookup(s, IREP_TT_FLOAT, NULL, bits);
-  if (i >= 0) return i;
-
-  i = s->irep->plen;
-  pv = lit_pool_extend(s);
-
-  pv->tt = IREP_TT_FLOAT;
-  pv->u.f = num;
-  pool_dedup_insert(s, i);
-
-  return i;
+  mrc_pool_value v = {IREP_TT_FLOAT, {0}};
+  v.u.f = num;
+  return new_lit(s, &v);
 }
 #endif
 
 static int
 new_sym(mrc_codegen_scope *s, mrc_sym sym)
 {
-  int i, len;
+  mrc_pool_value v = {IREP_TT_INT32, {0}};
+  int i;
 
   mrc_assert(s->irep);
 
-  len = s->irep->slen;
-  i = dedup_lookup(s, s->sym_index, s->sym_index_capa, len,
-                   sym_dedup_hash, sym_dedup_eq, &sym);
+  v.u.i32 = (int32_t)sym;
+  i = find_lit(s, TRUE, &v);
   if (i >= 0) return i;
   {
     /* The dump writes a symbol name's length in 16 bits, and then walks the
@@ -1620,12 +1469,8 @@ new_sym(mrc_codegen_scope *s, mrc_sym sym)
     }
     s->syms = (mrc_sym*)mrc_realloc(s->c, s->syms, sizeof(mrc_sym)*s->scapa);
   }
-  i = s->irep->slen;
-  s->syms[i] = sym;
-  s->irep->slen++;
-  dedup_insert(s, &s->sym_index, &s->sym_index_capa, s->irep->slen, i,
-               sym_dedup_hash);
-  return i;
+  s->syms[s->irep->slen] = sym;
+  return s->irep->slen++;
 }
 
 static void
@@ -1740,42 +1585,26 @@ dispatch_linked(mrc_codegen_scope *s, uint32_t pos)
 static int
 new_litbint(mrc_codegen_scope *s, const char *p, int base, mrc_bool neg)
 {
-  int i;
-  size_t plen;
-  mrc_pool_value *pv;
+  size_t plen = strlen(p);
+  char buf[2+255];
+  mrc_pool_value v = {IREP_TT_BIGINT, {0}};
 
-  plen = strlen(p);
   if (plen > 255) {
     codegen_error(s, "integer too big");
   }
-  {
-    i = pool_dedup_lookup(s, IREP_TT_BIGINT, p,
-                          (uint64_t)plen << 8 | (uint8_t)(neg ? -base : base));
-    if (i >= 0) return i;
-  }
-
-  i = s->irep->plen;
-  pv = lit_pool_extend(s);
-
-  char *buf;
-  pv->tt = IREP_TT_BIGINT;
-  buf = (char*)mrc_realloc(s->c, NULL, plen+3);
+  /* The base is negative for a negative literal, so the sign is a part of
+     what new_lit() compares. */
   buf[0] = (char)plen;
-  if (neg) buf[1] = -base;
-  else buf[1] = base;
+  buf[1] = (char)(neg ? -base : base);
   memcpy(buf+2, p, plen);
-  buf[plen+2] = '\0';
-  pv->u.str = buf;
-  pool_dedup_insert(s, i);
-
-  return i;
+  v.u.str = buf;
+  return new_lit(s, &v);
 }
 
 static int
 new_lit_str(mrc_codegen_scope *s, const char *str, mrc_int len)
 {
-  int i;
-  mrc_pool_value *pv;
+  mrc_pool_value v = {0};
 
   /* The dump writes a pool string's length in 16 bits, so a longer one is
      recorded truncated while its bytes are written in full, and every field
@@ -1783,23 +1612,9 @@ new_lit_str(mrc_codegen_scope *s, const char *str, mrc_int len)
   if (len > UINT16_MAX) {
     codegen_error(s, "string literal too long");
   }
-  {
-    i = pool_dedup_lookup(s, IREP_TT_STR, str, (uint64_t)len);
-    if (i >= 0) return i;
-  }
-
-  i = s->irep->plen;
-  pv = lit_pool_extend(s);
-
-  char *p;
-  pv->tt = (uint32_t)(len<<2) | IREP_TT_STR;
-  p = (char*)mrc_realloc(s->c, NULL, len+1);
-  if (len) memcpy(p, str, len);   /* str may be NULL for an empty literal */
-  p[len] = '\0';
-  pv->u.str = p;
-  pool_dedup_insert(s, i);
-
-  return i;
+  v.tt = (uint32_t)(len<<2) | IREP_TT_STR;
+  v.u.str = str;
+  return new_lit(s, &v);
 }
 
 static int
@@ -1811,27 +1626,14 @@ new_lit_cstr(mrc_codegen_scope *s, const char *str)
 static int
 new_lit_int(mrc_codegen_scope *s, mrc_int num)
 {
-  int i;
-  mrc_pool_value *pv;
-
-  {
-    i = pool_dedup_lookup(s, IREP_TT_INT64, NULL, (uint64_t)(int64_t)num);
-    if (i >= 0) return i;
-  }
-
-  i = s->irep->plen;
-  pv = lit_pool_extend(s);
-
 #ifdef MRC_INT64
-  pv->tt = IREP_TT_INT64;
-  pv->u.i64 = num;
+  mrc_pool_value v = {IREP_TT_INT64, {0}};
+  v.u.i64 = num;
 #else
-  pv->tt = IREP_TT_INT32;
-  pv->u.i32 = num;
+  mrc_pool_value v = {IREP_TT_INT32, {0}};
+  v.u.i32 = num;
 #endif
-  pool_dedup_insert(s, i);
-
-  return i;
+  return new_lit(s, &v);
 }
 
 static int
