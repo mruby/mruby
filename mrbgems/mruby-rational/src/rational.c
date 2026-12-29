@@ -572,18 +572,27 @@ rational_new(mrb_state *mrb, mrb_value a, mrb_value b)
   if (mrb_integer_p(a) && mrb_integer_p(b)) {
     return rational_new_i(mrb, mrb_integer(a), mrb_integer(b));
   }
-  /* A Float operand is not exact, so the pair goes to the Float arm below
-     even with a Rational beside it. */
+  /* A pair with a Float in it goes to the last arm, even with a Rational or
+     a Bigint beside the Float. */
   else if ((mrb_type(a) == MRB_TT_RATIONAL || mrb_type(b) == MRB_TT_RATIONAL) &&
            !mrb_float_p(a) && !mrb_float_p(b)) {
     return mrb_rational_div(mrb, mrb_as_rational(mrb, a), b);
   }
 #ifdef RAT_BIGINT
-  else if (mrb_bigint_p(a) || mrb_bigint_p(b)) {
+  else if ((mrb_bigint_p(a) || mrb_bigint_p(b)) &&
+           !mrb_float_p(a) && !mrb_float_p(b)) {
     return rational_new_b(mrb, a, b);
   }
-#endif
   else {
+    /* a finite Float is a fraction itself, so this quotient is exact too */
+    a = mrb_as_rational(mrb, a);
+    b = mrb_as_rational(mrb, b);
+    return mrb_rational_div(mrb, a, b);
+  }
+#else
+  else {
+    /* the exact quotient of two Floats seldom fits an mrb_int, so it is
+       rounded to a Float here */
     mrb_float x = mrb_as_float(mrb, a);
     mrb_float y = mrb_as_float(mrb, b);
     /* a zero denominator is a ZeroDivisionError, as with Integers, and
@@ -591,6 +600,7 @@ rational_new(mrb_state *mrb, mrb_value a, mrb_value b)
     if (y == 0.0) rat_zerodiv(mrb);
     return rational_new_f(mrb, x/y);
   }
+#endif
 #endif
 }
 
