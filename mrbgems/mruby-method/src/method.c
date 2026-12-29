@@ -132,6 +132,15 @@ method_extract_owner(mrb_state *mrb, mrb_value self)
   return mrb_class_ptr(obj);
 }
 
+/* Keeps the ICLASS that `super_method` found a method in, or nil. The owner and
+   the class do not tell where a module is that one class has among its
+   ancestors more than once. */
+static void
+method_copy_place(mrb_state *mrb, struct RObject *me, mrb_value from)
+{
+  mrb_obj_iv_set(mrb, me, MRB_SYM(_place), mrb_iv_get(mrb, from, MRB_SYM(_place)));
+}
+
 static void
 bind_check(mrb_state *mrb, mrb_value recv, mrb_value owner)
 {
@@ -191,6 +200,7 @@ unbound_method_bind(mrb_state *mrb, mrb_value self)
   mrb_obj_iv_set(mrb, me, MRB_SYM(_name), name);
   mrb_obj_iv_set(mrb, me, MRB_SYM(_proc), proc);
   mrb_obj_iv_set(mrb, me, MRB_SYM(_klass), klass);
+  method_copy_place(mrb, me, self);
 
   return mrb_obj_value(me);
 }
@@ -265,10 +275,12 @@ module_iclass(struct RClass *c, struct RClass *m)
   return NULL;
 }
 
-/* Where a `super` in the method goes on from: the place of its owner among the
-   ancestors of the class the method was taken from, else of the receiver's
-   class. `*start` is set to that class. A class that has been prepended to
-   keeps its methods in its origin. `recv` is undef for an unbound method. */
+/* Where a `super` in the method goes on from: the place that `super_method`
+   found it in if that is among the ancestors of the receiver, else the first
+   place of its owner among the ancestors of the class the method was taken
+   from, else of the receiver's class. `*start` is set to that class. A class
+   that has been prepended to keeps its methods in its origin. `recv` is undef
+   for an unbound method. */
 static struct RClass*
 method_place(mrb_state *mrb, mrb_value self, mrb_value recv, struct RClass **start)
 {
@@ -278,7 +290,15 @@ method_place(mrb_state *mrb, mrb_value self, mrb_value recv, struct RClass **sta
   *start = mrb_class_ptr(klass);
   if (tc->tt == MRB_TT_MODULE) {
     struct RClass *ic = NULL;
-    if (mrb_undef_p(recv)) {
+    mrb_value place = mrb_iv_get(mrb, self, MRB_SYM(_place));
+    if (!mrb_nil_p(place)) {
+      ic = mrb_undef_p(recv) ? *start : mrb_class(mrb, recv);
+      while (ic && ic != mrb_class_ptr(place)) ic = ic->super;
+    }
+    if (ic) {
+      /* the place is still there */
+    }
+    else if (mrb_undef_p(recv)) {
       ic = module_iclass(*start, tc);
     }
     else {
@@ -410,6 +430,7 @@ method_unbind(mrb_state *mrb, mrb_value self)
   mrb_obj_iv_set(mrb, ume, MRB_SYM(_name), name);
   mrb_obj_iv_set(mrb, ume, MRB_SYM(_proc), proc);
   mrb_obj_iv_set(mrb, ume, MRB_SYM(_klass), klass);
+  method_copy_place(mrb, ume, self);
 
   return mrb_obj_value(ume);
 }
@@ -469,7 +490,11 @@ method_super_method(mrb_state *mrb, mrb_value self)
   for (struct RClass *c = klass; c && c != super; c = c->super) {
     if (c->tt != MRB_TT_ICLASS) klass = c;
   }
-  if (super->tt == MRB_TT_ICLASS) super = super->c;
+  mrb_value place = mrb_nil_value();
+  if (super->tt == MRB_TT_ICLASS) {
+    place = mrb_obj_value(super);
+    super = super->c;
+  }
   else klass = super;
 
   struct RObject *me = method_object_alloc(mrb, mrb_obj_class(mrb, self));
@@ -478,6 +503,7 @@ method_super_method(mrb_state *mrb, mrb_value self)
   mrb_obj_iv_set(mrb, me, MRB_SYM(_name), name);
   mrb_obj_iv_set(mrb, me, MRB_SYM(_proc), mrb_obj_value((void*)proc));
   mrb_obj_iv_set(mrb, me, MRB_SYM(_klass), mrb_obj_value(klass));
+  mrb_obj_iv_set(mrb, me, MRB_SYM(_place), place);
 
   return mrb_obj_value(me);
 }

@@ -575,6 +575,32 @@ assert 'Method#super_method that is in a module' do
   assert_equal [[:m, :c2, :c1, :m, :base], [:c2, :c1, :m, :base], [:c1, :m, :base], [:m, :base], [:base]], results
 end
 
+assert 'Method#super_method with a module that one class has twice' do
+  b = Class.new { def foo; [:b]; end }
+  a = Module.new { def foo; [:a] + super; end }
+  m = Module.new { prepend a }
+  d = Class.new(b) {
+    include a
+    prepend m
+    def foo; [:d] + super; end
+  }
+  o = d.new
+  owners = [a, d, a, b]
+  results = [[:a, :d, :a, :b], [:d, :a, :b], [:a, :b], [:b]]
+
+  meth, umeth = o.method(:foo), d.instance_method(:foo)
+  4.times do |i|
+    assert_equal [owners[i], results[i]], [meth.owner, meth.call]
+    assert_equal [owners[i], results[i]], [umeth.owner, umeth.bind_call(o)]
+    assert_equal results[i], umeth.bind(o).call
+    assert_equal results[i], meth.unbind.bind(o).call
+    assert_equal results[i], meth.dup.call
+    meth, umeth = meth.super_method, umeth.super_method
+  end
+  assert_nil meth
+  assert_nil umeth
+end
+
 assert 'UnboundMethod#bind' do
   m = Module.new{ def meth() :meth end }.instance_method(:meth)
   assert_raise(ArgumentError) { m.bind }
