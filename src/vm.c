@@ -1059,28 +1059,23 @@ fiber_terminate(mrb_state *mrb, struct mrb_context *c, mrb_callinfo *ci)
       mrb_assert(stack == env->stack);
       mrb_write_barrier(mrb, (struct RBasic*)env);
 
-      // don't call MRB_ENV_CLOSE() before mrb_realloc().
-      // the reason is that env->stack may be freed by mrb_realloc() if MRB_DEBUG + MRB_GC_STRESS are enabled.
-      // realloc() on a freed heap will cause double-free.
-
       // shrinking is a saving, not a need: the fiber has no frame left to
       // raise in, so a refused shrink keeps the larger block it already has.
-      size_t live = mrb->gc.live;
+      // The GC must not run in it: a terminated fiber marks nothing, and there
+      // may be no other reference to the env, to the fiber itself or to the
+      // one it goes back to.
+      mrb_bool gc_disabled = mrb->gc.disabled;
+      mrb->gc.disabled = TRUE;
       mrb_value *p = (mrb_value*)mrb_realloc_simple(mrb, stack, sizeof(mrb_value)*len);
+      mrb->gc.disabled = gc_disabled;
       if (p) stack = p;
-      // Only a GC inside mrb_realloc_simple() can have freed the env. Without
-      // one, an env that looks dead may just not be marked yet.
-      if (live != mrb->gc.live && mrb_object_dead_p(mrb, (struct RBasic*)env)) {
-        mrb_free(mrb, stack);
-      }
-      else {
-        /* No slot: the fiber's root container (CRuby's ec->root_svar) dies
-           here rather than being carried, and a later write from a
-           surviving closure grows one fresh (svar_slot_ensure()). */
-        env->stack = stack;
-        MRB_ENV_CLOSE(env);
-        MRB_ENV_CLEAR_SVAR(env);
-      }
+
+      /* No slot: the fiber's root container (CRuby's ec->root_svar) dies
+         here rather than being carried, and a later write from a
+         surviving closure grows one fresh (svar_slot_ensure()). */
+      env->stack = stack;
+      MRB_ENV_CLOSE(env);
+      MRB_ENV_CLEAR_SVAR(env);
     }
   }
 
@@ -2791,7 +2786,7 @@ reduction_expire(mrb_state *mrb)
    footing, and the scheduler resumes the task in the fiber it stopped in.
    The walk answers TRUE for what it cannot vouch for: a fiber running under
    an mrb_vm_exec of its own (c->vmexec, from mrb_fiber_resume()), a fiber
-   with no resumer to follow (Fiber#transfer), and a fiber resumed outside
+   that was not resumed (Fiber#transfer), and a fiber resumed outside
    any task, whose chain ends on the root context. cibase is excluded: it is
    the entry frame of an mrb_vm_exec or of a fiber. */
 mrb_bool
@@ -2805,7 +2800,7 @@ mrb_task_across_c_boundary(mrb_state *mrb)
     if (!c->fib || MRB_FLAG_TEST(c->fib, MRB_FL_FIBER_BORROWED)) {
       return c == mrb->root_c && c != mrb->c;
     }
-    if (c->vmexec || !c->prev) return TRUE;
+    if (c->vmexec || !c->prev || c->prev->status == MRB_FIBER_TRANSFERRED) return TRUE;
   }
 }
 

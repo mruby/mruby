@@ -211,6 +211,40 @@ fiber_switch_context(mrb_state *mrb, struct mrb_context *c)
   mrb->c = c;
 }
 
+/* The context of the program or of a task, which is no fiber's */
+#define fiber_base_p(c) (!(c)->fib || MRB_FLAG_TEST((c)->fib, MRB_FL_FIBER_BORROWED))
+
+/* The outermost of the contexts that resumed one another down to `c` */
+static struct mrb_context*
+fiber_outermost(struct mrb_context *c)
+{
+  while (!fiber_base_p(c) && c->prev && c->prev->status == MRB_FIBER_RESUMED) {
+    c = c->prev;
+  }
+  return c;
+}
+
+/* A fiber goes on with its `prev` when it ends. For one that was resumed that
+   is its resumer. For one that was transferred to it is, as in CRuby, the
+   innermost of the fibers resumed from the program or the task, which is the
+   one the first transfer left. This `prev` is told by its status, which is
+   MRB_FIBER_TRANSFERRED, and is there only while the fiber or one it resumed
+   runs, as what it points to may be gone later. */
+static void
+fiber_leave(mrb_state *mrb, struct mrb_context *c)
+{
+  struct mrb_context *back = mrb->c;
+  struct mrb_context *outer = fiber_outermost(back);
+
+  if (!fiber_base_p(outer)) {
+    back = outer->prev;
+    outer->prev = NULL;
+  }
+  mrb->c->status = MRB_FIBER_TRANSFERRED;
+  outer = fiber_outermost(c);
+  if (!fiber_base_p(outer)) outer->prev = back;
+}
+
 /*
  * Argument mesg is limited to a string literal or "static const" string.
  * Also, it must be called as `return fiber_error(...)`.
@@ -276,9 +310,7 @@ fiber_switch(mrb_state *mrb, mrb_value self, mrb_int len, const mrb_value *a, mr
   else {
     /* a transfer runs beside the running fiber, not on top of it */
     c->base_level = old_c->base_level;
-    old_c->status = MRB_FIBER_TRANSFERRED;
-    // c->prev = mrb->root_c;
-    c->prev = NULL;
+    fiber_leave(mrb, c);
   }
   fiber_switch_context(mrb, c);
   if (status == MRB_FIBER_CREATED) {
@@ -484,8 +516,12 @@ fiber_transfer(mrb_state *mrb, mrb_value self)
     mrb_raise(mrb, E_FIBER_ERROR, "attempt to transfer to a resuming fiber");
   }
 
+  /* `a` is on the stack of the fiber that is left, and there may be no other
+     reference to that fiber */
+  if (mrb->c->fib) mrb_gc_protect(mrb, mrb_obj_value(mrb->c->fib));
+
   if (c == mrb->root_c) {
-    mrb->c->status = MRB_FIBER_TRANSFERRED;
+    fiber_leave(mrb, c);
     fiber_switch_context(mrb, c);
     MARK_CONTEXT_MODIFY(c);
     return fiber_result(mrb, a, len);
@@ -506,7 +542,7 @@ mrb_fiber_yield(mrb_state *mrb, mrb_int len, const mrb_value *a)
   if (!c->prev) {
     return fiber_error(mrb, "attempt to yield on a not resumed fiber");
   }
-  if (c == mrb->root_c) {
+  if (fiber_base_p(c)) {
     return fiber_error(mrb, "can't yield from root fiber");
   }
   if (c->prev->status == MRB_FIBER_TRANSFERRED) {
