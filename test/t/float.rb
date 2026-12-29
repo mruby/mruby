@@ -637,6 +637,47 @@ assert('Float#round, #floor, #ceil, #truncate keep a value with no more digits')
   end
 end
 
+assert('Float#round, #floor, #ceil, #truncate with ndigits of NaN and Infinity') do
+  [1, 20].each do |n|
+    [:round, :floor, :ceil, :truncate].each do |m|
+      assert_equal(Float::INFINITY, Float::INFINITY.__send__(m, n))
+      assert_equal(-Float::INFINITY, (-Float::INFINITY).__send__(m, n))
+      assert_true(Float::NAN.__send__(m, n).nan?)
+    end
+  end
+end
+
+assert('Float#round, #floor, #ceil, #truncate cut a small value after 15 digits') do
+  skip if 1e39.infinite?
+  f = 1.23456789e-12
+  assert_equal(1.2346e-12, f.round(16))
+  assert_equal(1.2345e-12, f.floor(16))
+  assert_equal(1.2346e-12, f.ceil(16))
+  assert_equal(1.2345e-12, f.truncate(16))
+  assert_equal(-1.2346e-12, (-f).floor(16))
+  assert_equal(1.234568e-12, f.round(18))
+  assert_equal(1.234567e-12, f.floor(18))
+  assert_equal(1.5e-300, 1.5e-300.floor(400))
+
+  # the scaled number is past the integers a double can count
+  assert_equal(0.44661341148094236, 0.44661341148094236.ceil(17))
+
+  # 0.0041 * 10**18 is rounded to a half, which it is below
+  assert_equal( 0.0041, 0.0041.round(18))
+  assert_equal(-0.0041, (-0.0041).round(18))
+  assert_equal( 0.0625, 0.0625.round(15))
+  # the scaled number does not fit into an integer
+  assert_equal( 4.00402808e-18, 4.00402808e-18.round(36))
+  assert_equal(-1.0138387184e-20, -1.0138387184e-20.round(39))
+  assert_equal( 1.0e-30, 1.0e-30.round(50))
+  # 10**24 is not exact as a Float
+  assert_equal( 8.0e-24, 7.5e-24.round(24))
+  assert_equal(-8.0e-24, (-7.5e-24).round(24))
+  # a real half
+  assert_equal( 5.960464477539063e-08, (2.0**-24).round(23))
+  assert_equal(-5.960464477539063e-08, (-(2.0**-24)).round(23))
+end
+
 assert('Float#floor and #ceil toward 0 with a power of ten beyond Float') do
   assert_equal(0, 1e30.floor(-400))
   assert_equal(0, -1e30.ceil(-400))

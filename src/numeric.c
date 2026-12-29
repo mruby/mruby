@@ -1315,11 +1315,6 @@ flo_rounding(mrb_state *mrb, mrb_value num, double (*func)(double),
              mrb_value (*int_func)(mrb_state*, mrb_value, mrb_int), mrb_bool is_floor)
 {
   mrb_float f = mrb_float(num);
-#ifdef MRB_USE_FLOAT32
-  const int fprec =  7;
-#else
-  const int fprec =  15;
-#endif
 
   if (!no_args_p(mrb)) {
     mrb_int ndigits = 0;
@@ -1328,13 +1323,14 @@ flo_rounding(mrb_state *mrb, mrb_value num, double (*func)(double),
       return ndigits > 0 ? mrb_float_value(mrb, f) : mrb_fixnum_value(0);
     }
     if (ndigits > 0) {
-      if (ndigits > fprec || !isfinite(f)) return num;
-      if (flo_no_digits_p(f, ndigits)) return num;
+      if (!isfinite(f) || flo_no_digits_p(f, ndigits)) return num;
       /* scale in double: a float32 product can round up to the next
          integer, and floor would then exceed the receiver */
       double d = pow(10, (double)ndigits);
+      if (isinf(d)) return num;
       /* volatile drops the excess precision of x87 */
-      volatile double t = func((double)f * d);
+      volatile double x = (double)f * d;
+      volatile double t = func(x);
       if (is_floor) {
         /* f * d may fall just short of an integer: 4.35 * 100 is
            434.99999999999994, and CRuby takes 4.35.floor(2) for 4.35 */
@@ -1342,7 +1338,10 @@ flo_rounding(mrb_state *mrb, mrb_value num, double (*func)(double),
         volatile mrb_float next = (mrb_float)(t1 / d);
         if (next <= f) t = t1;
       }
-      return mrb_float_value(mrb, (mrb_float)(t / d));
+      volatile mrb_float v = (mrb_float)(t / d);
+      /* the last digits of a double cannot be scaled exactly */
+      if (is_floor ? v > f : v < f) return num;
+      return mrb_float_value(mrb, v);
     }
     if (ndigits < 0) {
       mrb_float t = func(f);
@@ -1523,19 +1522,21 @@ flo_round(mrb_state *mrb, mrb_value num)
       return int_round_by(mrb, flo_to_i(mrb, num), ndigits);
     }
 
-    f = 1.0;
     if (ndigits < -DBL_MAX_10_EXP-1) return mrb_fixnum_value(0);
 
     mrb_int i = ndigits >= 0 ? ndigits : -ndigits;
-    if (ndigits > DBL_DIG+2) return num;
     if (ndigits > 0 && flo_no_digits_p(mrb_float(num), ndigits)) return num;
-    while (--i >= 0)
-      f = f*10.0;
+    f = pow(10, (double)i);
 
     if (isinf(f)) {
       if (ndigits < 0) number = 0;
     }
     else {
+      /* number * f would be rounded itself: 0.0041 * 10**18 becomes a half */
+      if (ndigits > 14) {
+        return mrb_float_value(mrb, mrb_float_round_digits(mrb_float(num), (int)ndigits));
+      }
+
       if (ndigits < 0) number /= f;
       else number *= f;
 

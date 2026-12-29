@@ -223,6 +223,7 @@ MRB_API mrb_value mrb_float_to_integer(mrb_state *mrb, mrb_value val);
 
 /* internal functions */
 mrb_float mrb_div_float(mrb_float x, mrb_float y);
+mrb_float mrb_float_round_digits(mrb_float f, int ndigits);
 mrb_value mrb_float_to_str(mrb_state *mrb, mrb_value x, const char *fmt);
 int mrb_format_float(mrb_float f, char *buf, size_t buf_size, char fmt, int prec, char sign);
 
