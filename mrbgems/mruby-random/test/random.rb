@@ -9,6 +9,45 @@ assert("Random.new") do
   assert_not_equal(r1.rand, r3.rand)
 end
 
+assert("Random.new without a seed") do
+  r1 = Random.new
+  r2 = Random.new
+  assert_not_equal(Array.new(4) { r1.rand(1 << 30) }, Array.new(4) { r2.rand(1 << 30) })
+end
+
+assert("Random.new with a seed of more than 32 bits") do
+  shift = 32
+  high = begin
+    1 << shift
+  rescue RangeError
+    skip "no Integer here is wider than 32 bits"
+  end
+  assert_not_equal Random.new(1).rand(1 << 30), Random.new(1 + high).rand(1 << 30)
+  assert_equal Random.new(1 + high).rand(1 << 30), Random.new(1 + high).rand(1 << 30)
+end
+
+assert("Random.new with a big Integer seed keeps its sign") do
+  shift = 100
+  big = begin
+    1 << shift
+  rescue RangeError
+    skip "requires mruby-bigint"
+  end
+  assert_not_equal Random.new(big).rand(1 << 30), Random.new(-big).rand(1 << 30)
+  assert_equal Random.new(-big).rand(1 << 30), Random.new(-big).rand(1 << 30)
+end
+
+assert("Random.new with a Float seed") do
+  skip unless Object.const_defined?(:Float)
+  assert_equal Random.new(1).rand(1 << 30), Random.new(1.5).rand(1 << 30)
+end
+
+assert("Random#initialize refuses a frozen receiver") do
+  r = Random.new(1).freeze
+  assert_raise(FrozenError) { r.__send__(:initialize, 2) }
+  assert_raise(FrozenError) { r.__send__(:initialize) }
+end
+
 assert("Kernel#srand") do
   # Kernel#rand with no argument yields a Float in [0, 1); without float
   # support it falls back to an integer in [0, 100), where distinct seeds can
@@ -76,6 +115,9 @@ assert("Array#shuffle") do
 end
 
 assert('Array#shuffle!') do
+  assert_raise(FrozenError) { [].freeze.shuffle! }
+  assert_raise(FrozenError) { [1].freeze.shuffle! }
+
   orig = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
   ary = orig.dup
   assert_same(ary, ary.shuffle!)
@@ -163,6 +205,60 @@ assert("Kernel#rand()") do
   assert_equal(rand(0...0.0), nil)
   assert_equal(rand(0.0...0.0), nil)
   assert_equal(rand(1..0), nil)
+end
+
+assert("Random#rand with big Integer ranges") do
+  shift = 100
+  big = begin
+    1 << shift
+  rescue RangeError
+    skip
+  end
+  r = Random.new(1)
+  10.times do
+    value = r.rand(1..big)
+    assert_kind_of Integer, value
+    assert_true 1 <= value && value <= big
+  end
+  assert_equal big, r.rand(big..big)
+  assert_raise(ArgumentError) { r.rand(big...big) }
+  assert_nil rand(big...big)
+end
+
+assert("Random#rand draws evenly from a range of big Integers") do
+  shift = 62
+  unit, max = begin
+    [1 << shift, (1 << shift) * 3]
+  rescue RangeError
+    skip "requires mruby-bigint"
+  end
+  # a third is expected; half came out when the draw was only reduced
+  r = Random.new(1)
+  n = 3000
+  count = 0
+  n.times { count += 1 if r.rand(0...max) < unit }
+  assert_true (900..1100).include?(count), count.to_s
+end
+
+assert("Random#rand with an infinite range") do
+  skip unless Object.const_defined?(:Float)
+  r = Random.new(1)
+  [-Float::INFINITY..Float::INFINITY, 0.0..Float::INFINITY].each do |range|
+    # Errno::EDOM needs mruby-errno
+    refused = begin
+      r.rand(range)
+      false
+    rescue StandardError
+      true
+    end
+    assert_true refused, range.inspect
+  end
+  message = begin
+    r.rand(0.0..Float::INFINITY)
+  rescue StandardError => e
+    e.message
+  end
+  assert_not_include message, " - "     # the message of Errno::EDOM, once
 end
 
 assert("Kernel#rand integer range overflow") do
