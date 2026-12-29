@@ -230,14 +230,23 @@ end
 `MRC_USE_THREAD_LOCAL`
 
 - Makes the state of `mruby-compiler` per-thread, so that several threads can
-  compile at once, each on an `mrb_state` of its own.
+  compile at once, each on an `mrb_state` of its own. An `mrc_ccontext` has to
+  stay on the thread that made it.
+- Defined by default on Linux, macOS, the BSDs and Windows with GCC, Clang or
+  MSVC. Define it for any other target that has thread-local storage; it is
+  not the default there because a bare-metal toolchain may have none.
 - Without it the compiler keeps the `mrb_state` it allocates through, the
   arena of the parse under way and the symbol ids of that parse in
   process-wide variables, and two threads compiling at the same time corrupt
   each other's parse.
-- Needs thread-local storage from the compiler and its runtime, which is why
-  it is not the default. `MRC_THREAD_LOCAL` names the storage class where the
-  compiler is not one `include/mruby/common.h` knows.
+- `MRC_THREAD_LOCAL` names the storage class where the compiler is not one
+  `include/mruby/common.h` knows. Code that declares `global_mrb` itself needs
+  it too: `extern MRC_THREAD_LOCAL mrb_state *global_mrb;`.
+
+`MRC_NO_THREAD_LOCAL`
+
+- Turns the default of `MRC_USE_THREAD_LOCAL` off, for a program that compiles
+  on one thread at a time.
 
 `MRB_USE_MALLOC_TRIM`
 
