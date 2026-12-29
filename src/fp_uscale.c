@@ -541,6 +541,28 @@ static double parse_decimal(uint64_t d, int p)
   return pack64(m, -e);
 }
 
+/*
+ * Rounds f to ndigits decimal places, with halves away from zero. Unlike
+ * scaling by a power of ten in floating point, this compares the exact value
+ * of f with the half.
+ */
+mrb_float
+mrb_float_round_digits(mrb_float f, int ndigits)
+{
+  uint64_t m;
+  int e;
+  scaler c;
+  unrounded u;
+
+  unpack_flo(fabs(f), &m, &e);
+  c = prescale(e, ndigits, log2_pow10(ndigits));
+  /* f * 10**ndigits is 2**60 or more, so f has no digits left to round */
+  if (c.s < 0) return f;
+  u = uscale(m, c);
+  /* the lowest two bits are the half and whether anything is below it */
+  return (mrb_float)copysign(parse_decimal((u + 2) >> 2, -ndigits), f);
+}
+
 /* ======== Formatting helpers ======== */
 
 static const char i2a[] =
