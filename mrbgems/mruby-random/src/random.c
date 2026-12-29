@@ -217,20 +217,29 @@ rand_range_int(mrb_state *mrb, rand_state *t, mrb_int begin,
 }
 
 #ifdef MRB_USE_BIGINT
+/* Uniform value in [0, max) without modulo bias, for a positive max. */
 static mrb_value
 random_bigint_below(mrb_state *mrb, rand_state *t, mrb_value max)
 {
   if (mrb_integer_p(max)) {
-    return random_rand(mrb, t, mrb_integer(max));
+    return mrb_int_value(mrb, (mrb_int)rand_u(t, (mrb_uint)mrb_integer(max)));
   }
 
   mrb_int size = mrb_bint_bytes_size(mrb, max);
+  mrb_int excess = size * 8 - (mrb_int)mrb_bint_abs_bit_length(max);
   mrb_value bytes = mrb_str_new(mrb, NULL, size);
   uint8_t *p = (uint8_t*)RSTRING_PTR(bytes);
-  for (mrb_int i = 0; i < size; i++) {
-    p[i] = (uint8_t)rand_uint32(t);
+  int ai = mrb_gc_arena_save(mrb);
+  for (;;) {
+    for (mrb_int i = 0; i < size; i++) {
+      p[i] = (uint8_t)rand_uint32(t);
+    }
+    /* as many bits as max has, so that at least half of the draws are kept */
+    mrb_value v = mrb_as_bint(mrb, mrb_bint_new_bytes(mrb, p, size));
+    v = mrb_bint_rshift(mrb, v, excess);
+    if (mrb_bint_cmp(mrb, max, v) > 0) return v;
+    mrb_gc_arena_restore(mrb, ai);
   }
-  return mrb_bint_mod(mrb, mrb_bint_new_bytes(mrb, p, size), max);
 }
 
 static mrb_value

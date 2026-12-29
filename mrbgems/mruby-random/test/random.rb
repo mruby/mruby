@@ -214,6 +214,21 @@ assert("Random#rand with big Integer ranges") do
   assert_nil rand(big...big)
 end
 
+assert("Random#rand draws evenly from a range of big Integers") do
+  shift = 62
+  unit, max = begin
+    [1 << shift, (1 << shift) * 3]
+  rescue RangeError
+    skip "requires mruby-bigint"
+  end
+  # a third is expected; half came out when the draw was only reduced
+  r = Random.new(1)
+  n = 3000
+  count = 0
+  n.times { count += 1 if r.rand(0...max) < unit }
+  assert_true (900..1100).include?(count), count.to_s
+end
+
 assert("Random#rand with an infinite range") do
   skip unless Object.const_defined?(:Float)
   r = Random.new(1)
