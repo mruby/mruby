@@ -490,6 +490,40 @@ assert('operator assignment to a constant in a path') do
   assert_raise(TypeError) { 5::D ||= 1 }
 end
 
+assert('constant in a path as an assignment target') do
+  m = Module.new
+  m::A, b = 1, 2
+  assert_equal [1, 2], [m::A, b]
+  a, m::B = [3, 4]
+  assert_equal [3, 4], [a, m::B]
+  a, *m::C, b = 5, 6, 7, 8
+  assert_equal [5, [6, 7], 8], [a, m::C, b]
+  a, (m::D, *m::E) = 1, [2, 3, 4]
+  assert_equal [1, 2, [3, 4]], [a, m::D, m::E]
+
+  # the value of the whole assignment
+  assert_equal [0, [1, 2], 3], [0, (m::F, m::G = 1, 2), 3]
+  assert_equal [1, 2], [m::F, m::G]
+
+  ::PathTargetTopLevel, a = 9, 10
+  assert_equal [9, 10], [PathTargetTopLevel, a]
+
+  begin
+    raise 'path target'
+  rescue => m::H
+    e = $!
+  end
+  assert_equal 'path target', m::H.message
+  assert_same e, m::H
+
+  for m::I in [1] do a = m::I end
+  assert_equal [1, 1], [m::I, a]
+  for a, m::J in [[2, 3]] do end
+  assert_equal [2, 3], [a, m::J]
+
+  assert_raise(TypeError) { 5::K, a = 1, 2 }
+end
+
 assert('attribute or/and-assignment persists the write in a value context') do
   acc = Class.new { attr_accessor :x }
 
