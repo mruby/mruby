@@ -366,6 +366,18 @@ float_hash_code(mrb_float f)
 }
 #endif
 
+/* An Integer may hold two numbers, such as `y << 32 | x`, so the high half
+   counts too. It is multiplied, as the XOR of two small numbers is small. */
+static uint32_t
+int_hash_code(mrb_int n)
+{
+#ifdef MRB_INT64
+  return U32(n) ^ (U32((uint64_t)n >> 32) * 0x9e3779b1U);
+#else
+  return U32(n);
+#endif
+}
+
 /* What key hashes to in h, or by eql? when h is NULL.  Identity is decided here,
    in a function too big to inline, so that obj_hash_code() stays small enough
    for every lookup to inline it. */
@@ -398,18 +410,7 @@ key_hash_code(mrb_state *mrb, mrb_value key, const struct RHash *h)
     hash_code = U32(mrb_symbol(key));
     break;
   case MRB_TT_INTEGER:
-    if (mrb_fixnum_p(key)) {
-      hash_code = U32(mrb_fixnum(key));
-    }
-    else {
-#ifdef MRB_USE_BIGINT
-      hash_code = U32(mrb_integer(mrb_bint_hash(mrb, key)));
-#else
-      /* This path should not be reached if bignum is not configured.
-       * Hashing object_id is a fallback to avoid uninitialized value. */
-      hash_code = U32(mrb_obj_id(key));
-#endif
-    }
+    hash_code = int_hash_code(mrb_integer(key));
     break;
 #ifndef MRB_NO_FLOAT
   case MRB_TT_FLOAT:
@@ -417,11 +418,13 @@ key_hash_code(mrb_state *mrb, mrb_value key, const struct RHash *h)
     break;
 #endif
   default:
-    /* What #hash returns may be an object, and a rehash comes here once for
-       every key: keep them from piling up on the arena. */
     ai = mrb_gc_arena_save(mrb);
     hash_code_obj = mrb_funcall_argv(mrb, key, MRB_SYM(hash), 0, NULL);
-    hash_code = U32(tt) ^ U32(mrb_integer(hash_code_obj));
+#ifdef MRB_USE_BIGINT
+    if (mrb_bigint_p(hash_code_obj)) hash_code_obj = mrb_bint_hash(mrb, hash_code_obj);
+#endif
+    hash_code = U32(tt) ^ int_hash_code(mrb_integer(hash_code_obj));
+    /* a rehash comes here for each key, and the number may be an object */
     mrb_gc_arena_restore(mrb, ai);
     break;
   }

@@ -1697,3 +1697,49 @@ assert('Hash#select and Hash#reject call the block with two arguments') do
     assert_equal :a, args, m.to_s
   end
 end
+
+assert('Hash with keys whose #hash differs only in the upper bits') do
+  calls = 0
+  c = Class.new {
+    attr_reader :hash
+    define_method(:initialize) { |hash| @hash = hash }
+    define_method(:eql?) { |o| calls += 1; @hash == o.hash }
+  }
+  skip "an Integer has 32 bits" unless (1 << 32 rescue nil)
+
+  [->(i) { i << 32 }, ->(i) { (i / 10) << 32 | i % 10 }].each do |f|
+    calls = 0
+    h = {}
+    100.times { |i| h[c.new(f.call(i))] = i }
+    assert_equal 100, h.size
+    assert_equal 77, h[c.new(f.call(77))]
+    # 5000 when all of them get the same place
+    assert_operator calls, :<, 500
+  end
+end
+
+assert('Hash with a key whose #hash is a big Integer') do
+  skip "no big Integer" unless (1 << 200 rescue nil)
+
+  c = Class.new {
+    def hash; (1 << 200) + 5; end
+    def eql?(o); o.class == self.class; end
+  }
+  h = {}
+  20.times { |i| h[i] = i }
+  h[c.new] = :a
+  assert_equal :a, h[c.new]
+  h[c.new] = :b
+  assert_equal 21, h.size
+
+  # each rehash asks all keys, and the GC arena may have a fixed size
+  d = Class.new {
+    attr_reader :hash
+    define_method(:initialize) { |hash| @hash = hash }
+    def eql?(o); @hash == o.hash; end
+  }
+  h = {}
+  300.times { |i| h[d.new(i << 70)] = i }
+  assert_equal 300, h.size
+  assert_equal 77, h[d.new(77 << 70)]
+end
