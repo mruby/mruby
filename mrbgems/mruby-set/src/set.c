@@ -604,6 +604,12 @@ set_core_subtract(mrb_state *mrb, mrb_value self)
   kset_t *other_set = set_get_kset(mrb, other);
   if (kset_is_empty(other_set)) return mrb_true_value();
 
+  if (mrb_obj_equal(mrb, self, other)) {
+    /* the loop below would delete from the table it walks */
+    kset_clear(mrb, self_set);
+    return mrb_true_value();
+  }
+
   /* Remove all elements that are in other set */
   KSET_FOREACH(other_set, k) {
     mrb_value key = kset_key(other_set, k);
@@ -875,6 +881,10 @@ set_hash_m(mrb_state *mrb, mrb_value self)
   /* Include the size of the set in the hash */
   size_t size = kset_size(set);
   hash ^= size * GOLDEN_RATIO_PRIME;
+
+  if (MRB_RECURSIVE_UNARY_P(mrb, MRB_SYM(hash), self)) {
+    return mrb_fixnum_value((mrb_int)hash);
+  }
 
   if (!kset_is_uninitialized(set) && size > 0) {
     /* Process each element - order independent using XOR */
@@ -1381,66 +1391,6 @@ set_add_all(mrb_state *mrb, mrb_value self)
 }
 
 /*
- * Optimized implementation for flattening sets
- * Uses a more efficient algorithm with minimal memory usage
- */
-
-/* Small array for tracking seen object IDs to detect cycles */
-#define MAX_NESTED_DEPTH 16
-
-/*
- * Recursively flattens a set by merging nested sets into the target set.
- * Adding an element may call #hash, its own or, as the target grows, that of
- * others, which can empty the set that held it: each element, a nested set
- * too, is kept on the arena while it is worked on.
- *
- * @param mrb The mruby state
- * @param target The target set table to add elements to
- * @param source The source set table to flatten
- * @param seen_count Pointer to the current count of seen sets (recursion depth)
- * @return 0 on success, -1 if recursion depth exceeds maximum
- */
-static int
-set_flatten_recursive(mrb_state *mrb, kset_t *target, kset_t *source, int *seen_count)
-{
-  if (!source || !target) return 0;
-  if (*seen_count >= MAX_NESTED_DEPTH) return -1;
-
-  struct RBasic *target_obj = kset_to_rset(target);
-  int ai = mrb_gc_arena_save(mrb);
-  /* Process each element in the source set */
-  KSET_FOREACH(source, k) {
-    mrb_value elem = kset_key(source, k);
-    mrb_gc_protect(mrb, elem);
-
-    /* Check if element is a Set */
-    if (set_is_set(elem)) {
-      /* Increment recursion depth */
-      (*seen_count)++;
-
-      /* Recursively flatten the nested set */
-      kset_t *nested_set = set_get_kset(mrb, elem);
-      if (nested_set) {
-        int nested_result = set_flatten_recursive(mrb, target, nested_set, seen_count);
-        if (nested_result < 0) {
-          return nested_result; /* Propagate error code */
-        }
-      }
-
-      /* Decrement recursion depth */
-      (*seen_count)--;
-    }
-    else {
-      /* Add non-Set element directly */
-      kset_put(mrb, target, elem);
-      mrb_field_write_barrier_value(mrb, target_obj, elem);
-    }
-    mrb_gc_arena_restore(mrb, ai);
-  }
-  return 0;
-}
-
-/*
  * Helper function: Check if a set has any nested sets
  * Returns TRUE if nested sets found, FALSE otherwise
  */
@@ -1460,16 +1410,62 @@ set_has_nested_sets(mrb_state *mrb, kset_t *set)
 }
 
 /*
- * Helper function: Perform the actual flattening operation
- * Returns the flattened set (creates a new kset_t*)
+ * Adds the elements of source, and of the sets nested in it, to target.
+ *
+ * Sets can nest deeper than the C stack is, so the sets to come back to are
+ * kept in an array, each with the position to go on from; the limit on the
+ * length of an array is one on the depth too. `active` has the
+ * sets being walked, compared by identity: one met again inside itself is
+ * refused, while the same set may appear in separate branches. It also keeps
+ * them alive, as adding an element may call #hash, which can empty the set
+ * that held them. The element itself is kept on the arena meanwhile.
  */
 static void
-set_do_flatten(mrb_state *mrb, kset_t *result_set, kset_t *source_set)
+set_do_flatten(mrb_state *mrb, kset_t *target, mrb_value source)
 {
-  int seen_count = 0;
+  struct RBasic *target_obj = kset_to_rset(target);
+  mrb_value stack = mrb_ary_new(mrb);
+  mrb_value active = set_new(mrb, mrb_class_get_id(mrb, MRB_SYM(Set)));
+  kset_t *active_set = set_get_kset(mrb, active);
+  kset_compare_as(mrb, active_set, TRUE);
+  kset_put(mrb, active_set, source);
+  mrb_field_write_barrier_value(mrb, mrb_basic_ptr(active), source);
 
-  if (set_flatten_recursive(mrb, result_set, source_set, &seen_count) < 0) {
-    mrb_raise(mrb, E_ARGUMENT_ERROR, "flatten recursion depth too deep");
+  int ai = mrb_gc_arena_save(mrb);
+  kset_iter_t k = 0;
+  for (;;) {
+    kset_t *set = set_get_kset(mrb, source);
+    if (kset_is_uninitialized(set) || kset_is_end(set, k)) {
+      if (RARRAY_LEN(stack) == 0) break;
+      kset_del(mrb, active_set, kset_get(mrb, active_set, source));
+      k = (kset_iter_t)mrb_integer(mrb_ary_pop(mrb, stack));
+      source = mrb_ary_pop(mrb, stack);
+      continue;
+    }
+    if (!kset_exist(set, k)) {
+      k++;
+      continue;
+    }
+
+    mrb_value elem = kset_key(set, k);
+    k++;
+    mrb_gc_protect(mrb, elem);
+    if (set_is_set(elem)) {
+      if (!kset_is_end(active_set, kset_get(mrb, active_set, elem))) {
+        mrb_raise(mrb, E_ARGUMENT_ERROR, "tried to flatten recursive Set");
+      }
+      kset_put(mrb, active_set, elem);
+      mrb_field_write_barrier_value(mrb, mrb_basic_ptr(active), elem);
+      mrb_ary_push(mrb, stack, source);
+      mrb_ary_push(mrb, stack, mrb_int_value(mrb, (mrb_int)k));
+      source = elem;
+      k = 0;
+    }
+    else {
+      kset_put(mrb, target, elem);
+      mrb_field_write_barrier_value(mrb, target_obj, elem);
+    }
+    mrb_gc_arena_restore(mrb, ai);
   }
 }
 
@@ -1499,7 +1495,7 @@ set_flatten(mrb_state *mrb, mrb_value self)
   mrb_value result = set_new_like(mrb, self);
   kset_t *result_set = set_get_kset(mrb, result);
 
-  set_do_flatten(mrb, result_set, self_set);
+  set_do_flatten(mrb, result_set, self);
 
   return result;
 }
@@ -1530,7 +1526,7 @@ set_flatten_bang(mrb_state *mrb, mrb_value self)
   mrb_value temp = set_new_like(mrb, self);
   kset_t *temp_set = set_get_kset(mrb, temp);
 
-  set_do_flatten(mrb, temp_set, self_set);
+  set_do_flatten(mrb, temp_set, self);
   /* a callback may have changed how self compares */
   kset_compare_as(mrb, temp_set, kset_identity_p(self_set));
 

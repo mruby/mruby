@@ -196,6 +196,9 @@ end
 
 assert("Set#replace") do
   set = Set[1,2]
+  assert_same set, set.replace(set)
+  assert_equal Set[1,2], set
+
   ret = set.replace(['a','b','c'])
 
   assert_true set.equal?(ret) # assert_same
@@ -258,6 +261,20 @@ assert("Set#flatten") do
   assert_raise(ArgumentError) {
     set1.flatten
   }
+
+  # A finite nesting depth is not recursion.
+  deep = Set[0]
+  32.times { deep = Set[deep] }
+  assert_equal Set[0], deep.flatten
+
+  # comparing by identity keeps #hash from walking down the sets as they are
+  # built
+  nest = ->(depth) {
+    set = Set[0]
+    depth.times { outer = Set[].compare_by_identity; outer << set; set = outer }
+    set
+  }
+  assert_equal [0], nest.(1000).flatten.to_a
 
   # test4; miscellaneous
   empty = Set[]
@@ -637,7 +654,10 @@ end
 
 assert("Set#subtract") do
   set = Set[1,2,3]
+  assert_same set, set.subtract(set)
+  assert_true set.empty?
 
+  set = Set[1,2,3]
   ret = set.subtract([2,4,6])
   assert_true set.equal?(ret) # assert_same
   assert_equal(Set[1,3], set)
@@ -885,6 +905,10 @@ assert("Set#hash") do
   assert_equal(hash, Set[3, 1, 2].hash)
   assert_not_equal(hash, Set[1, 2, 4].hash)
   assert_not_equal(hash, Set[].hash)
+
+  recursive = Set.new
+  recursive.add(recursive)
+  assert_kind_of Integer, recursive.hash
 end
 
 assert('Set reentrant mutation during #eql? is rejected, not a use-after-free') do
