@@ -508,6 +508,16 @@ assert 'Method#curry' do
   assert_equal [1, :b, []], opt.curry[1]
   assert_equal [1, 2, [3]], opt.curry(3)[1][2][3]
   assert_equal :none, c.new.method(:none).curry[]
+
+  c.class_eval do
+    def key(k: 1) = k
+    def blk(a, b) = yield(a, b)
+  end
+  key = c.new.method(:key)
+  assert_equal 1, key.curry[]
+  assert_kind_of Proc, key.curry(1)
+  assert_raise(ArgumentError) { key.curry(2) }
+  assert_equal 12, c.new.method(:blk).curry[3][4] {|x, y| x * y }
 end
 
 assert "Method#<< and Method#>>" do

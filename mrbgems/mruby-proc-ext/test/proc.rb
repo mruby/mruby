@@ -79,6 +79,17 @@ assert('Proc#curry') do
   assert_kind_of Proc, l.curry(2)              # within range
   assert_kind_of Proc, l.curry(1)              # at min
   assert_kind_of Proc, lambda {|a, *b|}.curry(99) # rest -> unbounded
+
+  # all keywords together count as one more argument
+  assert_kind_of Proc, lambda {|k: 1|}.curry(1)
+  assert_raise(ArgumentError) { lambda {|k: 1, l: 2|}.curry(2) }
+  assert_kind_of Proc, lambda {|a, **k|}.curry(2)
+  assert_raise(ArgumentError) { lambda {|a, **k|}.curry(3) }
+
+  # the block of the call that completes the arguments is passed on
+  l = lambda {|a, b, &c| c.call(a, b) }
+  assert_equal 12, l.curry[3][4] {|x, y| x * y }
+  assert_equal 12, l.curry[3] {|x, y| 0 }[4] {|x, y| x * y }
 end
 
 assert('Proc#parameters') do

@@ -81,13 +81,20 @@ class Proc
       min_req = abs[self_arity]
       if self_arity < 0
         max_arity = 0
-        has_rest = false
-        callable.parameters.each do |p|
+        has_keyword = false
+        params = callable.parameters
+        # there is nothing to count without the names of the parameters, which
+        # `mrbc --remove-lv` takes away
+        has_rest = params.empty?
+        params.each do |p|
           case p[0]
-          when :rest, :keyrest then has_rest = true
+          when :rest then has_rest = true
           when :req, :opt then max_arity += 1
+          when :key, :keyreq, :keyrest then has_keyword = true
           end
         end
+        # all keywords together are one argument
+        max_arity += 1 if has_keyword
         if arity < min_req || (!has_rest && arity > max_arity)
           expected = (!has_rest && max_arity != min_req) ? "#{min_req}..#{max_arity}" : min_req.to_s
           raise ArgumentError, "wrong number of arguments (given #{arity}, expected #{expected})"
@@ -98,10 +105,10 @@ class Proc
     end
 
     make_curry = proc do |given_args=[]|
-      __send__(type) do |*args|
+      __send__(type) do |*args, &block|
         new_args = given_args + args
         if new_args.size >= arity
-          callable[*new_args]
+          callable.call(*new_args, &block)
         else
           make_curry[new_args]
         end
