@@ -183,7 +183,11 @@ assert('Dir#seek') do
 end
 
 assert('Dir position methods on a frozen directory') do
-  [:read, :rewind, :tell].each do |method|
+  # neither tell nor seek is implemented on Windows
+  tell = Dir.method_defined?(:tell)
+  methods = [:read, :rewind]
+  methods << :tell if tell
+  methods.each do |method|
     d = Dir.open(DirTest.sandbox)
     begin
       d.freeze
@@ -193,6 +197,7 @@ assert('Dir position methods on a frozen directory') do
     end
   end
 
+  skip "Dir#seek is not implemented" unless tell && Dir.method_defined?(:seek)
   d = Dir.open(DirTest.sandbox)
   begin
     pos = d.tell
