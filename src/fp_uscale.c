@@ -624,6 +624,7 @@ emit_fixed(char *s, const char *digs, int nd, int exp, int prec, int alt_form)
   return s;
 }
 
+#ifndef MRB_NO_EXACT_FLOAT_CONV
 /* ======== exact decimal conversion ======== */
 
 /* Enough for the largest product cmp_halfway() makes: 800 decimal digits
@@ -707,6 +708,7 @@ emit_big_int(char *s, uint64_t m, int e)
   }
   return s;
 }
+#endif /* MRB_NO_EXACT_FLOAT_CONV */
 
 /* ======== mrb_format_float ======== */
 
@@ -952,6 +954,7 @@ mrb_format_float(mrb_float f, char *buf, size_t buf_size, char fmt, int prec, ch
               goto done;
             }
           }
+#ifndef MRB_NO_EXACT_FLOAT_CONV
           else if (e >= -11) {
             /* an integer from 2**53 up; the low 11 bits of m are 0 */
             s = emit_big_int(s, m >> 11, e + 11);
@@ -961,6 +964,7 @@ mrb_format_float(mrb_float f, char *buf, size_t buf_size, char fmt, int prec, ch
             }
             goto done;
           }
+#endif
           if (exp_est + prec <= 17) {
             /* Direct uscale: compute round(f * 10^prec) */
             int lp = log2_pow10(prec);
@@ -990,6 +994,7 @@ done:
 
 /* ======== mrb_read_float ======== */
 
+#ifndef MRB_NO_EXACT_FLOAT_CONV
 /*
  * Compare a decimal number with the point halfway between f and the next
  * double up. Its digits go from p to end, where a '.' may stand between them,
@@ -1039,6 +1044,7 @@ cmp_halfway(const char *p, const char *end, int p10, double f)
   }
   return rest || (m & 1) ? 1 : -1;
 }
+#endif
 
 MRB_API mrb_bool
 mrb_read_float(const char *str, char **endp, double *fp)
@@ -1051,9 +1057,11 @@ mrb_read_float(const char *str, char **endp, double *fp)
   int trunc = 0;
   int sign = 1;
   int any_digits = 0;
+#ifndef MRB_NO_EXACT_FLOAT_CONV
   const char *sig;              /* the first digit that is not a leading 0 */
   const char *sig_end;          /* where the digits end */
   mrb_bool tail = FALSE;        /* whether d leaves out a digit other than 0 */
+#endif
 
   while (ISSPACE((unsigned char)*p)) p++;
 
@@ -1064,9 +1072,13 @@ mrb_read_float(const char *str, char **endp, double *fp)
   while (*p == '0') { a = ++p; any_digits = 1; }
 
   /* integer part */
+#ifndef MRB_NO_EXACT_FLOAT_CONV
   sig = p;
+#endif
   while (ISDIGIT(*p)) {
+#ifndef MRB_NO_EXACT_FLOAT_CONV
     if (nd == 19 && *p != '0') tail = TRUE;
+#endif
     if (nd < 19) {
       d = d * 10 + (*p - '0');
       nd++;
@@ -1089,10 +1101,14 @@ mrb_read_float(const char *str, char **endp, double *fp)
     if (nd == 0) {
       /* capped for the same reason: past it the result is 0.0 */
       while (*p == '0') { if (dp < 200000) dp++; p++; any_digits = 1; }
+#ifndef MRB_NO_EXACT_FLOAT_CONV
       sig = p;
+#endif
     }
     while (ISDIGIT(*p)) {
+#ifndef MRB_NO_EXACT_FLOAT_CONV
       if (nd == 19 && *p != '0') tail = TRUE;
+#endif
       if (nd < 19) {
         d = d * 10 + (*p - '0');
         nd++;
@@ -1114,7 +1130,9 @@ mrb_read_float(const char *str, char **endp, double *fp)
      pointing at the 'e' so the caller's *endp reflects where parsing
      stopped, and fall through using the mantissa-only result. */
   int final_p = trunc - dp;
+#ifndef MRB_NO_EXACT_FLOAT_CONV
   sig_end = p;
+#endif
   if ((*p | 32) == 'e') {
     int e = 0;
     int exp_sign = 1;
@@ -1145,11 +1163,13 @@ mrb_read_float(const char *str, char **endp, double *fp)
     }
     else {
       res = parse_decimal(d, final_p);
+#ifndef MRB_NO_EXACT_FLOAT_CONV
       if (tail) {
         /* the number lies between d and d+1, which mostly read alike */
         double next = parse_decimal(d + 1, final_p);
         if (res != next && cmp_halfway(sig, sig_end, final_p, res) > 0) res = next;
       }
+#endif
     }
     if (sign < 0) res = -res;
     *fp = res;

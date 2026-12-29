@@ -108,6 +108,13 @@ end
 - A floating-point literal in Ruby source is read as the Integer `0`, with a compiler warning.
 - Bytecode from an `mrbc` built with floating-point numbers still loads. Running one of its floating-point literals raises `NotImplementedError`, and code that does not reach one runs.
 
+`MRB_NO_EXACT_FLOAT_CONV`
+
+- When defined leaves out the multi-word arithmetic of `src/fp_uscale.c`, which saves 1 to 3 KB of code and about 1 KB of stack on x86-64.
+- `"%f"` then writes the first 18 digits of a large number and zeros after them: `"%.0f" % (2.0**63)` gives `9223372036854775810` instead of `9223372036854775808`.
+- Reading a number of 20 digits or more can then be off by one unit in the last place.
+- Undefined by default: both conversions are exact.
+
 `MRB_INT32`
 
 - When defined, or `MRB_INT64` are not defined on 32-bit CPU mode, `mrb_int` will be defined as `int32_t`.

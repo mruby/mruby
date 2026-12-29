@@ -1755,6 +1755,7 @@ assert('String#to_f ends the number at a second point') do
 end if Object.const_defined?(:Float)
 
 assert('String#to_f reads digits past the 19th') do
+  skip "built with MRB_NO_EXACT_FLOAT_CONV" unless Mrbtest::EXACT_FLOAT_CONV
   skip if 1e39.infinite?
   # halfway between two Floats, and next to it
   assert_equal 9007199254740992.0, '9007199254740993.00000000000000000000'.to_f
