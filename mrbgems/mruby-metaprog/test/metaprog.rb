@@ -323,6 +323,15 @@ assert('Module#class_variable_set', '15.2.2.4.18') do
   assert_raise(FrozenError) { child.class_variable_set(:@@a, 1) }
 end
 
+assert('Module#class_variables with a prepended module') do
+  mod = Module.new
+  klass = Class.new do
+    prepend mod
+  end
+  klass.class_variable_set(:@@value, 1)
+  assert_equal [:@@value], klass.class_variables
+end
+
 assert('Module#class_variables', '15.2.2.4.19') do
   class Test4ClassVariables1
     @@var1 = 1

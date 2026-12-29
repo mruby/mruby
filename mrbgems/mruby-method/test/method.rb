@@ -126,6 +126,20 @@ assert 'instance' do
   assert_kind_of UnboundMethod, Integer.instance_method(:+)
 end
 
+assert 'Method#hash and UnboundMethod#hash agree with eql?' do
+  m1 = 1.method(:+)
+  m2 = 1.method(:+)
+  assert_true m1.eql?(m2)
+  assert_equal m1.hash, m2.hash
+  assert_equal :found, {m1 => :found}[m2]
+
+  u1 = Integer.instance_method(:+)
+  u2 = Integer.instance_method(:+)
+  assert_true u1.eql?(u2)
+  assert_equal u1.hash, u2.hash
+  assert_equal :found, {u1 => :found}[u2]
+end
+
 assert 'Method#call' do
   assert_equal 3, 1.method(:+).call(2)
   assert_equal "ab", "a".method(:+)["b"]

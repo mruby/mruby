@@ -69,7 +69,9 @@ exc_initialize(mrb_state *mrb, mrb_value exc)
 {
   mrb_value mesg;
 
-  if (mrb_get_args(mrb, "|o", &mesg) == 1) {
+  mrb_int argc = mrb_get_args(mrb, "|o", &mesg);
+  mrb_check_frozen(mrb, mrb_obj_ptr(exc));
+  if (argc == 1) {
     mrb_exc_mesg_set(mrb, mrb_exc_ptr(exc), mesg);
   }
   return exc;
@@ -237,6 +239,7 @@ exc_set_backtrace(mrb_state *mrb, mrb_value exc)
 {
   mrb_value backtrace = mrb_get_arg1(mrb);
 
+  mrb_check_frozen(mrb, mrb_obj_ptr(exc));
   set_backtrace(mrb, exc, backtrace);
   return backtrace;
 }

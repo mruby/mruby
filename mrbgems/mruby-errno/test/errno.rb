@@ -88,6 +88,11 @@ assert('a subclass of SystemCallError has no errno') do
   assert_equal("unknown error - a", e.message)
 end
 
+assert('SystemCallError._sys_fail with a message') do
+  e = assert_raise(Errno::EPERM) { SystemCallError._sys_fail(Errno::EPERM::Errno, "failed") }
+  assert_equal("#{Errno::EPERM.new.message} - failed", e.message)
+end
+
 assert('Errno::EPERM#inspect') do
   e = Errno::EPERM.new
   msg = e.message

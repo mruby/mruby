@@ -263,6 +263,25 @@ method_eql(mrb_state *mrb, mrb_value self)
   return mrb_bool_value(mrb_proc_eql(mrb, orig_proc, other_proc));
 }
 
+/* what method_eql() compares, so that equal methods hash alike */
+static mrb_value
+method_hash(mrb_state *mrb, mrb_value self)
+{
+  const struct RProc *p = method_extract_proc(mrb, self);
+  uintptr_t h = (uintptr_t)method_extract_owner(mrb, self);
+
+  h ^= (uintptr_t)mrb_obj_id(method_extract_receiver(mrb, self));
+  if (!p) {
+    h ^= (uintptr_t)method_extract_mid(mrb, self);
+  }
+  else {
+    while (p && MRB_PROC_ALIAS_P(p)) p = p->upper;
+    if (p && MRB_PROC_CFUNC_P(p)) h ^= (uintptr_t)p->body.func;
+    else if (p) h ^= (uintptr_t)p->body.irep ^ ((uintptr_t)MRB_PROC_ENV(p) >> 2);
+  }
+  return mrb_int_value(mrb, (mrb_int)(h ^ (h >> 16)));
+}
+
 #undef IV_GET
 
 /* the first ICLASS of module `m` among `c` and its ancestors */
@@ -1064,6 +1083,7 @@ static const mrb_mt_entry method_ubm_rom_entries[] = {
   MRB_MT_ENTRY(method_super_method,  MRB_SYM(super_method), MRB_ARGS_NONE()),
   MRB_MT_ENTRY(method_eql,           MRB_OPSYM(eq), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(method_eql,           MRB_SYM_Q(eql), MRB_ARGS_REQ(1)),
+  MRB_MT_ENTRY(method_hash,          MRB_SYM(hash),          MRB_ARGS_NONE()),
   MRB_MT_ENTRY(method_to_s,          MRB_SYM(to_s),         MRB_ARGS_NONE()),
   MRB_MT_ENTRY(method_to_s,          MRB_SYM(inspect),      MRB_ARGS_NONE()),
   MRB_MT_ENTRY(method_arity,         MRB_SYM(arity),        MRB_ARGS_NONE()),
@@ -1078,6 +1098,7 @@ static const mrb_mt_entry method_ubm_rom_entries[] = {
 static const mrb_mt_entry method_mtd_rom_entries[] = {
   MRB_MT_ENTRY(method_eql,            MRB_OPSYM(eq), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(method_eql,            MRB_SYM_Q(eql), MRB_ARGS_REQ(1)),
+  MRB_MT_ENTRY(method_hash,           MRB_SYM(hash),          MRB_ARGS_NONE()),
   MRB_MT_ENTRY(method_to_s,           MRB_SYM(to_s),         MRB_ARGS_NONE()),
   MRB_MT_ENTRY(method_to_s,           MRB_SYM(inspect),      MRB_ARGS_NONE()),
   MRB_MT_ENTRY(method_call,           MRB_SYM(call), MRB_ARGS_ANY()),

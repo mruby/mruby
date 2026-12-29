@@ -1,5 +1,12 @@
 assert('Kernel#fail') do
   assert_raise(RuntimeError) { fail }
+  begin
+    fail RuntimeError, "message", ["line 1", "line 2"]
+  rescue => e
+    assert_equal RuntimeError, e.class
+    assert_equal "message", e.message
+    assert_equal ["line 1", "line 2"], e.backtrace
+  end
 end
 
 assert('Kernel.caller, Kernel#caller') do

@@ -274,6 +274,25 @@ assert 'Enumerator#feed mixed' do
   assert_equal [1,nil,3], ary
 end
 
+assert 'Enumerator#feed nil and false' do
+  o = Object.new
+  def o.each(ary)
+    3.times { ary << yield }
+  end
+  ary = []
+  e = o.to_enum :each, ary
+  e.next
+  e.feed false
+  assert_raise(TypeError) { e.feed 1 }
+  e.next
+  e.feed nil
+  assert_raise(TypeError) { e.feed 1 }
+  e.next
+  e.feed true
+  assert_raise(StopIteration) { e.next }
+  assert_equal [false, nil, true], ary
+end
+
 assert 'Enumerator#feed twice' do
   o = Object.new
   def o.each(ary)

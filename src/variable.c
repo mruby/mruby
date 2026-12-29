@@ -1188,6 +1188,10 @@ cv_i(mrb_state *mrb, mrb_sym sym, mrb_value v, void *p)
   const char* s = mrb_sym_name_len(mrb, sym, &len);
 
   if (len > 2 && s[0] == '@' && s[1] == '@') {
+    mrb_int alen = RARRAY_LEN(ary);
+    for (mrb_int i=0; i<alen; i++) {
+      if (mrb_symbol(RARRAY_PTR(ary)[i]) == sym) return 0;
+    }
     mrb_ary_push(mrb, ary, mrb_symbol_value(sym));
   }
   return 0;

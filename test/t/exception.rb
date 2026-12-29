@@ -123,6 +123,13 @@ assert('Exception#set_backtrace with nil after the backtrace was read') do
   assert_not_include e.backtrace, 'x:1'
 end
 
+assert('Exception frozen mutation') do
+  e = RuntimeError.new('a').freeze
+  assert_raise(FrozenError) { e.__send__(:initialize, 'b') }
+  assert_raise(FrozenError) { e.set_backtrace(['x:1']) }
+  assert_raise(FrozenError) { e.set_backtrace(nil) }
+end
+
 assert('Exception 1') do
 r=begin
     1+1

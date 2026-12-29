@@ -106,6 +106,12 @@ assert('Enumerable#inject', '15.3.2.2.11') do
   assert_equal 22, [1,2,3,4,5,6].inject(1, :+)
 end
 
+assert('Enumerable#inject without a block or an operator') do
+  assert_raise(ArgumentError) { [].inject }
+  assert_raise(ArgumentError) { [1].inject }
+  assert_raise(ArgumentError) { [1, 2].inject }
+end
+
 assert('Enumerable#inject - a Symbol as the initial value') do
   assert_equal [[:a, 1], 2], [1,2].inject(:a) {|s, n| [s, n]}
   assert_equal :a, [].inject(:a) {|s, n| n}
