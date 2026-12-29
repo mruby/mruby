@@ -26,6 +26,17 @@ assert("Random.new with a seed of more than 32 bits") do
   assert_equal Random.new(1 + high).rand(1 << 30), Random.new(1 + high).rand(1 << 30)
 end
 
+assert("Random.new with a big Integer seed keeps its sign") do
+  shift = 100
+  big = begin
+    1 << shift
+  rescue RangeError
+    skip "requires mruby-bigint"
+  end
+  assert_not_equal Random.new(big).rand(1 << 30), Random.new(-big).rand(1 << 30)
+  assert_equal Random.new(-big).rand(1 << 30), Random.new(-big).rand(1 << 30)
+end
+
 assert("Random.new with a Float seed") do
   skip unless Object.const_defined?(:Float)
   assert_equal Random.new(1).rand(1 << 30), Random.new(1.5).rand(1 << 30)

@@ -437,6 +437,7 @@ random_seed_value(mrb_state *mrb, mrb_value seed)
     mrb_gc_protect(mrb, magnitude);
     uint64_t value = (uint32_t)mrb_integer(mrb_bint_hash(mrb, magnitude));
     value ^= mrb_bint_abs_bit_length(magnitude) * 0x9e3779b97f4a7c15ULL;
+    if (mrb_bint_sign(mrb, seed) < 0) value = ~value;
     mrb_gc_arena_restore(mrb, ai);
     return value;
   }
