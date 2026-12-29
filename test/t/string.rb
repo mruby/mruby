@@ -1689,6 +1689,8 @@ assert('String#to_f', '15.2.10.5.38') do
   assert_operator(123.0, :eql?, '1_2_3'.to_f)
   assert_operator(68.0, :eql?, '68_'.to_f)
   assert_operator(68.0, :eql?, '68._7'.to_f)
+  assert_operator(1.0, :eql?, '1_.5'.to_f)
+  assert_operator(1.0, :eql?, '1_e2'.to_f)
   assert_operator(68.7, :eql?, '68.7_'.to_f)
   assert_operator(68.7, :eql?, '68.7_ '.to_f)
   assert_operator(6.0, :eql?, '6 8.7'.to_f)
@@ -1745,6 +1747,21 @@ assert('String#to_f on a shared substring', '#7846') do
   assert_operator(12.5, :eql?, ('12.5, ' + 'x' * 500).to_f)
   assert_operator(12.5, :eql?, ("12.5\t" + 'x' * 500).to_f)
   assert_operator(12.5, :eql?, "12.5\0extra".to_f)
+end if Object.const_defined?(:Float)
+
+assert('String#to_f ends the number at a second point') do
+  assert_equal 1.0, '1.00000000000000011102.9'.to_f
+  assert_equal 1.0, '1.00000000000000011102'.to_f
+end if Object.const_defined?(:Float)
+
+assert('String#to_f reads digits past the 19th') do
+  skip "built with MRB_NO_EXACT_FLOAT_CONV" unless Mrbtest::EXACT_FLOAT_CONV
+  skip if 1e39.infinite?
+  # halfway between two Floats, and next to it
+  assert_equal 9007199254740992.0, '9007199254740993.00000000000000000000'.to_f
+  assert_equal 9007199254740994.0, '9007199254740993.00000000000000000001'.to_f
+  assert_equal 18446744073709551616.0, '18446744073709553664'.to_f
+  assert_equal 18446744073709555712.0, '18446744073709553665'.to_f
 end if Object.const_defined?(:Float)
 
 assert('String#to_i', '15.2.10.5.39') do

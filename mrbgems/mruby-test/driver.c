@@ -296,6 +296,13 @@ mrb_init_test_driver(mrb_state *mrb, mrb_bool verbose)
   mrb_define_const(mrb, mrbtest, "IREP_REFCNT_32BIT",
                    mrb_bool_value(MRB_IREP_REFCNT_MAX > UINT16_MAX));
 
+  /* whether a Float converts to and from all the digits of a number */
+#ifdef MRB_NO_EXACT_FLOAT_CONV
+  mrb_define_const(mrb, mrbtest, "EXACT_FLOAT_CONV", mrb_false_value());
+#else
+  mrb_define_const(mrb, mrbtest, "EXACT_FLOAT_CONV", mrb_true_value());
+#endif
+
 #ifndef MRB_NO_FLOAT
 #ifdef MRB_USE_FLOAT32
 #ifdef MRB_WORDBOX_NO_INLINE_FLOAT

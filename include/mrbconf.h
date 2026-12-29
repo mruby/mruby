@@ -28,6 +28,12 @@
 /* exclude floating-point numbers */
 //#define MRB_NO_FLOAT
 
+/* leave out the multi-word arithmetic that converts a Float to and from more
+   digits than it takes to tell it apart; smaller, but "%f" writes zeros for
+   the last digits of a large number, and reading 20 digits or more can be off
+   by one unit in the last place */
+//#define MRB_NO_EXACT_FLOAT_CONV
+
 /* obsolete configuration */
 #if defined(MRB_USE_FLOAT)
 # define MRB_USE_FLOAT32

@@ -245,6 +245,12 @@ assert('Kernel#__callee__') do
 #  assert_equal(:m4, c.new.m4)
 end
 
+assert('Kernel#Integer of a string that was cut short') do
+  s = "0d10"
+  s.delete_suffix!("d10")
+  assert_equal 0, Integer(s, 10)
+end
+
 assert('Kernel#Integer') do
   assert_operator(26, :eql?, Integer("0x1a"))
   assert_operator(930, :eql?, Integer("0930", 10))
@@ -268,6 +274,10 @@ assert('Kernel#Integer') do
   # most-negative mrb_int must not overflow while being negated (#6948)
   assert_operator(7, :eql?, Integer("111", -2))
   assert_raise(ArgumentError) { Integer("z", -37) }
+  assert_raise(ArgumentError) { Integer(:a, 16) }
+  as_string = Object.new
+  def as_string.to_str; "10"; end
+  assert_equal 16, Integer(as_string, 16)
   skip unless Object.const_defined?(:Float)
   assert_operator(123, :eql?, Integer(123.999))
 end
