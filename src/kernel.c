@@ -842,6 +842,82 @@ mrb_p_m(mrb_state *mrb, mrb_value self)
 }
 #endif
 
+#ifdef MRB_USE_TO_ARY
+mrb_value mrb_obj_missing(mrb_state *mrb, mrb_value mod);
+
+static mrb_value
+to_ary_missing(mrb_state *mrb, void *obj)
+{
+  mrb_value mid = mrb_symbol_value(MRB_SYM(to_ary));
+  return mrb_funcall_argv(mrb, *(mrb_value*)obj, MRB_SYM(method_missing), 1, &mid);
+}
+
+/* What `to_ary` of `obj` answers, private or not, and nil where the object has
+   none. This asks what CRuby's `rb_check_funcall` does: a `respond_to?` the
+   object redefines, then the method, then `respond_to_missing?`, and then a
+   `method_missing` it redefines. The NoMethodError of that one says there is
+   no `to_ary`, unless one of the others said there is. Refinements have no
+   say. */
+static mrb_value
+check_to_ary(mrb_state *mrb, mrb_value obj)
+{
+  mrb_value args[2] = {mrb_symbol_value(MRB_SYM(to_ary)), mrb_true_value()};
+  mrb_bool vouched = FALSE;     /* the object said it has the method */
+  struct RClass *c = mrb_class(mrb, obj);
+  mrb_method_t m = mrb_method_search_vm(mrb, &c, MRB_SYM_Q(respond_to));
+
+  if (!MRB_METHOD_UNDEF_P(m) && !mrb_func_basic_p(mrb, obj, MRB_SYM_Q(respond_to), obj_respond_to)) {
+    /* one that takes the name only is not told about private methods */
+    mrb_aspec const positional = MRB_ARGS_ARG(31, 31) | MRB_ARGS_REST() | MRB_ARGS_POST(31);
+    mrb_bool name_only = MRB_METHOD_FUNC_P(m)
+      ? (MRB_MT_ASPEC(m.flags) & positional) == MRB_ARGS_REQ(1)
+      : mrb_proc_arity(MRB_METHOD_PROC(m)) == 1;
+    mrb_int argc = name_only ? 1 : 2;
+    if (!mrb_test(mrb_funcall_argv(mrb, obj, MRB_SYM_Q(respond_to), argc, args))) return mrb_nil_value();
+    vouched = TRUE;
+  }
+  if (mrb_respond_to(mrb, obj, MRB_SYM(to_ary))) return mrb_funcall_argv(mrb, obj, MRB_SYM(to_ary), 0, NULL);
+  if (mrb_respond_to(mrb, obj, MRB_SYM_Q(respond_to_missing)) &&
+      !mrb_func_basic_p(mrb, obj, MRB_SYM_Q(respond_to_missing), mrb_false)) {
+    if (!mrb_test(mrb_funcall_argv(mrb, obj, MRB_SYM_Q(respond_to_missing), 2, args))) return mrb_nil_value();
+    vouched = TRUE;
+  }
+  if (!mrb_respond_to(mrb, obj, MRB_SYM(method_missing)) ||
+      mrb_func_basic_p(mrb, obj, MRB_SYM(method_missing), mrb_obj_missing)) return mrb_nil_value();
+  if (vouched) return to_ary_missing(mrb, &obj);
+
+  mrb_bool error;
+  mrb_value ary = mrb_protect_error(mrb, to_ary_missing, &obj, &error);
+  if (!error) return ary;
+  if (!mrb_obj_is_kind_of(mrb, ary, E_NOMETHOD_ERROR)) mrb_exc_raise(mrb, ary);
+  return mrb_nil_value();
+}
+
+/* What a multiple assignment or a block takes apart when it is given `v`:
+   the array `v` is or its `to_ary` answers, and `v` itself where there is no
+   `to_ary` or it answers nil. Can call back into the VM. */
+mrb_value
+mrb_masgn_ary(mrb_state *mrb, mrb_value v)
+{
+  if (mrb_array_p(v)) return v;
+
+  mrb_value ary = check_to_ary(mrb, v);
+  if (mrb_nil_p(ary)) return v;
+  if (!mrb_array_p(ary)) {
+    mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %Y into Array (%Y#to_ary gives %Y)", v, v, ary);
+  }
+  return ary;
+}
+
+/* `Object.__masgn_ary(v)`: the call the compiler emits before the targets of
+   a multiple assignment. */
+static mrb_value
+obj_s_masgn_ary(mrb_state *mrb, mrb_value self)
+{
+  return mrb_masgn_ary(mrb, mrb_get_arg1(mrb));
+}
+#endif
+
 /* defined? runtime helpers: each returns the CRuby result string, or nil when
    undefined. The compiler emits calls to these for `defined?(...)` operands
    whose kind can only be resolved at run time. */
@@ -1175,4 +1251,7 @@ mrb_init_kernel(mrb_state *mrb)
                   kernel_module_function_entries);
 
   mrb_include_module(mrb, mrb->object_class, mrb->kernel_module);
+#ifdef MRB_USE_TO_ARY
+  mrb_define_class_method_id(mrb, mrb->object_class, MRB_SYM(__masgn_ary), obj_s_masgn_ary, MRB_ARGS_REQ(1));
+#endif
 }
