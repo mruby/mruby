@@ -545,6 +545,23 @@ nil_to_r(mrb_state *mrb, mrb_value self)
   return rational_new_i(mrb, 0, 1);
 }
 
+#if defined(RAT_BIGINT) && !defined(MRB_NO_FLOAT)
+/* An operand of Rational(a, b) as a Rational.  mrb_as_rational() refuses a
+   Numeric of no built-in type, which counts as its #to_f here. */
+static mrb_value
+rat_operand(mrb_state *mrb, mrb_value x)
+{
+  switch (mrb_type(x)) {
+  case MRB_TT_INTEGER:
+  case MRB_TT_BIGINT:
+  case MRB_TT_RATIONAL:
+    return mrb_as_rational(mrb, x);
+  default:
+    return rational_new_f(mrb, mrb_as_float(mrb, x));
+  }
+}
+#endif
+
 static mrb_value
 rational_new(mrb_state *mrb, mrb_value a, mrb_value b)
 {
@@ -585,8 +602,8 @@ rational_new(mrb_state *mrb, mrb_value a, mrb_value b)
   }
   else {
     /* a finite Float is a fraction itself, so this quotient is exact too */
-    a = mrb_as_rational(mrb, a);
-    b = mrb_as_rational(mrb, b);
+    a = rat_operand(mrb, a);
+    b = rat_operand(mrb, b);
     return mrb_rational_div(mrb, a, b);
   }
 #else

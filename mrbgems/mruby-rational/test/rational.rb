@@ -95,6 +95,22 @@ assert 'Kernel#Rational with a Float operand is exact' do
   assert_raise(FloatDomainError) { Rational(Float::NAN, 2) }
 end
 
+assert 'Kernel#Rational with an operand of a Numeric subclass' do
+  skip 'no Float in this build' unless RATIONAL_FLOAT
+  half = Class.new(Numeric) { def to_f; 0.5; end }.new
+  assert_rational Rational(1, 2), Rational(half)
+  assert_rational Rational(1, 4), Rational(half, 2)
+  assert_rational Rational(1, 4), Rational(half, 2.0)
+  assert_rational Rational(2), Rational(1, half)
+  assert_rational Rational(4), Rational(2.0, half)
+  assert_rational Rational(1), Rational(half, half)
+  assert_raise(ZeroDivisionError) { Rational(half, 0.0) }
+  # no #to_f to go by, and no Numeric
+  assert_raise(TypeError) { Rational(Class.new(Numeric).new, 2.0) }
+  assert_raise(TypeError) { Rational("0.5", 2.0) }
+  assert_raise(TypeError) { Rational(nil, 2.0) }
+end
+
 assert 'Rational#to_f' do
   skip 'no Float in this build' unless RATIONAL_FLOAT
   assert_float(2.0, Rational(2).to_f)
