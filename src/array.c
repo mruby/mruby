@@ -2112,7 +2112,8 @@ mrb_ary_eq(mrb_state *mrb, mrb_value ary1)
   }
 
   int ai = mrb_gc_arena_save(mrb);
-  for (mrb_int i=0; i<RARRAY_LEN(ary1); i++) {
+  mrb_int len = RARRAY_LEN(ary1);
+  for (mrb_int i=0; i<len; i++) {
     /* `OP_EQ` takes two values for equal where they are the same object and
        dispatches `==` only after, and so does the search `#index` and
        `#delete` make. The same pair of steps is written out here rather than
@@ -2123,6 +2124,8 @@ mrb_ary_eq(mrb_state *mrb, mrb_value ary1)
     if (!mrb_obj_eq(mrb, a, b)) {
       mrb_value eq = mrb_funcall_argv1(mrb, a, MRB_OPSYM(eq), b);
       if (!mrb_test(eq)) return mrb_false_value();
+      len = RARRAY_LEN(ary1);
+      if (len != RARRAY_LEN(ary2)) return mrb_false_value();
     }
     mrb_gc_arena_restore(mrb, ai);
   }
@@ -2183,12 +2186,19 @@ mrb_ary_cmp(mrb_state *mrb, mrb_value ary1)
   if (mrb_obj_equal(mrb, ary1, ary2)) return mrb_fixnum_value(0);
   if (!mrb_array_p(ary2)) return mrb_nil_value();
 
-  for (mrb_int i=0; i<RARRAY_LEN(ary1) && i<RARRAY_LEN(ary2); i++) {
-    mrb_int n = mrb_cmp(mrb, RARRAY_PTR(ary1)[i], RARRAY_PTR(ary2)[i]);
-    if (n == -2) return mrb_nil_value();
-    if (n != 0) return mrb_fixnum_value(n);
+  mrb_int len;
+  /* a pair already being compared is told apart by the lengths alone, as in
+     CRuby */
+  if (!MRB_RECURSIVE_BINARY_FUNC_P(mrb, MRB_OPSYM(cmp), ary1, ary2)) {
+    len = RARRAY_LEN(ary1);
+    if (len > RARRAY_LEN(ary2)) len = RARRAY_LEN(ary2);
+    for (mrb_int i=0; i<len; i++) {
+      mrb_int n = mrb_cmp(mrb, mrb_ary_entry(ary1, i), mrb_ary_entry(ary2, i));
+      if (n == -2) return mrb_nil_value();
+      if (n != 0) return mrb_fixnum_value(n);
+    }
   }
-  mrb_int len = RARRAY_LEN(ary1) - RARRAY_LEN(ary2);
+  len = RARRAY_LEN(ary1) - RARRAY_LEN(ary2);
   if (len == 0) return mrb_fixnum_value(0);
   else if (len > 0) return mrb_fixnum_value(1);
   else return mrb_fixnum_value(-1);
@@ -2287,7 +2297,8 @@ mrb_ary_delete(mrb_state *mrb, mrb_value self)
     j++;
   }
 
-  if (i == j) {
+  /* i == j: nothing matched, even if the last == shrunk the array */
+  if (i == j || ARY_LEN(ary) == j) {
     if (mrb_nil_p(blk)) return mrb_nil_value();
     return mrb_yield(mrb, blk, obj);
   }

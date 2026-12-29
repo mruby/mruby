@@ -418,6 +418,12 @@ assert('Hash#default_proc', '15.2.13.4.7') do
 end
 
 assert('Hash#delete', '15.2.13.4.8') do
+  yielded = false
+  assert_raise(FrozenError) do
+    {}.freeze.delete(:missing) { yielded = true }
+  end
+  assert_false yielded
+
   [ar_entries, ht_entries].each do |entries|
     h = entries.hash_for
     pairs = entries.dup
@@ -1393,6 +1399,32 @@ assert('Hash#assoc, Hash#rassoc') do
   assert_nil(h.assoc(:quux))
   assert_equal([:foo, 0], h.rassoc(0))
   assert_nil(h.rassoc(4))
+end
+
+assert('Hash#rassoc returns the value matched before an eql? callback replaces it') do
+  value_class = Class.new do
+    def initialize(hash, key, replacement)
+      @hash, @key, @replacement = hash, key, replacement
+    end
+    def eql?(other)
+      @hash[@key] = @replacement
+      GC.start
+      true
+    end
+    def ==(other)
+      eql?(other)
+    end
+  end
+
+  # a change in the first entries of a small hash can raise "hash modified"
+  # where a pointer has 32 bits, so the pair comes after some others
+  h = {a: 1, b: 2, c: 3, d: 4, e: 5}
+  matched = value_class.new(h, :key, :replacement)
+  h[:key] = matched
+  pair = h.rassoc(value_class.new(h, :key, :unused))
+  assert_equal(:key, pair[0])
+  assert_same(matched, pair[1])
+  assert_equal(:replacement, h[:key])
 end
 
 assert('#== receiver should be specified value') do

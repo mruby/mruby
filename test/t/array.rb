@@ -842,6 +842,24 @@ assert('Array#==', '15.2.12.5.33') do
   assert_false(["a", "c", 7] == ["a", "d", "f"])
 end
 
+assert('Array#== checks lengths after an element callback') do
+  element = Class.new do
+    def initialize(array)
+      @array = array
+    end
+
+    def ==(other)
+      @array.clear
+      true
+    end
+  end
+  a = []
+  a << element.new(a) << 2
+
+  assert_false(a == [1, 2])
+  assert_equal([], a)
+end
+
 assert('Array#== takes an element for equal to itself') do
   # `a == b` is answered by `OP_EQ`, which takes two values for equal where
   # they are the same object and dispatches `==` only after. Comparing the
@@ -930,6 +948,30 @@ assert('Array#<=>', '15.2.12.5.36') do
   assert_equal(-1, r1)
   assert_equal(+1, r2)
   assert_equal(0, r3)
+end
+
+assert('Array#<=> keeps the original comparison length during callbacks') do
+  element = Class.new do
+    def initialize(array)
+      @array = array
+    end
+
+    def <=>(other)
+      @array.clear
+      0
+    end
+  end
+  a = []
+  a << element.new(a) << 2
+
+  assert_nil(a <=> [1, 2])
+  assert_equal([], a)
+end
+
+assert('Array#<=> handles recursive arrays') do
+  a = []; a << a
+  b = []; b << b
+  assert_equal 0, a <=> b
 end
 
 # Not ISO specified
@@ -1113,6 +1155,24 @@ assert('Array#delete') do
   assert_equal [], a
 end
 
+assert('Array#delete accounts for callback changes after the loop') do
+  element = Class.new do
+    def initialize(array)
+      @array = array
+    end
+
+    def ==(other)
+      @array.clear
+      true
+    end
+  end
+  a = []
+  a << element.new(a) << 2
+
+  assert_nil(a.delete(1))
+  assert_equal([], a)
+end
+
 assert('Array#delete when the last == empties the array') do
   # the kept count was written back as the length of the emptied array, whose
   # slots then held the freed buffer's pointer
@@ -1127,6 +1187,27 @@ assert('Array#delete when the last == empties the array') do
   a = [1, 2, 3, e]
   e.ary = a
   assert_raise(RuntimeError) { a.delete(:x) }
+  assert_equal [], a
+end
+
+assert('Array#delete when == empties the array and matches nothing') do
+  element = Class.new do
+    def initialize(array)
+      @array = array
+    end
+
+    def ==(_)
+      @array.clear
+      false
+    end
+  end
+  a = []
+  a << element.new(a)
+  assert_nil a.delete(1)
+  assert_equal [], a
+
+  a << element.new(a)
+  assert_equal :none, a.delete(1) { :none }
   assert_equal [], a
 end
 
