@@ -1125,7 +1125,9 @@ mrb_ary_unshift_values(mrb_state *mrb, mrb_value self,
     ptr = a->as.heap.ptr;
   }
   else {
-    mrb_bool same = argv == ARY_PTR(a);
+    /* more elements than `a` has are those of another array, which shares the
+       buffer and keeps it */
+    mrb_bool same = argv == ARY_PTR(a) && argc <= len;
     ary_modify(mrb, a);
     if (ARY_CAPA(a) < len + argc)
       ary_expand_capa(mrb, a, len + argc);
