@@ -103,6 +103,7 @@ class << ENV
   end
 
   def replace(hash)
+    return self if hash.equal?(self)
     clear
     hash.each do |k, v|
       self[k] = v

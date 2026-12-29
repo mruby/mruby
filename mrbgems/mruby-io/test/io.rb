@@ -709,6 +709,43 @@ assert('IO#<<') do
   io.close
 end
 
+assert('IO#initialize_copy of a frozen IO') do
+  File.open($mrbtest_io_rfname) do |source|
+    File.open($mrbtest_io_rfname) do |io|
+      io.freeze
+      assert_raise(FrozenError) { io.__send__(:initialize_copy, source) }
+    end
+  end
+end
+
+assert('changing a frozen IO') do
+  calls = [
+    ->(io) { io.sync = true },
+    ->(io) { io.binmode },
+    ->(io) { io.autoclose = false },
+    ->(io) { io.sysseek(0) },
+    ->(io) { io.seek(0) },
+    ->(io) { io.rewind },
+  ]
+  # not implemented on Windows
+  calls << ->(io) { io.close_on_exec = true } if IO.method_defined?(:close_on_exec=)
+  calls.each do |call|
+    File.open($mrbtest_io_rfname) do |io|
+      io.freeze
+      assert_raise(FrozenError) { call.call(io) }
+    end
+  end
+end
+
+assert('IO#sysread accepts an explicit nil buffer') do
+  io = IO.new(IO.sysopen($mrbtest_io_rfname))
+  begin
+    assert_equal $mrbtest_io_msg[0, 2], io.sysread(2, nil)
+  ensure
+    io.close
+  end
+end
+
 assert('IO#dup for readable') do
   io = IO.new(IO.sysopen($mrbtest_io_rfname))
   dup = io.dup

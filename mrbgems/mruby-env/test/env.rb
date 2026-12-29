@@ -218,6 +218,8 @@ assert('ENV.replace') do
   saved = ENV.to_h
   begin
     ENV["MRUBY_ENV_TEST_U1"] = "old1"
+    assert_same ENV, ENV.replace(ENV)
+    assert_equal "old1", ENV["MRUBY_ENV_TEST_U1"]
     ENV.replace({"MRUBY_ENV_TEST_U2" => "new2"})
     assert_nil ENV["MRUBY_ENV_TEST_U1"]
     assert_equal "new2", ENV["MRUBY_ENV_TEST_U2"]
