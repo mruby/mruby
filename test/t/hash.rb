@@ -1715,4 +1715,15 @@ assert('Hash with a key whose #hash is a big Integer') do
   assert_equal :a, h[c.new]
   h[c.new] = :b
   assert_equal 21, h.size
+
+  # each rehash asks all keys, and the GC arena may have a fixed size
+  d = Class.new {
+    attr_reader :hash
+    define_method(:initialize) { |hash| @hash = hash }
+    def eql?(o); @hash == o.hash; end
+  }
+  h = {}
+  300.times { |i| h[d.new(i << 70)] = i }
+  assert_equal 300, h.size
+  assert_equal 77, h[d.new(77 << 70)]
 end
