@@ -409,12 +409,40 @@ Every entry is a place this engine answers a pattern differently from CRuby.
 #ifndef MRB_REGEXP_PARSE_DEPTH_LIMIT
 #define MRB_REGEXP_PARSE_DEPTH_LIMIT 4096
 #endif
+
+/* Compiled patterns kept for the next Regexp of the same source (0: none) */
+#ifndef MRB_REGEXP_CACHE_SIZE
+#define MRB_REGEXP_CACHE_SIZE 0
+#endif
 ```
 
 A limit outside its range fails the build, and so does
 `MRB_REGEXP_RECURSION_LIMIT`, the stack limit's old name. The values are
 `Regexp::STEP_LIMIT`, `Regexp::STACK_LIMIT` and `Regexp::PARSE_DEPTH_LIMIT`;
 CRuby's counterpart to the first two is `Regexp.timeout`.
+
+### The pattern cache
+
+A regexp literal makes a new `Regexp` and compiles its pattern each time it is
+run. With `MRB_REGEXP_CACHE_SIZE` set, the patterns compiled last are kept, and
+a `Regexp` of the same source and flags takes one over. A literal in a loop is
+about twice as fast then:
+
+```ruby
+conf.defines << 'MRB_REGEXP_CACHE_SIZE=32'
+```
+
+It is off by default because of its memory use. A pattern stays until that many
+others were compiled after it, whatever its size, and a GC does not free it. On
+a 64-bit machine, 32 of them take about
+
+| 32 patterns                 | kept   |
+| --------------------------- | ------ |
+| simple                      | 10 KB  |
+| with `\p{L}` classes        | 260 KB |
+| alternations of 2,000 words | 7 MB   |
+
+A constant such as `RE = /\d+/` is compiled once and does not need the cache.
 
 ### The two search limits
 

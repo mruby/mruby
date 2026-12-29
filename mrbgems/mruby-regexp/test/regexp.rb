@@ -17,6 +17,39 @@ assert("Regexp.new refuses what is neither a String nor a Regexp") do
   end
 end
 
+assert("Regexp.new of the same source") do
+  # a pattern compiled before is used again, under a Regexp of its own
+  r1 = Regexp.new("a(b)?")
+  r2 = Regexp.new("a(b)?")
+  assert_false r1.equal?(r2)
+  r1.instance_variable_set(:@foo, 1)
+  assert_nil r2.instance_variable_get(:@foo)
+  assert_equal "ab", r2.match("xab")[0]
+
+  # the options and the encoding are part of it
+  assert_nil Regexp.new("a(b)?") =~ "AB"
+  assert_equal 0, Regexp.new("a(b)?", Regexp::IGNORECASE) =~ "AB"
+  assert_nil Regexp.new("a(b)?") =~ "AB"
+  assert_equal 0, Regexp.new("a b", Regexp::EXTENDED) =~ "ab"
+  assert_nil Regexp.new("a b") =~ "ab"
+
+  # what an escape adds to the flags comes along
+  2.times do
+    re = Regexp.new("\\u3042")
+    assert_true re.fixed_encoding?
+    assert_equal 0, re =~ "\u3042"
+  end
+
+  # an error is raised each time
+  2.times { assert_raise(RegexpError) { Regexp.new("(a") } }
+
+  # and the patterns outlive the Regexps that go first
+  res = (0...100).map { |i| Regexp.new("k#{i}(\\d)") }
+  100.times { |i| assert_equal "7", Regexp.new("k#{i}(\\d)").match("k#{i}7")[1] }
+  GC.start
+  res.each_with_index { |re, i| assert_equal "7", re.match("k#{i}7")[1] }
+end
+
 class RegexpInitializedTwice < Regexp
   def initialize(first, second)
     super(first)

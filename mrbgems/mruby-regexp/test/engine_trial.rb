@@ -28,12 +28,13 @@ assert('Regexp trial and Pike VM answer the same captures') do
     ['^(\w+)$|(z)', ["xy\nz", "zz", "x y"]],
   ].each do |src, subjects|
     # The second alternative makes the trial run out on `pad`, which leaves
-    # `piked` with the Pike VM alone; `tried` has not met it.
+    # `piked` with the Pike VM alone; `tried` has not met it. The group makes
+    # it another source, as a Regexp of the same one shares its pattern.
     whole = "#{src}|(?:-|=)*!"
     piked = Regexp.new(whole)
     assert_equal 2 * Regexp::STACK_LIMIT + 1, piked.match(pad).begin(0)
     subjects.each do |s|
-      tried = Regexp.new(whole)
+      tried = Regexp.new("(?:#{whole})")
       assert_equal piked.match(s)&.to_a, tried.match(s)&.to_a, "#{src} =~ #{s.inspect}"
     end
   end
@@ -62,7 +63,8 @@ assert('Regexp empty iteration that sets a capture goes round again in both engi
     piked = Regexp.new(whole)
     piked.match(pad)
     assert_equal expected, piked.match(s).to_a, "Pike VM: #{src} =~ #{s.inspect}"
-    assert_equal expected, Regexp.new(whole).match(s).to_a, "backtracker: #{src} =~ #{s.inspect}"
+    tried = Regexp.new("(?:#{whole})")
+    assert_equal expected, tried.match(s).to_a, "backtracker: #{src} =~ #{s.inspect}"
   end
 end
 
@@ -85,7 +87,8 @@ assert('Regexp nested empty iterations answer the captures of CRuby 4.0') do
     piked = Regexp.new(whole)
     piked.match(pad)
     assert_equal expected, piked.match(s).to_a, "Pike VM: #{src} =~ #{s.inspect}"
-    assert_equal expected, Regexp.new(whole).match(s).to_a, "backtracker: #{src} =~ #{s.inspect}"
+    tried = Regexp.new("(?:#{whole})")
+    assert_equal expected, tried.match(s).to_a, "backtracker: #{src} =~ #{s.inspect}"
     assert_equal expected, Regexp.new(src).match(s).to_a, "plain: #{src} =~ #{s.inspect}"
   end
 end
