@@ -65,6 +65,16 @@ assert('mrb_gc_adjust_memory_usage reclaims unreachable RData including promoted
   end
 end
 
+# Driven from C (mrbgems/mruby-test/gc.c), which can stop a collection in the
+# middle of its sweep.
+assert('an allocation that fails during a sweep loses no object') do
+  assert_equal 0, __gc_emergency_in_sweep(false)
+end
+
+assert('an allocation that fails during a sweep frees what became garbage since the mark') do
+  assert_equal 0, __gc_emergency_in_sweep(true)
+end
+
 assert('GC.interval_ratio=') do
   origin = GC.interval_ratio
   begin

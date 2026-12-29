@@ -76,6 +76,7 @@ assert('Dir.glob - several patterns, base: and sort:') do
   Dir.chdir("g") do
     assert_equal ["notes.txt", "main.rb"], Dir.glob(["*.txt", "*.rb"])
     assert_equal ["notes.txt", "main.rb"], Dir["*.txt", "*.rb"]
+    assert_equal ["main.rb"], Dir.glob("*.rb", base: "")
   end
   assert_equal ["a.rb", "b.rb", "deep"], Dir.glob("*", base: "g/lib")
   assert_equal ["a.rb", "b.rb", "deep/c.rb"], Dir.glob("**/*.rb", base: "g/lib")

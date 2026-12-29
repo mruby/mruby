@@ -217,6 +217,11 @@ assert('File.extname') do
   assert_equal '', File.extname('.foo')
   assert_equal '.rb', File.extname('.a.rb')
   assert_equal '.', File.extname('foo.')
+  assert_equal '', File.extname('..')
+  assert_equal '', File.extname('foo/..')
+  assert_equal '', File.extname('..foo')
+  assert_equal '.rb', File.extname('..foo.rb')
+  assert_equal '.', File.extname('..foo.')
 end
 
 assert('File#flock') do

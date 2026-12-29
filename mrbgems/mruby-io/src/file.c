@@ -1123,16 +1123,22 @@ mrb_file_extname(mrb_state *mrb, mrb_value klass)
     return mrb_str_new_lit(mrb, "");
   }
 
-  // Look for the last '.' in the basename
+  // Leading dots do not start an extension
+  size_t name_start = base_start;
+  while (name_start < len && path[name_start] == '.') {
+    name_start++;
+  }
+
+  // Look for the last '.' in the rest
   ssize_t dot_pos = -1;
-  for (size_t i = base_start; i < len; i++) {
+  for (size_t i = name_start; i < len; i++) {
     if (path[i] == '.') {
       dot_pos = i;
     }
   }
 
-  // No dot found, or dot is the first character (dotfile)
-  if (dot_pos == -1 || dot_pos == (ssize_t)base_start) {
+  // No dot found
+  if (dot_pos == -1) {
     return mrb_str_new_lit(mrb, "");
   }
 

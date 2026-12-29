@@ -1215,46 +1215,16 @@ set_cmp(mrb_state *mrb, mrb_value self)
  *   set.join(separator = nil) -> string
  *
  * Returns a string created by converting each element of the set to a string,
- * separated by the given separator.
+ * separated by the given separator. Arrays in the set are joined as well, as
+ * Array#join does.
  */
 static mrb_value
 set_join(mrb_state *mrb, mrb_value self)
 {
   mrb_value separator = mrb_nil_value();
-  mrb_get_args(mrb, "|S", &separator);
+  mrb_get_args(mrb, "|S!", &separator);
 
-  kset_t *set = set_get_kset(mrb, self);
-  if (kset_is_empty(set)) {
-    return mrb_str_new_lit(mrb, "");
-  }
-
-  /* Create result string */
-  mrb_value result = mrb_str_new_capa(mrb, 64);  /* Initial capacity */
-  /* an element's to_s must not reach the string under construction */
-  mrb_str_ptr(result)->c = NULL; /* hide from ObjectSpace.each_object */
-  mrb_bool first = TRUE;
-
-  /* Iterate through all elements */
-  int ai = mrb_gc_arena_save(mrb);
-  KSET_FOREACH(set, k) {
-    if (!first) {
-      if (!mrb_nil_p(separator)) {
-        mrb_str_cat(mrb, result, RSTRING_PTR(separator), RSTRING_LEN(separator));
-      }
-    }
-    else {
-      first = FALSE;
-    }
-
-    mrb_value elem = kset_key(set, k);
-    mrb_value str = mrb_obj_as_string(mrb, elem);
-    mrb_str_cat_str(mrb, result, str);
-
-    mrb_gc_arena_restore(mrb, ai);
-  }
-  mrb_str_ptr(result)->c = mrb->string_class;
-
-  return result;
+  return mrb_ary_join(mrb, set_to_a(mrb, self), separator);
 }
 
 /*

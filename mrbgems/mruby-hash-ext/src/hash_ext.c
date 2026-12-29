@@ -423,7 +423,7 @@ hash_value_eq(mrb_state *mrb, mrb_value hash)
  *  Merges multiple hashes into hsh. This is an internal method
  *  used by merge! for non-block cases.
  *
- *  Raises ArgumentError if no arguments given.
+ *  Raises FrozenError if hsh is frozen, even with nothing to merge.
  *  Raises TypeError if any argument is not a Hash.
  *
  *     h = { a: 1, b: 2 }
@@ -437,10 +437,7 @@ hash_merge(mrb_state *mrb, mrb_value hash)
 
   mrb_get_args(mrb, "*", &argv, &argc);
 
-  /* Validate arguments */
-  if (argc == 0) {
-    mrb_raise(mrb, E_ARGUMENT_ERROR, "wrong number of arguments (given 0, expected 1+)");
-  }
+  mrb_check_frozen(mrb, mrb_hash_ptr(hash));
 
   /* Merge multiple hashes in C */
   for (mrb_int i = 0; i < argc; i++) {

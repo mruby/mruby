@@ -553,12 +553,20 @@ end
 
 assert 'Enumerable#zip' do
   assert_equal [[1, 10], [2, 11], [3, 12]], [1,2,3].zip(10..)
+  assert_equal [[1, 4, 7], [2, 5, 8], [3, 6, nil]], (1..3).zip([4, 5, 6, 0], 7..8)
+  assert_equal [[1, 4], [2, nil], [3, nil]], [1,2,3].zip([4])
 
   ret = []
   assert_equal nil, [1,2,3].zip(10..) { |i| ret << i }
   assert_equal [[1, 10], [2, 11], [3, 12]], ret
 
   assert_raise(TypeError) { [1].zip(1) }
+
+  # the argument adds to the receiver while it is read
+  a = [1]
+  e = Enumerator.new { |y| 5.times { |i| a << i; y << i } }
+  assert_equal [1, 0], a.zip(e) { |v| break v }
+  assert_equal [1, 0], a
 end
 
 assert 'Enumerator.produce' do
@@ -753,6 +761,14 @@ assert("Enumerator#size") do
   assert_nil Object.new.to_enum(:foo).size
   assert_nil 5.to_enum(:foo).size
   assert_nil "abc".to_enum(:foo).size
+end
+
+assert("Enumerator#to_a of a method that looks at the value of its block") do
+  assert_equal [1, 2, 3], [1, 2, 3].find.to_a
+  assert_equal [1, 2, 3], (1..3).find.entries
+  h = {a: 1, b: 2}
+  assert_equal [[:a, 1], [:b, 2]], h.reject!.to_a
+  assert_equal({a: 1, b: 2}, h)
 end
 
 assert("Enumerator#size of the enumerators of Integer and String") do

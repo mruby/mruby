@@ -240,6 +240,11 @@ struct mrb_context {
      that stops in a rescue clause keeps its own: the code that runs meanwhile
      neither sees it nor replaces it. */
   struct RObject *errinfo;
+
+  /* The scope the block of a thread was written in, whose special variables
+     the thread has for itself (CRuby's root_lep). For the block of a fiber or
+     a task the frame at `cibase` tells it. */
+  const struct REnv *svar_root;
 };
 
 #ifdef MRB_METHOD_CACHE_SIZE
@@ -318,6 +323,7 @@ struct mrb_const_cache_entry {
   const struct mrb_irep *irep;
   mrb_sym sym;
   mrb_value value;
+  struct RClass *scope;         /* the class the entry is for, NULL for any */
 };
 #endif
 

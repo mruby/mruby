@@ -11,6 +11,14 @@ assert('Data.define') do
   assert_equal [:m1, :m2], c.members
 end
 
+assert('Data.[]') do
+  c = Data.define(:m1, :m2)
+  assert_equal c.new(1, 2), c[1, 2]
+  assert_equal c.new(1, 2), c[m1: 1, m2: 2]
+  assert_raise(ArgumentError) { c[1] }
+  assert_raise(NoMethodError) { Data[1] }
+end
+
 assert('Data#==') do
   c = Data.define(:m1, :m2)
   cc1 = c.new(1,2)
