@@ -2289,7 +2289,8 @@ mrb_ary_delete(mrb_state *mrb, mrb_value self)
     j++;
   }
 
-  if (ARY_LEN(ary) == j) {
+  /* i == j: nothing matched, even if the last == shrunk the array */
+  if (i == j || ARY_LEN(ary) == j) {
     if (mrb_nil_p(blk)) return mrb_nil_value();
     return mrb_yield(mrb, blk, obj);
   }

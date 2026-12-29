@@ -1168,6 +1168,27 @@ assert('Array#delete when the last == empties the array') do
   assert_equal [], a
 end
 
+assert('Array#delete when == empties the array and matches nothing') do
+  element = Class.new do
+    def initialize(array)
+      @array = array
+    end
+
+    def ==(_)
+      @array.clear
+      false
+    end
+  end
+  a = []
+  a << element.new(a)
+  assert_nil a.delete(1)
+  assert_equal [], a
+
+  a << element.new(a)
+  assert_equal :none, a.delete(1) { :none }
+  assert_equal [], a
+end
+
 assert('Array#hash with self-referencing arrays') do
   a = []
   a << a
