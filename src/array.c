@@ -1701,12 +1701,14 @@ static mrb_value
 mrb_ary_index_m(mrb_state *mrb, mrb_value self)
 {
   mrb_value obj, blk;
+  mrb_int argc = mrb_get_args(mrb, "|o&", &obj, &blk);
 
-  if (mrb_get_args(mrb, "|o&", &obj, &blk) == 0 && mrb_nil_p(blk)) {
+  if (argc == 0 && mrb_nil_p(blk)) {
     return mrb_funcall_argv1(mrb, self, MRB_SYM(to_enum), mrb_symbol_value(MRB_SYM(index)));
   }
 
-  if (mrb_nil_p(blk)) {
+  /* a block given along with an argument is not used */
+  if (argc > 0) {
     for (mrb_int i = 0; i < RARRAY_LEN(self); i++) {
       if (mrb_equal(mrb, RARRAY_PTR(self)[i], obj)) {
         return mrb_int_value(mrb, i);
@@ -1743,13 +1745,15 @@ static mrb_value
 mrb_ary_rindex_m(mrb_state *mrb, mrb_value self)
 {
   mrb_value obj, blk;
+  mrb_int argc = mrb_get_args(mrb, "|o&", &obj, &blk);
 
-  if (mrb_get_args(mrb, "|o&", &obj, &blk) == 0 && mrb_nil_p(blk)) {
+  if (argc == 0 && mrb_nil_p(blk)) {
     return mrb_funcall_argv1(mrb, self, MRB_SYM(to_enum), mrb_symbol_value(MRB_SYM(rindex)));
   }
 
   for (mrb_int i = RARRAY_LEN(self) - 1; i >= 0; i--) {
-    if (mrb_nil_p(blk)) {
+    /* a block given along with an argument is not used */
+    if (argc > 0) {
       if (mrb_equal(mrb, RARRAY_PTR(self)[i], obj)) {
       return mrb_int_value(mrb, i);
       }

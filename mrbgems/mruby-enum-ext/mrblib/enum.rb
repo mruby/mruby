@@ -852,7 +852,8 @@ module Enumerable
     return to_enum(:find_index, val) { nil } if !block && NONE.equal?(val)
 
     idx = 0
-    if block
+    # a block given along with an argument is not used
+    if NONE.equal?(val)
       self.each do |*e|
         return idx if block.call(*e)
         idx += 1

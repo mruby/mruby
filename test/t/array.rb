@@ -370,6 +370,13 @@ assert("Array#index (block)") do
   assert_equal 34, (1..100).to_a.index { |i| i % 5 == 0 and i % 7 == 0 }
 end
 
+assert("Array#index (argument and block)") do
+  # the argument is what is searched for, even when it is nil
+  assert_equal 1, [1, 2, 3].index(2) { |i| i == 3 }
+  assert_equal 1, [1, nil, 3].index(nil) { |i| i == 3 }
+  assert_nil [1, 2, 3].index(4) { true }
+end
+
 assert('Array#initialize', '15.2.12.5.15') do
   a = [].__send__(:initialize,1)
   b = [].__send__(:initialize,2)
@@ -635,6 +642,13 @@ end
 assert("Array#rindex (block)") do
   assert_nil (1..10).to_a.rindex { |i| i % 5 == 0 and i % 7 == 0 }
   assert_equal 69, (1..100).to_a.rindex { |i| i % 5 == 0 and i % 7 == 0 }
+end
+
+assert("Array#rindex (argument and block)") do
+  # the argument is what is searched for, even when it is nil
+  assert_equal 1, [1, 2, 3].rindex(2) { |i| i == 3 }
+  assert_equal 1, [1, nil, 3].rindex(nil) { |i| i == 3 }
+  assert_nil [1, 2, 3].rindex(4) { true }
 end
 
 assert('Array#shift', '15.2.12.5.27') do
