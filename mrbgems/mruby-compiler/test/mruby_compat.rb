@@ -207,3 +207,101 @@ assert_true q.__id__ == a.__id__
 assert_nil b
 RUBY
 end
+
+assert('literal and symbol deduplication past the index threshold') do
+  # A scope with more distinct literals and symbols than the codegen
+  # deduplication index threshold: every repeat must still resolve to the
+  # first occurrence, and distinct values must not alias each other.
+  # Capability probes must not themselves load an unsupported literal:
+  # wide integers need a 64-bit build or bigint, and 10**30 raises
+  # RangeError without bigint instead of returning a non-Integer.
+  wide_int = begin
+    (1 << 31).is_a?(Integer)
+  rescue RangeError
+    false
+  end
+  bigint = begin
+    (10**30).is_a?(Integer)
+  rescue RangeError
+    false
+  end
+  float = Object.const_defined?(:Float)
+  int_base = wide_int ? 3000000 * 1000 : 1000000
+  n = 300
+  lines = ["$dedup_result = [[], [], [], [], []]"]
+  n.times do |i|
+    lines << "$dedup_result[0] << \"str_#{i}\"\n"
+    lines << "$dedup_result[1] << #{int_base + i}\n"
+    lines << "$dedup_result[2] << #{i}.5\n" if float
+    lines << "$dedup_result[3] << :sym_#{i}\n"
+  end
+  # repeats, in reverse order, plus boundary values
+  i = n - 1
+  while i >= 0
+    lines << "$dedup_result[0] << \"str_#{i}\"\n"
+    lines << "$dedup_result[1] << #{int_base + i}\n"
+    lines << "$dedup_result[2] << #{i}.5\n" if float
+    lines << "$dedup_result[3] << :sym_#{i}\n"
+    i -= 1
+  end
+  if float
+    lines << "$dedup_result[4] = [\"\", \"\", 0.0, -0.0, 0.0, -0.0]\n"
+  else
+    lines << "$dedup_result[4] = [\"\", \"\"]\n"
+  end
+  if bigint
+    n.times do |i|
+      lines << "$dedup_result[4] << 123456789012345678901234567890#{i}\n"
+      lines << "$dedup_result[4] << -123456789012345678901234567890#{i}\n"
+    end
+    lines << "$dedup_result[4] << 1234567890123456789012345678900\n"
+    lines << "$dedup_result[4] << -1234567890123456789012345678900\n"
+  end
+  __load_string_keeping_frame(lines.join("\n"))
+  strs, ints, floats, syms, misc = $dedup_result
+  $dedup_result = nil
+
+  expected = [[], [], [], []]
+  n.times do |i|
+    expected[0] << "str_#{i}"
+    expected[1] << int_base + i
+    expected[2] << i + 0.5 if float
+    expected[3] << :"sym_#{i}"
+  end
+  i = n - 1
+  while i >= 0
+    expected[0] << "str_#{i}"
+    expected[1] << int_base + i
+    expected[2] << i + 0.5 if float
+    expected[3] << :"sym_#{i}"
+    i -= 1
+  end
+  assert_equal expected[0], strs
+  assert_equal expected[1], ints
+  assert_equal expected[2], floats
+  assert_equal expected[3], syms
+  if float
+    assert_equal ["", "", 0.0, -0.0, 0.0, -0.0], misc[0, 6]
+    # 0.0 and -0.0 are distinct pool entries
+    assert_equal "-0.0", misc[3].to_s
+    assert_equal "0.0", misc[4].to_s
+    assert_equal "-0.0", misc[5].to_s
+  else
+    assert_equal ["", ""], misc[0, 2]
+  end
+  if bigint
+    offset = float ? 6 : 2
+    expected_bigints = []
+    n.times do |i|
+      digits = i < 10 ? 1 : (i < 100 ? 2 : 3)
+      value = 123456789012345678901234567890 * (10**digits) + i
+      expected_bigints << value
+      expected_bigints << -value
+    end
+    assert_equal expected_bigints, misc[offset, n * 2]
+    assert_equal 1234567890123456789012345678900, misc[offset]
+    assert_equal(-1234567890123456789012345678900, misc[offset + 1])
+    assert_equal misc[offset], misc[-2]
+    assert_equal misc[offset + 1], misc[-1]
+  end
+end
