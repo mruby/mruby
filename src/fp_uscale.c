@@ -992,12 +992,12 @@ done:
 
 /*
  * Compare a decimal number with the point halfway between f and the next
- * double up. Its digits start at p, where a '.' may stand between them, and
- * the 19th of them counts 10**p10. A number on that point compares as the
+ * double up. Its digits go from p to end, where a '.' may stand between them,
+ * and the 19th of them counts 10**p10. A number on that point compares as the
  * way it rounds, to the even one of the two.
  */
 static int
-cmp_halfway(const char *p, int p10, double f)
+cmp_halfway(const char *p, const char *end, int p10, double f)
 {
   union { double d; uint64_t u; } u;
   u.d = f;
@@ -1014,7 +1014,7 @@ cmp_halfway(const char *p, int p10, double f)
   mrb_bool rest = FALSE;
 
   big_set(&a, 0);
-  for (; ISDIGIT(*p) || *p == '.'; p++) {
+  for (; p < end; p++) {
     if (*p == '.') continue;
     if (nd < 800) {             /* a halfway point has fewer than 800 */
       big_muladd(&a, 10, (uint32_t)(*p - '0'));
@@ -1052,6 +1052,7 @@ mrb_read_float(const char *str, char **endp, double *fp)
   int sign = 1;
   int any_digits = 0;
   const char *sig;              /* the first digit that is not a leading 0 */
+  const char *sig_end;          /* where the digits end */
   mrb_bool tail = FALSE;        /* whether d leaves out a digit other than 0 */
 
   while (ISSPACE((unsigned char)*p)) p++;
@@ -1113,6 +1114,7 @@ mrb_read_float(const char *str, char **endp, double *fp)
      pointing at the 'e' so the caller's *endp reflects where parsing
      stopped, and fall through using the mantissa-only result. */
   int final_p = trunc - dp;
+  sig_end = p;
   if ((*p | 32) == 'e') {
     int e = 0;
     int exp_sign = 1;
@@ -1146,7 +1148,7 @@ mrb_read_float(const char *str, char **endp, double *fp)
       if (tail) {
         /* the number lies between d and d+1, which mostly read alike */
         double next = parse_decimal(d + 1, final_p);
-        if (res != next && cmp_halfway(sig, final_p, res) > 0) res = next;
+        if (res != next && cmp_halfway(sig, sig_end, final_p, res) > 0) res = next;
       }
     }
     if (sign < 0) res = -res;

@@ -1749,6 +1749,11 @@ assert('String#to_f on a shared substring', '#7846') do
   assert_operator(12.5, :eql?, "12.5\0extra".to_f)
 end if Object.const_defined?(:Float)
 
+assert('String#to_f ends the number at a second point') do
+  assert_equal 1.0, '1.00000000000000011102.9'.to_f
+  assert_equal 1.0, '1.00000000000000011102'.to_f
+end if Object.const_defined?(:Float)
+
 assert('String#to_f reads digits past the 19th') do
   skip if 1e39.infinite?
   # halfway between two Floats, and next to it
