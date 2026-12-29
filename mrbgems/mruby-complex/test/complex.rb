@@ -88,16 +88,6 @@ assert 'Complex#==' do
   assert_true  0.0 == Complex(0)
 end
 
-assert 'Complex#<=> compares exact real parts' do
-  begin
-    big = 2 ** 1000
-  rescue RangeError
-    skip 'requires mruby-bigint'
-  end
-  assert_equal(-1, Complex(big, 0) <=> Complex(big + 1, 0))
-  assert_nil Complex(1, 1) <=> Complex(2, 1)
-end
-
 assert 'Complex#eql?' do
   assert_true  Complex(1, 2).eql?(Complex(1, 2))
   assert_false Complex(1, 0).eql?(1)
@@ -208,6 +198,17 @@ end
 # sits outside the assert helpers, as does the bigint one further down, so
 # no rescue inside a helper can swallow what it asks.
 complex_exact = Complex(1, 0).real.class == Integer
+
+assert 'Complex#<=> compares exact real parts' do
+  skip "float-only build" unless complex_exact
+  begin
+    big = 2 ** 1000
+  rescue RangeError
+    skip 'requires mruby-bigint'
+  end
+  assert_equal(-1, Complex(big, 0) <=> Complex(big + 1, 0))
+  assert_nil Complex(1, 1) <=> Complex(2, 1)
+end
 
 assert 'Complex parts keep their class' do
   skip "float-only build" unless complex_exact
