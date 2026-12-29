@@ -261,11 +261,12 @@ getaddrinfo_named_hint(mrb_state *mrb, mrb_value val, const char *name, const ch
                      (prefix[0] != 'A' || memcmp(p, "PF_", plen) != 0))) {
     str = mrb_str_cat_str(mrb, mrb_str_new_cstr(mrb, prefix), str);
   }
-  mrb_sym id = mrb_intern_str(mrb, str);
-  if (!mrb_const_defined(mrb, sock, id)) {
+  /* a name that is no symbol yet is no constant either */
+  mrb_sym id = mrb_intern_check_str(mrb, str);
+  if (id == 0 || !mrb_const_defined(mrb, sock, id)) {
     mrb_raisef(mrb, E_SOCKET_ERROR, "unknown socket %s: %v", what, val);
   }
-  return (int)mrb_integer(mrb_const_get(mrb, sock, id));
+  return getaddrinfo_hint(mrb, mrb_const_get(mrb, sock, id), name);
 }
 
 static mrb_value
