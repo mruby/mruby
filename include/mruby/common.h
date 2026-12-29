@@ -137,13 +137,15 @@ MRB_BEGIN_DECL
  * the Prism arena current for a parse, and the symbol ids that parse gives
  * the compiler's preset symbols.
  *
- * By default it is empty, and a process compiles on one thread at a time:
- * two threads compiling at once, even on mrb_states of their own, share
+ * Two threads compiling at once, even on mrb_states of their own, would share
  * these variables, allocate through each other's state and arena, and read
- * each other's symbol ids.  A host that compiles on several threads defines
- * MRC_USE_THREAD_LOCAL, and they all become per-thread.  It is a choice rather than the default because a target whose
- * runtime has no thread-local storage (a bare-metal toolchain may accept the
- * keyword and then fail to link) has to build as before.
+ * each other's symbol ids.  So they are per-thread on the systems listed
+ * below, which have threads and thread-local storage.
+ *
+ * Elsewhere it is empty, and a process compiles on one thread at a time: a
+ * bare-metal toolchain may accept the keyword and then fail to link.  A host
+ * that does have thread-local storage defines MRC_USE_THREAD_LOCAL, and one
+ * that wants none on a system below defines MRC_NO_THREAD_LOCAL.
  *
  * It is defined here, among macros only, because prism_xallocator.h reads it
  * from inside the extern "C" block mrc_common.h puts around prism.h, where a
@@ -154,6 +156,18 @@ MRB_BEGIN_DECL
  * side does not call.  A compiler not listed can be served by defining
  * MRC_THREAD_LOCAL itself.
  */
+#if defined(MRC_USE_THREAD_LOCAL) && defined(MRC_NO_THREAD_LOCAL)
+# error "MRC_USE_THREAD_LOCAL and MRC_NO_THREAD_LOCAL cannot be defined at the same time"
+#endif
+#if !defined(MRC_USE_THREAD_LOCAL) && !defined(MRC_NO_THREAD_LOCAL)
+# if defined(_WIN32) || defined(__linux__) || defined(__APPLE__) || \
+     defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || \
+     defined(__DragonFly__)
+#  if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
+#   define MRC_USE_THREAD_LOCAL
+#  endif
+# endif
+#endif
 #ifndef MRC_THREAD_LOCAL
 # if !defined(MRC_USE_THREAD_LOCAL)
 #  define MRC_THREAD_LOCAL
