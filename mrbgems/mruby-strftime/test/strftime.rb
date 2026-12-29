@@ -150,6 +150,16 @@ assert('Time#strftime with %s and %z') do
   assert_equal '4102444800 2100', far.strftime('%s %Y') if far
 end
 
+assert('Time#strftime with %Z') do
+  utc = Time.gm(2023, 6, 15, 14, 23, 7)
+  assert_equal 'UTC', utc.strftime('%Z')
+  assert_equal utc.zone, utc.strftime('%Z')
+  assert_equal '14:23 UTC +0000', utc.strftime('%H:%M %Z %z')
+  assert_equal '%Z UTC', utc.strftime('%%Z %Z')
+  assert_equal "UTC\0UTC", utc.strftime("%Z\0%Z")
+  assert_equal 'UTC', Time.local(2023, 6, 15).utc.strftime('%Z')
+end
+
 assert('Time#strftime with %L and %N') do
   t = Time.gm(2023, 6, 15, 14, 23, 7, 45678)
   assert_equal '045', t.strftime('%L')
