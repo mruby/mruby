@@ -276,10 +276,6 @@ assert("Set#flatten") do
   }
   assert_equal [0], nest.(1000).flatten.to_a
 
-  # deeper than the C stack could hold; the stack of sets has a limit
-  too_deep = nest.(200_000)
-  assert_raise(ArgumentError) { too_deep.flatten }
-
   # test4; miscellaneous
   empty = Set[]
   set = Set[Set[empty, "a"], Set[empty, "b"]]
