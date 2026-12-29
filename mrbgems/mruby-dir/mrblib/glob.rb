@@ -34,6 +34,7 @@ class Dir
       unless base.nil?
         base = __glob_path(base)
         raise TypeError, "#{base.class} cannot be converted to String" unless base.is_a?(String)
+        base = nil if base.empty?   # the current directory
       end
       g = {
         base: base, sort: sort, found: [],

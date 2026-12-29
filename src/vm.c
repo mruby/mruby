@@ -572,7 +572,9 @@ svar_slot_ensure(mrb_state *mrb, struct REnv *e)
 
 /* The owner of the frame-scoped special variables, resolved the way CRuby
  * resolves its svar: walking down from the top, a C frame has no slot of
- * its own, a scope frame owns its own slot (see `svar_own_scope_p()`), a
+ * its own, nor has that of a method standing in for a C function
+ * (MRB_PROC_SHARE_SVAR), a scope frame owns its own slot (see
+ * `svar_own_scope_p()`), a
  * frame with no scope of its own is as transparent as a C frame (see
  * `svar_scopeless_frame_p()`), and a block or lambda frame resolves to the
  * scope it was defined in, wherever that scope now is: a live frame on
@@ -582,7 +584,8 @@ svar_slot_ensure(mrb_state *mrb, struct REnv *e)
  * One exception, CRuby's root-lep redirect: a resolution landing on the
  * very scope the running context's own root block was defined in is handed
  * the context's root slot instead (`cibase`), which is how a fiber keeps
- * its special variables to itself. Resolution ends in a live frame (*cip,
+ * its special variables to itself, and a thread too, whose block is not at
+ * `cibase` (see `svar_root`). Resolution ends in a live frame (*cip,
  * its context in *ocp), in the env of a scope that escaped the stack
  * (*envp, holding the container mrb_env_detach() moved off it, or the
  * owner's a scopeless frame adopted), or in neither, when the scope left
@@ -621,6 +624,10 @@ svar_owner_from(struct mrb_context *c, mrb_callinfo *top, mrb_callinfo **cip, st
 
     if (p && !MRB_PROC_CFUNC_P(p)) {
       if (svar_own_scope_p(p)) {
+        if (MRB_PROC_SHARE_SVAR_P(p)) {
+          ci--;
+          continue;
+        }
         *cip = ci;
         *ocp = wc;
         return;
@@ -635,8 +642,9 @@ svar_owner_from(struct mrb_context *c, mrb_callinfo *top, mrb_callinfo **cip, st
       }
       for (;;) {
         const struct RProc *rp = c->cibase->proc;
-        if (rp && !MRB_PROC_CFUNC_P(rp) && !MRB_PROC_SCOPE_P(rp) &&
-            svar_scope_env(rp) == e) {
+        if (e == c->svar_root ||
+            (rp && !MRB_PROC_CFUNC_P(rp) && !MRB_PROC_SCOPE_P(rp) &&
+             svar_scope_env(rp) == e)) {
           *cip = c->cibase;
           *ocp = c;
           return;
@@ -669,11 +677,13 @@ svar_owner_from(struct mrb_context *c, mrb_callinfo *top, mrb_callinfo **cip, st
         if (s == oc->cibase) return;
         s--;
       }
-      if (s > oc->cibase && svar_scopeless_frame_p(s)) {
+      if (s > oc->cibase && (svar_scopeless_frame_p(s) ||
+                               (s->proc && MRB_PROC_SHARE_SVAR_P(s->proc)))) {
         /* The scope the block was defined in is itself scopeless: the block
            was written inside a nested load, so its special variables belong
            to the scope that load runs against, further down, on whichever
-           context that load's frame still stands. */
+           context that load's frame still stands. Or it is a method that
+           shares those of its caller. */
         wc = oc;
         ci = s - 1;
         continue;
@@ -822,6 +832,12 @@ mrb_svar_frame_container(struct mrb_context *c, mrb_callinfo *ci)
      env would close the walk into a loop rather than a hop. */
   if (fwd == NULL || fwd == CI_ENV(ci)) return NULL;
   return (struct RBasic*)fwd;
+}
+
+void
+mrb_vm_svar_root_set(mrb_state *mrb, const struct RProc *block)
+{
+  mrb->c->svar_root = MRB_PROC_CFUNC_P(block) ? NULL : svar_scope_env(block);
 }
 
 /*
@@ -3966,7 +3982,8 @@ RETRY_TRY_BLOCK:
       mrb_sym sym = irep->syms[b];
       uint32_t h = mrb_int_hash_func(mrb, ((intptr_t)irep) ^ sym) & (MRB_CONST_CACHE_SIZE-1);
       struct mrb_const_cache_entry *cc = &mrb->const_cache[h];
-      if (cc->irep == irep && cc->sym == sym) {
+      if (cc->irep == irep && cc->sym == sym &&
+          (!cc->scope || cc->scope == mrb_vm_cref_class(mrb, ci))) {
         regs[a] = cc->value;
         NEXT;
       }
@@ -3983,6 +4000,7 @@ RETRY_TRY_BLOCK:
           cc->irep = irep;
           cc->sym = sym;
           cc->value = v;
+          cc->scope = mrb_const_cache_scope(mrb, ci);
         }
 #endif
       }

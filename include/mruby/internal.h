@@ -322,6 +322,12 @@ mrb_value mrb_vm_svar_get(mrb_state *mrb, enum mrb_svar_index key);
  * slot already reads as. */
 void mrb_vm_svar_set(mrb_state *mrb, enum mrb_svar_index key, mrb_value v);
 
+/*
+ * Gives the running context special variables of its own for the scope that
+ * `block`, which is about to be called in it, was written in.
+ */
+void mrb_vm_svar_root_set(mrb_state *mrb, const struct RProc *block);
+
 #ifdef MRUBY_PROC_H
 #define MRB_MAKE_STATIC_PROC_FROM_IREP(irep) { \
   NULL, MRB_TT_PROC, MRB_GC_RED, MRB_OBJ_IS_FROZEN, MRB_PROC_SCOPE | MRB_PROC_STRICT | MRB_PROC_ORPHAN, \
@@ -932,9 +938,12 @@ mrb_bool mrb_vm_cv_defined_p(mrb_state *mrb, const struct RProc *proc, mrb_sym s
 struct RClass *mrb_vm_cref_class(mrb_state *mrb, mrb_callinfo *ci);
 struct RClass *mrb_vm_definee_class(mrb_state *mrb, mrb_callinfo *ci);
 #ifndef MRB_NO_CONST_CACHE
+struct RClass *mrb_const_cache_scope(mrb_state *mrb, mrb_callinfo *ci);
 void mrb_const_cache_forget_irep(mrb_state *mrb, const struct mrb_irep *irep);
+void mrb_const_cache_forget_class(mrb_state *mrb, const struct RClass *c);
 #else
 #define mrb_const_cache_forget_irep(mrb, irep) ((void)0)
+#define mrb_const_cache_forget_class(mrb, c) ((void)0)
 #endif
 struct RProc *mrb_method_proc_new(mrb_state *mrb, const mrb_irep *irep);
 mrb_bool mrb_gv_defined(mrb_state *mrb, mrb_sym sym);

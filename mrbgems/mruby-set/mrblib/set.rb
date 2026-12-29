@@ -37,16 +37,16 @@ class Set
 
   #
   # call-seq:
-  #   set.merge(enum) -> self
+  #   set.merge(*enums) -> self
   #
-  # Merges the elements of the given enumerable object to the set and returns self.
+  # Merges the elements of the given enumerable objects to the set and returns self.
   #
   #   set = Set.new([1, 2])
   #   set.merge([2, 3, 4])  #=> #<Set: {1, 2, 3, 4}>
   #   set                   #=> #<Set: {1, 2, 3, 4}>
   #
-  def merge(enum)
-    __merge(enum) || __do_with_enum(enum) {|o| add(o) }
+  def merge(*enums)
+    enums.each {|enum| __merge(enum) || __do_with_enum(enum) {|o| add(o) } }
     self
   end
 

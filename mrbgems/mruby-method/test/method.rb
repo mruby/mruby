@@ -416,6 +416,15 @@ assert 'Kernel#singleton_method' do
   assert_raise(TypeError) { o.singleton_method(nil) }
   m = assert_nothing_raised(NameError) { break o.singleton_method(:bar) }
   assert_equal(:bar, m.call)
+
+  # a module of the class makes no singleton method, one of the object does
+  c1.include(Module.new { def inc; :inc; end })
+  assert_equal :inc, o.inc
+  assert_raise(NameError) { o.singleton_method(:inc) }
+  assert_raise(NameError) { c1.new.singleton_method(:inc) }
+  assert_raise(NameError) { o.singleton_method(:then) }
+  o.extend(Module.new { def ext; :ext; end })
+  assert_equal :ext, o.singleton_method(:ext).call
 end
 
 assert 'Method#super_method' do

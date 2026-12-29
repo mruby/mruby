@@ -6,6 +6,7 @@
 */
 
 #include <mruby.h>
+#include <mruby/array.h>
 #include <mruby/data.h>
 #include <mruby/gc.h>
 #include <mruby/variable.h>
@@ -293,6 +294,118 @@ gc_add_region_undersized(mrb_state *mrb, mrb_value self)
   return mrb_int_value(mrb, pages);
 }
 
+/* gc_emergency_in_sweep() needs a collection that stops half way, and a size
+   that no allocator can give; AddressSanitizer ends the program at such a
+   size */
+#if defined(MRB_GC_STRESS) || defined(__SANITIZE_ADDRESS__)
+# define GC_TEST_NO_EMERGENCY
+#elif defined(__has_feature)
+# if __has_feature(address_sanitizer)
+#  define GC_TEST_NO_EMERGENCY
+# endif
+#endif
+
+#ifndef GC_TEST_NO_EMERGENCY
+/* turns the collector off when it is swept */
+static void
+gc_emergency_disable(mrb_state *mrb, void *p)
+{
+  (void)p;
+  mrb->gc.disabled = TRUE;
+}
+
+static const struct mrb_data_type gc_emergency_type = {
+  "gc_emergency", gc_emergency_disable
+};
+#endif
+
+/* Fail an allocation while a major collection stands in the middle of its
+   sweep, which makes the allocator finish the sweep and then, as that does
+   not help, collect everything.
+
+   With `full` false the full collection is kept from running, as it does not
+   run either when the finished sweep gave enough memory. A new object is then
+   stored in an old one. It is reachable from there alone, and so is what it
+   refers to: both have to survive the next collections.
+
+   With `full` true, an object that was marked and became garbage before the
+   sweep reached it has to be gone.
+
+   Returns 0, or the number of the step that failed. */
+static mrb_value
+gc_emergency_in_sweep(mrb_state *mrb, mrb_value self)
+{
+  mrb_int code = 0;
+  mrb_bool full;
+  mrb_get_args(mrb, "b", &full);
+#ifndef GC_TEST_NO_EMERGENCY
+  mrb_state *sub = mrb_open_core();
+  mrb_value old, late, off, outer, inner;
+  int ai, i;
+
+  if (MRB_OPEN_FAILURE(sub)) {
+    if (sub) mrb_close(sub);
+    return mrb_int_value(mrb, -1);
+  }
+  ai = mrb_gc_arena_save(sub);
+  old = mrb_ary_new(sub);
+  mrb_gc_register(sub, old);
+  late = mrb_ary_new(sub);
+  mrb_gc_register(sub, late);
+  /* made early, to be in the page that is swept last */
+  off = mrb_obj_value(mrb_data_object_alloc(sub, sub->object_class, sub, &gc_emergency_type));
+  mrb_gc_register(sub, off);
+  mrb_gc_arena_restore(sub, ai);
+  /* whatever mode the build starts in */
+  sub->gc.generational = TRUE;
+  sub->gc.full = TRUE;
+  mrb_full_gc(sub);
+
+  /* the live set grows, and a minor collection asks for a major one */
+  for (i = 0; i < 100000 && !sub->gc.full; i++) {
+    mrb_ary_push(sub, old, mrb_ary_new(sub));
+    mrb_gc_arena_restore(sub, ai);
+    if (i % 1000 == 999) mrb_gc_step(sub);
+  }
+  if (!full) mrb_gc_unregister(sub, off);
+  sub->gc.step_limit = 1;
+  for (i = 0; i < 1000000 && sub->gc.state != MRB_GC_STATE_SWEEP; i++) {
+    mrb_gc_step(sub);
+  }
+  if (!sub->gc.full || sub->gc.state != MRB_GC_STATE_SWEEP) { code = 1; goto out; }
+  if (sub->gc.disabled) { code = 2; goto out; }
+  mrb_gc_unregister(sub, late);
+
+  if (mrb_malloc_simple(sub, (size_t)PTRDIFF_MAX + 1) != NULL) { code = 3; goto out; }
+  if (sub->gc.disabled == full) { code = 4; goto out; }
+
+  if (full) {
+    if (!mrb_object_dead_p(sub, mrb_basic_ptr(late))) code = 5;
+    goto out;
+  }
+
+  sub->gc.disabled = FALSE;
+  outer = mrb_ary_new(sub);
+  inner = mrb_ary_new(sub);
+  mrb_ary_push(sub, outer, inner);
+  mrb_ary_push(sub, old, outer);
+  mrb_gc_arena_restore(sub, ai);
+
+  sub->gc.step_limit = 0;
+  for (i = 0; i < 3; i++) {
+    do {
+      mrb_gc_step(sub);
+    } while (sub->gc.state != MRB_GC_STATE_ROOT);
+    if (mrb_object_dead_p(sub, mrb_basic_ptr(outer))) { code = 6; goto out; }
+    if (mrb_object_dead_p(sub, mrb_basic_ptr(inner))) { code = 7; goto out; }
+  }
+out:
+  mrb_close(sub);
+#endif
+  (void)self;
+  return mrb_int_value(mrb, code);
+}
+
 /* Call the block with the GC arena full but for `room` slots, so that what it
    does there has to grow the arena. Growing it is a realloc, which collects
    under MRB_GC_STRESS, and otherwise when memory has run out. */
@@ -322,6 +435,7 @@ mrb_init_test_gc(mrb_state *mrb)
   mrb_define_method(mrb, o, "__gc_ext_alloc_freed", gc_ext_alloc_freed, MRB_ARGS_NONE());
   mrb_define_method(mrb, o, "__gc_ext_live_bytes", gc_ext_live_bytes, MRB_ARGS_NONE());
   mrb_define_method(mrb, o, "__gc_ext_alloc_make", gc_ext_alloc_make, MRB_ARGS_REQ(1));
+  mrb_define_method(mrb, o, "__gc_emergency_in_sweep", gc_emergency_in_sweep, MRB_ARGS_REQ(1));
   mrb_define_method(mrb, o, "__gc_with_arena_room", gc_with_arena_room, MRB_ARGS_REQ(1)|MRB_ARGS_BLOCK());
   mrb_define_method(mrb, o, "__gc_adjust_memory_usage_c_invariants", gc_adjust_memory_usage_c_invariants, MRB_ARGS_NONE());
 }
