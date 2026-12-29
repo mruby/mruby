@@ -1421,51 +1421,6 @@ set_add_all(mrb_state *mrb, mrb_value self)
 }
 
 /*
- * Optimized implementation for flattening sets
- * Uses a more efficient algorithm with minimal memory usage
- */
-
-/*
- * Recursively flattens a set by merging nested sets into the target set.
- * Adding an element may call #hash, its own or, as the target grows, that of
- * others, which can empty the set that held it: each element, a nested set
- * too, is kept on the arena while it is worked on.
- *
- * `seen` holds the sets currently being walked, so only actual cycles are
- * rejected and the same nested set can appear in separate branches.
- */
-static void
-set_flatten_recursive(mrb_state *mrb, kset_t *target, mrb_value source_value,
-                      mrb_value seen)
-{
-  kset_t *source = set_get_kset(mrb, source_value);
-  if (kset_is_empty(source)) return;
-
-  struct RBasic *target_obj = kset_to_rset(target);
-  int ai = mrb_gc_arena_save(mrb);
-  KSET_FOREACH(source, k) {
-    mrb_value elem = kset_key(source, k);
-    mrb_gc_protect(mrb, elem);
-
-    if (set_is_set(elem)) {
-      for (mrb_int i = 0; i < RARRAY_LEN(seen); i++) {
-        if (mrb_obj_eq(mrb, RARRAY_PTR(seen)[i], elem)) {
-          mrb_raise(mrb, E_ARGUMENT_ERROR, "tried to flatten recursive Set");
-        }
-      }
-      mrb_ary_push(mrb, seen, elem);
-      set_flatten_recursive(mrb, target, elem, seen);
-      mrb_ary_pop(mrb, seen);
-    }
-    else {
-      kset_put(mrb, target, elem);
-      mrb_field_write_barrier_value(mrb, target_obj, elem);
-    }
-    mrb_gc_arena_restore(mrb, ai);
-  }
-}
-
-/*
  * Helper function: Check if a set has any nested sets
  * Returns TRUE if nested sets found, FALSE otherwise
  */
@@ -1485,14 +1440,63 @@ set_has_nested_sets(mrb_state *mrb, kset_t *set)
 }
 
 /*
- * Helper function: Perform the actual flattening operation
- * Returns the flattened set (creates a new kset_t*)
+ * Adds the elements of source, and of the sets nested in it, to target.
+ *
+ * Sets can nest deeper than the C stack is, so the sets to come back to are
+ * kept in an array, each with the position to go on from; the limit on the
+ * length of an array is one on the depth too. `active` has the
+ * sets being walked, compared by identity: one met again inside itself is
+ * refused, while the same set may appear in separate branches. It also keeps
+ * them alive, as adding an element may call #hash, which can empty the set
+ * that held them. The element itself is kept on the arena meanwhile.
  */
 static void
-set_do_flatten(mrb_state *mrb, kset_t *result_set, mrb_value source)
+set_do_flatten(mrb_state *mrb, kset_t *target, mrb_value source)
 {
-  mrb_value seen = mrb_ary_new_from_values(mrb, 1, &source);
-  set_flatten_recursive(mrb, result_set, source, seen);
+  struct RBasic *target_obj = kset_to_rset(target);
+  mrb_value stack = mrb_ary_new(mrb);
+  mrb_value active = set_new(mrb, mrb_class_get_id(mrb, MRB_SYM(Set)));
+  kset_t *active_set = set_get_kset(mrb, active);
+  kset_compare_as(mrb, active_set, TRUE);
+  kset_put(mrb, active_set, source);
+  mrb_field_write_barrier_value(mrb, mrb_basic_ptr(active), source);
+
+  int ai = mrb_gc_arena_save(mrb);
+  kset_iter_t k = 0;
+  for (;;) {
+    kset_t *set = set_get_kset(mrb, source);
+    if (kset_is_uninitialized(set) || kset_is_end(set, k)) {
+      if (RARRAY_LEN(stack) == 0) break;
+      kset_del(mrb, active_set, kset_get(mrb, active_set, source));
+      k = (kset_iter_t)mrb_integer(mrb_ary_pop(mrb, stack));
+      source = mrb_ary_pop(mrb, stack);
+      continue;
+    }
+    if (!kset_exist(set, k)) {
+      k++;
+      continue;
+    }
+
+    mrb_value elem = kset_key(set, k);
+    k++;
+    mrb_gc_protect(mrb, elem);
+    if (set_is_set(elem)) {
+      if (!kset_is_end(active_set, kset_get(mrb, active_set, elem))) {
+        mrb_raise(mrb, E_ARGUMENT_ERROR, "tried to flatten recursive Set");
+      }
+      kset_put(mrb, active_set, elem);
+      mrb_field_write_barrier_value(mrb, mrb_basic_ptr(active), elem);
+      mrb_ary_push(mrb, stack, source);
+      mrb_ary_push(mrb, stack, mrb_int_value(mrb, (mrb_int)k));
+      source = elem;
+      k = 0;
+    }
+    else {
+      kset_put(mrb, target, elem);
+      mrb_field_write_barrier_value(mrb, target_obj, elem);
+    }
+    mrb_gc_arena_restore(mrb, ai);
+  }
 }
 
 /*
