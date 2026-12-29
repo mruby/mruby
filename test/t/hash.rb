@@ -1375,7 +1375,9 @@ assert('Hash#rassoc returns the value matched before an eql? callback replaces i
     end
   end
 
-  h = {}
+  # a change in the first entries of a small hash can raise "hash modified"
+  # where a pointer has 32 bits, so the pair comes after some others
+  h = {a: 1, b: 2, c: 3, d: 4, e: 5}
   matched = value_class.new(h, :key, :replacement)
   h[:key] = matched
   pair = h.rassoc(value_class.new(h, :key, :unused))
