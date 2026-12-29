@@ -106,9 +106,10 @@ static struct mrb_data_type mrb_dir_type = { "DIR", mrb_dir_free };
  *   dir.close -> nil
  *
  * Closes the directory stream. Any further attempts to access dir will
- * raise an IOError.
+ * raise an IOError, except that closing it again does nothing.
  *
  *   d = Dir.new("testdir")
+ *   d.close   #=> nil
  *   d.close   #=> nil
  */
 static mrb_value
@@ -116,10 +117,7 @@ mrb_dir_close(mrb_state *mrb, mrb_value self)
 {
   struct mrb_dir *mdir;
   mdir = (struct mrb_dir*)mrb_get_datatype(mrb, self, &mrb_dir_type);
-  if (!mdir) return mrb_nil_value();
-  if (!mdir->handle) {
-    mrb_raise(mrb, E_IO_ERROR, "closed directory");
-  }
+  if (!mdir || !mdir->handle) return mrb_nil_value();
   if (mrb_hal_dir_close(mrb, mdir->handle) == -1) {
     mrb_sys_fail(mrb, "closedir");
   }

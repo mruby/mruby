@@ -279,6 +279,7 @@ mrb_static_assert(MRB_GC_RED <= GC_COLOR_MASK);
 #define is_dead(s, o) (((o)->gc_color & other_white_part(s) & GC_WHITES) || (o)->tt == MRB_TT_FREE)
 
 static size_t incremental_gc_finish(mrb_state *mrb, mrb_gc *gc);
+static void gc_cycle_reset(mrb_state *mrb, mrb_gc *gc);
 static size_t incremental_gc_run(mrb_state *mrb, mrb_gc *gc);
 
 #if MRB_INT_MAX > SIZE_MAX
@@ -328,13 +329,23 @@ mrb_realloc_simple(mrb_state *mrb, void *p,  size_t len)
          Without this an allocation failure while parked in SWEEP raised
          NoMemoryError even though free slots were about to be produced.
          Also matters when GC steps are driven off the allocation path
-         (auto_step off) and the heap can be parked in SWEEP for a while. */
+         (auto_step off) and the heap can be parked in SWEEP for a while.
+
+         The cycle ends here, so its bookkeeping is due as well. With `full`
+         left set, the next cycle would be another major one over a heap that
+         is still black: its root scan drops the gray stack, and an object a
+         write barrier had put there survives while what it refers to is
+         freed. */
       incremental_gc_finish(mrb, &mrb->gc);
+      gc_cycle_reset(mrb, &mrb->gc);
+      p2 = mrb_basic_alloc_func(p, len);
     }
-    else {
+    if (!p2) {
+      /* The sweep, if there was one, has left what became garbage since its
+         mark phase; a new cycle is safe now. */
       mrb_full_gc(mrb);
+      p2 = mrb_basic_alloc_func(p, len);
     }
-    p2 = mrb_basic_alloc_func(p, len);
   }
 
   if (p2 && len > 0) {
@@ -1428,8 +1439,10 @@ obj_free(mrb_state *mrb, struct RBasic *obj, mrb_bool end)
   case MRB_TT_SCLASS:
     mrb_gc_free_mt(mrb, (struct RClass*)obj);
     mrb_gc_free_iv(mrb, (struct RObject*)obj);
-    if (!end)
+    if (!end) {
       mrb_mc_clear_by_class(mrb, (struct RClass*)obj);
+      mrb_const_cache_forget_class(mrb, (struct RClass*)obj);
+    }
     break;
   case MRB_TT_ICLASS:
     if (MRB_FLAG_TEST(obj, MRB_FL_CLASS_IS_ORIGIN))

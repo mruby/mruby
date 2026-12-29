@@ -64,8 +64,13 @@ assert('Hash#merge!') do
   # Multiple arguments
   assert_equal({a:1,b:2,c:3}, {a:1}.merge!({b:2},{c:3}))
 
+  # No arguments, as from an empty list with a splat
+  a = {a: 1}
+  assert_same a, a.merge!
+  assert_same a, a.update(*[])
+  assert_equal({a: 1}, a)
+
   # Error cases
-  assert_raise(ArgumentError) { {}.merge!() }
   assert_raise(TypeError) { {}.merge!("not a hash") }
 end
 
@@ -143,6 +148,7 @@ assert("Hash - a frozen receiver of a call that writes nothing") do
   # Each of these leaves the hash as it was and used to return before the
   # write that carries the frozen check.
   assert_raise(FrozenError) { {a: 1}.freeze.merge!({}) { |*x| x } }
+  assert_raise(FrozenError) { {a: 1}.freeze.merge! }
   assert_raise(FrozenError) { {}.freeze.delete_if { true } }
   assert_raise(FrozenError) { {}.freeze.keep_if { true } }
   assert_raise(FrozenError) { {a: 1}.freeze.delete_if { false } }

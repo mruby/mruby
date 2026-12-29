@@ -375,6 +375,7 @@ key_hash_code(mrb_state *mrb, mrb_value key, const struct RHash *h)
   enum mrb_vtype tt = mrb_type(key);
   uint32_t hash_code;
   mrb_value hash_code_obj;
+  int ai;
 
   if (h && h_identity_p(h)) {
     /* the object, as mrb_obj_eq() tells objects apart; nothing is called */
@@ -416,8 +417,12 @@ key_hash_code(mrb_state *mrb, mrb_value key, const struct RHash *h)
     break;
 #endif
   default:
+    /* What #hash returns may be an object, and a rehash comes here once for
+       every key: keep them from piling up on the arena. */
+    ai = mrb_gc_arena_save(mrb);
     hash_code_obj = mrb_funcall_argv(mrb, key, MRB_SYM(hash), 0, NULL);
     hash_code = U32(tt) ^ U32(mrb_integer(hash_code_obj));
+    mrb_gc_arena_restore(mrb, ai);
     break;
   }
   hash_code ^= hash_code >> 16;

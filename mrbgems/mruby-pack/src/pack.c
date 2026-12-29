@@ -658,7 +658,7 @@ pack_BER(mrb_state *mrb, mrb_value o, mrb_value str, mrb_int sidx, unsigned int 
   return i;
 }
 
-static int
+static mrb_int
 unpack_BER(mrb_state *mrb, const unsigned char *src, mrb_int srclen, mrb_value ary, unsigned int flags)
 {
   mrb_int n = 0;
@@ -667,8 +667,7 @@ unpack_BER(mrb_state *mrb, const unsigned char *src, mrb_int srclen, mrb_value a
 
   if (srclen == 0) return 0;
 
-  int i;
-  for (i = 1; p < e; p++, i++) {
+  while (p < e) {
     /* n << 7 | 0x7f still fits while n <= MRB_INT_MAX >> 7 */
     if (n > (MRB_INT_MAX >> 7)) {
       mrb_raise(mrb, E_RANGE_ERROR, "BER unpacking 'w' overflow");
@@ -676,11 +675,14 @@ unpack_BER(mrb_state *mrb, const unsigned char *src, mrb_int srclen, mrb_value a
 
     n <<= 7;
     n |= *p & 0x7f;
-    if ((*p & 0x80) == 0) break;
+    if ((*p++ & 0x80) == 0) {
+      mrb_ary_push(mrb, ary, mrb_int_value(mrb, n));
+      return p - src;
+    }
   }
 
-  mrb_ary_push(mrb, ary, mrb_int_value(mrb, n));
-  return i;
+  /* the string ends before the number does: there is no value */
+  return srclen;
 }
 
 #ifndef MRB_NO_FLOAT
