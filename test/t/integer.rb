@@ -51,6 +51,35 @@ assert('Integer#** of a big Integer to a negative power') do
   assert_equal 2.0 ** -100, big ** -1
 end
 
+assert('Integer#** to a negative big Integer') do
+  skip unless Object.const_defined?(:Float)
+  shift = 100
+  big = begin
+    1 << shift
+  rescue RangeError
+    skip "requires mruby-bigint"
+  end
+  assert_raise(ZeroDivisionError) { 0 ** -big }
+  assert_equal 0.0, 2 ** -big
+  assert_equal 0.0, big ** -big
+  assert_equal 1.0, 1 ** -big
+  assert_equal 1.0, (-1) ** -big
+  assert_equal(-1.0, (-1) ** -(big + 1))
+end
+
+assert('Integer#** of a big Integer past the range of Float to -1') do
+  skip unless Object.const_defined?(:Float)
+  shift = 1e39.infinite? ? 128 : 1024
+  big = begin
+    1 << shift
+  rescue RangeError
+    skip "requires mruby-bigint"
+  end
+  # half of 2 ** -(shift - 1), which is still a Float
+  assert_equal 0.5 * 2.0 ** (1 - shift), big ** -1
+  assert_true big ** -1 > 0
+end
+
 assert('Integer#/', '15.2.8.3.4') do
   a = 2/1
   assert_equal 2, a

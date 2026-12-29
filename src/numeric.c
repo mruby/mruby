@@ -239,6 +239,30 @@ mrb_int_float_cmp(mrb_int x, mrb_float y)
  * Handles negative exponents by returning a Float if MRB_NO_FLOAT is not defined,
  * or raising RangeError if it is.
  */
+#if defined(MRB_USE_BIGINT) && !defined(MRB_NO_FLOAT)
+static mrb_float int_fdiv_int(mrb_state *mrb, mrb_value x, mrb_value y);
+
+/* x to a negative power where x or y is a big Integer */
+static mrb_float
+bint_pow_negative(mrb_state *mrb, mrb_value x, mrb_value y)
+{
+  if (mrb_integer_p(x)) {
+    mrb_int base = mrb_integer(x);
+    if (base == 0) mrb_raise(mrb, E_ZERODIV_ERROR, "divided by 0");
+    if (base == 1) return 1.0;
+    if (base == -1) {
+      return mrb_integer(mrb_bint_and(mrb, y, mrb_fixnum_value(1))) ? -1.0 : 1.0;
+    }
+    return 0.0;                 /* 2 to it is too small for a Float already */
+  }
+  if (mrb_integer_p(y) && mrb_integer(y) == -1) {
+    /* x may be too large for a Float when its reciprocal is not too small */
+    return int_fdiv_int(mrb, mrb_fixnum_value(1), x);
+  }
+  return pow(mrb_bint_as_float(mrb, x), mrb_as_float(mrb, y));
+}
+#endif
+
 mrb_value
 mrb_int_pow(mrb_state *mrb, mrb_value x, mrb_value y)
 {
@@ -248,10 +272,16 @@ mrb_int_pow(mrb_state *mrb, mrb_value x, mrb_value y)
   }
 #endif
 #ifdef MRB_USE_BIGINT
+#ifndef MRB_NO_FLOAT
+  if (mrb_bigint_p(y) ? mrb_bint_sign(mrb, y) < 0
+                      : mrb_bigint_p(x) && mrb_integer_p(y) && mrb_integer(y) < 0) {
+    return mrb_float_value(mrb, bint_pow_negative(mrb, x, y));
+  }
+#endif
   if (mrb_bigint_p(x)) {
 #ifndef MRB_NO_FLOAT
-    if (mrb_float_p(y) || (mrb_integer_p(y) && mrb_integer(y) < 0)) {
-      return mrb_float_value(mrb, pow(mrb_bint_as_float(mrb, x), mrb_as_float(mrb, y)));
+    if (mrb_float_p(y)) {
+      return mrb_float_value(mrb, pow(mrb_bint_as_float(mrb, x), mrb_float(y)));
     }
 #endif
     NUM_COERCE(mrb, x, y, MRB_OPSYM(pow));
