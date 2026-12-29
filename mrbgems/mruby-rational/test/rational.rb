@@ -71,6 +71,46 @@ assert 'Kernel#Rational with a Float operand and a zero denominator' do
   assert_raise(ZeroDivisionError) { Rational(3, -0.0) }
 end
 
+assert 'Kernel#Rational with a Float operand is exact' do
+  skip 'no Float in this build' unless RATIONAL_FLOAT
+  begin
+    (2.0**-64).to_r
+  rescue RangeError
+    skip 'requires mruby-bigint'
+  end
+  # every Float below is exact in float32 too
+  assert_rational Rational(1, 3), Rational(1, 3.0)
+  assert_rational Rational(-1, 5), Rational(0.5, -2.5)
+  assert_rational Rational(1, 200), Rational(0.5, 100)
+  assert_rational Rational(-22, 7), Rational(Rational(22, 7), -1.0)
+  assert_rational Rational(7, 44), Rational(0.5, Rational(22, 7))
+  # a Bigint beside a Float
+  big = 10**30
+  assert_rational Rational(big * 2), Rational(big, 0.5)
+  assert_rational Rational(1, big * 2), Rational(0.5, big)
+  assert_raise(ZeroDivisionError) { Rational(big, 0.0) }
+  # a quotient outside the range of Float
+  assert_rational Rational(1, 1 << 2000), Rational(Rational(1, 1 << 1990), 1024.0)
+  assert_raise(FloatDomainError) { Rational(1, Float::INFINITY) }
+  assert_raise(FloatDomainError) { Rational(Float::NAN, 2) }
+end
+
+assert 'Kernel#Rational with an operand of a Numeric subclass' do
+  skip 'no Float in this build' unless RATIONAL_FLOAT
+  half = Class.new(Numeric) { def to_f; 0.5; end }.new
+  assert_rational Rational(1, 2), Rational(half)
+  assert_rational Rational(1, 4), Rational(half, 2)
+  assert_rational Rational(1, 4), Rational(half, 2.0)
+  assert_rational Rational(2), Rational(1, half)
+  assert_rational Rational(4), Rational(2.0, half)
+  assert_rational Rational(1), Rational(half, half)
+  assert_raise(ZeroDivisionError) { Rational(half, 0.0) }
+  # no #to_f to go by, and no Numeric
+  assert_raise(TypeError) { Rational(Class.new(Numeric).new, 2.0) }
+  assert_raise(TypeError) { Rational("0.5", 2.0) }
+  assert_raise(TypeError) { Rational(nil, 2.0) }
+end
+
 assert 'Rational#to_f' do
   skip 'no Float in this build' unless RATIONAL_FLOAT
   assert_float(2.0, Rational(2).to_f)
