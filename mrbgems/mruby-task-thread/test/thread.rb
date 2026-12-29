@@ -55,6 +55,33 @@ assert("value, args, join returns the thread (task)") do
   end
 end
 
+def other_backref_scope
+  [-> { "other" =~ /other/ }, -> { $~ && $~[0] }]
+end
+
+assert("a thread has a `$~` of its own") do
+  skip unless Object.const_defined?(:Regexp)
+  "main" =~ /(ai)/
+  assert_nil Thread.new { $~ }.value
+  threads = [1, 2, 3].map do |i|
+    Thread.new do
+      "thread #{i}" =~ /(\d)/
+      Thread.pass
+      seen = [$1]
+      seen << Fiber.new { a = $~; "f#{i}" =~ /f\d/; Thread.pass; [a, $~[0]] }.resume
+      # a block written in the same scope is called in the thread
+      seen << [0].map { $1 }[0]
+    end
+  end
+  assert_equal [["1", [nil, "f1"], "1"], ["2", [nil, "f2"], "2"], ["3", [nil, "f3"], "3"]], threads.map(&:value)
+  assert_equal "ai", $1
+
+  # the `$~` of another scope stays there
+  match, last = other_backref_scope
+  assert_equal "x", Thread.new { "x" =~ /(x)/; match.call; $1 }.value
+  assert_equal "other", last.call
+end
+
 assert("join with a limit returns nil while the thread runs, then the thread (root)") do
   t = Thread.new { sleep_ms 20 }
   assert_nil t.join(0)

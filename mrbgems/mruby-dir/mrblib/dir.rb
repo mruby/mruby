@@ -99,10 +99,7 @@ class Dir
         begin
           block.call(d)
         ensure
-          begin
-            d.close
-          rescue IOError
-          end
+          d.close
         end
       else
         self.new(path, encoding: encoding)

@@ -111,6 +111,9 @@ module Enumerable
     self.each {|*val|
       # __svalue is an internal method
       ary.push val.__svalue
+      # `each` of an Enumerator passes the value of this block on to the
+      # method it iterates with, and `delete_if` would delete on a true one
+      nil
     }
     ary
   end
@@ -147,12 +150,20 @@ module Enumerable
   #
   # ISO 15.3.2.2.9
   def grep(pattern, &block)
+    return Enumerable.__grep(self, pattern, true) unless block
     ary = []
     self.each {|*val|
+      ary.push(yield(*val.__svalue_args(block))) if pattern === val.__svalue
+    }
+    ary
+  end
+
+  # internal: grep and grep_v without a block, which leave `$~` as it is
+  def self.__grep(enum, pattern, found)
+    ary = []
+    enum.__send__(:each) {|*val|
       sv = val.__svalue
-      if pattern === sv
-        ary.push((block)? yield(*val.__svalue_args(block)): sv)
-      end
+      ary.push(sv) if (pattern === sv) ? found : !found
     }
     ary
   end
@@ -395,4 +406,7 @@ module Enumerable
     end
     h
   end
+
+  # `$~` is the caller's in these, as in `grep(/(\d+)/) { $1 }`
+  __share_svar
 end

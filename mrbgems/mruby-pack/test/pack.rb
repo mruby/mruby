@@ -653,6 +653,15 @@ assert('pack gives bytes unless only U, m, M and u are used') do
   end
 end
 
+assert 'unpack("w") of a number that the string cuts off' do
+  assert_equal [], "\x81".unpack("w")
+  assert_equal [129], "\x81\x01\x82".unpack("w*")
+  assert_equal [5, nil], "\x05\x81".unpack("wwC")
+  assert_nil "\x81".unpack1("w")
+  # it ends at the end of the string
+  assert_equal [1, 1], "\x01\x81\x81".unpack("wwX3w")
+end
+
 assert 'unpack("w") of five bytes' do
   # 2**28 takes five bytes, where a 32-bit mrb_int still holds it
   assert_equal [1 << 28], "\x81\x80\x80\x80\x00".unpack("w")

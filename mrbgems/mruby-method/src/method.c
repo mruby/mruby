@@ -671,6 +671,18 @@ singleton_method_error(mrb_state *mrb, mrb_sym name, mrb_value obj)
   mrb_raisef(mrb, E_NAME_ERROR, "undefined singleton method '%n' for '%!v'", name, obj);
 }
 
+/* Whether owner is a singleton class or a module in one, which c, the class of
+   the receiver, reaches before its first ordinary class. */
+static mrb_bool
+singleton_owner_p(struct RClass *c, struct RClass *owner)
+{
+  while (c && (c->tt == MRB_TT_SCLASS || c->tt == MRB_TT_ICLASS)) {
+    if (c == owner) return TRUE;
+    c = c->super;
+  }
+  return FALSE;
+}
+
 static mrb_value
 method_alloc_with(mrb_state *mrb, struct RClass *c, mrb_value obj, mrb_sym name, mrb_bool unbound, mrb_bool singleton, mrb_bool include_private)
 {
@@ -685,7 +697,7 @@ method_alloc_with(mrb_state *mrb, struct RClass *c, mrb_value obj, mrb_sym name,
       mrb_name_error(mrb, name, "undefined method '%n' for class '%C'", name, c);
     }
   }
-  if (singleton && (owner->tt != MRB_TT_SCLASS && owner->tt != MRB_TT_ICLASS)) {
+  if (singleton && !singleton_owner_p(c, owner)) {
     singleton_method_error(mrb, name, obj);
   }
   while ((owner)->tt == MRB_TT_ICLASS)

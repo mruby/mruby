@@ -702,6 +702,7 @@ class Thread
     Thread.__by_task[task] = self
     fiber = Fiber.current
     fiber.storage = storage if storage
+    Thread.__own_svars(block)
     # locals set on this thread before it ran belong to its own fiber
     @fiber = fiber
     pending = @locals.delete(:pending)

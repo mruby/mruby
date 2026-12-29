@@ -626,6 +626,13 @@ assert("Set#merge") do
   ret = set.merge([2,4,6])
   assert_true set.equal?(ret) # assert_same
   assert_equal(Set[1,2,3,4,6], set)
+
+  ret = set.merge([7], Set[8], 9..10)
+  assert_true set.equal?(ret) # assert_same
+  assert_equal(Set[1,2,3,4,6,7,8,9,10], set)
+
+  assert_true set.equal?(set.merge)
+  assert_raise(ArgumentError) { set.merge([11], 12) }
 end
 
 assert("Set#subtract") do
@@ -1057,6 +1064,15 @@ assert('Set - #eql? that adds an element') do
   assert_true s.include?(added)
   assert_true s.include?(last)
   assert_false s.include?(c.new)
+end
+
+assert("Set#join joins nested arrays") do
+  assert_equal("1-2-3", Set[[1, [2, 3]]].join("-"))
+  assert_equal("123", Set[[1, [2, 3]]].join)
+  assert_equal("123", Set[[1, [2, 3]]].join(nil))
+  assert_equal("", Set[[]].join("-"))
+  # more elements than a GC arena of fixed size holds; a Set has its own order
+  assert_equal((1..200).to_a, Set.new((1..200).to_a).join("-").split("-").map(&:to_i).sort)
 end
 
 assert("Set#inspect and Set#join keep the string they build out of reach") do

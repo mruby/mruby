@@ -1046,6 +1046,66 @@ assert('IO#gets(limit) stops at a newline') do
   io.close
 end
 
+assert('IO#gets with a limit of nil or 0') do
+  IO.open(IO.sysopen($mrbtest_io_wfname, "w"), "w") { |io| io.write "hello\nworld\n" }
+
+  io = IO.new(IO.sysopen($mrbtest_io_wfname))
+  assert_equal "hello\n", io.gets("\n", nil)
+  assert_equal "", io.gets(0)
+  assert_equal "world\n", io.gets(nil, nil)
+  assert_equal "", io.gets(0)
+  assert_equal nil, io.gets("\n", nil)
+  assert_raise(TypeError) { io.gets(3, nil) }
+  io.close
+end
+
+assert('IO#gets(limit) does not cut a character') do
+  skip unless __ENCODING__ == "UTF-8"
+  IO.open(IO.sysopen($mrbtest_io_wfname, "w"), "w") { |io| io.write "a\u3042\u{1f600}b\n\u00e9" }
+
+  io = IO.new(IO.sysopen($mrbtest_io_wfname))
+  assert_equal "a\u3042", io.gets(2)
+  assert_equal "\u{1f600}", io.gets(1)
+  assert_equal "b\n", io.gets(5)
+  assert_equal "", io.gets("\u00e9", 1, chomp: true)
+  assert_equal nil, io.gets(1)
+  io.close
+
+  io = IO.new(IO.sysopen($mrbtest_io_wfname, "rb"), "rb")
+  assert_equal 2, io.gets(2).bytesize   # binary mode reads bytes
+  io.close
+
+  # a character across the end of the buffer, and one that the file cuts off
+  IO.open(IO.sysopen($mrbtest_io_wfname, "w"), "w") { |io| io.write "x" * 4095 + "\u3042\xe3\x81" }
+  io = IO.new(IO.sysopen($mrbtest_io_wfname))
+  assert_equal "x" * 4095 + "\u3042", io.gets(4096)
+  assert_equal 1, io.gets(1).bytesize
+  io.close
+
+  # a separator that is a part of a character is not chomped off the whole
+  IO.open(IO.sysopen($mrbtest_io_wfname, "w"), "w") { |io| io.write "\u3042Z" }
+  io = IO.new(IO.sysopen($mrbtest_io_wfname))
+  assert_equal "\u3042", io.gets("\xe3\x81", 1, chomp: true)
+  io.close
+end
+
+assert('IO#gets(limit) does not wait for more after an invalid byte') do
+  skip unless __ENCODING__ == "UTF-8"
+  begin
+    r, w = IO.pipe
+  rescue NotImplementedError => e
+    skip e.message
+  end
+  # the pipe stays open, so waiting for another byte would never end
+  w.syswrite "\xff"
+  assert_equal 1, r.gets(1).bytesize
+  w.syswrite "\xe3a"
+  assert_equal 1, r.gets(1).bytesize
+  assert_equal "a", r.gets(1)
+  r.close
+  w.close
+end
+
 assert('IO#gets - paragraph mode') do
   fd = IO.sysopen $mrbtest_io_wfname, "w"
   io = IO.new(fd, "w")
