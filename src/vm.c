@@ -1003,15 +1003,17 @@ cipush(mrb_state *mrb, mrb_int push_stacks, uint8_t cci, struct RClass *target_c
     if (size + c->base_level >= MRB_CALL_LEVEL_MAX) {
       mrb_exc_raise(mrb, mrb_obj_value(mrb->stack_err));
     }
-    c->cibase = (mrb_callinfo*)mrb_realloc_with_gc_disabled(mrb, c->cibase, sizeof(mrb_callinfo)*size*2);
-    c->ci = ci = c->cibase + size;
-    c->ciend = c->cibase + size * 2;
     if (c->svars) {
-      /* The frames moved and there are twice as many; the entries follow,
-         with the half that is new zeroed. */
+      /* There will be twice as many frames; the entries follow, with the
+         half that is new zeroed. They come first, since the frame pushed
+         below is not filled in yet: were memory to run out after it, the
+         exception would unwind through it. */
       c->svars = (struct RBasic**)mrb_realloc_with_gc_disabled(mrb, c->svars, sizeof(struct RBasic*)*size*2);
       memset(c->svars + size, 0, sizeof(struct RBasic*)*size);
     }
+    c->cibase = (mrb_callinfo*)mrb_realloc_with_gc_disabled(mrb, c->cibase, sizeof(mrb_callinfo)*size*2);
+    c->ci = ci = c->cibase + size;
+    c->ciend = c->cibase + size * 2;
   }
   ci->mid = mid;
   CI_PROC_SET(ci, proc);
