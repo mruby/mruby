@@ -340,6 +340,17 @@ assert('sprintf("%c") with an integer that has no UTF-8 encoding') do
   assert_raise(ArgumentError) { sprintf("%c", wrapping) } if wide
 end
 
+assert('sprintf("%c") with an integer that is not a byte') do
+  skip if __ENCODING__ == "UTF-8"
+  # As CRuby does for a binary format string: the value is not cut down to
+  # its low byte.
+  assert_equal "\xFF", sprintf("%c", 255)
+  assert_equal "\x00", sprintf("%c", 0)
+  assert_raise(RangeError) { sprintf("%c", 256) }
+  assert_raise(RangeError) { sprintf("%c", 0x141) }
+  assert_raise(ArgumentError) { sprintf("%c", -1) }
+end
+
 assert('sprintf("%c") with a UTF-16 surrogate') do
   skip unless __ENCODING__ == "UTF-8"
   # A surrogate has a spelling here even though it is not a character: CRuby
