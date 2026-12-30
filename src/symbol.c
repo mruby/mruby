@@ -1051,12 +1051,11 @@ sym_gc_mark_context(mrb_state *mrb, struct mrb_context *c)
 static void
 mrb_symbol_gc(mrb_state *mrb)
 {
-  static mrb_bool in_symbol_gc = FALSE;
   mrb_sym i;
 
   if (mrb->symidx == 0) return;
-  if (in_symbol_gc) return;  /* prevent recursive invocation */
-  in_symbol_gc = TRUE;
+  if (mrb->in_symbol_gc) return;  /* prevent recursive invocation */
+  mrb->in_symbol_gc = TRUE;
 
   /* Phase 1: clear marks on all dynamic symbols */
   for (i = 1; i <= mrb->symidx; i++) {
@@ -1109,7 +1108,7 @@ mrb_symbol_gc(mrb_state *mrb)
     struct mrb_sym_hash_table *ht = mrb->symhash;
     (void)symhash_rebuild(mrb, ht, ht->capa);
   }
-  in_symbol_gc = FALSE;
+  mrb->in_symbol_gc = FALSE;
 }
 #endif /* MRB_SYMBOL_MAX > 0 */
 
