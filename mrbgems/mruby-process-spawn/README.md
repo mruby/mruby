@@ -33,7 +33,8 @@ As in CRuby:
 - A program and arguments are run with no shell, the program found through
   `PATH`. The program can be `[program, argv0]`.
 - A Hash before the command changes the child's environment: a String name
-  to a String value, or to nil to remove the name.
+  to a String value, or to nil to remove the name. With the option
+  `unsetenv_others: true` the child gets those variables and no others.
 
 `system` answers true when the child exits with status 0, false when it
 fails, and nil when the program cannot be started at all. A command line the

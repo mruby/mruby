@@ -59,12 +59,14 @@ env_named(const char *entry, const char *const names[], int nenv)
   return 0;
 }
 
-/* this process's environment with the changes, in one block of memory to
-   free; NULL with errno set when there is no memory */
+/* this process's environment, or none of it with unsetenv_others, with the
+   changes, in one block of memory to free; NULL with errno set when there
+   is no memory */
 static char **
-child_environ(const char *const names[], const char *const values[], int nenv)
+child_environ(const char *const names[], const char *const values[], int nenv,
+              mrb_bool unsetenv_others)
 {
-  char **env = spawn_environ;
+  char **env = unsetenv_others ? NULL : spawn_environ;
   size_t n = 0, size;
   char **envp, *p;
 
@@ -158,7 +160,7 @@ find_program(const char *prog)
 int
 mrb_hal_process_spawn(mrb_state *mrb, const char *prog, char *const argv[],
                       const char *const env_names[], const char *const env_values[],
-                      int nenv,
+                      int nenv, mrb_bool unsetenv_others,
                       const mrb_process_spawn_redirect *redirects, int nredirects,
                       mrb_int *pid)
 {
@@ -171,8 +173,8 @@ mrb_hal_process_spawn(mrb_state *mrb, const char *prog, char *const argv[],
   int err = 0;
   (void)mrb;
 
-  if (nenv > 0) {
-    envp = child_environ(env_names, env_values, nenv);
+  if (nenv > 0 || unsetenv_others) {
+    envp = child_environ(env_names, env_values, nenv, unsetenv_others);
     if (envp == NULL) return -1;
   }
   if ((err = posix_spawn_file_actions_init(&actions)) != 0) goto free_env;
@@ -222,7 +224,7 @@ mrb_hal_process_spawn(mrb_state *mrb, const char *prog, char *const argv[],
  free_actions:
   posix_spawn_file_actions_destroy(&actions);
  free_env:
-  if (nenv > 0) free(envp);
+  if (nenv > 0 || unsetenv_others) free(envp);
   if (err != 0) {
     errno = err;
     return -1;

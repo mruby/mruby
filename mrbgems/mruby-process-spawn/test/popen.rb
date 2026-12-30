@@ -64,6 +64,8 @@ assert('IO.popen with an environment') do
   assert_equal "1\n", PopenTestUtil.read({ "X" => "1" }, ["sh", "-c", "echo $X"], "r")
   assert_equal "1\n", PopenTestUtil.read([{ "X" => "1" }, "sh", "-c", "echo $X"])
   assert_equal "[]\n", PopenTestUtil.read({ "HOME" => nil }, "echo [$HOME]")
+  assert_equal "[] 1\n", PopenTestUtil.read({ "X" => "1" }, "echo [$HOME] $X", unsetenv_others: true)
+  assert_equal "[]\n", PopenTestUtil.read(["sh", "-c", "echo [$HOME]", { unsetenv_others: true }])
 end
 
 assert('IO.popen takes the redirections of Process.spawn') do
