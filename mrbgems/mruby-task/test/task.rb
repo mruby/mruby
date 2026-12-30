@@ -347,6 +347,27 @@ assert("Task#terminate on self triggers context switch to next task") do
   assert_false order.include?(:a_zombie)
 end
 
+assert("Task#terminate on self in a block that C code called") do
+  zombie = 0
+  pr = nil
+  Task.new do
+    n = 7
+    begin
+      [2, 1, 3].sort { pr = -> { n += 1 }; Task.current.terminate }
+      zombie += 1
+    rescue ArgumentError
+      zombie += 1
+    end
+  end
+  # Hash#[] is an instruction, not a call: the task ends at the next call
+  Task.new { h = Hash.new { Task.current.terminate; 5 }; h[1]; h.size; zombie += 1 }
+  Task.new { (0..1000).to_a.sort! { |a, b| Task.current.terminate; b <=> a }; zombie += 1 }
+  Task.run
+  assert_equal 0, zombie
+  # the locals of the frames it left outlive them
+  assert_equal [8, 9], [pr.call, pr.call]
+end
+
 assert("sleep() no-arg suspends the calling task, not another") do
   order = []
 

@@ -1360,6 +1360,15 @@ cipop(mrb_state *mrb)
   return c->ci;
 }
 
+/* pops the frames above `level` */
+static mrb_noinline void
+cipop_to(mrb_state *mrb, ptrdiff_t level)
+{
+  while (mrb->c->ci - mrb->c->cibase > level) {
+    cipop(mrb);
+  }
+}
+
 /**
  * @brief Protects a C function call from mruby exceptions.
  *
@@ -1415,9 +1424,7 @@ mrb_protect_error(mrb_state *mrb, mrb_protect_error_func *body, void *userdata, 
     mrb->exc = NULL;
     if (error) { *error = TRUE; }
     if (mrb->c == c) {
-      while (c->ci - c->cibase > ci_index) {
-        cipop(mrb);
-      }
+      cipop_to(mrb, ci_index);
     }
     else {
       // It was probably switched by mrb_fiber_resume().
@@ -2902,7 +2909,7 @@ mrb_vm_run(mrb_state *mrb, const struct RProc *proc, mrb_value self, mrb_int sta
 {
   const mrb_irep *irep = proc->body.irep;
   struct mrb_context *c = mrb->c;
-#ifdef MRB_DEBUG
+#if defined(MRB_DEBUG) || defined(MRB_USE_TASK_SCHEDULER)
   ptrdiff_t cioff = c->ci - c->cibase;
 #endif
   mrb_int nregs = irep->nregs;
@@ -2934,6 +2941,11 @@ mrb_vm_run(mrb_state *mrb, const struct RProc *proc, mrb_value self, mrb_int sta
   c->ci->cci = cci;
   mrb_value result = mrb_vm_exec(mrb, proc, irep->iseq);
   mrb_assert(mrb->c == c);      /* do not switch fibers via mrb_vm_run(), unlike mrb_vm_exec() */
+#ifdef MRB_USE_TASK_SCHEDULER
+  /* A task that ended itself returns from where it was, with its frames in
+     place. The C function that called gets its own frame back. */
+  if (c->status == MRB_TASK_STOPPED && cioff > 0) cipop_to(mrb, cioff - 1);
+#endif
   mrb_assert(c->ci == c->cibase || (c->ci - c->cibase) == cioff - 1);
   return result;
 }
