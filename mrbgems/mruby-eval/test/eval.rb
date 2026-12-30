@@ -418,6 +418,25 @@ assert('symbol GC keeps the names in a backtrace') do
   assert_equal "symbol-gc-backtrace-file.rb:1:in symbol_gc_backtrace_method", e.backtrace[0]
 end
 
+assert('a program can hold more names than MRB_SYMBOL_MAX') do
+  stress
+  # The limit is for the symbols a program makes at run time. The names in the
+  # code do not count, neither while it is loaded nor once it has been, held by
+  # the code or, as the name of a method, by the class.
+  n = 1400   # with three names each
+  c = Class.new
+  c.class_eval((0...n).map { |i|
+    "def method_in_a_long_program_#{i}(arg_in_a_long_program_#{i}) = :value_in_a_long_program_#{i}\n"
+  }.join)
+  GC.start
+  o = c.new
+  assert_equal "value_in_a_long_program_0", o.method_in_a_long_program_0(1).to_s
+  assert_equal "value_in_a_long_program_1399", o.method_in_a_long_program_1399(1).to_s
+
+  made = (0...100).map { |i| "made-by-a-long-program-#{i}".to_sym }
+  assert_equal "made-by-a-long-program-99", made.last.to_s
+end
+
 assert('eval in a scope whose locals are named after a presym literal') do
   # An anonymous rest parameter is recorded under the local name `*`, which is
   # also one of the compiler's presym literals. Parsing the eval interns the

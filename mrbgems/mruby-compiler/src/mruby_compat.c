@@ -108,7 +108,7 @@ update_context_locals_from_irep(mrb_state *mrb, mrb_ccontext *c, mrc_ccontext *m
     if (name && len > 0) {
       /* a local variable name is no dynamic symbol, and nothing the
          symbol GC walks holds it once the proc that had it is gone */
-      mrb_sym sym = mrb_intern(mrb, name, (size_t)len);
+      mrb_sym sym = mrb_intern_code(mrb, name, (size_t)len);
       mrb_sym_pin(mrb, sym);
       c->syms[count++] = sym;
     }

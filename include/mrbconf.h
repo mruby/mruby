@@ -196,7 +196,8 @@
 #endif
 
 /* Maximum number of dynamic symbols (created at runtime via to_sym etc.)
-   Presyms, inline symbols, and mrb_intern_static symbols are excluded.
+   Presyms, inline symbols, mrb_intern_static symbols, and the names in the
+   code of a program are excluded.
    Set to 0 to disable the limit. */
 #ifndef MRB_SYMBOL_MAX
 #define MRB_SYMBOL_MAX 4096

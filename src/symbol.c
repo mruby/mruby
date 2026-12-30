@@ -93,6 +93,7 @@ mrb_presym_max(void)
 #define SYM_FL_DYNAMIC  0x01  /* created at runtime (to_sym, send, etc.) */
 #define SYM_FL_MARK     0x02  /* marked during symbol GC */
 #define SYM_FL_PINNED   0x04  /* dynamic, but never swept (mrb_sym_pin) */
+#define SYM_FL_CODE     0x08  /* dynamic, but a name in code (mrb_intern_code) */
 
 #if MRB_SYMBOL_MAX > 0
 static void mrb_symbol_gc(mrb_state *mrb);
@@ -519,7 +520,7 @@ sym_intern_hash_mode(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
 }
 
 static mrb_sym
-sym_intern(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
+sym_intern(mrb_state *mrb, const char *name, size_t len, mrb_bool lit, mrb_bool code)
 {
   mrb_sym sym;
 
@@ -533,7 +534,7 @@ sym_intern(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
     /* re-check: the symbol might have been reclaimed and re-interned */
     sym = find_symbol(mrb, name, len);
     if (sym > 0) return sym;
-    if (mrb->dynamic_sym_count >= MRB_SYMBOL_MAX) {
+    if (!code && mrb->dynamic_sym_count >= MRB_SYMBOL_MAX) {
       mrb_raise(mrb, E_RUNTIME_ERROR, "symbol table overflow");
     }
   }
@@ -566,7 +567,7 @@ sym_intern(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
 MRB_API mrb_sym
 mrb_intern(mrb_state *mrb, const char *name, size_t len)
 {
-  return sym_intern(mrb, name, len, FALSE);
+  return sym_intern(mrb, name, len, FALSE, FALSE);
 }
 
 /*
@@ -583,7 +584,7 @@ mrb_intern(mrb_state *mrb, const char *name, size_t len)
 MRB_API mrb_sym
 mrb_intern_static(mrb_state *mrb, const char *name, size_t len)
 {
-  return sym_intern(mrb, name, len, TRUE);
+  return sym_intern(mrb, name, len, TRUE, FALSE);
 }
 
 /*
@@ -800,6 +801,24 @@ sym_name_freeable_p(mrb_state *mrb, mrb_sym sym)
 }
 
 /*
+ * Interns a name that a piece of loaded code holds: the symbols of an irep,
+ * the names of its local variables and files. The symbol GC frees it as any
+ * dynamic symbol, but it does not count toward MRB_SYMBOL_MAX, which limits
+ * what a program makes at run time and not how long the program is.
+ */
+mrb_sym
+mrb_intern_code(mrb_state *mrb, const char *name, size_t len)
+{
+  mrb_sym sym = sym_intern(mrb, name, len, FALSE, TRUE);
+#if MRB_SYMBOL_MAX > 0
+  if (sym_name_freeable_p(mrb, sym)) {
+    mrb->sym_flags[sym - MRB_PRESYM_MAX] |= SYM_FL_CODE;
+  }
+#endif
+  return sym;
+}
+
+/*
  * Keeps a dynamic symbol out of the symbol GC for good, for a name held
  * where the GC does not look, such as the local variable names a compile
  * context carries over. Such names come from source text and are few. The
@@ -811,9 +830,7 @@ mrb_sym_pin(mrb_state *mrb, mrb_sym sym)
 #if MRB_SYMBOL_MAX > 0
   if (!sym_name_freeable_p(mrb, sym)) return;
   mrb_sym idx = sym - MRB_PRESYM_MAX;
-  if (mrb->sym_flags[idx] & SYM_FL_PINNED) return;
   mrb->sym_flags[idx] |= SYM_FL_PINNED;
-  mrb->dynamic_sym_count--;
 #else
   (void)mrb; (void)sym;
 #endif
@@ -1088,8 +1105,9 @@ mrb_symbol_gc(mrb_state *mrb)
      `Object`; walking the latter reaches none of the global names. */
   mrb_gv_foreach(mrb, sym_gc_mark_iv, NULL);
 
-  /* Phase 3: sweep unmarked dynamic symbols */
-  mrb_sym freed = 0;
+  /* Phase 3: sweep unmarked dynamic symbols, and count those left that
+     MRB_SYMBOL_MAX limits */
+  mrb_sym freed = 0, count = 0;
   for (i = 1; i <= mrb->symidx; i++) {
     if ((mrb->sym_flags[i] & SYM_FL_DYNAMIC) &&
         !(mrb->sym_flags[i] & (SYM_FL_MARK|SYM_FL_PINNED))) {
@@ -1099,8 +1117,12 @@ mrb_symbol_gc(mrb_state *mrb)
       mrb->sym_flags[i] = 0;
       freed++;
     }
+    else if ((mrb->sym_flags[i] & SYM_FL_DYNAMIC) &&
+             !(mrb->sym_flags[i] & (SYM_FL_PINNED|SYM_FL_CODE))) {
+      count++;
+    }
   }
-  mrb->dynamic_sym_count -= freed;
+  mrb->dynamic_sym_count = count;
 
   /* Phase 4: rebuild the hash table without the freed entries. Without
      memory the old table stays: a freed entry is a miss to sym_check, so
