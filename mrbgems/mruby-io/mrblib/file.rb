@@ -68,8 +68,7 @@ class File < IO
   #   File.new("testfile").atime   #=> Wed Apr 09 08:51:48 CDT 2003
   #
   def atime
-    t = self._atime
-    t && Time.at(t)
+    Time.at(*_atime)
   end
 
   #
@@ -82,8 +81,7 @@ class File < IO
   #   File.new("testfile").ctime   #=> Wed Apr 09 08:53:13 CDT 2003
   #
   def ctime
-    t = self._ctime
-    t && Time.at(t)
+    Time.at(*_ctime)
   end
 
   #
@@ -95,8 +93,7 @@ class File < IO
   #   File.new("testfile").mtime   #=> Wed Apr 09 08:53:14 CDT 2003
   #
   def mtime
-    t = self._mtime
-    t && Time.at(t)
+    Time.at(*_mtime)
   end
 
   #
@@ -127,7 +124,7 @@ class File < IO
   #   File.atime("testfile")   #=> Wed Apr 09 08:51:48 CDT 2003
   #
   def self.atime(file_name)
-    Time.at(__atime(file_name))
+    Time.at(*__atime(file_name))
   end
 
   #
@@ -140,7 +137,7 @@ class File < IO
   #   File.ctime("testfile")   #=> Wed Apr 09 08:53:13 CDT 2003
   #
   def self.ctime(file_name)
-    Time.at(__ctime(file_name))
+    Time.at(*__ctime(file_name))
   end
 
   #
@@ -153,7 +150,7 @@ class File < IO
   #   File.mtime("testfile")   #=> Wed Apr 09 08:53:14 CDT 2003
   #
   def self.mtime(file_name)
-    Time.at(__mtime(file_name))
+    Time.at(*__mtime(file_name))
   end
 
   #

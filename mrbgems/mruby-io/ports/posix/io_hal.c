@@ -108,6 +108,20 @@ perm_from_hal(mrb_int m)
           ((m & MRB_IO_S_IXOTH) ? S_IXOTH : 0));
 }
 
+/* The nanoseconds of a time in struct stat: a timespec in POSIX.1-2008,
+   under another name on macOS, where a build restricted to POSIX has them as
+   a field of their own.  A libc that has whole seconds only defines
+   MRB_IO_NO_STAT_NSEC, and gets 0. */
+#if defined(MRB_IO_NO_STAT_NSEC)
+# define STAT_NSEC(st, x) 0
+#elif defined(__APPLE__) && defined(st_atime)
+# define STAT_NSEC(st, x) ((st)->st_##x##timespec.tv_nsec)
+#elif defined(__APPLE__)
+# define STAT_NSEC(st, x) ((st)->st_##x##timensec)
+#else
+# define STAT_NSEC(st, x) ((st)->st_##x##tim.tv_nsec)
+#endif
+
 /* Convert POSIX struct stat to mrb_io_stat */
 static void
 convert_stat(const struct stat *src, mrb_io_stat *dst)
@@ -183,6 +197,9 @@ convert_stat(const struct stat *src, mrb_io_stat *dst)
   dst->st_atime = (mrb_int)atime_val;
   dst->st_mtime = (mrb_int)mtime_val;
   dst->st_ctime = (mrb_int)ctime_val;
+  dst->atime_usec = (mrb_int)(STAT_NSEC(src, a) / 1000);
+  dst->mtime_usec = (mrb_int)(STAT_NSEC(src, m) / 1000);
+  dst->ctime_usec = (mrb_int)(STAT_NSEC(src, c) / 1000);
 
   /* POSIX has st_blksize and st_blocks (XSI before 2008); a libc whose
      struct stat lacks them defines MRB_IO_NO_STAT_BLKSIZE, and gets the

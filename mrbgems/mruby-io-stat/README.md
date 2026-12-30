@@ -29,9 +29,11 @@ The status comes from mruby-io's HAL (`mrb_hal_io_stat()`,
 `mrb_hal_io_lstat()` and `mrb_hal_io_fstat()`), so a port of mruby-io
 serves this gem without more work. `dev` and `ino` are never cut short:
 past the range of `mrb_int` they are a bigint, or a `RangeError` in a build
-without mruby-bigint. The times are whole seconds. `birthtime`,
-`dev_major` and the other `_major`/`_minor` readers, and the `_real?`
-predicates, are left out.
+without mruby-bigint. The times are kept to the microsecond where the port
+reads it, and are whole seconds elsewhere, as with the Windows port and with
+a POSIX libc built with `MRB_IO_NO_STAT_NSEC`. `birthtime`, `dev_major` and
+the other `_major`/`_minor` readers, and the `_real?` predicates, are left
+out.
 
 The external `mruby-file-stat` gem (ksss/mruby-file-stat) defines
 `File::Stat` too, so a build takes one or the other: this gem declares the

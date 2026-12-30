@@ -3,6 +3,7 @@
 */
 
 #include <mruby.h>
+#include <mruby/array.h>
 #include <mruby/class.h>
 #include <mruby/data.h>
 #include <mruby/string.h>
@@ -310,23 +311,25 @@ mrb_filetest_s_size_p(mrb_state *mrb, mrb_value klass)
   return mrb_int_value(mrb, st.st_size);
 }
 
-/* File.__atime(file_name), File.__mtime and File.__ctime: whole seconds
-   since the Epoch, as File#atime and the others read them, which
-   File.atime and the others turn into a Time */
+/* File.__atime(file_name), File.__mtime and File.__ctime:
+   [seconds, microseconds] since the Epoch, as File#_atime and the others,
+   which File.atime and the others turn into a Time */
 static mrb_value
 file_s_time(mrb_state *mrb, int which)
 {
-  mrb_io_stat st;
+  mrb_io_stat st = { 0 };
+  mrb_int sec, usec;
   mrb_value obj = mrb_get_arg1(mrb);
 
   if (mrb_stat(mrb, obj, &st) < 0) {
     mrb_sys_fail(mrb, mrb_string_p(obj) ? RSTRING_CSTR(mrb, obj) : NULL);
   }
   switch (which) {
-    case 'a': return mrb_int_value(mrb, st.st_atime);
-    case 'm': return mrb_int_value(mrb, st.st_mtime);
-    default:  return mrb_int_value(mrb, st.st_ctime);
+    case 'a': sec = st.st_atime; usec = st.atime_usec; break;
+    case 'm': sec = st.st_mtime; usec = st.mtime_usec; break;
+    default:  sec = st.st_ctime; usec = st.ctime_usec; break;
   }
+  return mrb_assoc_new(mrb, mrb_int_value(mrb, sec), mrb_int_value(mrb, usec));
 }
 
 static mrb_value

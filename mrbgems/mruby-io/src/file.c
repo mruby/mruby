@@ -652,40 +652,42 @@ mrb_file_absolute_path_p(mrb_state *mrb, mrb_value klass)
   return mrb_bool_value(path_absolute_p(RSTRING_CSTR(mrb, path)));
 }
 
+/* File#_atime, #_mtime and #_ctime: [seconds, microseconds] since the Epoch,
+   which File#atime and the others turn into a Time */
 static mrb_value
 mrb_file_atime(mrb_state *mrb, mrb_value self)
 {
   int fd = mrb_io_fileno(mrb, self);
-  mrb_io_stat st;
+  mrb_io_stat st = { 0 };
 
   mrb->c->ci->mid = 0;
   if (mrb_hal_io_fstat(mrb, fd, &st) == -1)
     mrb_sys_fail(mrb, "atime");
-  return mrb_int_value(mrb, st.st_atime);
+  return mrb_assoc_new(mrb, mrb_int_value(mrb, st.st_atime), mrb_int_value(mrb, st.atime_usec));
 }
 
 static mrb_value
 mrb_file_ctime(mrb_state *mrb, mrb_value self)
 {
   int fd = mrb_io_fileno(mrb, self);
-  mrb_io_stat st;
+  mrb_io_stat st = { 0 };
 
   mrb->c->ci->mid = 0;
   if (mrb_hal_io_fstat(mrb, fd, &st) == -1)
     mrb_sys_fail(mrb, "ctime");
-  return mrb_int_value(mrb, st.st_ctime);
+  return mrb_assoc_new(mrb, mrb_int_value(mrb, st.st_ctime), mrb_int_value(mrb, st.ctime_usec));
 }
 
 static mrb_value
 mrb_file_mtime(mrb_state *mrb, mrb_value self)
 {
   int fd = mrb_io_fileno(mrb, self);
-  mrb_io_stat st;
+  mrb_io_stat st = { 0 };
 
   mrb->c->ci->mid = 0;
   if (mrb_hal_io_fstat(mrb, fd, &st) == -1)
     mrb_sys_fail(mrb, "mtime");
-  return mrb_int_value(mrb, st.st_mtime);
+  return mrb_assoc_new(mrb, mrb_int_value(mrb, st.st_mtime), mrb_int_value(mrb, st.mtime_usec));
 }
 
 #ifdef MRB_HAL_IO_HAS_BIRTHTIME

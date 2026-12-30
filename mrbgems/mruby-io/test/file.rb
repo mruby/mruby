@@ -820,6 +820,32 @@ assert('File.atime, File.mtime and File.ctime') do
   assert_raise(Errno::ENOENT) { File.ctime(path) }
 end
 
+assert('File times keep the fraction of the second') do
+  skip "whole seconds on Windows" if MRubyIOTestUtil.win?
+
+  path = "#{$mrbtest_io_wfname}.fraction"
+  File.open(path, "w") {}
+  begin
+    File.utime(Time.at(1000000000, 250000), Time.at(1100000000, 123456), path)
+    assert_equal 250000, File.atime(path).usec
+    assert_equal 123456, File.mtime(path).usec
+    assert_equal Time.at(1100000000, 123456), File.mtime(path)
+    File.open(path) do |f|
+      assert_equal 1100000000, f.mtime.to_i
+      assert_equal 123456, f.mtime.usec
+      assert_equal 250000, f.atime.usec
+      assert_equal f.ctime, File.ctime(path)
+    end
+    File.utime(0, Time.at(1100000000, 123457), path)
+    assert_true File.mtime(path) > Time.at(1100000000, 123456)
+    # before the Epoch
+    File.utime(0, Time.at(-2, 500000), path)
+    assert_equal Time.at(-2, 500000), File.mtime(path)
+  ensure
+    File.delete(path)
+  end
+end
+
 # an object that stands for a path, as a Pathname does
 class MRubyIOTestPath
   def initialize(path)

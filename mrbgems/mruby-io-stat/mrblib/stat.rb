@@ -9,15 +9,15 @@ class File
     end
 
     def atime
-      Time.at(__atime)
+      Time.at(*__atime)
     end
 
     def mtime
-      Time.at(__mtime)
+      Time.at(*__mtime)
     end
 
     def ctime
-      Time.at(__ctime)
+      Time.at(*__ctime)
     end
 
     # "file", "directory", "characterSpecial", "blockSpecial", "fifo",

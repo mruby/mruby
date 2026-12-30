@@ -74,6 +74,12 @@ typedef struct mrb_io_stat {
   mrb_int  st_ctime;     /* Last status change time */
   mrb_int  st_blksize;   /* Block size for filesystem I/O */
   mrb_int  st_blocks;    /* Number of 512B blocks allocated */
+  /* The microseconds of the three times, 0 to 999999.  A caller that reads
+     them clears the struct first, so a port whose system has whole seconds
+     need not set them. */
+  mrb_int  atime_usec;
+  mrb_int  mtime_usec;
+  mrb_int  ctime_usec;
 } mrb_io_stat;
 
 #ifdef MRB_IO_STAT_TIME_MACROS_SET_ASIDE
