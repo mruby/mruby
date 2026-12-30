@@ -135,6 +135,21 @@ assert("File::Stat#<=>") do
   end
 end
 
+assert("File::Stat times keep the fraction of the second") do
+  skip "whole seconds on Windows" if stat_test_win?
+  stat_test_file do |path|
+    File.utime(Time.at(1000000000, 250000), Time.at(1100000000, 123456), path)
+    a = File.stat(path)
+    assert_equal 250000, a.atime.usec
+    assert_equal 123456, a.mtime.usec
+    assert_equal File.ctime(path), a.ctime
+    File.utime(0, Time.at(1100000000, 123457), path)
+    b = File.stat(path)
+    assert_equal(-1, a <=> b)
+    assert_true a < b
+  end
+end
+
 assert("File::Stat#dup") do
   stat_test_file do |path|
     a = File.stat(path)

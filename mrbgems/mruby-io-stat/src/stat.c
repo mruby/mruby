@@ -5,6 +5,7 @@
 */
 
 #include <mruby.h>
+#include <mruby/array.h>
 #include <mruby/class.h>
 #include <mruby/data.h>
 #include <mruby/numeric.h>
@@ -37,6 +38,7 @@ stat_read(mrb_state *mrb, mrb_value obj, mrb_io_stat *st, int how)
 {
   int ret;
 
+  memset(st, 0, sizeof(*st));
   if (mrb_obj_is_kind_of(mrb, obj, mrb_class_get_id(mrb, MRB_SYM(IO)))) {
     ret = mrb_hal_io_fstat(mrb, mrb_io_fileno(mrb, obj), st);
     if (ret == 0) return;
@@ -171,9 +173,18 @@ STAT_INT_READER(stat_rdev,    st_rdev)
 STAT_INT_READER(stat_size,    st_size)
 STAT_INT_READER(stat_blksize, st_blksize)
 STAT_INT_READER(stat_blocks,  st_blocks)
-STAT_INT_READER(stat_atime,   st_atime)
-STAT_INT_READER(stat_mtime,   st_mtime)
-STAT_INT_READER(stat_ctime,   st_ctime)
+
+/* File::Stat#__atime, #__mtime and #__ctime: [seconds, microseconds] */
+#define STAT_TIME_READER(name, sec, usec) \
+  static mrb_value name(mrb_state *mrb, mrb_value self) \
+  { \
+    mrb_io_stat *st = stat_self(mrb, self); \
+    return mrb_assoc_new(mrb, mrb_int_value(mrb, st->sec), mrb_int_value(mrb, st->usec)); \
+  }
+
+STAT_TIME_READER(stat_atime, st_atime, atime_usec)
+STAT_TIME_READER(stat_mtime, st_mtime, mtime_usec)
+STAT_TIME_READER(stat_ctime, st_ctime, ctime_usec)
 
 /* st_dev and st_ino are whole 64-bit numbers even where mrb_int is
    narrower: they name a file, so cutting them would make two files equal */

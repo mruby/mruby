@@ -89,6 +89,8 @@ convert_stat(const struct _stat64 *src, mrb_io_stat *dst)
   dst->st_atime = (mrb_int)src->st_atime;
   dst->st_mtime = (mrb_int)src->st_mtime;
   dst->st_ctime = (mrb_int)src->st_ctime;
+  /* _stat64() has whole seconds */
+  dst->atime_usec = dst->mtime_usec = dst->ctime_usec = 0;
   dst->st_blksize = 512;
   dst->st_blocks = (dst->st_size + 511) / 512;
 }
