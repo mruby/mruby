@@ -268,3 +268,12 @@ assert('ObjectSpace does not reach what refinements keep') do
   end
   assert_equal 2, c.new.run
 end
+
+assert('ObjectSpace does not reach the proc of a method written in C') do
+  skip "requires mruby-method" unless Object.const_defined?(:Method)
+  m = [Array.instance_method(:push), [].method(:push)]
+  found = 0
+  ObjectSpace.each_object(Proc) { |x| found += 1 if x.arity == -1 && x.source_location.nil? && x.parameters == [[:rest]] }
+  assert_equal 0, found
+  assert_equal [1], m[1].call(1)
+end

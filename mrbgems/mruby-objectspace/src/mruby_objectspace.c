@@ -140,6 +140,12 @@ os_each_object_cb(mrb_state *mrb, struct RBasic *obj, void *ud)
   /* filter half baked (or internal) objects */
   if (!obj->c) return MRB_EACH_OBJ_OK;
 
+  /* the proc a Method keeps for a method written in C; called through
+     instance_exec, the function would run with a receiver of any type */
+  if (obj->tt == MRB_TT_PROC && MRB_PROC_CFUNC_P((struct RProc*)obj)) {
+    return MRB_EACH_OBJ_OK;
+  }
+
   /* filter class kind if target module defined */
   if (d->target_module && !mrb_obj_is_kind_of(mrb, mrb_obj_value(obj), d->target_module)) {
     return MRB_EACH_OBJ_OK;
