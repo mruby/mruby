@@ -439,13 +439,12 @@ migrate_to_hash_table(mrb_state *mrb)
   mrb->symhash = ht;   /* published only when filled */
 }
 
-static mrb_sym
-sym_intern_common(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
+/* make room in the symbol table for one more name */
+static void
+symtbl_reserve(mrb_state *mrb)
 {
-  mrb_sym sym;
-
-  sym = mrb->symidx + 1;
-  if (mrb->symcapa <= sym) {
+  if (mrb->sym_free_count > 0) return;
+  if (mrb->symcapa <= mrb->symidx + 1) {
     size_t symcapa = mrb->symcapa;
     if (symcapa == 0) symcapa = 100;
     else symcapa = (size_t)(symcapa * 6 / 5);
@@ -454,17 +453,39 @@ sym_intern_common(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
     memset(mrb->sym_flags + mrb->symcapa, 0, symcapa - mrb->symcapa);
     mrb->symcapa = symcapa;
   }
+}
+
+/* The entry for a new name, in a table with room for it. An entry that the
+ * symbol GC freed is taken first, so that the table, and with it the time of
+ * a symbol GC, grows with the names in use and not with all the names there
+ * ever were. */
+static mrb_sym
+symtbl_take(mrb_state *mrb)
+{
+  mrb_sym sym;
+
+  if (mrb->sym_free_count == 0) return ++mrb->symidx;
+  sym = mrb->sym_free;
+  while (mrb->symtbl[sym] != NULL) sym++;
+  mrb->sym_free = sym + 1;
+  mrb->sym_free_count--;
+  return sym;
+}
+
+static mrb_sym
+sym_intern_common(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
+{
+  mrb_sym sym;
+  const char *entry;
+
+  symtbl_reserve(mrb);
 
   lit = lit || mrb_ro_data_p(name);
-  if (lit && name[len] == 0 && strlen(name) == len) {
-    if (((uintptr_t)name & 1) != 0) {
-      /* Fallback: unaligned literal, allocate heap copy */
-      goto heap_allocation;
-    }
-    mrb->symtbl[sym] = symtbl_tag_literal(name);
+  /* an unaligned literal cannot be tagged and is copied */
+  if (lit && name[len] == 0 && strlen(name) == len && ((uintptr_t)name & 1) == 0) {
+    entry = symtbl_tag_literal(name);
   }
   else {
-  heap_allocation:;
     uint32_t ulen = (uint32_t)len;
     size_t ilen = mrb_packed_int_len(ulen);
     char *p;
@@ -479,10 +500,13 @@ sym_intern_common(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
     mrb_packed_int_encode(ulen, (uint8_t*)p);
     memcpy(p+ilen, name, len);
     p[ilen+len] = 0;
-    mrb->symtbl[sym] = p;  /* Untagged = heap */
+    entry = p;  /* Untagged = heap */
+    /* the allocation can run the GC, and a dfree can take the room */
+    symtbl_reserve(mrb);
   }
 
-  mrb->symidx = sym;
+  sym = symtbl_take(mrb);
+  mrb->symtbl[sym] = entry;
   if (!lit) {
     mrb->sym_flags[sym] = SYM_FL_DYNAMIC;
     mrb->dynamic_sym_count++;
@@ -1096,6 +1120,7 @@ mrb_symbol_gc(mrb_state *mrb)
       /* Free individually-allocated string */
       mrb_free(mrb, (void*)mrb->symtbl[i]);
       mrb->symtbl[i] = NULL;  /* tombstone */
+      if (mrb->sym_free_count++ == 0 || i < mrb->sym_free) mrb->sym_free = i;
       mrb->sym_flags[i] = 0;
       freed++;
     }

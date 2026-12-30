@@ -189,3 +189,20 @@ assert('Symbol, lookups after symbol GC rebuilds the table') do
   assert_equal "swept-symbol-1", again.to_s
   assert_true again.equal?("swept-symbol-1".to_sym)
 end
+
+assert('Symbol, new names take the place of those the symbol GC freed') do
+  stress
+  kept = []
+  100.times { |i| kept << "reuse-kept-#{i}".to_sym }
+  5000.times { |i| "reuse-swept-#{i}".to_sym }
+  skip 'no symbol GC in this build' if GC.stat[:dynamic_symbol_count] > 5000
+  before = GC.stat[:symbol_count]
+  9000.times { |i| "reuse-more-#{i}".to_sym }
+  # most of the 9000 are gone, and so is their room in the table
+  assert_operator GC.stat[:symbol_count] - before, :<, 5000
+
+  100.times do |i|
+    assert_equal "reuse-kept-#{i}", kept[i].to_s
+    assert_true kept[i].equal?("reuse-kept-#{i}".to_sym)
+  end
+end

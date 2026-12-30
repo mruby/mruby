@@ -511,6 +511,8 @@ struct mrb_state {
 #endif
 
   mrb_sym symidx;
+  mrb_sym sym_free;                       /* no freed entry of symtbl comes before this one */
+  mrb_sym sym_free_count;                 /* freed entries of symtbl */
   const char **symtbl;
   uint8_t *sym_flags;                     /* per-symbol flags (SYM_FL_*) */
   size_t symcapa;
