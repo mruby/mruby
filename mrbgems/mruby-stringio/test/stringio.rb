@@ -275,6 +275,30 @@ assert 'gets1' do
   assert_nothing_raised {StringIO.new("").gets(nil, nil)}
 end
 
+assert 'StringIO#gets of a paragraph' do
+  # every newline between two paragraphs goes with the first
+  io = StringIO.new("a\nb\n\n\n\nc\n")
+  assert_equal ["a\nb\n\n\n\n", 7], [io.gets(""), io.pos]
+  assert_equal ["c\n", 9], [io.gets(""), io.pos]
+  assert_nil io.gets("")
+
+  io = StringIO.new("a\n\n\nrest\n")
+  assert_equal "a", io.gets("", chomp: true)
+  assert_equal "rest\n", io.read
+
+  # an empty line may end in "\r\n"
+  io = StringIO.new("GET / HTTP/1.1\r\nHost: a\r\n\r\nbody")
+  assert_equal "GET / HTTP/1.1\r\nHost: a\r\n\r\n", io.gets("")
+  assert_equal "body", io.read
+
+  # chomp takes the newlines of a paragraph that ends, not the last newline
+  assert_equal ["a", "b", "c\n"], StringIO.new("a\n\n\nb\r\n\r\nc\n").readlines("", chomp: true)
+
+  # nothing past the limit
+  io = StringIO.new("a\n\n\nb")
+  assert_equal ["a\n\n", 3], [io.gets("", 3), io.pos]
+end
+
 assert 'overwrite' do
   stringio = StringIO.new
   responses = ['', 'just another ruby', 'hacker']
