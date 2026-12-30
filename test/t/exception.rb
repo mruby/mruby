@@ -591,6 +591,55 @@ assert('next inside rescue continues the loop') do
   assert_equal 300, v
 end
 
+assert('retry in an else clause') do
+  # it retries the begin whose rescue clause it is in, not its own begin
+  a = []
+  n = 0
+  begin
+    a << :body
+    raise 'a' if n < 2
+  rescue
+    begin
+      a << :inner
+      n += 1
+    rescue
+      a << :unreachable
+    else
+      retry if n < 3
+    end
+    a << :after
+  end
+  assert_equal [:body, :inner, :body, :inner, :body], a
+
+  # the ensure clauses on the way run
+  a = []
+  n = 0
+  begin
+    a << :body
+    raise 'a' if n < 2
+  rescue
+    begin
+      n += 1
+    rescue
+      a << :unreachable
+    else
+      begin
+        a << :else
+      rescue
+        a << :unreachable
+      else
+        retry if n < 3
+      ensure
+        a << :ensure
+      end
+    ensure
+      a << :ensure2
+    end
+    a << :after
+  end
+  assert_equal [:body, :else, :ensure, :ensure2, :body, :else, :ensure, :ensure2, :body], a
+end
+
 assert('$! names the exception a rescue clause is running') do
   # `$!` is read where a clause is entered and put back where it is left, so
   # it names the exception only for as long as a clause of that begin runs.

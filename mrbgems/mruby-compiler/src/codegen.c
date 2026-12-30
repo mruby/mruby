@@ -7503,6 +7503,9 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
       pop();
       dispatch(s, noexc);
       if (cast->else_clause) {
+        /* the rescue clauses end here: a `retry` in the else clause is that
+           of a rescue outside of this begin */
+        lp->type = LOOP_BEGIN;
         codegen(s, (mrc_node *)cast->else_clause, val);
       }
       else if (val) {
