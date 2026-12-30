@@ -980,3 +980,39 @@ assert('eval in a class body that wrote a bare visibility sees the body\'s local
   assert_equal 2, EvalAfterBareVisibility::R1
   assert_equal :none, EvalAfterBareVisibility::R2
 end
+
+assert('eval in the body of a for loop') do
+  # The body is a block that `for` makes and Ruby code does not see. It has no
+  # locals of its own, so the string has to find the ones around the loop.
+  def eval_in_for(ary)
+    a = 1
+    seen = []
+    for i in ary
+      b = i * 2
+      seen << eval("[a, i, b]")
+      eval("a += i")
+    end
+    seen << a
+  end
+  assert_equal [[1, 10, 20], [11, 20, 40], 31], eval_in_for([10, 20])
+
+  def eval_in_nested_for
+    a = 1
+    seen = []
+    for i, j in [[2, 3]]
+      for k in [4]
+        [5].each { |l| seen << eval("[a, i, j, k, l]") }
+      end
+    end
+    seen
+  end
+  assert_equal [[1, 2, 3, 4, 5]], eval_in_nested_for
+
+  def eval_in_for_without_a_local
+    for @eval_in_for in [1]
+      a = 2
+      return eval("[@eval_in_for, a]")
+    end
+  end
+  assert_equal [1, 2], eval_in_for_without_a_local
+end

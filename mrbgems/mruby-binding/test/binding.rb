@@ -134,6 +134,19 @@ assert "a binding taken in a `define_method` block sees the block's closure" do
   assert_equal [], c.new.m
 end
 
+assert "a binding taken in a for loop sees the locals around the loop" do
+  def binding_in_for
+    a = 1
+    b = nil
+    for i in [10, 20]
+      b = binding
+      b.local_variable_set(:a, a + b.local_variable_get(:i))
+    end
+    [a, b.local_variable_get(:a), b.local_variables.sort]
+  end
+  assert_equal [31, 31, [:a, :b, :i]], binding_in_for
+end
+
 assert("TOPLEVEL_BINDING") do
   b = TOPLEVEL_BINDING
   assert_kind_of Binding, b
