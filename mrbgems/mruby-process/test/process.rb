@@ -587,6 +587,49 @@ assert("Process.fork returns 42") do
   assert_equal 42, $?.exitstatus
 end
 
+assert("Process._fork") do
+  skip "test requires unix" if ProcessTestUtil.windows?
+  skip "test requires wait" if not ProcessTestUtil.wait?
+
+  pid = Process._fork
+  Process.exec("exit 7") if pid == 0
+  assert_kind_of Integer, pid
+  Process.wait pid
+  assert_equal 7, $?.exitstatus
+end
+
+assert("Process.fork and Kernel#fork go through Process._fork") do
+  skip "test requires unix" if ProcessTestUtil.windows?
+  skip "test requires wait" if not ProcessTestUtil.wait?
+
+  calls = $process_fork_calls = []
+  hook = Module.new do
+    def _fork
+      pid = super
+      $process_fork_calls << (pid == 0 ? :child : :parent)
+      pid
+    end
+  end
+  Process.singleton_class.prepend(hook)
+  begin
+    Process.wait Process.fork { exit(calls == [:child] ? 0 : 1) }
+    assert_equal 0, $?.exitstatus
+    assert_equal [:parent], calls
+    Process.wait fork { exit(calls == [:parent, :child] ? 0 : 1) }
+    assert_equal 0, $?.exitstatus
+    if pid = fork
+      Process.wait pid
+    else
+      Process.exec("exit #{calls == [:parent, :parent, :child] ? 0 : 1}")
+    end
+    assert_equal 0, $?.exitstatus
+    assert_equal [:parent, :parent, :parent], calls
+  ensure
+    hook.__send__(:remove_method, :_fork)
+    $process_fork_calls = nil
+  end
+end
+
 assert("Process.fork: default exit codes") do
   skip "test requires unix" if ProcessTestUtil.windows?
   skip "test requires wait" if not ProcessTestUtil.wait?

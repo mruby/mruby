@@ -38,6 +38,7 @@ from, the second the `Struct` `Process::Tms` is one of.
 | Process::CLOCK_THREAD_CPUTIME_ID  | o             | mruby's own value, not the platform's   |
 | Process.exec, Kernel#exec         | o             | a command line or argv; no env, options |
 | Process.fork, Kernel#fork         | o             | NotImplementedError on Windows          |
+| Process.\_fork                    | o             | the hook under `fork`                   |
 | Process.uid, .euid, .gid, .egid   | o             | 0 on Windows, as in CRuby               |
 | Process.setproctitle              | o             | if the port declares it; see below      |
 | Process::Status#pid               | o             |                                         |
