@@ -239,6 +239,28 @@ mrb_exc_packed_backtrace(mrb_state *mrb, mrb_value exc)
   return mrb_obj_value(backtrace);
 }
 
+/* An empty packed backtrace with room for `capa` entries, which
+   mrb_packed_backtrace_push fills with entries of others. */
+mrb_value
+mrb_packed_backtrace_new(mrb_state *mrb, mrb_int capa)
+{
+  struct RBacktrace *bt = MRB_OBJ_ALLOC(mrb, MRB_TT_BACKTRACE, NULL);
+
+  bt->locations = (struct mrb_backtrace_location*)mrb_calloc(mrb, capa, sizeof(struct mrb_backtrace_location));
+  return mrb_obj_value(bt);
+}
+
+/* Adds entry `i` of the packed backtrace `src`; the caller keeps to the
+   capacity. */
+void
+mrb_packed_backtrace_push(mrb_state *mrb, mrb_value bt, mrb_value src, mrb_int i)
+{
+  struct RBacktrace *b = (struct RBacktrace*)mrb_basic_ptr(bt);
+
+  copy_backtrace(mrb, &((struct RBacktrace*)mrb_basic_ptr(src))->locations[i], b->locations, b->len);
+  b->len++;
+}
+
 mrb_int
 mrb_backtrace_len(mrb_value bt)
 {

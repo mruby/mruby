@@ -87,7 +87,15 @@ end
 
 Returns the backtrace of a raised exception as `Thread::Backtrace::Location`
 objects. Returns `nil` before the exception is raised, and once its
-backtrace has been replaced with `set_backtrace`.
+backtrace has been replaced with strings by `set_backtrace`.
+
+### `Exception#set_backtrace(array) -> array`
+
+### `Exception#set_backtrace(nil) -> nil`
+
+Sets the backtrace to an array of `Thread::Backtrace::Location` objects, as
+`caller_locations` returns, besides an array of strings. The same goes for the
+third argument of `raise`. An array that mixes the two raises `TypeError`.
 
 ### `__method__ -> symbol | nil`
 
