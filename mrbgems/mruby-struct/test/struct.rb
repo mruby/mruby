@@ -241,7 +241,13 @@ assert("Struct#dig with what names no member") do
   end
   assert_raise(TypeError) { a.dig(nil) }
   assert_raise(ArgumentError) { a.dig }
-  assert_raise(NoMethodError) { a.dig(:blue, 0) }
+  assert_raise(TypeError) { a.dig(:blue, 0) }
+
+  missing = Class.new do
+    def respond_to_missing?(name, priv) = name == :dig
+    def method_missing(name, *args) = args
+  end
+  assert_equal [0], Struct.new(:a).new(missing.new).dig(:a, 0)
 end
 
 # TODO: suppress redefining Struct warning during test

@@ -871,6 +871,10 @@ assert("Array#dig") do
   assert_equal(1, h.dig(0, 0, 0))
   assert_nil(h.dig(2, 0))
   assert_raise(TypeError) {h.dig(:a)}
+  assert_raise(TypeError) {h.dig(1, 0)}
+
+  basic = Class.new(BasicObject) { def dig(*args) = args }
+  assert_equal([0], [basic.new].dig(0, 0))
 end
 
 assert("Array#slice!") do

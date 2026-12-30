@@ -660,6 +660,10 @@ mrb_struct_dig(mrb_state *mrb, mrb_value s)
   if (argc == 0) mrb_argnum_error(mrb, 0, 1, -1);
   mrb_value v = struct_lookup(mrb, s, argv[0]);
   if (argc == 1 || mrb_nil_p(v)) return v;
+  if (!mrb_respond_to(mrb, v, MRB_SYM(dig)) &&
+      !mrb_test(mrb_funcall_id(mrb, v, MRB_SYM_Q(respond_to), 1, mrb_symbol_value(MRB_SYM(dig))))) {
+    mrb_raisef(mrb, E_TYPE_ERROR, "%C does not have #dig method", mrb_obj_class(mrb, v));
+  }
   return mrb_funcall_argv(mrb, v, MRB_SYM(dig), argc-1, argv+1);
 }
 

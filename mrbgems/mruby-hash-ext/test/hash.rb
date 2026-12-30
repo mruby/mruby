@@ -483,6 +483,8 @@ assert("Hash#dig") do
   h = {a:{b:{c:1}}}
   assert_equal(1, h.dig(:a, :b, :c))
   assert_nil(h.dig(:d))
+  assert_nil(h.dig(:d, :e))
+  assert_raise(TypeError) { h.dig(:a, :b, :c, :d) }
 end
 
 assert("Hash#transform_keys") do
