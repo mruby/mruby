@@ -475,6 +475,48 @@ def backtrace_available?
   end
 end
 
+assert('rescue asks a class or module with a `===` of its own') do
+  temporary = Module.new { def self.===(e) = e.message[0, 9] == "temporary" }
+  strict = Class.new(StandardError) { def self.===(e) = e.class == self && :yes }
+  try = lambda do |*args|
+    raise(*args)
+  rescue temporary
+    :temporary
+  rescue strict
+    :strict
+  rescue => e
+    e.message
+  end
+
+  assert_equal :temporary, try.call("temporary outage")
+  assert_equal :temporary, try.call(strict, "temporary")
+  assert_equal :strict, try.call(strict, "gone")
+  assert_equal "gone", try.call(Class.new(strict), "gone")
+
+  # what `===` raises takes the place of the exception
+  broken = Module.new { def self.===(e) = raise(TypeError, "in ===") }
+  assert_raise_with_message(TypeError, "in ===") do
+    begin
+      raise "x"
+    rescue broken
+      flunk
+    end
+  end
+
+  # the call can move the stack the frame lives on
+  deep = Module.new do
+    def self.down(n) = n == 0 || [down(n - 1), 1, 2, 3, 4, 5, 6, 7, 8, 9][0]
+    def self.===(e) = down(30)
+  end
+  a, b = 1, 2
+  r = begin
+    raise "x"
+  rescue deep => e
+    [a, b, e.message]
+  end
+  assert_equal [1, 2, "x"], r
+end
+
 assert('GC in rescue') do
   skip "backtrace isn't available" unless backtrace_available?
 

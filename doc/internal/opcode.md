@@ -69,7 +69,7 @@ See also `OP_EXT1`, `OP_EXT2` and `OP_EXT3`.
 |  41 | `OP_JMPNIL`      | `BS`         | `if R[a]==nil pc += b`                                            |
 |  42 | `OP_JMPUW`       | `S`          | `unwind_and_jump_to(a)`                                           |
 |  43 | `OP_EXCEPT`      | `B`          | `R[a] = exc`                                                      |
-|  44 | `OP_RESCUE`      | `BB`         | `R[b] = R[a].isa?(R[b])`                                          |
+|  44 | `OP_RESCUE`      | `BB`         | `R[b] = R[b] === R[a]`                                            |
 |  45 | `OP_RAISEIF`     | `B`          | `raise(R[a]) if R[a]`                                             |
 |  46 | `OP_MATCHERR`    | `B`          | `raise NoMatchingPatternError unless R[a]`                        |
 |  47 | `OP_SSEND`       | `BBB`        | `R[a] = self.send(Syms[b],R[a+1]..,R[a+n+1]:R[a+n+2]..) (c=n\     |

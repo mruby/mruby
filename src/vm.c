@@ -4189,8 +4189,21 @@ RETRY_TRY_BLOCK:
         RAISE_LIT(mrb, E_TYPE_ERROR, "class or module required for rescue clause");
       }
       ec = mrb_class_ptr(e);
-      /* A break unwinding through an ensure has no class to ask. */
-      regs[b] = mrb_bool_value(!mrb_break_p(exc) && mrb_obj_is_kind_of(mrb, exc, ec));
+      if (!mrb_exception_p(exc)) {
+        /* A break unwinding through an ensure has no class to ask. */
+        regs[b] = mrb_false_value();
+      }
+      else if (mrb_likely(mrb_func_basic_p(mrb, e, MRB_OPSYM(eqq), mrb_mod_eqq))) {
+        regs[b] = mrb_bool_value(mrb_obj_is_kind_of(mrb, exc, ec));
+      }
+      else {
+        /* A class or module with a `===` of its own picks what it rescues. */
+        int ai_ = mrb_gc_arena_save(mrb);
+        mrb_value v_ = mrb_funcall_argv(mrb, e, MRB_OPSYM(eqq), 1, &exc);
+        ci = mrb->c->ci;   /* the call can move the stack */
+        regs[b] = mrb_bool_value(mrb_test(v_));
+        mrb_gc_arena_restore(mrb, ai_);
+      }
       NEXT;
     }
 

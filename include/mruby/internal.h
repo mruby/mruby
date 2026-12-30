@@ -56,6 +56,7 @@ void mrb_class_name_class(mrb_state*, struct RClass*, struct RClass*, mrb_sym);
 mrb_bool mrb_const_name_p(mrb_state*, const char*, mrb_int);
 mrb_value mrb_class_find_path(mrb_state*, struct RClass*);
 mrb_value mrb_mod_to_s(mrb_state *, mrb_value);
+mrb_value mrb_mod_eqq(mrb_state *, mrb_value);
 mrb_value mrb_nil_to_s(mrb_state *, mrb_value);
 mrb_value mrb_true_to_s(mrb_state *, mrb_value);
 mrb_value mrb_false_to_s(mrb_state *, mrb_value);

@@ -56,7 +56,7 @@ OPCODE(JMPNOT,     BS)       /* if !R[a] pc+=b */
 OPCODE(JMPNIL,     BS)       /* if R[a]==nil pc+=b */
 OPCODE(JMPUW,      S)        /* unwind_and_jump_to(a) */
 OPCODE(EXCEPT,     B)        /* R[a] = exc */
-OPCODE(RESCUE,     BB)       /* R[b] = R[a].isa?(R[b]) */
+OPCODE(RESCUE,     BB)       /* R[b] = R[b] === R[a] */
 OPCODE(RAISEIF,    B)        /* raise(R[a]) if R[a] */
 OPCODE(MATCHERR,   B)        /* raise NoMatchingPatternError unless R[a] */
 OPCODE(SSEND,      BBB)      /* R[a] = self.send(Syms[b],R[a+1]..,R[a+n+1]:R[a+n+2]..) (c=n|k<<4) */
