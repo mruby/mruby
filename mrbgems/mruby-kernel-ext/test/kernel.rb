@@ -289,6 +289,19 @@ assert('Kernel#Integer') do
   assert_operator(123, :eql?, Integer(123.999))
 end
 
+assert('Kernel#Integer without digits') do
+  ["-", "- ", " + ", "-\n", "0x", "0x ", "-0b ", "+0o\t"].each do |str|
+    assert_raise(ArgumentError, str.inspect) { Integer(str) }
+    assert_nil(Integer(str, exception: false))
+    assert_equal(0, str.to_i(0))
+  end
+  assert_raise(ArgumentError) { Integer("- ", 10) }
+  assert_raise(ArgumentError) { Integer("0x ", 16) }
+  assert_equal(0, Integer("-0 "))
+  assert_equal(0, Integer("0x0 "))
+  assert_raise(ArgumentError) { Float("0x ") } if Object.const_defined?(:Float)
+end
+
 assert('Kernel#Integer with a number too big for mrb_int') do
   begin
     big = 1 << 70
