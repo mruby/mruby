@@ -525,6 +525,9 @@ retry:
 
           for (; p < end && *p != term; )
             p++;
+          if (p >= end) {
+            mrb_raise(mrb, E_ARGUMENT_ERROR, "malformed name - unmatched parenthesis");
+          }
           if (id) {
             mrb_raisef(mrb, E_ARGUMENT_ERROR, "name%l after <%n>",
                        start, p - start + 1, id);

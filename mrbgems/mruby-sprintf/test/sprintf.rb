@@ -215,6 +215,12 @@ assert("String#% invalid format") do
   end
 end
 
+assert("String#% with an unterminated name") do
+  assert_raise(ArgumentError) { "%{a" % {a: 1} }
+  assert_raise(ArgumentError) { "%<a" % {a: 1} }
+  assert_raise(ArgumentError) { "%{a}x %{b" % {a: 1, b: 2} }
+end
+
 assert("sprintf %g with high precision") do
   # Regression test: precision values larger than double's significand
   # used to cause out-of-bounds reads in fp_uscale's fixed_width().
