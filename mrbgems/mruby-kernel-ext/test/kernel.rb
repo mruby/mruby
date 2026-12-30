@@ -299,8 +299,7 @@ assert('Kernel#Integer without digits') do
   assert_raise(ArgumentError) { Integer("0x ", 16) }
   assert_equal(0, Integer("-0 "))
   assert_equal(0, Integer("0x0 "))
-  skip unless Object.const_defined?(:Float)
-  assert_raise(ArgumentError) { Float("0x ") }
+  assert_raise(ArgumentError) { Float("0x ") } if Object.const_defined?(:Float)
 end
 
 assert('Kernel#Integer with a number too big for mrb_int') do
