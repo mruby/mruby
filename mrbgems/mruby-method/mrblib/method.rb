@@ -24,6 +24,8 @@ class Method
       m.call(*args, **opts, &b)
     }
   end
+  # Proc#arity and Proc#parameters know the lambda above by this name
+  alias __to_proc to_proc
 
   #
   # call-seq:

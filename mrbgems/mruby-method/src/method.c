@@ -516,6 +516,81 @@ method_super_method(mrb_state *mrb, mrb_value self)
   return mrb_obj_value(me);
 }
 
+/* The Method behind the lambda that Method#to_proc returns, or nil for any
+   other proc.  The lambda is written in the body of Method#to_proc, so that
+   method's proc is its `upper`, and the self it closes over is the Method.
+   Method#__to_proc is that method still when a program replaces to_proc. */
+static mrb_value
+proc_method(mrb_state *mrb, const struct RProc *p)
+{
+  const struct RProc *up;
+  const struct REnv *e;
+  struct RClass *c;
+  mrb_method_t m;
+
+  while (p && MRB_PROC_ALIAS_P(p)) p = p->upper;
+  if (!p || MRB_PROC_CFUNC_P(p) || !MRB_PROC_ENV_P(p)) return mrb_nil_value();
+  /* the name first: most procs are told apart by it */
+  e = MRB_PROC_ENV(p);
+  if (e->mid != MRB_SYM(to_proc)) return mrb_nil_value();
+  if (MRB_ENV_LEN(e) == 0 || !mrb_object_p(e->stack[0])) return mrb_nil_value();
+  up = p->upper;
+  if (!up || MRB_PROC_CFUNC_P(up) || MRB_PROC_ALIAS_P(up)) return mrb_nil_value();
+  c = mrb_class_get_id(mrb, MRB_SYM(Method));
+  if (!mrb_obj_is_kind_of(mrb, e->stack[0], c)) return mrb_nil_value();
+  m = mrb_method_search_vm(mrb, &c, MRB_SYM(__to_proc));
+  if (MRB_METHOD_UNDEF_P(m) || !MRB_METHOD_PROC_P(m)) return mrb_nil_value();
+  p = MRB_METHOD_PROC(m);
+  while (p && MRB_PROC_ALIAS_P(p)) p = p->upper;
+  if (!p || MRB_PROC_CFUNC_P(p) || p->body.irep != up->body.irep) return mrb_nil_value();
+  return e->stack[0];
+}
+
+/* The proc whose parameters `proc` takes: that of the method where `proc` is
+   from Method#to_proc, nil when the method has none (respond_to_missing?). */
+static mrb_value
+proc_of_params(mrb_state *mrb, mrb_value proc)
+{
+  while (!mrb_nil_p(proc)) {
+    mrb_value method = proc_method(mrb, mrb_proc_ptr(proc));
+    if (mrb_nil_p(method)) break;
+    proc = mrb_iv_get(mrb, method, MRB_SYM(_proc));
+  }
+  return proc;
+}
+
+static mrb_value
+arity_of(mrb_state *mrb, mrb_value proc)
+{
+  proc = proc_of_params(mrb, proc);
+  return mrb_int_value(mrb, mrb_nil_p(proc) ? -1 : mrb_proc_arity(mrb_proc_ptr(proc)));
+}
+
+static mrb_value
+parameters_of(mrb_state *mrb, mrb_value proc)
+{
+  proc = proc_of_params(mrb, proc);
+  if (mrb_nil_p(proc)) {
+    mrb_value rest = mrb_symbol_value(MRB_SYM(rest));
+    mrb_value arest = mrb_ary_new_from_values(mrb, 1, &rest);
+    return mrb_ary_new_from_values(mrb, 1, &arest);
+  }
+  return mrb_proc_parameters(mrb, proc);
+}
+
+/* Proc#arity and Proc#parameters, where the proc may be that of a method */
+static mrb_value
+method_proc_arity(mrb_state *mrb, mrb_value self)
+{
+  return arity_of(mrb, self);
+}
+
+static mrb_value
+method_proc_parameters(mrb_state *mrb, mrb_value self)
+{
+  return parameters_of(mrb, self);
+}
+
 /*
  *  call-seq:
  *     method.arity    -> integer
@@ -549,9 +624,7 @@ method_super_method(mrb_state *mrb, mrb_value self)
 static mrb_value
 method_arity(mrb_state *mrb, mrb_value self)
 {
-  mrb_value proc = mrb_iv_get(mrb, self, MRB_SYM(_proc));
-  mrb_int arity = mrb_nil_p(proc) ? -1 : mrb_proc_arity(mrb_proc_ptr(proc));
-  return mrb_fixnum_value(arity);
+  return arity_of(mrb, mrb_iv_get(mrb, self, MRB_SYM(_proc)));
 }
 
 /*
@@ -598,15 +671,7 @@ method_source_location(mrb_state *mrb, mrb_value self)
 static mrb_value
 method_parameters(mrb_state *mrb, mrb_value self)
 {
-  mrb_value proc = mrb_iv_get(mrb, self, MRB_SYM(_proc));
-
-  if (mrb_nil_p(proc)) {
-    mrb_value rest = mrb_symbol_value(MRB_SYM(rest));
-    mrb_value arest = mrb_ary_new_from_values(mrb, 1, &rest);
-    return mrb_ary_new_from_values(mrb, 1, &arest);
-  }
-
-  return mrb_proc_parameters(mrb, proc);
+  return parameters_of(mrb, mrb_iv_get(mrb, self, MRB_SYM(_proc)));
 }
 
 /* the name the method behind an alias was defined with, or 0 when `p` is no
@@ -1136,6 +1201,8 @@ mrb_mruby_method_gem_init(mrb_state* mrb)
   mrb_define_method_id(mrb, mrb->module_class, MRB_SYM(instance_method), mrb_module_instance_method, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, mrb->module_class, MRB_SYM(public_instance_method), mrb_module_public_instance_method, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, mrb->module_class, MRB_SYM(define_method), mrb_module_define_method, MRB_ARGS_ARG(1,1));
+  mrb_define_method_id(mrb, mrb->proc_class, MRB_SYM(arity), method_proc_arity, MRB_ARGS_NONE());
+  mrb_define_method_id(mrb, mrb->proc_class, MRB_SYM(parameters), method_proc_parameters, MRB_ARGS_NONE());
 }
 
 void
