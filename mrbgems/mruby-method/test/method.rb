@@ -294,8 +294,7 @@ assert 'Method#to_proc' do
     [a, b, c]
   end
   assert_equal [:bar, nil, []], o.method(:foo).to_proc.call(:bar)
-#  We can fix this issue but leave until the problem
-#  assert_equal o.method(:foo).arity, o.method(:foo).to_proc.arity
+  assert_equal o.method(:foo).arity, o.method(:foo).to_proc.arity
 
   def o.bar
     yield 39
@@ -314,6 +313,68 @@ assert 'Method#to_proc' do
 
   assert_raise(ArgumentError) { nil.method(:__id__).to_proc.call nil, 1 }
   assert_raise(ArgumentError) { nil.method(:__id__).to_proc.call nil, opts: 1 }
+end
+
+assert 'Method#to_proc answers arity and parameters as the method' do
+  o = Object.new
+  def o.none; end
+  def o.one(a) a end
+  def o.two(a, b) [a, b] end
+  def o.opt(a, b=1) end
+  def o.rest(*a) end
+  def o.keyreq(a, k:) end
+  def o.key(a, k: 1, &b) end
+  def o.take(&b) b end
+
+  [:none, :one, :two, :opt, :rest, :keyreq, :key].each do |name|
+    m = o.method(name)
+    assert_equal m.arity, m.to_proc.arity, name.to_s
+    assert_equal m.parameters, m.to_proc.parameters, name.to_s
+    assert_equal m.arity, o.take(&m).arity, name.to_s
+  end
+  assert_equal [0, 1, 2, -2, -1, 2, -2], [:none, :one, :two, :opt, :rest, :keyreq, :key].map {|name| o.method(name).to_proc.arity }
+  assert_equal 1, 3.method(:+).to_proc.arity
+
+  # a copy, and a method made from the proc
+  pr = o.method(:two).to_proc
+  assert_equal 2, pr.dup.arity
+  assert_equal 2, pr.clone.arity
+  c = Class.new { define_method(:two, &pr) }
+  assert_equal 2, c.new.method(:two).arity
+  assert_equal o.method(:two).parameters, c.new.method(:two).parameters
+  assert_equal 2, c.new.method(:two).to_proc.arity
+
+  assert_equal [1, 2], pr.curry[1][2]
+
+  # a method that respond_to_missing? answers for takes anything
+  def o.respond_to_missing?(name, priv) name == :nothing end
+  assert_equal(-1, o.method(:nothing).to_proc.arity)
+
+  # other procs answer for themselves
+  assert_equal 2, proc {|x, y| }.arity
+  assert_equal [[:req, :x]], lambda {|x| }.parameters
+end
+
+assert 'Method#to_proc replaced' do
+  m = 3.method(:+)
+  original = m.to_proc
+  Method.class_eval do
+    alias_method :__test_to_proc, :to_proc
+    def to_proc; lambda {|x, y, z| } end
+  end
+  begin
+    # the lambda of the replacement answers for itself, the one made before
+    # for the method
+    assert_equal 3, m.to_proc.arity
+    assert_equal [[:req, :x], [:req, :y], [:req, :z]], m.to_proc.parameters
+    assert_equal 1, original.arity
+  ensure
+    Method.class_eval do
+      alias_method :to_proc, :__test_to_proc
+      remove_method :__test_to_proc
+    end
+  end
+  assert_equal 1, m.to_proc.arity
 end
 
 assert 'to_s' do
