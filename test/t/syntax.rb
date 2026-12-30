@@ -2173,6 +2173,13 @@ assert('pattern matching - one-line =>') do
   assert_equal 4, last
 end
 
+assert('pattern matching - => binding a local that is then returned') do
+  # MATCHERR uses a register of its own; the method has to reserve it
+  m = ->(a) { a => x; x }
+  assert_equal(1, m.call(1))
+  assert_equal([2], [2].map { |a| a => x; x })
+end
+
 assert('pattern matching - NoMatchingPatternError') do
   # => raises on mismatch
   assert_raise(NoMatchingPatternError) do
