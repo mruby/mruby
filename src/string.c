@@ -3837,7 +3837,7 @@ mrb_str_len_to_integer(mrb_state *mrb, const char *str, size_t len, mrb_int base
       }
       break;
   } /* end of switch (base) { */
-  if (p>=pend) {
+  if (p>=pend || ISSPACE(*p)) { /* no digits */
     if (badcheck) goto bad;
     return mrb_fixnum_value(0);
   }
