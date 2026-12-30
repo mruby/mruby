@@ -6877,6 +6877,7 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
       if (fail_pos != JMPLINK_START) dispatch_linked(s, fail_pos);
       genop_1(s, OP_LOADFALSE, cursp());
       genop_1(s, OP_MATCHERR, cursp());
+      push(); pop();            /* count the register in nregs */
       dispatch(s, ok);
       pop();
       if (val) {
@@ -6965,6 +6966,7 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
         /* No pattern matched: raise NoMatchingPatternError */
         genop_1(s, OP_LOADFALSE, cursp());
         genop_1(s, OP_MATCHERR, cursp());
+        push(); pop();            /* count the register in nregs */
       }
 
       /* Dispatch all end jumps */
