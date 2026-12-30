@@ -939,6 +939,27 @@ assert('eval of a multiple assignment with more post-splat targets than fit') do
   assert_raise(SyntaxError) { eval(masgn.call(256)) }
 end
 
+assert('`def obj.x` is public after more blocks than an operand holds') do
+  # The index of the method body does not fit OP_SDEF then, and the method is
+  # defined with OP_SCLASS, OP_METHOD and OP_DEF instead.
+  blocks = "proc{};" * 256
+
+  c = eval("Class.new { #{blocks} private; def self.a; :a; end; def b; end }")
+  assert_equal :a, c.a
+  assert_raise(NoMethodError) { c.new.b }
+
+  m = eval("Module.new { #{blocks} module_function; def self.a; :a; end; def b; :b; end }")
+  assert_equal :a, m.a
+  assert_equal :b, m.b
+  assert_false m.singleton_class.respond_to?(:a)
+
+  # a `private` in the body of `class << self` still applies
+  c = Class.new
+  c.class_eval("class << self; #{blocks} private; def a; :a; end; public; def b; a; end; end")
+  assert_raise(NoMethodError) { c.a }
+  assert_equal :a, c.b
+end
+
 assert('eval of a local variable whose name is too long for a symbol') do
   # The lv table is dumped with a 16-bit name length, and every lv name is
   # interned into an mrb_sym, which refuses 0xffff bytes and up. A name that
