@@ -2938,12 +2938,20 @@ mrb_vm_run(mrb_state *mrb, const struct RProc *proc, mrb_value self, mrb_int sta
   return result;
 }
 
+/* The class a `def` without a receiver adds its method to, or NULL */
 static struct RClass*
-check_target_class(mrb_state *mrb)
+current_target_class(mrb_state *mrb)
 {
   mrb_callinfo *ci = mrb->c->ci;
   struct RClass *target = mrb_vm_definee_class(mrb, ci);
   if (!target) target = CI_TARGET_CLASS(ci);
+  return target;
+}
+
+static struct RClass*
+check_target_class(mrb_state *mrb)
+{
+  struct RClass *target = current_target_class(mrb);
   if (!target) {
     mrb_raise(mrb, E_TYPE_ERROR, "no class/module to add method");
   }
@@ -5464,7 +5472,11 @@ RETRY_TRY_BLOCK:
       mrb_sym mid = irep->syms[b];
 
       MRB_METHOD_FROM_PROC(m, p);
-      MRB_METHOD_SET_VISIBILITY(m, MRB_METHOD_VDEFAULT_FL);
+      /* also used for `def obj.x` when the irep index does not fit OP_SDEF;
+         the visibility written in the scope applies only to the class the
+         scope defines methods on */
+      MRB_METHOD_SET_VISIBILITY(m, target == current_target_class(mrb) ?
+                                MRB_METHOD_VDEFAULT_FL : MRB_METHOD_PUBLIC_FL);
       mrb_define_method_def(mrb, target, mid, m);
       ci = mrb->c->ci;
       mrb_gc_arena_restore(mrb, ai);
