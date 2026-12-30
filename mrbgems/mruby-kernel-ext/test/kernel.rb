@@ -342,6 +342,16 @@ assert('Kernel#Integer with the smallest mrb_int') do
   assert_raise(ArgumentError) { Integer("-9223372036854775808_") }
 end
 
+assert('Kernel#Float with a sign before a hexadecimal prefix') do
+  skip unless Object.const_defined?(:Float)
+  assert_equal(-16.0, Float("-0x10"))
+  assert_equal(31.0, Float(" +0X1f "))
+  assert_equal("-0.0", Float("-0x0").to_s)
+  ["-0x", "- 0x1", "--0x1", "0x-1", "-0x1g"].each do |str|
+    assert_raise(ArgumentError, str) { Float(str) }
+  end
+end
+
 assert('Kernel#Float names only the string it is given') do
   skip unless Object.const_defined?(:Float)
   # a long substring shares the bytes of the string it is taken from

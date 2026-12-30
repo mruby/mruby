@@ -4067,17 +4067,23 @@ mrb_str_len_to_dbl(mrb_state *mrb, const char *s, size_t len, mrb_bool badcheck,
   while (p<pend && ISSPACE(*p)) p++;
   p2 = p;
 
+  if (p < pend && (*p == '-' || *p == '+')) p++;
   if (pend - p > 2 && p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) {
     mrb_value x;
 
-    if (!badcheck) return 0.0;
-    x = mrb_str_len_to_integer(mrb, p, pend-p, 0, badcheck);
+    d = 0.0;
+    if (badcheck) {
+      x = mrb_str_len_to_integer(mrb, p, pend-p, 0, badcheck);
 #ifdef MRB_USE_BIGINT
-    if (mrb_bigint_p(x))
-      return mrb_bint_as_float(mrb, x);
+      if (mrb_bigint_p(x)) d = mrb_bint_as_float(mrb, x);
+      else
 #endif
-    return (double)mrb_integer(x);
+      d = (double)mrb_integer(x);
+    }
+    /* the sign here and not in the Integer, for -0.0 */
+    return *p2 == '-' ? -d : d;
   }
+  p = p2;
   if (!badcheck) {
     /* Bitmask for valid float chars in ['+'..('+'+63)]: '+', '-', '.', '0'..'9', 'E', 'e' */
     const uint64_t fmask =
