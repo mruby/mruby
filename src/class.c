@@ -1995,7 +1995,9 @@ get_args_v(mrb_state *mrb, mrb_args_format format, void** ptr, va_list *ap)
       {
         const mrb_value **var;
         mrb_int *pl;
-        mrb_bool nocopy = (altmode || !argv_on_stack) ? TRUE : FALSE;
+        /* packed arguments are copied as well: ObjectSpace.each_object finds
+           their array, and a callback could change it */
+        mrb_bool nocopy = altmode;
 
         var = GET_ARG(const mrb_value**);
         pl = GET_ARG(mrb_int*);

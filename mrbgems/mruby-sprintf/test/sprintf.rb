@@ -595,3 +595,21 @@ assert("sprintf with a name that the hash lacks") do
     assert_equal :sprintf_none, e.key
   end
 end
+
+assert('sprintf keeps its arguments while it calls back') do
+  skip "requires mruby-objectspace" unless Object.const_defined?(:ObjectSpace)
+  # the array that many arguments are passed in is replaced from #to_s
+  found = nil
+  block = Object.new
+  block.define_singleton_method(:to_proc) do
+    ObjectSpace.each_object(Array) { |a| found = a if a[1] == :sprintf_mark }
+    found.push(0).pop if found
+    Proc.new {}
+  end
+  v = Object.new
+  v.define_singleton_method(:to_s) do
+    [].replace(found) if found
+    "v"
+  end
+  assert_equal "sprintf_markv" + "1" * 23, sprintf("%s" * 25, :sprintf_mark, v, *[1] * 23, &block)
+end
