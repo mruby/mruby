@@ -547,6 +547,19 @@ assert('the line of a call written over several lines') do
     x +=
       nil
   }
+  # the line of the target of a multiple assignment, not the one of a value
+  # or of an index
+  assert_equal 2, at.call(__LINE__) {
+    x,
+    o.no_such_writer = 1,
+      2
+  }
+  assert_equal 1, at.call(__LINE__) {
+    1[
+      0
+    ], x = 1,
+      2
+  }
 end
 
 assert('break value from begin/rescue/ensure in while loop') do
