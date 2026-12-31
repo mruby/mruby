@@ -213,6 +213,30 @@ mrb_exc_backtrace(mrb_state *mrb, mrb_value exc)
   return bt;
 }
 
+/* Replaces the backtrace of an exception with an Array of Strings; nil leaves
+   it as if it was not raised yet. */
+void
+mrb_exc_set_backtrace(mrb_state *mrb, mrb_value exc, mrb_value backtrace)
+{
+  struct RBasic *bt = NULL;
+
+  mrb_check_frozen(mrb, mrb_obj_ptr(exc));
+  if (!mrb_nil_p(backtrace)) {
+    mrb_int i = 0;
+
+    if (mrb_array_p(backtrace)) {
+      while (i < RARRAY_LEN(backtrace) && mrb_string_p(RARRAY_PTR(backtrace)[i])) i++;
+    }
+    if (!mrb_array_p(backtrace) || i < RARRAY_LEN(backtrace)) {
+      mrb_raise(mrb, E_TYPE_ERROR, "backtrace must be Array of String");
+    }
+    bt = mrb_basic_ptr(backtrace);
+  }
+  /* the strings that Exception#backtrace unpacked from the old one */
+  mrb_iv_remove(mrb, exc, MRB_SYM(__backtrace__));
+  store_backtrace(mrb, exc, bt);
+}
+
 mrb_value
 mrb_get_backtrace(mrb_state *mrb)
 {
@@ -237,28 +261,6 @@ mrb_exc_packed_backtrace(mrb_state *mrb, mrb_value exc)
     return mrb_nil_value();
   }
   return mrb_obj_value(backtrace);
-}
-
-/* An empty packed backtrace with room for `capa` entries, which
-   mrb_packed_backtrace_push fills with entries of others. */
-mrb_value
-mrb_packed_backtrace_new(mrb_state *mrb, mrb_int capa)
-{
-  struct RBacktrace *bt = MRB_OBJ_ALLOC(mrb, MRB_TT_BACKTRACE, NULL);
-
-  bt->locations = (struct mrb_backtrace_location*)mrb_calloc(mrb, capa, sizeof(struct mrb_backtrace_location));
-  return mrb_obj_value(bt);
-}
-
-/* Adds entry `i` of the packed backtrace `src`; the caller keeps to the
-   capacity. */
-void
-mrb_packed_backtrace_push(mrb_state *mrb, mrb_value bt, mrb_value src, mrb_int i)
-{
-  struct RBacktrace *b = (struct RBacktrace*)mrb_basic_ptr(bt);
-
-  copy_backtrace(mrb, &((struct RBacktrace*)mrb_basic_ptr(src))->locations[i], b->locations, b->len);
-  b->len++;
 }
 
 mrb_int

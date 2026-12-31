@@ -211,63 +211,17 @@ thread_s_caller_location_range(mrb_state *mrb, mrb_value self)
 static mrb_value
 mrb_exc_backtrace_locations(mrb_state *mrb, mrb_value exc)
 {
-  mrb_value bt = mrb_exc_packed_backtrace(mrb, exc);
-
-  if (mrb_nil_p(bt)) return bt;
-
-  /* kept as mrb_exc_backtrace() keeps its strings, frozen exception or not */
+  /* those given to set_backtrace, or made below; kept as mrb_exc_backtrace()
+     keeps its strings, frozen exception or not */
   struct RObject *e = mrb_obj_ptr(exc);
   mrb_value locs = mrb_obj_iv_get(mrb, e, MRB_SYM(__backtrace_locations__));
   if (mrb_array_p(locs)) return locs;
+
+  mrb_value bt = mrb_exc_packed_backtrace(mrb, exc);
+  if (mrb_nil_p(bt)) return bt;
   locs = locations_new(mrb, bt, 0, mrb_backtrace_len(bt));
   mrb_obj_iv_set_force(mrb, e, MRB_SYM(__backtrace_locations__), locs);
   return locs;
-}
-
-/* The packed backtrace that the location `loc` is an entry of; nil when it
-   is not a location. */
-static mrb_value
-location_backtrace(mrb_state *mrb, mrb_value loc)
-{
-  if (mrb_type(loc) != MRB_TT_OBJECT) return mrb_nil_value();
-  return mrb_obj_iv_get(mrb, mrb_obj_ptr(loc), MRB_SYM(__bt__));
-}
-
-/*
- * call-seq:
- *   exc.set_backtrace(array) -> array
- *   exc.set_backtrace(nil)   -> nil
- *
- * Sets the backtrace of the exception to an array of strings, or of
- * Thread::Backtrace::Location objects; only the latter leaves the exception
- * with backtrace_locations. nil removes the backtrace.
- */
-static mrb_value
-mrb_exc_set_backtrace_m(mrb_state *mrb, mrb_value exc)
-{
-  mrb_value backtrace = mrb_get_arg1(mrb);
-  mrb_value bt = backtrace;
-
-  if (mrb_array_p(backtrace) && RARRAY_LEN(backtrace) > 0) {
-    mrb_int len = RARRAY_LEN(backtrace);
-    mrb_int i = 0;
-
-    while (i < len && !mrb_nil_p(location_backtrace(mrb, RARRAY_PTR(backtrace)[i]))) i++;
-    if (i == len) {
-      bt = mrb_packed_backtrace_new(mrb, len);
-      for (i = 0; i < len; i++) {
-        mrb_value loc = RARRAY_PTR(backtrace)[i];
-        mrb_int idx = mrb_integer(mrb_obj_iv_get(mrb, mrb_obj_ptr(loc), MRB_SYM(__idx__)));
-        mrb_packed_backtrace_push(mrb, bt, location_backtrace(mrb, loc), idx);
-      }
-    }
-  }
-  mrb_exc_set_backtrace(mrb, exc, bt);
-  /* the locations made from the old one */
-  if (mrb_obj_iv_defined(mrb, mrb_obj_ptr(exc), MRB_SYM(__backtrace_locations__))) {
-    mrb_obj_iv_set_force(mrb, mrb_obj_ptr(exc), MRB_SYM(__backtrace_locations__), mrb_nil_value());
-  }
-  return backtrace;
 }
 
 static mrb_bool
@@ -349,6 +303,50 @@ location_to_s(mrb_state *mrb, mrb_value self)
 
   location_get(mrb, self, &file, &lineno, NULL, &str);
   return str;
+}
+
+/*
+ * call-seq:
+ *   exc.set_backtrace(array) -> array
+ *   exc.set_backtrace(nil)   -> nil
+ *
+ * Sets the backtrace of the exception to an array of strings, or of
+ * Thread::Backtrace::Location objects; only the latter leaves the exception
+ * with backtrace_locations. nil removes the backtrace.
+ */
+static mrb_value
+mrb_exc_set_backtrace_m(mrb_state *mrb, mrb_value exc)
+{
+  mrb_value backtrace = mrb_get_arg1(mrb);
+  mrb_value strs = backtrace;
+  int ai = mrb_gc_arena_save(mrb);
+
+  if (mrb_array_p(backtrace)) {
+    for (mrb_int i = 0; i < RARRAY_LEN(backtrace); i++) {
+      mrb_value loc = RARRAY_PTR(backtrace)[i];
+
+      /* only a location has `__bt__`; with anything else in the array, all
+         must be strings */
+      if (mrb_nil_p(mrb_iv_get(mrb, loc, MRB_SYM(__bt__)))) {
+        strs = backtrace;
+        break;
+      }
+      if (i == 0) {
+        strs = mrb_ary_new(mrb);
+        ai = mrb_gc_arena_save(mrb);
+      }
+      mrb_ary_push(mrb, strs, location_to_s(mrb, loc));
+      mrb_gc_arena_restore(mrb, ai);
+    }
+  }
+  mrb_exc_set_backtrace(mrb, exc, strs);
+  /* the locations made from the old one */
+  mrb_iv_remove(mrb, exc, MRB_SYM(__backtrace_locations__));
+  if (!mrb_obj_eq(mrb, strs, backtrace)) {
+    mrb_obj_iv_set_force(mrb, mrb_obj_ptr(exc), MRB_SYM(__backtrace_locations__),
+                         mrb_ary_new_from_values(mrb, RARRAY_LEN(backtrace), RARRAY_PTR(backtrace)));
+  }
+  return backtrace;
 }
 
 /* Location#__succ: the location of the next entry of the same backtrace,

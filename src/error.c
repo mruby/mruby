@@ -206,37 +206,6 @@ mrb_exc_get_output(mrb_state *mrb, struct RObject *exc)
 
 void mrb_keep_backtrace(mrb_state *mrb, mrb_value exc);
 
-/* Replaces the backtrace of an exception with an Array of Strings or a
-   packed backtrace; nil leaves it as if it was not raised yet. */
-void
-mrb_exc_set_backtrace(mrb_state *mrb, mrb_value exc, mrb_value backtrace)
-{
-  mrb_check_frozen(mrb, mrb_obj_ptr(exc));
-  if (mrb_array_p(backtrace)) {
-    const mrb_value *p = RARRAY_PTR(backtrace);
-    const mrb_value *pend = p + RARRAY_LEN(backtrace);
-
-    while (p < pend) {
-      if (!mrb_string_p(*p)) goto type_err;
-      p++;
-    }
-  }
-  else if (!mrb_nil_p(backtrace) && mrb_type(backtrace) != MRB_TT_BACKTRACE) {
-  type_err:
-    mrb_raise(mrb, E_TYPE_ERROR, "backtrace must be Array of String");
-  }
-  /* the strings that Exception#backtrace unpacked from the old one */
-  if (mrb_obj_iv_defined(mrb, mrb_obj_ptr(exc), MRB_SYM(__backtrace__))) {
-    mrb_obj_iv_set_force(mrb, mrb_obj_ptr(exc), MRB_SYM(__backtrace__), mrb_nil_value());
-  }
-  if (mrb_nil_p(backtrace)) {
-    mrb_exc_ptr(exc)->backtrace = NULL;
-    return;
-  }
-  mrb_exc_ptr(exc)->backtrace = mrb_basic_ptr(backtrace);
-  mrb_field_write_barrier_value(mrb, mrb_basic_ptr(exc), backtrace);
-}
-
 static mrb_value
 exc_set_backtrace(mrb_state *mrb, mrb_value exc)
 {
