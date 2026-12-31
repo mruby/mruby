@@ -1562,8 +1562,18 @@ flo_round_half(double x, double s, enum mrb_round_half half)
     f = floor(vs);
     uf = u + f;
     d = vs - f;
-    if (d > 0.5) f += 1;
-    else if (d == 0.5 || (d > 0 && flo_scale_down(uf + 0.5, s) <= a)) f += fmod(uf, 2.0);
+    if (d > 0.5) {
+      f += 1;
+    }
+    else if (d > 0) {
+      double mid = flo_scale_down(uf + 0.5, s);
+
+      if (d == 0.5 || (xs != floor(xs) && mid <= a)) {
+        /* take the even one only if x is on the half before scaling too */
+        if (mid < a) f += 1;
+        else if (mid == a) f += fmod(uf, 2.0);
+      }
+    }
     f += u;
   }
   else {

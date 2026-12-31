@@ -637,11 +637,16 @@ assert('Float#round of a half that scaling moves') do
   assert_equal 0.5162, 0.516195.round(5)
   assert_equal(-0.5162, -0.516195.round(5))
 
+  # just above a half, and on it once scaled
+  assert_equal [0.9, 0.9, 0.9], [:up, :down, :even].map {|h| 0.8500000000000001.round(1, half: h) }
+
   # an integer once scaled, too large to add a half to
   f = 500000000000.1234
   [:up, :down, :even].each {|h| assert_equal f, f.round(4, half: h) }
   f = 500000000000.1235
   [:up, :down, :even].each {|h| assert_equal f, f.round(4, half: h) }
+  f = 300000000000000.125
+  [:up, :down, :even].each {|h| assert_equal f, f.round(1, half: h) }
   f = 2000000000000001.5
   [:up, :down, :even].each {|h| assert_equal f, f.round(1, half: h) }
 end
