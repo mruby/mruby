@@ -2371,7 +2371,8 @@ mrb_include_module(mrb_state *mrb, struct RClass *c, struct RClass *m)
   mrb_refinement_ancestry_changed(mrb, c, m);
 #endif
   mrb_const_cache_clear(mrb);
-  if (c->tt == MRB_TT_MODULE && (c->flags & MRB_FL_CLASS_IS_INHERITED)) {
+  if (c->tt == MRB_TT_MODULE &&
+      (c->flags & (MRB_FL_CLASS_IS_INHERITED|MRB_FL_CLASS_IS_PREPENDED))) {
     struct RClass *data[2];
     data[0] = c;
     data[1] = m;
