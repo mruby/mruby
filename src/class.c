@@ -3908,6 +3908,10 @@ mod_attr_define(mrb_state *mrb, mrb_value mod, mrb_bool reader, mrb_bool writer)
   int ai = mrb_gc_arena_save(mrb);
   for (int i=0; i<argc; i++) {
     mrb_sym sym = to_sym(mrb, argv[i]);
+    mrb_int at = RARRAY_LEN(names);
+    /* A symbol made from a String is held by nothing else yet, and each name
+       that is made from it can start a symbol GC. */
+    mrb_ary_push(mrb, names, mrb_symbol_value(sym));
     mrb_value ivar = prepare_ivar_name(mrb, sym);
     for (int w = 0; w < 2; w++) {
       if (!(w ? writer : reader)) continue;
@@ -3918,7 +3922,7 @@ mod_attr_define(mrb_state *mrb, mrb_value mod, mrb_bool reader, mrb_bool writer)
       MRB_METHOD_FROM_PROC(m, p);
       MRB_METHOD_SET_VISIBILITY(m, vis);
       mrb_define_method_raw(mrb, c, mid, m);
-      mrb_ary_push(mrb, names, mrb_symbol_value(mid));
+      mrb_ary_set(mrb, names, at++, mrb_symbol_value(mid));
       mrb_method_added(mrb, c, mid);
     }
     mrb_gc_arena_restore(mrb, ai);

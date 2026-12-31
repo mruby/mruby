@@ -27,6 +27,10 @@ assert('mrb_gc_adjust_memory_usage C invariants') do
   assert_equal 0, __gc_adjust_memory_usage_c_invariants
 end
 
+assert('a dfree that interns the name being interned gets the same symbol') do
+  assert_equal 0, __gc_intern_in_dfree
+end
+
 assert('mrb_gc_adjust_memory_usage reclaims unreachable RData including promoted old buffers') do
   origin_thresh = GC.malloc_threshold
   origin_mode = GC.generational_mode

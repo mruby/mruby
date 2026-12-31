@@ -440,32 +440,74 @@ migrate_to_hash_table(mrb_state *mrb)
   mrb->symhash = ht;   /* published only when filled */
 }
 
+/* make room in the symbol table for one more name */
+static void
+symtbl_reserve(mrb_state *mrb)
+{
+  mrb_bool collected = FALSE;
+
+  while (mrb->sym_free_count == 0 && mrb->symcapa <= mrb->symidx + 1) {
+    size_t symcapa = mrb->symcapa == 0 ? 100 : (size_t)(mrb->symcapa * 6 / 5);
+    mrb_bool gc_disabled = mrb->gc.disabled;
+    void *tbl, *flags = NULL;
+
+    /* No GC inside of the realloc: a dfree that interns a name would grow the
+       table there, and free the block that is being moved here. */
+    mrb->gc.disabled = TRUE;
+    tbl = mrb_realloc_simple(mrb, (void*)mrb->symtbl, sizeof(char*)*symcapa);
+    if (tbl) {
+      mrb->symtbl = (const char**)tbl;
+      flags = mrb_realloc_simple(mrb, mrb->sym_flags, symcapa);
+    }
+    mrb->gc.disabled = gc_disabled;
+    if (flags) {
+      mrb->sym_flags = (uint8_t*)flags;
+      memset(mrb->sym_flags + mrb->symcapa, 0, symcapa - mrb->symcapa);
+      mrb->symcapa = symcapa;
+      return;
+    }
+    if (collected || mrb->gc.collecting) mrb_raise_nomemory(mrb);
+    mrb_full_gc(mrb);
+    collected = TRUE;
+  }
+}
+
+/* The entry for a new name, in a table with room for it. An entry that the
+ * symbol GC freed is taken first, so that the table, and with it the time of
+ * a symbol GC, grows with the names in use and not with all the names there
+ * ever were. */
 static mrb_sym
-sym_intern_common(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
+symtbl_take(mrb_state *mrb)
 {
   mrb_sym sym;
 
-  sym = mrb->symidx + 1;
-  if (mrb->symcapa <= sym) {
-    size_t symcapa = mrb->symcapa;
-    if (symcapa == 0) symcapa = 100;
-    else symcapa = (size_t)(symcapa * 6 / 5);
-    mrb->symtbl = (const char**)mrb_realloc(mrb, (void*)mrb->symtbl, sizeof(char*)*symcapa);
-    mrb->sym_flags = (uint8_t*)mrb_realloc(mrb, mrb->sym_flags, symcapa);
-    memset(mrb->sym_flags + mrb->symcapa, 0, symcapa - mrb->symcapa);
-    mrb->symcapa = symcapa;
-  }
+  mrb->sym_made++;
+  if (mrb->sym_free_count == 0) return ++mrb->symidx;
+  sym = mrb->sym_free;
+  while (mrb->symtbl[sym] != NULL) sym++;
+  mrb->sym_free = sym + 1;
+  mrb->sym_free_count--;
+  return sym;
+}
+
+/* Add a name, unless other names came in since `made` was read: an allocation
+ * can run the GC, and a dfree intern a name. That can be the same name, or
+ * have taken the room there was, so the answer is 0 and the caller has to
+ * start again. */
+static mrb_sym
+sym_intern_common(mrb_state *mrb, const char *name, size_t len, mrb_bool lit, mrb_sym made)
+{
+  mrb_sym sym;
+  const char *entry;
+
+  symtbl_reserve(mrb);
 
   lit = lit || mrb_ro_data_p(name);
-  if (lit && name[len] == 0 && strlen(name) == len) {
-    if (((uintptr_t)name & 1) != 0) {
-      /* Fallback: unaligned literal, allocate heap copy */
-      goto heap_allocation;
-    }
-    mrb->symtbl[sym] = symtbl_tag_literal(name);
+  /* an unaligned literal cannot be tagged and is copied */
+  if (lit && name[len] == 0 && strlen(name) == len && ((uintptr_t)name & 1) == 0) {
+    entry = symtbl_tag_literal(name);
   }
   else {
-  heap_allocation:;
     uint32_t ulen = (uint32_t)len;
     size_t ilen = mrb_packed_int_len(ulen);
     char *p;
@@ -480,10 +522,16 @@ sym_intern_common(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
     mrb_packed_int_encode(ulen, (uint8_t*)p);
     memcpy(p+ilen, name, len);
     p[ilen+len] = 0;
-    mrb->symtbl[sym] = p;  /* Untagged = heap */
+    entry = p;  /* Untagged = heap */
   }
 
-  mrb->symidx = sym;
+  if (made != mrb->sym_made) {
+    if (!lit) mrb_free(mrb, (void*)entry);
+    return 0;
+  }
+
+  sym = symtbl_take(mrb);
+  mrb->symtbl[sym] = entry;
   if (!lit) {
     mrb->sym_flags[sym] = SYM_FL_DYNAMIC;
     mrb->dynamic_sym_count++;
@@ -495,14 +543,15 @@ sym_intern_common(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
 }
 
 static mrb_sym
-sym_intern_linear_mode(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
+sym_intern_linear_mode(mrb_state *mrb, const char *name, size_t len, mrb_bool lit, mrb_sym made)
 {
-  mrb_sym sym = sym_intern_common(mrb, name, len, lit);
+  mrb_sym sym = sym_intern_common(mrb, name, len, lit, made);
+  if (sym == 0) return 0;
   return (sym+MRB_PRESYM_MAX);
 }
 
 static mrb_sym
-sym_intern_hash_mode(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
+sym_intern_hash_mode(mrb_state *mrb, const char *name, size_t len, mrb_bool lit, mrb_sym made)
 {
   struct mrb_sym_hash_table *ht = mrb->symhash;
 
@@ -514,7 +563,8 @@ sym_intern_hash_mode(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
       mrb_raise_nomemory(mrb);   /* the table is as it was */
     }
   }
-  mrb_sym sym = sym_intern_common(mrb, name, len, lit);
+  mrb_sym sym = sym_intern_common(mrb, name, len, lit, made);
+  if (sym == 0) return 0;
   symhash_put(mrb, ht, sym);
   return (sym+MRB_PRESYM_MAX);
 }
@@ -522,9 +572,11 @@ sym_intern_hash_mode(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
 static mrb_sym
 sym_intern(mrb_state *mrb, const char *name, size_t len, mrb_bool lit, mrb_bool code)
 {
-  mrb_sym sym;
+  mrb_sym sym, made;
 
   sym_validate_len(mrb, len);
+ retry:
+  made = mrb->sym_made;
   sym = find_symbol(mrb, name, len);
   if (sym > 0) return sym;
 
@@ -547,11 +599,13 @@ sym_intern(mrb_state *mrb, const char *name, size_t len, mrb_bool lit, mrb_bool 
 
   /* Add new symbol using current mode */
   if (using_hash_table(mrb)) {
-    return sym_intern_hash_mode(mrb, name, len, lit);
+    sym = sym_intern_hash_mode(mrb, name, len, lit, made);
   }
   else {
-    return sym_intern_linear_mode(mrb, name, len, lit);
+    sym = sym_intern_linear_mode(mrb, name, len, lit, made);
   }
+  if (sym == 0) goto retry;
+  return sym;
 }
 
 /*
@@ -1122,6 +1176,7 @@ mrb_symbol_gc(mrb_state *mrb)
       /* Free individually-allocated string */
       mrb_free(mrb, (void*)mrb->symtbl[i]);
       mrb->symtbl[i] = NULL;  /* tombstone */
+      if (mrb->sym_free_count++ == 0 || i < mrb->sym_free) mrb->sym_free = i;
       mrb->sym_flags[i] = 0;
       freed++;
     }
