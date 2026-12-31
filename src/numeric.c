@@ -2839,6 +2839,28 @@ cmpnum_bint(mrb_state *mrb, mrb_value x, mrb_value y)
 #endif
 #endif
 
+/* What `v2 <=> v1` answered, for the pair the other way round. Only its sign
+   counts: a 2 reversed is -2, which stands for a pair that cannot be compared,
+   as anything but an Integer does. */
+static mrb_int
+cmpnum_rev_answer(mrb_state *mrb, mrb_value v)
+{
+  mrb_int n;
+
+  if (mrb_integer_p(v)) {
+    n = mrb_integer(v);
+  }
+#ifdef MRB_USE_BIGINT
+  else if (mrb_bigint_p(v)) {
+    n = mrb_bint_cmp(mrb, v, mrb_fixnum_value(0));
+  }
+#endif
+  else {
+    return -2;
+  }
+  return (n < 0) - (n > 0);
+}
+
 /* compare two numbers: (1:0:-1; -2 for error, -3 for an unordered pair) */
 static mrb_int
 cmpnum(mrb_state *mrb, mrb_value v1, mrb_value v2)
@@ -2867,11 +2889,7 @@ cmpnum(mrb_state *mrb, mrb_value v1, mrb_value v2)
     if (!mrb_obj_is_kind_of(mrb, v2, mrb_class_get_id(mrb, MRB_SYM(Numeric)))) {
       return -2;
     }
-    v1 = mrb_funcall_argv(mrb, v2, MRB_OPSYM(cmp), 1, &v1);
-    if (mrb_integer_p(v1)) {
-      return -mrb_integer(v1);
-    }
-    return -2;
+    return cmpnum_rev_answer(mrb, mrb_funcall_argv(mrb, v2, MRB_OPSYM(cmp), 1, &v1));
   }
   mrb_int x = mrb_as_int(mrb, v1);
   mrb_int y = mrb_integer(v2);
@@ -2950,11 +2968,7 @@ cmpnum(mrb_state *mrb, mrb_value v1, mrb_value v2)
 #ifdef MRB_USE_COMPLEX
   case MRB_TT_COMPLEX:
 #endif
-    v1 = mrb_funcall_argv(mrb, v2, MRB_OPSYM(cmp), 1, &v1);
-    if (mrb_fixnum_p(v1)) {
-      return -mrb_integer(v1);
-    }
-    return -2;
+    return cmpnum_rev_answer(mrb, mrb_funcall_argv(mrb, v2, MRB_OPSYM(cmp), 1, &v1));
   }
 
   /* Neither test below holds when either side is NaN, and falling out of them
