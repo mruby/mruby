@@ -221,7 +221,7 @@ assert('Time#strftime with %:z') do
   # an offset with seconds
   t = Time.local(2024, 2, 3)
   def t.utc_offset; 561; end
-  assert_equal '+0009 +00:09 +00:09:21 +00:09:21', t.strftime('%0z %:z %::z %:::z')
+  assert_equal '+0009 +0009 +00:09 +00:09:21 +00:09:21', t.strftime('%z %0z %:z %::z %:::z')
   def t.utc_offset; -30; end
   assert_equal '-00:00 -00:00:30 -00:00:30', t.strftime('%:z %::z %:::z')
   def t.utc_offset; -12600; end

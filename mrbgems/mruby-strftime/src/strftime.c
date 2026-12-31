@@ -341,7 +341,7 @@ mrb_time_strftime(mrb_state *mrb, mrb_value self)
   const char *e = p + RSTRING_LEN(format);
   while (next_directive(p, e, &d)) {
     if (fraction_p(&d)) need_nsec = need_nsec || d.valid;
-    else if (d.conv == 'z' && d.valid && !d.plain && !utc) need_off = TRUE;
+    else if (d.conv == 'z' && d.valid && !utc) need_off = TRUE;
     p = d.end;
   }
   /* these methods may change the format, so its pointers are taken again */
@@ -360,9 +360,9 @@ mrb_time_strftime(mrb_state *mrb, mrb_value self)
 
   /* strftime(3) cannot answer %L and %N from a struct tm, takes the struct tm
      for a local time in %s, and in %z on some systems, and names UTC "GMT" in
-     %Z on some. Flags and widths are extensions of some systems, which read
-     them in their own ways, and so are %P, %k and %l. All these are written
-     here. */
+     %Z on some. Windows can give -0000 in %z for a local time at UTC. Flags and
+     widths are extensions of some systems, which read them in their own ways,
+     and so are %P, %k and %l. All these are written here. */
   p = RSTRING_PTR(format);
   e = p + RSTRING_LEN(format);
   const char *start = p;        /* what is not formatted yet */
@@ -375,7 +375,7 @@ mrb_time_strftime(mrb_state *mrb, mrb_value self)
       cat_fraction(mrb, result, nsec, &d);
       start = d.end;
     }
-    else if (d.plain ? d.conv != '\0' && (strchr("Pkl", d.conv) || (utc && strchr("szZ", d.conv)))
+    else if (d.plain ? d.conv != '\0' && (strchr("Pklz", d.conv) || (utc && strchr("sZ", d.conv)))
                      : !d.plus && d.conv != 'E' && d.conv != 'O') {
       cat_strftime(mrb, result, start, d.beg - start, tm);
       if (!cat_directive(mrb, result, off, tm, utc, &d)) {
