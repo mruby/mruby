@@ -341,9 +341,18 @@ When `gc->malloc_threshold` is non-zero (it is `MRB_GC_MALLOC_THRESHOLD`
 by default), the GC also tracks bytes allocated through
 `mrb_realloc_simple()` in `gc->malloc_increase`. When
 `malloc_increase` reaches `malloc_threshold`, the counter resets
-and an incremental GC step runs. This captures memory pressure
+and the collector runs. This captures memory pressure
 from large buffers (e.g., long strings) that would otherwise be
 invisible to the object-count-based debt model.
+
+The buffers that died since a cycle began wait for its end. In a
+cycle that runs in steps, each threshold crossed therefore doubles
+the steps to take, so that the end depends little on the number of
+live objects. With `step_limit` set, it is always a single step.
+
+A minor GC makes the buffers in use at the moment old. So a major GC
+also starts when the bytes allocated since the last one reach
+16 thresholds and 1KiB per live object.
 
 Only a fresh allocation may step the collector here; a `realloc`
 has already freed the caller's old block and the caller has not
