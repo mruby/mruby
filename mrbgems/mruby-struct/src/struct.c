@@ -13,6 +13,7 @@
 #include <mruby/hash.h>
 #include <mruby/range.h>
 #include <mruby/proc.h>
+#include <mruby/error.h>
 #include <mruby/internal.h>
 
 #define RSTRUCT_LEN(st) RARRAY_LEN(st)
@@ -642,6 +643,19 @@ struct_lookup(mrb_state *mrb, mrb_value s, mrb_value idx)
   return RSTRUCT_PTR(s)[i];
 }
 
+struct dig_call {
+  mrb_value obj;
+  mrb_int argc;
+  const mrb_value *argv;
+};
+
+static mrb_value
+struct_dig_next(mrb_state *mrb, void *p)
+{
+  struct dig_call *call = (struct dig_call*)p;
+  return mrb_funcall_argv(mrb, call->obj, MRB_SYM(dig), call->argc, call->argv);
+}
+
 /*
  * call-seq:
  *   struct.dig(key, ...)              -> object
@@ -660,7 +674,21 @@ mrb_struct_dig(mrb_state *mrb, mrb_value s)
   if (argc == 0) mrb_argnum_error(mrb, 0, 1, -1);
   mrb_value v = struct_lookup(mrb, s, argv[0]);
   if (argc == 1 || mrb_nil_p(v)) return v;
-  return mrb_funcall_argv(mrb, v, MRB_SYM(dig), argc-1, argv+1);
+
+  struct dig_call call = {v, argc-1, argv+1};
+  if (mrb_respond_to(mrb, v, MRB_SYM(dig))) return struct_dig_next(mrb, &call);
+
+  /* #method_missing may still answer */
+  mrb_bool error;
+  mrb_value ret = mrb_protect_error(mrb, struct_dig_next, &call, &error);
+  if (!error) return ret;
+  /* a BasicObject has no #respond_to? to ask */
+  if (mrb_obj_is_kind_of(mrb, ret, E_NOMETHOD_ERROR) &&
+      mrb_respond_to(mrb, v, MRB_SYM_Q(respond_to)) &&
+      !mrb_test(mrb_funcall_id(mrb, v, MRB_SYM_Q(respond_to), 1, mrb_symbol_value(MRB_SYM(dig))))) {
+    mrb_raisef(mrb, E_TYPE_ERROR, "%C does not have #dig method", mrb_obj_class(mrb, v));
+  }
+  mrb_exc_raise(mrb, ret);
 }
 
 static mrb_value
