@@ -44,9 +44,9 @@ Common directives include:
 - `%S` - Second of the minute (00-60)
 - `%L` - Millisecond of the second (000-999)
 - `%N` - Nanosecond of the second; a width gives the number of digits, as in `%3N` or `%6N`
-- `%p` - AM/PM indicator
+- `%p` - AM/PM indicator, and `%P` in lower case
 - `%Z` - Timezone name or abbreviation
-- `%z` - Offset from UTC (e.g., "+0900")
+- `%z` - Offset from UTC (e.g., "+0900"); `%:z` is "+09:00", `%::z` "+09:00:00"
 - `%s` - Seconds since the Unix epoch
 
 ### Weekday
@@ -69,6 +69,18 @@ Common directives include:
 - `%%` - Literal `%` character
 - `%n` - Newline character
 - `%t` - Tab character
+
+### Flags and Width
+
+Between `%` and the directive, flags and then a width may be given, on every
+platform:
+
+- `-` - No padding: `%-d` is `"3"`
+- `_` - Pad with spaces: `%_d` is `" 3"`
+- `0` - Pad with zeros: `%0e` is `"03"`
+- `^` - Upper case: `%^b` is `"FEB"`
+- `#` - Change the case: `%#p` is `"am"`
+- a number - The minimum width: `%5d` is `"00003"`, and `%10A` `"  Saturday"`
 
 ## Features
 

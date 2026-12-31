@@ -409,6 +409,9 @@ assert('Time#utc_offset, #gmt_offset, #gmtoff', '15.2.19.7.12, 15.2.19.7.14, 15.
     wall_clock = Time.utc(t.year, t.mon, t.day, t.hour, t.min, t.sec)
     assert_equal(wall_clock.to_i - t.to_i, t.utc_offset)
   end
+
+  # the wall clock of the last second of a 32-bit time_t may not fit in one
+  assert_operator(Time.at(2147483647).utc_offset.abs, :<=, 86400)
 end
 
 assert('Time#nsec, #tv_nsec') do

@@ -182,6 +182,59 @@ assert('Time#strftime with %L and %N') do
   assert_equal '%L L N 2023', t.strftime('%%L L N %Y')
 end
 
+assert('Time#strftime with flags and a width') do
+  t = Time.gm(2024, 2, 3, 4, 5, 6)
+
+  assert_equal '3 4 5 6 34', t.strftime('%-d %-H %-M %-S %-j')
+  assert_equal ' 3| 4| 34|0003', t.strftime('%_d|%_H|%_j|%04d')
+  assert_equal '00003|    3|3', t.strftime('%5d|%_5d|%-5d')
+  assert_equal ' 3|03|    3|3', t.strftime('%e|%0e|%5e|%-e')
+  assert_equal ' 4| 4|04|4', t.strftime('%k|%l|%0k|%-l')
+  assert_equal '002024|  2024|2024', t.strftime('%6Y|%_6Y|%-Y')
+  assert_equal '0001706933106', t.strftime('%13s')
+  assert_equal 'FEBRUARY FEB SAT', t.strftime('%^B %^b %#a')
+  assert_equal '  Saturday|00Saturday|Saturday', t.strftime('%10A|%010A|%-10A')
+  assert_equal 'AM am am AM   am', t.strftime('%p %P %#p %^P %4P')
+  assert_equal '  2024-02-03|002024-02-03|04:05:06', t.strftime('%12F|%012F|%2T')
+  assert_equal "  %|\n", t.strftime('%3%|%-n')
+  assert_equal 'utc   UTC', t.strftime('%#Z %5Z')
+  assert_equal "03\0" + "003", t.strftime("%0d\0%3d")
+
+  # not a directive
+  assert_equal '%:d %5-d %::::z', t.strftime('%:d %5-d %::::z')
+  assert_equal '%3-N %:L 000', t.strftime('%3-N %:L %-3N')
+  assert_raise(ArgumentError) { t.strftime('%99999999999d') }
+  assert_raise(ArgumentError) { t.strftime('%5000d') }
+end
+
+assert('Time#strftime with %:z') do
+  t = Time.gm(2024, 2, 3)
+  assert_equal '+00:00 +00:00:00 +00', t.strftime('%:z %::z %:::z')
+  assert_equal '+000000000|+000000:00|     +0:00', t.strftime('%10z|%10:z|%_10:z')
+  assert_equal '-0000 -00:00', t.strftime('%-z %-:z')
+
+  # the offset is not asked for text
+  t = Time.local(2024, 2, 3)
+  def t.utc_offset; raise 'utc_offset'; end
+  assert_equal '%::::z %:z 2024', t.strftime('%::::z %%:z %Y')
+
+  # an offset with seconds
+  t = Time.local(2024, 2, 3)
+  def t.utc_offset; 561; end
+  assert_equal '+0009 +0009 +00:09 +00:09:21 +00:09:21', t.strftime('%z %0z %:z %::z %:::z')
+  def t.utc_offset; -30; end
+  assert_equal '-00:00 -00:00:30 -00:00:30', t.strftime('%:z %::z %:::z')
+  def t.utc_offset; -12600; end
+  assert_equal '-03:30 -03:30:00 -03:30|  -3:30', t.strftime('%:z %::z %:::z|%_7:z')
+
+  t = Time.local(2024, 2, 3)
+  z = t.strftime('%z')
+  if z.size == 5
+    assert_equal "#{z[0, 3]}:#{z[3, 2]}", t.strftime('%:z')
+    assert_equal "#{z[0, 3]}:#{z[3, 2]}", t.strftime('%::z')[0, 6]
+  end
+end
+
 assert('Time#strftime with various time components') do
   t = Time.gm(2023, 6, 15, 14, 23, 7)
 

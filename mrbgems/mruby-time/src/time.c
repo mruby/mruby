@@ -173,15 +173,6 @@ gettimeofday(struct timeval *tv, void *tz)
 #define localtime_r(t,r) localtime(t)
 #endif
 
-/*
- * USE_SYSTEM_TIMEGM: If defined, the system's `timegm` is used.
- * Otherwise, a custom implementation `my_timgm` is used.
- * `timegm` converts a `struct tm` (broken-down time) in UTC to a `time_t` (seconds since epoch).
- * This is the reverse of `gmtime_r`.
- */
-#ifndef USE_SYSTEM_TIMEGM
-#define timegm my_timgm
-
 /* Helper function to check for leap years; y may be negative. */
 static unsigned int
 is_leapyear(int64_t y)
@@ -211,8 +202,10 @@ days_before_year(int64_t y)
   return (y - (TM_YEAR_BASE + EPOCH_YEAR_OFFSET)) * DAYS_PER_YEAR + leaps - 477;
 }
 
-static time_t
-timegm(struct tm *tm)
+/* The seconds since the epoch of a broken-down time in UTC, which a time_t
+   may not hold */
+static int64_t
+utc_seconds(const struct tm *tm)
 {
   static const unsigned char ndays[2][MONTHS_PER_YEAR] = {
     {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}, /* Non-leap year */
@@ -227,10 +220,25 @@ timegm(struct tm *tm)
   days += tm->tm_mday - 1;
 
   /* at most 8e11 days, so the seconds fit in 64 bits */
-  int64_t secs = days * (HOURS_PER_DAY * MINS_PER_HOUR * SECS_PER_MIN)
-               + tm->tm_hour * (MINS_PER_HOUR * SECS_PER_MIN)
-               + tm->tm_min * SECS_PER_MIN
-               + tm->tm_sec;
+  return days * (HOURS_PER_DAY * MINS_PER_HOUR * SECS_PER_MIN)
+         + tm->tm_hour * (MINS_PER_HOUR * SECS_PER_MIN)
+         + tm->tm_min * SECS_PER_MIN
+         + tm->tm_sec;
+}
+
+/*
+ * USE_SYSTEM_TIMEGM: If defined, the system's `timegm` is used.
+ * Otherwise, a custom implementation `my_timgm` is used.
+ * `timegm` converts a `struct tm` (broken-down time) in UTC to a `time_t` (seconds since epoch).
+ * This is the reverse of `gmtime_r`.
+ */
+#ifndef USE_SYSTEM_TIMEGM
+#define timegm my_timgm
+
+static time_t
+timegm(struct tm *tm)
+{
+  int64_t secs = utc_seconds(tm);
   time_t r = (time_t)secs;
 
   /* a time_t that cannot hold the answer: fail as timegm(3) does */
@@ -1792,11 +1800,13 @@ time_utc_offset(mrb_state *mrb, mrb_value self)
     return mrb_fixnum_value(0);  /* UTC is always offset 0 */
   }
 
-  /* For local times, the offset is the wall clock read as UTC minus the real UTC time */
-  time_t utc_time_t = timegm(&tm->datetime);  /* Convert datetime as UTC */
-  mrb_int offset_seconds = (mrb_int)(utc_time_t - tm->sec);
+  /* For local times, the offset is the wall clock minus that of UTC. Both are
+     broken-down times, as `sec` counts leap seconds on some systems. */
+  struct tm buf;
+  const struct tm *utc = gmtime_r(&tm->sec, &buf);
+  int64_t utc_sec = utc ? utc_seconds(utc) : (int64_t)tm->sec;
 
-  return mrb_fixnum_value(offset_seconds);
+  return mrb_fixnum_value((mrb_int)(utc_seconds(&tm->datetime) - utc_sec));
 }
 
 /* ---------------------------*/
