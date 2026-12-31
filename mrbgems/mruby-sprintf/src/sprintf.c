@@ -608,7 +608,16 @@ retry:
               mrb_raise(mrb, E_ARGUMENT_ERROR, "invalid character");
             }
 #else
-            cbuf[0] = (char)(code & 0xff);
+            /* As CRuby does for a binary format string: a negative value
+               is an invalid character, and one past a byte is out of range
+               rather than cut down to its low byte. */
+            if (code < 0) {
+              mrb_raise(mrb, E_ARGUMENT_ERROR, "invalid character");
+            }
+            if (code > 0xff) {
+              mrb_raisef(mrb, E_RANGE_ERROR, "%i out of char range", code);
+            }
+            cbuf[0] = (char)code;
             clen = 1;
 #endif
             c = cbuf;
