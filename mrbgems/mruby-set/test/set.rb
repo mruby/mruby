@@ -652,6 +652,18 @@ assert("Set#merge") do
   assert_raise(ArgumentError) { set.merge([11], 12) }
 end
 
+assert("Set#merge with the set itself") do
+  s = Set[3, 1, 2]
+  assert_same s, s.merge(s)
+  assert_equal [3, 1, 2], s.to_a
+  if Object.const_defined?(:Float)
+    # not equal to itself, so it is not found in the set
+    s = Set[0.0/0.0, 1]
+    s.merge(s)
+    assert_equal 2, s.size
+  end
+end
+
 assert("Set#subtract") do
   set = Set[1,2,3]
   assert_same set, set.subtract(set)
@@ -790,6 +802,65 @@ assert('Set - rebuilding a table of many elements') do
   end
   a = Array.new(300) { |i| c.new(i) }
   assert_equal 300, Set.new(a).size
+end
+
+assert('Set keeps the order elements are added in') do
+  [3, 10, 200, 300, 60000].each do |n|
+    # neither sorted nor the order of the hash codes
+    a = Array.new(n) { |i| i * 7919 % 100003 }
+    s = Set.new(a)
+    assert_equal a, s.to_a
+    assert_equal a, s.dup.to_a
+
+    # adding one again leaves it in its place
+    s << a[0] << a[n/2]
+    assert_equal a, s.to_a
+
+    # a deleted one goes to the end when it is added again
+    s.delete(a[1])
+    assert_equal a - [a[1]], s.to_a if n < 1000
+    s << a[1]
+    assert_equal a[1], s.to_a[-1]
+    assert_equal n, s.size
+  end
+
+  assert_equal "Set[3, 1, 2]", Set[3, 1, 2].inspect
+  assert_equal "3-1-2", Set[3, 1, 2].join("-")
+  assert_equal [3, 1, 2], Set[3, 1, 2, 1].compare_by_identity.to_a
+end
+
+assert('Set keeps the order when elements are deleted and the table is rebuilt') do
+  s = Set.new
+  a = []
+  1000.times do |i|
+    e = i * 7919 % 1009
+    s << e
+    a << e
+    s.delete(a.delete_at(i * 31 % a.size)) if i % 3 != 0
+  end
+  assert_equal a, s.to_a
+  assert_equal a, s.reset.to_a
+  assert_equal a.select { |x| x % 2 == 0 }, s.dup.select! { |x| x % 2 == 0 }.to_a
+
+  s.clear
+  s << 9 << 1 << 5 << 3 << 7 << 2
+  assert_equal [9, 1, 5, 3, 7, 2], s.to_a
+end
+
+assert('Set operations and the order of the elements') do
+  a = Set[9, 2, 7, 4, 5, 1, 8]
+  b = Set[8, 6, 5, 9, 3]
+  assert_equal [9, 2, 7, 4, 5, 1, 8, 6, 3], (a | b).to_a
+  assert_equal [2, 7, 4, 1], (a - b).to_a
+  # the order of the smaller one, and of the argument when neither is
+  assert_equal [8, 5, 9], (a & b).to_a
+  assert_equal [8, 5, 9], (b & a).to_a
+  assert_equal [2, 1], (Set[1, 2] & Set[2, 1]).to_a
+  assert_equal [2, 7, 4, 1, 6, 3], (a ^ b).to_a
+  assert_equal [6, 3, 2, 7, 4, 1], (b ^ a).to_a
+  assert_equal [6, 3, 2, 7, 4, 1], (b ^ a.to_a).to_a
+  assert_equal [[9, 7, 5, 1], [2, 4, 8]], a.classify { |x| x % 2 }.values.map(&:to_a)
+  assert_equal [3, 1, 2, 5, 4], Set[3, Set[1, 2], Set[Set[5], 1], 4].flatten.to_a
 end
 
 assert("Set#classify") do
@@ -1088,6 +1159,59 @@ assert('Set - #eql? that adds an element') do
   assert_true s.include?(added)
   assert_true s.include?(last)
   assert_false s.include?(c.new)
+end
+
+assert('Set - #eql? that deletes elements') do
+  c = Class.new do
+    attr_accessor :on_eql
+    def hash; 1; end
+    def eql?(other)
+      return false unless self.class === other
+      f, self.on_eql = on_eql, nil
+      f&.call
+      true
+    end
+  end
+
+  # a few elements, and enough of them for a table with an index
+  [[2, 3], [*2..9]].each do |rest|
+    # the one it is called for
+    e = c.new
+    s = Set[e, *rest]
+    e.on_eql = -> { s.delete(e) }
+    s.delete(c.new)
+    assert_equal rest, s.to_a
+
+    e = c.new
+    s = Set[*rest, e]
+    e.on_eql = -> { s.delete(e) }
+    added = c.new
+    s << added
+    assert_equal [*rest, added], s.to_a
+
+    # all of them
+    e = c.new
+    s = Set[*rest, e]
+    e.on_eql = -> { s.clear; GC.start }
+    added = c.new
+    s << added
+    assert_equal [added], s.to_a
+    assert_true s.include?(added)
+
+    # one before it
+    e = c.new
+    s = Set[*rest, e]
+    e.on_eql = -> { s.delete(2) }
+    s.delete(c.new)
+    assert_equal rest - [2], s.to_a
+
+    # all of them, with others taking their places
+    e = c.new
+    s = Set[e, *rest]
+    e.on_eql = -> { s.clear; [*20..rest.size+20].each { |x| s << x } }
+    assert_raise(RuntimeError) { s << c.new }
+    assert_equal [*20..rest.size+20], s.to_a
+  end
 end
 
 assert("Set#join joins nested arrays") do

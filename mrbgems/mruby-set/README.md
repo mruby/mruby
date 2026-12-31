@@ -1,6 +1,6 @@
 # mruby-set
 
-`mruby-set` provides a `Set` class for mruby, offering a collection of unordered, unique elements. It's useful when you need to store a group of items and quickly check for membership, or perform set operations like union, intersection, and difference.
+`mruby-set` provides a `Set` class for mruby, offering a collection of unique elements, kept in the order they were added. It's useful when you need to store a group of items and quickly check for membership, or perform set operations like union, intersection, and difference.
 
 ## Installation
 
@@ -148,7 +148,7 @@ Set[1, 2].intersect?([2, 3])    #=> true
 
 ```ruby
 s = Set["a", "b", "c"]
-s.to_a #=> ["a", "b", "c"] (order may vary)
+s.to_a #=> ["a", "b", "c"]
 ```
 
 **Iterating (`each`):**

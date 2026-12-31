@@ -14,101 +14,207 @@
 #include <mruby/data.h>
 #include <mruby/internal.h>
 #include <mruby/error.h>
-#include <mruby/khash.h>
-
-/* Use khash.h for set implementation - set mode (no values, only keys) */
-KHASH_DECLARE(set_val, mrb_value, char, FALSE)  /* FALSE = set mode */
+#include <string.h>
 
 /* Hash and equality functions for mrb_value keys. #hash and #eql? can raise,
    so nothing may be left halfway where one of these is called. What they leave
    in the arena is released: a rebuild calls them for every element. */
-static inline khint_t
+static inline uint32_t
 kset_hash_value(mrb_state *mrb, mrb_value key)
 {
   int ai = mrb_gc_arena_save(mrb);
-  khint_t code = (khint_t)mrb_obj_hash_code(mrb, key);
+  uint32_t code = (uint32_t)mrb_obj_hash_code(mrb, key);
   mrb_gc_arena_restore(mrb, ai);
   return code;
 }
 
+/* Compare common key types directly in C, mirroring Hash's obj_eql, so an
+   ordinary Set never re-enters the VM for #eql?. Returns FALSE for the others,
+   which are for kset_call_eql() to compare. */
 static inline mrb_bool
-kset_equal_value(mrb_state *mrb, mrb_value a, mrb_value b)
+kset_equal_builtin(mrb_state *mrb, mrb_value a, mrb_value b, mrb_bool *eq)
 {
-  /* Compare common key types directly in C, mirroring Hash's obj_eql, so an
-     ordinary Set never re-enters the VM for #eql?. Only genuinely custom
-     objects dispatch to Ruby (and are guarded by khash's modification check). */
   switch (mrb_type(a)) {
   case MRB_TT_STRING:
-    return mrb_str_equal(mrb, a, b);
+    *eq = mrb_str_equal(mrb, a, b);
+    return TRUE;
   case MRB_TT_SYMBOL:
-    return mrb_symbol_p(b) && mrb_symbol(a) == mrb_symbol(b);
+    *eq = mrb_symbol_p(b) && mrb_symbol(a) == mrb_symbol(b);
+    return TRUE;
   case MRB_TT_INTEGER:
-    return mrb_integer_p(b) && mrb_integer(a) == mrb_integer(b);
+    *eq = mrb_integer_p(b) && mrb_integer(a) == mrb_integer(b);
+    return TRUE;
 #ifndef MRB_NO_FLOAT
   case MRB_TT_FLOAT:
-    return mrb_float_p(b) && mrb_float(a) == mrb_float(b);
+    *eq = mrb_float_p(b) && mrb_float(a) == mrb_float(b);
+    return TRUE;
 #endif
   default:
-    break;
+    return FALSE;
   }
+}
 
+static mrb_bool
+kset_call_eql(mrb_state *mrb, mrb_value a, mrb_value b)
+{
   int ai = mrb_gc_arena_save(mrb);
+  /* the call may delete a from the set, and what is there after it is
+     compared with a */
+  mrb_gc_protect(mrb, a);
   mrb_bool eql = mrb_eql(mrb, a, b);
   mrb_gc_arena_restore(mrb, ai);
   return eql;
 }
 
-KHASH_DEFINE_BASE(set_val, mrb_value, char, FALSE, kset_hash_value, kset_equal_value)
-
 #define GOLDEN_RATIO_PRIME 0x9e3779b97f4a7c15ULL
 
-/* The same table for a Set that compares by identity, which calls nothing.
-   It shares the struct and the layout with set_val, so only the functions
-   that hash or compare an element differ. */
-static inline khint_t
-kset_hash_identity(mrb_state *mrb, mrb_value key)
+/* The hash function of a Set that compares by identity, which calls nothing */
+static inline uint32_t
+kset_hash_identity(mrb_value key)
 {
-  (void)mrb;
   /* the object, as mrb_obj_eq() tells objects apart; an id is an address
      more often than not, whose low bits say little */
-  return (khint_t)(((uint64_t)mrb_obj_id(key) * GOLDEN_RATIO_PRIME) >> 32);
+  return (uint32_t)(((uint64_t)mrb_obj_id(key) * GOLDEN_RATIO_PRIME) >> 32);
 }
 
-#define kh_set_id_t kh_set_val_t
-#define kh_keys_set_id kh_keys_set_val
-#define kh_vals_set_id kh_vals_set_val
-#define kh_flags_set_id kh_flags_set_val
-KH_FUNC_SCOPE khint_t kh_put_set_id(mrb_state *mrb, kh_set_id_t *h, mrb_value key, int *ret);
-KH_FUNC_SCOPE void kh_resize_set_id(mrb_state *mrb, kh_set_id_t *h, khint_t new_n_buckets);
-KH_FUNC_SCOPE void kh_init_data_set_id(mrb_state *mrb, kh_set_id_t *h, khint_t size);
-KH_FUNC_SCOPE void kh_destroy_data_set_id(mrb_state *mrb, kh_set_id_t *h);
-KH_FUNC_SCOPE void kh_replace_set_id(mrb_state *mrb, kh_set_id_t *dst, const kh_set_id_t *src);
-KHASH_DEFINE(set_id, mrb_value, char, FALSE, kset_hash_identity, mrb_obj_eq)
+/*
+ * The table of a Set. The elements are in an array, in the order they were
+ * added, and an open addressing index of their positions follows it:
+ *
+ *   [keys: kset_capa(n_buckets)] [used: uint32_t] [index: n_buckets]
+ *
+ * `used` is the number of the keys taken. A deleted element leaves undef in
+ * its place, which is not used again before the table is rebuilt. An index
+ * entry is the position of a key plus one, or zero for an empty one, in the
+ * smallest type that has room for them. That of a deleted element stays, so
+ * that a probe goes on over it. There are thus as many entries taken as there
+ * are keys, and kset_capa() keeps some empty for a probe to stop at.
+ *
+ * A set of a few elements has no index (n_buckets is 0) and no deleted keys;
+ * it is searched in order.
+ */
+typedef uint32_t kset_iter_t;
 
-#define KSET_INITIAL_SIZE 4
+typedef struct kset {
+  void *data;
+  uint32_t n_buckets;   /* number of index entries (power of 2) */
+  uint32_t size;        /* number of elements */
+} kset_t;
 
-/* Compatibility layer and type definitions */
-typedef kh_set_val_t kset_t;
-typedef khint_t kset_iter_t;
+#define KSET_SMALL_LIMIT 4
+#define KSET_MIN_BUCKETS 8
 
-/* API Aliases to khash.h */
-#define kset_init(mrb) kh_init(set_val, mrb)
-#define kset_init_data(mrb, s, sz) kh_init_data(set_val, mrb, s, sz)
-#define kset_destroy_data(mrb, s) kh_destroy_data(set_val, mrb, s)
-#define kset_clear(mrb, s) kh_clear(set_val, mrb, s)
-#define kset_put(mrb, s, k) kset_put2(mrb, s, k, NULL)
-#define kset_del(mrb, s, k) kh_del(set_val, mrb, s, k)
-#define kset_exist(s, k) kh_exist(set_val, s, k)
-#define kset_key(s, k) kh_key(set_val, s, k)
-#define kset_size(s) kh_size(s)
-#define kset_end(s) kh_end(s)
-#define kset_is_end(s, k) kh_is_end(s, k)
+/* the number of keys a table has room for: 87.5% of the index */
+#define kset_capa(n_buckets) ((n_buckets) - ((n_buckets)>>3))
 
-#define KSET_FOREACH(s, k) KHASH_FOREACH(set_val, s, k)
+#define kset_small_p(s) ((s)->n_buckets == 0)
+#define kset_keys(s) ((mrb_value*)(s)->data)
+#define kset_used(s) (*(uint32_t*)(kset_keys(s) + kset_capa((s)->n_buckets)))
+#define kset_index(s) ((void*)(&kset_used(s) + 1))
+#define kset_size(s) ((s)->size)
+#define kset_key(s, k) (kset_keys(s)[k])
+#define kset_exist(s, k) (!mrb_undef_p(kset_key(s, k)))
+#define kset_end(s) (kset_small_p(s) ? (s)->size : kset_used(s))
+#define kset_is_end(s, k) ((k) >= kset_end(s))
+
+#define KSET_FOREACH(s, k) \
+  for (kset_iter_t k = 0; !kset_is_end(s, k); k++) \
+    if (kset_exist(s, k))
 
 /* Helper macros for set state checking */
 #define kset_is_uninitialized(s) ((s)->data == NULL)
 #define kset_is_empty(s) (kset_is_uninitialized(s) || kset_size(s) == 0)
+
+/*
+ * #hash and #eql? can change the very set they are called for. Where that made
+ * a new table, the one being searched is gone, so the search is given up, the
+ * way Hash does with H_CHECK_MODIFIED. The address alone is not enough: the
+ * allocator can hand a smaller table back at the address the old one had.
+ */
+#define KSET_CHECK_MODIFIED(mrb, s, data0, n0) \
+  do { \
+    if ((s)->data != (data0) || (s)->n_buckets != (n0)) \
+      mrb_raise((mrb), E_RUNTIME_ERROR, "hash table modified during callback"); \
+  } while (0)
+
+static inline size_t
+kset_index_size(uint32_t n_buckets)
+{
+  if (n_buckets <= UINT8_MAX+1) return n_buckets;
+  if (n_buckets <= UINT16_MAX+1) return (size_t)n_buckets * sizeof(uint16_t);
+  return (size_t)n_buckets * sizeof(uint32_t);
+}
+
+static inline uint32_t
+kset_index_get(const kset_t *set, uint32_t i)
+{
+  const void *index = kset_index(set);
+  if (set->n_buckets <= UINT8_MAX+1) return ((const uint8_t*)index)[i];
+  if (set->n_buckets <= UINT16_MAX+1) return ((const uint16_t*)index)[i];
+  return ((const uint32_t*)index)[i];
+}
+
+static inline void
+kset_index_set(kset_t *set, uint32_t i, uint32_t v)
+{
+  void *index = kset_index(set);
+  if (set->n_buckets <= UINT8_MAX+1) ((uint8_t*)index)[i] = (uint8_t)v;
+  else if (set->n_buckets <= UINT16_MAX+1) ((uint16_t*)index)[i] = (uint16_t)v;
+  else ((uint32_t*)index)[i] = v;
+}
+
+/* The size of the memory a table takes */
+static size_t
+kset_data_size(uint32_t n_buckets)
+{
+  if (n_buckets == 0) return sizeof(mrb_value) * KSET_SMALL_LIMIT;
+  return sizeof(mrb_value) * kset_capa(n_buckets) + sizeof(uint32_t) + kset_index_size(n_buckets);
+}
+
+static void
+kset_clear(kset_t *set)
+{
+  set->size = 0;
+  if (!kset_small_p(set)) {
+    kset_used(set) = 0;
+    memset(kset_index(set), 0, kset_index_size(set->n_buckets));
+  }
+}
+
+/* Give a set an empty table with room for size elements */
+static void
+kset_init_data(mrb_state *mrb, kset_t *set, uint32_t size)
+{
+  uint32_t n_buckets = 0;
+  if (size > KSET_SMALL_LIMIT) {
+    n_buckets = KSET_MIN_BUCKETS;
+    while (kset_capa(n_buckets) < size) n_buckets *= 2;
+  }
+  set->data = mrb_malloc(mrb, kset_data_size(n_buckets));
+  set->n_buckets = n_buckets;
+  kset_clear(set);
+}
+
+static void
+kset_destroy_data(mrb_state *mrb, kset_t *set)
+{
+  mrb_free(mrb, set->data);
+  set->data = NULL;
+}
+
+/* Make dst a copy of src, which has a table */
+static void
+kset_replace(mrb_state *mrb, kset_t *dst, const kset_t *src)
+{
+  size_t size = kset_data_size(src->n_buckets);
+  void *data = mrb_malloc(mrb, size);
+  if (kset_small_p(src)) size = sizeof(mrb_value) * src->size;
+  memcpy(data, src->data, size);
+  mrb_free(mrb, dst->data);
+  dst->data = data;
+  dst->n_buckets = src->n_buckets;
+  dst->size = src->size;
+}
 
 /* Embedded set structure in RSet - exactly 3 pointers */
 struct RSet {
@@ -144,80 +250,190 @@ set_get_kset_mut(mrb_state *mrb, mrb_value self)
 #define MRB_SET_COMPARE_BY_IDENTITY (1 << 0)
 #define kset_identity_p(s) ((mrb_bool)((kset_to_rset(s)->flags & MRB_SET_COMPARE_BY_IDENTITY) != 0))
 
-/* Move the elements of h to a new table. That calls #hash and #eql?, which can
-   raise. Until it is done the new table belongs to a Set of its own, which the
-   GC marks, and frees when the move is given up. */
+static kset_iter_t kset_put2(mrb_state *mrb, kset_t *set, mrb_value key, int *ret);
+#define kset_put(mrb, s, k) kset_put2(mrb, s, k, NULL)
+
+/* Move the elements to a new table with room for size of them, which compares
+   by identity or not. That calls #hash and #eql?, which can raise. Until it is
+   done the new table belongs to a Set of its own, which the GC marks, and frees
+   when the move is given up. */
 static void
-kh__rebuild_set_val(mrb_state *mrb, kset_t *h, khint_t new_n_buckets)
+kset_rebuild(mrb_state *mrb, kset_t *set, uint32_t size, mrb_bool identity)
 {
-  void *data = h->data;
-  khint_t n_buckets = h->n_buckets, size = h->size;
+  void *data = set->data;
+  uint32_t n_buckets = set->n_buckets, size0 = set->size;
   int ai = mrb_gc_arena_save(mrb);
   struct RSet *to = MRB_OBJ_ALLOC(mrb, MRB_TT_SET, NULL);
   int ai2 = mrb_gc_arena_save(mrb);
 
-  kset_init_data(mrb, &to->set, new_n_buckets);
-  KSET_FOREACH(h, k) {
-    mrb_value key = kset_key(h, k);
+  if (identity) to->flags |= MRB_SET_COMPARE_BY_IDENTITY;
+  kset_init_data(mrb, &to->set, size);
+  KSET_FOREACH(set, k) {
+    mrb_value key = kset_key(set, k);
     mrb_gc_protect(mrb, key);
-    kh_put(set_val, mrb, &to->set, key);
+    kset_put(mrb, &to->set, key);
     mrb_field_write_barrier_value(mrb, (struct RBasic*)to, key);
-    if (h->data != data || h->n_buckets != n_buckets || h->size != size) {
+    if (set->data != data || set->n_buckets != n_buckets || set->size != size0) {
       mrb_raise(mrb, E_RUNTIME_ERROR, "hash table modified during callback");
     }
     mrb_gc_arena_restore(mrb, ai2);
   }
-  *h = to->set;
+  *set = to->set;
   to->set.data = NULL;
   mrb_free(mrb, data);
+  if (identity) kset_to_rset(set)->flags |= MRB_SET_COMPARE_BY_IDENTITY;
+  else kset_to_rset(set)->flags &= ~MRB_SET_COMPARE_BY_IDENTITY;
   mrb_gc_arena_restore(mrb, ai);
 }
 
-/* The operations that hash or compare; every kset_t is one inside a Set */
+/* Whether the element at k is the same as key. Sets *moved where the comparison
+   put another element there; one that is only deleted is not the same. */
+static inline mrb_bool
+kset_equal_at(mrb_state *mrb, kset_t *set, kset_iter_t k, mrb_value key, mrb_bool *moved)
+{
+  mrb_value elem = kset_key(set, k);
+  mrb_bool eq;
+
+  if (kset_identity_p(set)) return mrb_obj_eq(mrb, elem, key);
+  if (kset_equal_builtin(mrb, elem, key, &eq)) return eq;
+
+  void *data = set->data;
+  uint32_t n_buckets = set->n_buckets;
+  eq = kset_call_eql(mrb, elem, key);
+  KSET_CHECK_MODIFIED(mrb, set, data, n_buckets);
+  if (kset_is_end(set, k)) {
+    *moved = TRUE;
+    return FALSE;
+  }
+  if (!kset_exist(set, k)) return FALSE;
+  *moved = !mrb_obj_eq(mrb, kset_key(set, k), elem);
+  return eq && !*moved;
+}
+
+/* kset_find() without starting again: returns FALSE where it has to */
+static inline mrb_bool
+kset_search(mrb_state *mrb, kset_t *set, mrb_value key, kset_iter_t *kp, uint32_t *bucket)
+{
+  mrb_bool moved = FALSE;
+
+  if (kset_small_p(set)) {
+    kset_iter_t k;
+    for (k = 0; k < set->size; k++) {
+      if (kset_equal_at(mrb, set, k, key, &moved)) break;
+      if (moved) return FALSE;
+    }
+    *kp = k;
+    return TRUE;
+  }
+
+  uint32_t i, step = 0, v;
+  if (kset_identity_p(set)) {
+    i = kset_hash_identity(key);
+  }
+  else {
+    void *data = set->data;
+    uint32_t n_buckets = set->n_buckets;
+    i = kset_hash_value(mrb, key);
+    KSET_CHECK_MODIFIED(mrb, set, data, n_buckets);
+  }
+  uint32_t mask = set->n_buckets - 1;
+  i &= mask;
+  while ((v = kset_index_get(set, i)) != 0) {
+    if (kset_exist(set, v-1)) {
+      if (kset_equal_at(mrb, set, v-1, key, &moved)) {
+        *kp = v-1;
+        return TRUE;
+      }
+      if (moved) return FALSE;
+    }
+    i = (i + ++step) & mask;
+  }
+  *kp = kset_end(set);
+  *bucket = i;
+  return TRUE;
+}
+
+/* Look for key. Returns its position, or kset_end() where it is not in the set;
+   *bucket is then the empty index entry the search stopped at.
+
+   A comparison can delete elements, the one it is made with too. Where others
+   have moved to its place by that, the search starts again. It does so for a
+   smaller set each time, and so comes to an end; a set that did not get smaller
+   had its elements replaced, which is refused as a new table is. */
+static kset_iter_t
+kset_find(mrb_state *mrb, kset_t *set, mrb_value key, uint32_t *bucket)
+{
+  for (;;) {
+    uint32_t size = set->size;
+    kset_iter_t k;
+    if (kset_search(mrb, set, key, &k, bucket)) return k;
+    if (set->size >= size) {
+      mrb_raise(mrb, E_RUNTIME_ERROR, "hash table modified during callback");
+    }
+  }
+}
+
 static kset_iter_t
 kset_get(mrb_state *mrb, kset_t *set, mrb_value key)
 {
-  if (kset_identity_p(set)) return kh_get(set_id, mrb, set, key);
-  return kh_get(set_val, mrb, set, key);
+  uint32_t bucket;
+  return kset_find(mrb, set, key, &bucket);
 }
 
+/* Add key behind the others unless it is there; *ret tells if it was added */
 static kset_iter_t
 kset_put2(mrb_state *mrb, kset_t *set, mrb_value key, int *ret)
 {
-  if (kset_identity_p(set)) return kh_put2(set_id, mrb, set, key, ret);
-  return kh_put2(set_val, mrb, set, key, ret);
+  for (;;) {
+    uint32_t bucket = 0;
+    kset_iter_t k = kset_find(mrb, set, key, &bucket);
+    if (!kset_is_end(set, k)) {
+      if (ret) *ret = 0;
+      return k;
+    }
+    if (k < (kset_small_p(set) ? KSET_SMALL_LIMIT : kset_capa(set->n_buckets))) {
+      kset_key(set, k) = key;
+      if (!kset_small_p(set)) {
+        kset_index_set(set, bucket, k+1);
+        kset_used(set) = k+1;
+      }
+      set->size++;
+      if (ret) *ret = 1;
+      return k;
+    }
+    /* No room. Elements added and deleted in turn use up the keys, however few
+       there are at a time: where enough are deleted, a table of the same size
+       will do. */
+    uint32_t n = set->n_buckets;
+    kset_rebuild(mrb, set, k - set->size >= n/4 && n > 0 ? k : k+1, kset_identity_p(set));
+  }
 }
 
+/* Delete the element at k, which there is one at */
 static void
-kset_resize(mrb_state *mrb, kset_t *set, khint_t size)
+kset_del(kset_t *set, kset_iter_t k)
 {
-  if (kset_identity_p(set)) kh_resize(set_id, mrb, set, size);
-  else kh_resize(set_val, mrb, set, size);
+  mrb_value *keys = kset_keys(set);
+  set->size--;
+  if (kset_small_p(set)) {
+    for (; k < set->size; k++) keys[k] = keys[k+1];
+  }
+  else {
+    keys[k] = mrb_undef_value();
+  }
 }
 
 /* Make a set compare by identity, or by #eql? again. The table is a new one
    where it has elements, so that an operation whose callback comes here
-   finds it modified (see KHASH_CHECK_MODIFIED). */
+   finds it modified (see KSET_CHECK_MODIFIED). */
 static void
 kset_compare_as(mrb_state *mrb, kset_t *set, mrb_bool identity)
 {
   if (identity == kset_identity_p(set)) return;
   if (!kset_is_uninitialized(set) && (set->n_buckets > 0 || set->size > 0)) {
-    if (!identity) {
-      kh_resize(set_val, mrb, set, set->n_buckets);
-    }
-    else if (set->n_buckets > 0) {
-      kh_resize(set_id, mrb, set, set->n_buckets);
-    }
-    else {
-      /* a small table is searched in order: a copy will do */
-      kset_t copy = { NULL, 0, 0 };
-      kh_replace(set_val, mrb, &copy, set);
-      kset_destroy_data(mrb, set);
-      *set = copy;
-    }
+    kset_rebuild(mrb, set, kset_small_p(set) ? set->size : kset_capa(set->n_buckets), identity);
   }
-  if (identity) kset_to_rset(set)->flags |= MRB_SET_COMPARE_BY_IDENTITY;
+  else if (identity) kset_to_rset(set)->flags |= MRB_SET_COMPARE_BY_IDENTITY;
   else kset_to_rset(set)->flags &= ~MRB_SET_COMPARE_BY_IDENTITY;
 }
 
@@ -228,7 +444,7 @@ set_new(mrb_state *mrb, struct RClass *c)
 {
   mrb_value obj = mrb_obj_new(mrb, c, 0, NULL);
   kset_t *set = set_get_kset(mrb, obj);
-  if (kset_is_uninitialized(set)) kset_init_data(mrb, set, KSET_INITIAL_SIZE);
+  if (kset_is_uninitialized(set)) kset_init_data(mrb, set, 0);
   return obj;
 }
 
@@ -247,7 +463,8 @@ set_new_like(mrb_state *mrb, mrb_value self)
 static void
 kset_copy_merge(mrb_state *mrb, kset_t *dst, kset_t *src)
 {
-  if (!kset_is_empty(src)) {
+  /* going through a set while adding to it might not end: a NaN is not found */
+  if (dst != src && !kset_is_empty(src)) {
     struct RBasic *dst_obj = kset_to_rset(dst);
     int ai = mrb_gc_arena_save(mrb);
     KSET_FOREACH(src, k) {
@@ -309,7 +526,7 @@ mrb_set_memsize(mrb_value set)
   struct RSet *s = mrb_set_ptr(set);
   kset_t *kset = &s->set;
   if (kset->data && kset->n_buckets > 0) {
-    size += kh__htable_size_set_val(kset->n_buckets);
+    size += kset_data_size(kset->n_buckets);
   }
   return size;
 }
@@ -337,7 +554,7 @@ set_init(mrb_state *mrb, mrb_value self)
   if (!kset_is_uninitialized(set)) {
     mrb_raise(mrb, E_RUNTIME_ERROR, "already initialized set");
   }
-  kset_init_data(mrb, set, KSET_INITIAL_SIZE);
+  kset_init_data(mrb, set, 0);
   return self;
 }
 
@@ -364,16 +581,7 @@ set_init_copy(mrb_state *mrb, mrb_value self)
 
   kset_t *self_set = set_get_kset(mrb, self);
   mrb_bool identity = kset_identity_p(orig_set);
-  /* Free existing data if already initialized (for replace semantics) */
-  if (!kset_is_uninitialized(self_set)) {
-    kset_destroy_data(mrb, self_set);
-  }
-  kset_init_data(mrb, self_set, kset_size(orig_set));
-  /* kh_replace() frees the table to copy an empty one, and a Set with no
-     table is an uninitialized one: the copy keeps the table it was given */
-  if (!kset_is_empty(orig_set)) {
-    kh_replace(set_val, mrb, self_set, orig_set);
-  }
+  if (self_set != orig_set) kset_replace(mrb, self_set, orig_set);
   /* the table is hashed the way of the original */
   if (identity) mrb_basic_ptr(self)->flags |= MRB_SET_COMPARE_BY_IDENTITY;
   else mrb_basic_ptr(self)->flags &= ~MRB_SET_COMPARE_BY_IDENTITY;
@@ -422,7 +630,7 @@ set_clear(mrb_state *mrb, mrb_value self)
 {
   kset_t *set = set_get_kset_mut(mrb, self);
   if (!kset_is_empty(set)) {
-    kset_clear(mrb, set);
+    kset_clear(set);
   }
   return self;
 }
@@ -530,7 +738,7 @@ set_delete(mrb_state *mrb, mrb_value self)
 
   kset_iter_t k = kset_get(mrb, set, obj);
   if (!kset_is_end(set, k)) {
-    kset_del(mrb, set, k);
+    kset_del(set, k);
   }
   return self;
 }
@@ -553,7 +761,7 @@ set_delete_p(mrb_state *mrb, mrb_value self)
   if (!kset_is_end(set, k)) {
     /* only a set that holds obj changes, and only then does a frozen one refuse */
     mrb_check_frozen_value(mrb, self);
-    kset_del(mrb, set, k);
+    kset_del(set, k);
     return self;
   }
   else {
@@ -606,7 +814,7 @@ set_core_subtract(mrb_state *mrb, mrb_value self)
 
   if (mrb_obj_equal(mrb, self, other)) {
     /* the loop below would delete from the table it walks */
-    kset_clear(mrb, self_set);
+    kset_clear(self_set);
     return mrb_true_value();
   }
 
@@ -615,7 +823,7 @@ set_core_subtract(mrb_state *mrb, mrb_value self)
     mrb_value key = kset_key(other_set, k);
     kset_iter_t self_k = kset_get(mrb, self_set, key);
     if (!kset_is_end(self_set, self_k)) {
-      kset_del(mrb, self_set, self_k);
+      kset_del(self_set, self_k);
     }
   }
 
@@ -640,7 +848,7 @@ set_core_union(mrb_state *mrb, mrb_value self)
   kset_t *result_set = set_get_kset(mrb, result);
   if (kset_is_uninitialized(result_set)) {
     /* If self is empty, initialize the set */
-    kset_init_data(mrb, result_set, KSET_INITIAL_SIZE);
+    kset_init_data(mrb, result_set, 0);
   }
 
   /* Add all elements from other set */
@@ -680,7 +888,7 @@ set_core_difference(mrb_state *mrb, mrb_value self)
       mrb_value key = kset_key(other_set, k);
       kset_iter_t result_k = kset_get(mrb, result_set, key);
       if (!kset_is_end(result_set, result_k)) {
-        kset_del(mrb, result_set, result_k);
+        kset_del(result_set, result_k);
       }
     }
   }
@@ -712,16 +920,20 @@ set_core_intersection(mrb_state *mrb, mrb_value self)
   kset_t *other_set = set_get_kset(mrb, other);
   if (kset_is_uninitialized(other_set)) return result;
 
+  /* Go through the smaller set, whose order the result has, as in CRuby */
+  kset_t *from = other_set, *in = self_set;
+  if (kset_size(self_set) < kset_size(other_set)) {
+    from = self_set;
+    in = other_set;
+  }
+
   /* The lookup can run #hash and #eql?, which may drop the key from the set
      it was read from; the arena holds it until it is in the result. */
   int ai = mrb_gc_arena_save(mrb);
-  KSET_FOREACH(other_set, k) {
-    mrb_value key = kset_key(other_set, k);
+  KSET_FOREACH(from, k) {
+    mrb_value key = kset_key(from, k);
     mrb_gc_protect(mrb, key);
-    kset_iter_t self_k = kset_get(mrb, self_set, key);
-
-    /* If key exists in self, add it to result */
-    if (!kset_is_end(self_set, self_k)) {
+    if (!kset_is_end(in, kset_get(mrb, in, key))) {
       kset_put(mrb, result_set, key);
       mrb_field_write_barrier_value(mrb, kset_to_rset(result_set), key);
     }
@@ -766,7 +978,7 @@ set_core_xor(mrb_state *mrb, mrb_value self)
     return result;
   }
   if (kset_is_empty(other_set)) {
-    kh_replace(set_val, mrb, result_set, self_set);
+    kset_replace(mrb, result_set, self_set);
     /* a subclass's initialize can run GC and leave the result old */
     mrb_write_barrier(mrb, mrb_basic_ptr(result));
     return result;
@@ -891,7 +1103,7 @@ set_hash_m(mrb_state *mrb, mrb_value self)
     int ai = mrb_gc_arena_save(mrb);
     KSET_FOREACH(set, k) {
       /* Get element's hash code */
-      khint_t elem_hash = (khint_t)mrb_obj_hash_code(mrb, kset_key(set, k));
+      uint32_t elem_hash = (uint32_t)mrb_obj_hash_code(mrb, kset_key(set, k));
 
       /* XOR is commutative, so order doesn't matter */
       hash ^= elem_hash * GOLDEN_RATIO_PRIME;
@@ -1311,7 +1523,11 @@ set_reset(mrb_state *mrb, mrb_value self)
 {
   kset_t *set = set_get_kset_mut(mrb, self);
   if (!kset_is_empty(set)) {
-    kset_resize(mrb, set, kset_size(set));
+    /* a table with an index even for a few elements, as making one has the
+       #hash of each called */
+    uint32_t size = kset_size(set);
+    if (size <= KSET_SMALL_LIMIT) size = KSET_SMALL_LIMIT + 1;
+    kset_rebuild(mrb, set, size, kset_identity_p(set));
   }
 
   return self;
@@ -1437,7 +1653,7 @@ set_do_flatten(mrb_state *mrb, kset_t *target, mrb_value source)
     kset_t *set = set_get_kset(mrb, source);
     if (kset_is_uninitialized(set) || kset_is_end(set, k)) {
       if (RARRAY_LEN(stack) == 0) break;
-      kset_del(mrb, active_set, kset_get(mrb, active_set, source));
+      kset_del(active_set, kset_get(mrb, active_set, source));
       k = (kset_iter_t)mrb_integer(mrb_ary_pop(mrb, stack));
       source = mrb_ary_pop(mrb, stack);
       continue;
@@ -1560,7 +1776,7 @@ set_delete_all(mrb_state *mrb, mrb_value self)
   for (mrb_int i = 0; i < argc; i++) {
     kset_iter_t k = kset_get(mrb, ks, argv[i]);
     if (!kset_is_end(ks, k)) {
-      kset_del(mrb, ks, k);
+      kset_del(ks, k);
     }
     mrb_gc_arena_restore(mrb, ai);
   }
