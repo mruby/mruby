@@ -237,8 +237,9 @@ assert('Module#attr_writer with a String, while the symbol table fills up') do
       names = c.__send__(:attr_writer, name)
       o = c.new
       o.__send__(name + "=", i)
+      c.__send__(:attr_reader, name)
       bad << name unless names.map { |n| n.to_s } == [name + "="] &&
-                         o.instance_variables.map { |n| n.to_s } == ["@" + name]
+                         o.__send__(name) == i
     end
   end
   assert_equal [], bad
