@@ -168,6 +168,21 @@ assert('Array#sample') do
     end
   end
 
+  # few, many and all of the elements
+  ary = (0...100).to_a
+  [3, 9, 10, 50, 99, 100, 200].each do |n|
+    picks = {}
+    ary.sample(n).each { |x| picks[x] = true if ary.include?(x) }
+    assert_equal([n, 100].min, picks.size)
+  end
+  assert_equal((0...100).to_a, ary)
+  assert_not_equal(ary, ary.sample(100))
+
+  # each pick can be any element
+  picks = {}
+  500.times { picks[[1, 2, 3].sample(2)] = true }
+  assert_equal([[1, 2], [1, 3], [2, 1], [2, 3], [3, 1], [3, 2]], picks.keys.sort)
+
   assert_nil([].sample)
   assert_equal([], [].sample(1))
   assert_equal([], [2, 1].sample(0))

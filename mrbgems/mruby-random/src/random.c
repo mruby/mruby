@@ -685,6 +685,21 @@ mrb_ary_sample(mrb_state *mrb, mrb_value ary)
   else {
     if (n < 0) mrb_raise(mrb, E_ARGUMENT_ERROR, "negative sample number");
     if (n > len) n = len;
+    mrb_value result = mrb_ary_new_capa(mrb, n);
+    if (n > 1 && n >= len / n) {
+      /* Below, an index is compared with all that were picked before it, n * n
+         / 2 in total. Here that is more work than to copy the elements and to
+         take each pick out of the copy. */
+      mrb_value *rest = (mrb_value*)mrb_malloc(mrb, sizeof(mrb_value) * len);
+      memcpy(rest, RARRAY_PTR(ary), sizeof(mrb_value) * len);
+      for (mrb_int i = 0; i < n; i++) {
+        mrb_int j = i + rand_i(random, len - i);
+        mrb_ary_push(mrb, result, rest[j]);
+        rest[j] = rest[i];
+      }
+      mrb_free(mrb, rest);
+      return result;
+    }
     /* collect unique indices without allocating Ruby Integers */
     mrb_int *idx = (mrb_int*)mrb_alloca(mrb, sizeof(mrb_int) * (n > 0 ? n : 1));
     for (mrb_int i = 0; i < n; i++) {
@@ -699,7 +714,6 @@ mrb_ary_sample(mrb_state *mrb, mrb_value ary)
       }
       idx[i] = v;
     }
-    mrb_value result = mrb_ary_new_capa(mrb, n);
     for (mrb_int i = 0; i < n; i++) {
       mrb_ary_push(mrb, result, RARRAY_PTR(ary)[idx[i]]);
     }
