@@ -43,6 +43,52 @@ assert('Range#===', '15.2.14.4.2') do
   end
 end
 
+assert('Range#=== asks the value about the end') do
+  # begin <= value, then value <= end, so the end need not know the value
+  value = Class.new do
+    include Comparable
+    attr_reader :n
+    def initialize(n) = @n = n
+    def <=>(other) = other.is_a?(self.class) ? n <=> other.n : -1
+  end
+  last = Object.new
+  def last.<=>(other) = nil
+
+  assert_true (value.new(1)..last) === value.new(2)
+  assert_true (value.new(1)...last) === value.new(2)
+  assert_false (value.new(1)..last) === value.new(0)
+  assert_true (value.new(1)..value.new(3)) === value.new(3)
+  assert_false (value.new(1)...value.new(3)) === value.new(3)
+  assert_false (value.new(1)..value.new(3)) === value.new(4)
+  assert_true (nil..value.new(3)) === value.new(3)
+  assert_false (nil...value.new(3)) === value.new(3)
+end
+
+assert('Range#=== with an end that answers more than 1') do
+  # only the sign of what <=> answers counts
+  limit = Class.new(Numeric) do
+    def <=>(other) = 3 - other
+    def coerce(other) = [other, 3]
+  end
+
+  assert_equal [true, true, true, false], [1, 2, 3, 5].map {|n| (nil..limit.new) === n }
+  assert_equal [true, true, false, false], [1, 2, 3, 5].map {|n| (nil...limit.new) === n }
+  assert_equal [-1, -1, 0, 1], [1, 2, 3, 9].map {|n| n <=> limit.new }
+
+  # the greatest mrb_int of 32 and of 64 bits, too wide to be kept in the
+  # value itself; the second overflows where mrb_int has 32 bits and there is
+  # no mruby-bigint
+  wide = [0x7fffffff]
+  begin
+    wide << (wide[0] * 0x10000 + 0xffff) * 0x10000 + 0xffff
+  rescue RangeError
+  end
+  wide.each do |n|
+    far = Class.new(Numeric) { define_method(:<=>) {|other| n } }
+    assert_true (nil..far.new) === 1
+  end
+end
+
 assert('Range#=== with a NaN') do
   # A NaN stands in no order with either end, so it falls in no range at all.
   # `Range` tests the comparison for the answers that hold and takes anything
@@ -60,6 +106,15 @@ assert('Range#begin', '15.2.14.4.3') do
   assert_equal 1, (1..10).begin
   assert_equal 1, (1..).begin
   assert_nil (..1).begin
+end
+
+assert('Range#each of values without succ') do
+  assert_raise_with_message(TypeError, "can't iterate from Object") do
+    o = Object.new
+    def o.<=>(other) = 0
+    (o..o).each {}
+  end
+  assert_raise_with_message(TypeError, "can't iterate from NilClass") { (nil..2).each {} }
 end
 
 assert('Range#each', '15.2.14.4.4') do

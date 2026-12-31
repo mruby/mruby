@@ -56,18 +56,9 @@ r_le(mrb_state *mrb, mrb_value a, mrb_value b)
 }
 
 static mrb_bool
-r_gt(mrb_state *mrb, mrb_value a, mrb_value b)
+r_lt(mrb_state *mrb, mrb_value a, mrb_value b)
 {
-  return mrb_cmp(mrb, a, b) == 1;
-}
-
-static mrb_bool
-r_ge(mrb_state *mrb, mrb_value a, mrb_value b)
-{
-  mrb_int n = mrb_cmp(mrb, a, b);
-
-  if (n == 0 || n == 1) return TRUE;
-  return FALSE;
+  return mrb_cmp(mrb, a, b) == -1;
 }
 
 static void
@@ -226,8 +217,8 @@ range_include(mrb_state *mrb, mrb_value range)
     if (mrb_nil_p(end)) {
       return mrb_true_value();
     }
-    if (RANGE_EXCL(r) ? r_gt(mrb, end, val)    /* end >  val */
-                      : r_ge(mrb, end, val)) { /* end >= val */
+    if (RANGE_EXCL(r) ? r_lt(mrb, val, end)    /* val <  end */
+                      : r_le(mrb, val, end)) { /* val <= end */
       return mrb_true_value();
     }
   }
@@ -235,8 +226,8 @@ range_include(mrb_state *mrb, mrb_value range)
     if (mrb_nil_p(end)) {
       return mrb_true_value();
     }
-    if (RANGE_EXCL(r) ? r_gt(mrb, end, val)    /* end >  val */
-                      : r_ge(mrb, end, val)) { /* end >= val */
+    if (RANGE_EXCL(r) ? r_lt(mrb, val, end)    /* val <  end */
+                      : r_le(mrb, val, end)) { /* val <= end */
       return mrb_true_value();
     }
   }

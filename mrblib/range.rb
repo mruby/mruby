@@ -69,7 +69,7 @@ class Range
       end
     end
 
-    raise TypeError, "can't iterate" unless val.respond_to? :succ
+    raise TypeError, "can't iterate from #{val.class}" unless val.respond_to? :succ
 
     return self if (val <=> last) > 0
 
