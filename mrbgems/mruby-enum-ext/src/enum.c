@@ -1,6 +1,8 @@
 #include <mruby.h>
 #include <mruby/array.h>
+#include <mruby/class.h>
 #include <mruby/error.h>
+#include <mruby/internal.h>
 #include <mruby/numeric.h>
 #include <math.h>
 
@@ -144,6 +146,24 @@ ary_sum_value(mrb_state *mrb, mrb_value self)
   return v;
 }
 
+/* internal method: whether #each is the one of Hash, as this method is */
+static mrb_value
+hash_core_each_p(mrb_state *mrb, mrb_value self)
+{
+  struct RClass *c = mrb_class(mrb, self);
+  mrb_method_search_vm(mrb, &c, MRB_SYM(each));
+  return mrb_bool_value(c == mrb->c->ci->u.target_class);
+}
+
+/* internal method: the first pair, without a copy of all */
+static mrb_value
+hash_first(mrb_state *mrb, mrb_value self)
+{
+  mrb_value key, val;
+  if (!mrb_hash_first(mrb, self, &key, &val)) return mrb_nil_value();
+  return mrb_assoc_new(mrb, key, val);
+}
+
 void
 mrb_mruby_enum_ext_gem_init(mrb_state *mrb)
 {
@@ -151,6 +171,8 @@ mrb_mruby_enum_ext_gem_init(mrb_state *mrb)
   mrb_define_method_id(mrb, mrb->array_class, MRB_SYM(__sum_value), ary_sum_value, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, mrb->array_class, MRB_SYM(__minmax), ary_minmax, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, mrb->array_class, MRB_SYM(__count), ary_count, MRB_ARGS_REQ(1));
+  mrb_define_method_id(mrb, mrb->hash_class, MRB_SYM_Q(__core_each), hash_core_each_p, MRB_ARGS_NONE());
+  mrb_define_method_id(mrb, mrb->hash_class, MRB_SYM(__first), hash_first, MRB_ARGS_NONE());
 }
 
 void

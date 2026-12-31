@@ -1135,3 +1135,19 @@ class Array
     self.replace(self.sort_by(&block))
   end
 end
+
+class Hash
+  # call-seq:
+  #    hsh.first       -> [key, value] or nil
+  #    hsh.first(n)    -> an_array
+  #
+  # Returns the first pair, or an array of the first `n` pairs.
+  #
+  #    {a: 1, b: 2}.first     #=> [:a, 1]
+  #    {a: 1, b: 2}.first(1)  #=> [[:a, 1]]
+  #    {}.first               #=> nil
+  def first(*args)
+    # #each copies the keys and the values, which is a lot to do for one pair
+    args.empty? && __core_each? ? __first : super
+  end
+end
