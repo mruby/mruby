@@ -8,6 +8,7 @@
 #include <mruby.h>
 #include <mruby/array.h>
 #include <mruby/data.h>
+#include <mruby/error.h>
 #include <mruby/gc.h>
 #include <mruby/variable.h>
 
@@ -425,6 +426,77 @@ gc_with_arena_room(mrb_state *mrb, mrb_value self)
   return mrb_nil_value();
 }
 
+#if MRB_SYMBOL_MAX > 0
+/* Intern `n` names that nothing holds. */
+static void
+gc_make_symbols(mrb_state *mrb, mrb_sym n)
+{
+  char name[] = "__two_states_0000000";
+
+  for (mrb_sym k = 0; k < n; k++) {
+    for (mrb_sym d = 0, v = k; d < 7; d++, v /= 64) name[19 - d] = (char)('0' + v % 64);
+    mrb_intern_cstr(mrb, name);
+  }
+}
+
+static mrb_value
+gc_pass_symbol_limit(mrb_state *mrb, void *p)
+{
+  (void)p;
+  gc_make_symbols(mrb, MRB_SYMBOL_MAX + 100);
+  return mrb_true_value();
+}
+
+/* Take the state `p` past its symbol limit. This runs in the symbol GC of
+   another state. */
+static void
+gc_other_state_dfree(mrb_state *mrb, void *p)
+{
+  mrb_bool failed;
+
+  (void)mrb;
+  mrb_protect_error((mrb_state*)p, gc_pass_symbol_limit, NULL, &failed);
+  ((mrb_state*)p)->ud = failed ? NULL : p;
+}
+
+static const struct mrb_data_type gc_other_state_type = {
+  "gc_other_state", gc_other_state_dfree
+};
+#endif
+
+/* Run the symbol GC of one state in the middle of that of another one, as two
+   threads with a state each can. Returns 0, or the number of the step that
+   failed. */
+static mrb_value
+gc_symbols_of_two_states(mrb_state *mrb, mrb_value self)
+{
+  mrb_int code = 0;
+#if MRB_SYMBOL_MAX > 0
+  mrb_state *a = mrb_open_core(), *b = mrb_open_core();
+  mrb_value obj;
+  mrb_sym room;
+  int ai;
+
+  if (MRB_OPEN_FAILURE(a) || MRB_OPEN_FAILURE(b)) { code = -1; goto out; }
+  ai = mrb_gc_arena_save(a);
+  obj = mrb_obj_value(mrb_data_object_alloc(a, a->object_class, b, &gc_other_state_type));
+  mrb_gc_register(a, obj);
+  mrb_gc_arena_restore(a, ai);
+  room = MRB_SYMBOL_MAX - a->dynamic_sym_count;
+  gc_make_symbols(a, room);
+  mrb_gc_unregister(a, obj);
+  b->ud = a;
+  gc_make_symbols(a, room + 1);      /* the last one starts the symbol GC */
+  if (b->ud == a) code = 1;          /* the object was not swept */
+  else if (b->ud == NULL) code = 2;  /* `b` found no room for its symbols */
+out:
+  if (a) mrb_close(a);
+  if (b) mrb_close(b);
+#endif
+  (void)self;
+  return mrb_int_value(mrb, code);
+}
+
 void
 mrb_init_test_gc(mrb_state *mrb)
 {
@@ -437,5 +509,6 @@ mrb_init_test_gc(mrb_state *mrb)
   mrb_define_method(mrb, o, "__gc_ext_alloc_make", gc_ext_alloc_make, MRB_ARGS_REQ(1));
   mrb_define_method(mrb, o, "__gc_emergency_in_sweep", gc_emergency_in_sweep, MRB_ARGS_REQ(1));
   mrb_define_method(mrb, o, "__gc_with_arena_room", gc_with_arena_room, MRB_ARGS_REQ(1)|MRB_ARGS_BLOCK());
+  mrb_define_method(mrb, o, "__gc_symbols_of_two_states", gc_symbols_of_two_states, MRB_ARGS_NONE());
   mrb_define_method(mrb, o, "__gc_adjust_memory_usage_c_invariants", gc_adjust_memory_usage_c_invariants, MRB_ARGS_NONE());
 }

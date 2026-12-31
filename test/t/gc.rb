@@ -75,6 +75,10 @@ assert('an allocation that fails during a sweep frees what became garbage since 
   assert_equal 0, __gc_emergency_in_sweep(true)
 end
 
+assert('the symbol GC of a state does not depend on that of another one') do
+  assert_equal 0, __gc_symbols_of_two_states
+end
+
 assert('GC.interval_ratio=') do
   origin = GC.interval_ratio
   begin

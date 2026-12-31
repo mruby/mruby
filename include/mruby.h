@@ -476,6 +476,7 @@ struct mrb_state {
 #endif
 
   mrb_bool bootstrapping;
+  mrb_bool in_symbol_gc;                  /* the symbol GC of this state is running */
 
   /* Set from outside a running mrb_vm_exec() to ask it to stop: from a signal
      handler, or from another thread.  The VM reads it where a program can
