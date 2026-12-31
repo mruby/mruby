@@ -5239,7 +5239,7 @@ top_define_method(mrb_state *mrb, mrb_value self)
   return mrb_symbol_value(mid);
 }
 
-static mrb_value
+mrb_value
 mrb_mod_eqq(mrb_state *mrb, mrb_value mod)
 {
   mrb_value obj = mrb_get_arg1(mrb);

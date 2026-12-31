@@ -102,3 +102,39 @@ assert('an exception passes through a begin with an empty ensure') do
   end
   assert_equal "inner", r
 end
+
+# The last test of the file, as the `===` stays.
+assert('ensure asks no class whether an exception passes it') do
+  def Exception.===(e)
+    e.message == "refused" ? raise("asked") : super
+  end
+
+  seen = []
+  begin
+    begin
+      raise "refused"
+    ensure
+      seen << $!.message
+    end
+  rescue RuntimeError           # this asks
+    seen << "rescued"
+  end rescue seen << $!.message
+  assert_equal ["refused", "asked"], seen
+
+  # a break is no exception, and `$!` stays what it was
+  seen = []
+  begin
+    raise "outer"
+  rescue
+    [1].each do
+      begin
+        break
+      ensure
+        seen << $!.message
+      end
+    end
+    seen << $!.message
+  end
+  assert_equal ["outer", "outer"], seen
+  assert_nil $!
+end
