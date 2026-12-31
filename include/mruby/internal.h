@@ -127,6 +127,9 @@ mrb_noreturn void mrb_exc_raise_with_cause(mrb_state *mrb, mrb_value exc, mrb_va
 mrb_value mrb_get_backtrace(mrb_state *mrb);
 mrb_value mrb_get_packed_backtrace(mrb_state *mrb);
 mrb_value mrb_exc_packed_backtrace(mrb_state *mrb, mrb_value exc);
+void mrb_exc_set_backtrace(mrb_state *mrb, mrb_value exc, mrb_value backtrace);
+mrb_value mrb_packed_backtrace_new(mrb_state *mrb, mrb_int capa);
+void mrb_packed_backtrace_push(mrb_state *mrb, mrb_value bt, mrb_value src, mrb_int i);
 mrb_int mrb_backtrace_len(mrb_value bt);
 mrb_bool mrb_backtrace_location(mrb_state *mrb, mrb_value bt, mrb_int i, const char **file, int32_t *lineno, mrb_sym *mid, mrb_value *str);
 void mrb_exc_mesg_set(mrb_state *mrb, struct RException *exc, mrb_value mesg);

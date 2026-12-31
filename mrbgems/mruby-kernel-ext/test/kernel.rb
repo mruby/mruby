@@ -224,6 +224,65 @@ assert('Exception#backtrace_locations') do
   assert_nil e.backtrace_locations
 end
 
+assert('Exception#set_backtrace with locations') do
+  skip "backtrace isn't available" if caller(0).empty?
+
+  locs = caller_locations(0)
+  strs = locs.map { |l| l.to_s }
+  e = RuntimeError.new("x")
+  assert_same locs, e.set_backtrace(locs)
+  assert_equal strs, e.backtrace
+  assert_equal strs, e.backtrace_locations.map { |l| l.to_s }
+  assert_same e.backtrace, e.backtrace
+  assert_same e.backtrace_locations, e.backtrace_locations
+  assert_not_same locs, e.backtrace_locations
+
+  # raising it keeps them
+  (raise e) rescue nil
+  assert_equal strs, e.backtrace
+
+  # a part of them, in another order
+  e.set_backtrace([locs[-1], locs[0]])
+  assert_equal [strs[-1], strs[0]], e.backtrace
+  assert_equal [strs[-1], strs[0]], e.backtrace_locations.map { |l| l.to_s }
+
+  # as the third argument of raise
+  e = (raise ArgumentError, "x", locs rescue $!)
+  assert_equal ArgumentError, e.class
+  assert_equal strs, e.backtrace
+
+  # in place of one that has been read
+  e = (raise "x" rescue $!)
+  e.backtrace
+  e.backtrace_locations
+  e.set_backtrace(locs)
+  assert_equal strs, e.backtrace
+  assert_equal strs, e.backtrace_locations.map { |l| l.to_s }
+  e.set_backtrace(["a"])
+  assert_equal ["a"], e.backtrace
+  assert_nil e.backtrace_locations
+
+  [[locs[0], "a"], ["a", locs[0]], locs[0], [1], [nil]].each do |bt|
+    assert_raise(TypeError) { e.set_backtrace(bt) }
+  end
+  assert_equal ["a"], e.backtrace
+  e.set_backtrace([])
+  assert_equal [], e.backtrace
+  assert_raise(FrozenError) { RuntimeError.new("x").freeze.set_backtrace(locs) }
+end
+
+assert('Exception#backtrace_locations once the backtrace is cleared') do
+  skip "backtrace isn't available" if caller(0).empty?
+
+  e = (raise "x" rescue $!)
+  e.backtrace_locations
+  e.set_backtrace(nil)
+  assert_nil e.backtrace_locations
+  def e.again; raise self; end
+  e.again rescue nil
+  assert_equal e.backtrace, e.backtrace_locations.map { |l| l.to_s }
+end
+
 assert('Kernel#__method__') do
   c = Class.new do
     def m1; __method__ end

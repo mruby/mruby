@@ -206,7 +206,7 @@ thread_s_caller_location_range(mrb_state *mrb, mrb_value self)
  *
  * Returns the backtrace of the exception as Thread::Backtrace::Location
  * objects; nil before the exception is raised, or once its backtrace has
- * been set with set_backtrace. The array is the same one each time.
+ * been set to strings with set_backtrace. The array is the same one each time.
  */
 static mrb_value
 mrb_exc_backtrace_locations(mrb_state *mrb, mrb_value exc)
@@ -222,6 +222,52 @@ mrb_exc_backtrace_locations(mrb_state *mrb, mrb_value exc)
   locs = locations_new(mrb, bt, 0, mrb_backtrace_len(bt));
   mrb_obj_iv_set_force(mrb, e, MRB_SYM(__backtrace_locations__), locs);
   return locs;
+}
+
+/* The packed backtrace that the location `loc` is an entry of; nil when it
+   is not a location. */
+static mrb_value
+location_backtrace(mrb_state *mrb, mrb_value loc)
+{
+  if (mrb_type(loc) != MRB_TT_OBJECT) return mrb_nil_value();
+  return mrb_obj_iv_get(mrb, mrb_obj_ptr(loc), MRB_SYM(__bt__));
+}
+
+/*
+ * call-seq:
+ *   exc.set_backtrace(array) -> array
+ *   exc.set_backtrace(nil)   -> nil
+ *
+ * Sets the backtrace of the exception to an array of strings, or of
+ * Thread::Backtrace::Location objects; only the latter leaves the exception
+ * with backtrace_locations. nil removes the backtrace.
+ */
+static mrb_value
+mrb_exc_set_backtrace_m(mrb_state *mrb, mrb_value exc)
+{
+  mrb_value backtrace = mrb_get_arg1(mrb);
+  mrb_value bt = backtrace;
+
+  if (mrb_array_p(backtrace) && RARRAY_LEN(backtrace) > 0) {
+    mrb_int len = RARRAY_LEN(backtrace);
+    mrb_int i = 0;
+
+    while (i < len && !mrb_nil_p(location_backtrace(mrb, RARRAY_PTR(backtrace)[i]))) i++;
+    if (i == len) {
+      bt = mrb_packed_backtrace_new(mrb, len);
+      for (i = 0; i < len; i++) {
+        mrb_value loc = RARRAY_PTR(backtrace)[i];
+        mrb_int idx = mrb_integer(mrb_obj_iv_get(mrb, mrb_obj_ptr(loc), MRB_SYM(__idx__)));
+        mrb_packed_backtrace_push(mrb, bt, location_backtrace(mrb, loc), idx);
+      }
+    }
+  }
+  mrb_exc_set_backtrace(mrb, exc, bt);
+  /* the locations made from the old one */
+  if (mrb_obj_iv_defined(mrb, mrb_obj_ptr(exc), MRB_SYM(__backtrace_locations__))) {
+    mrb_obj_iv_set_force(mrb, mrb_obj_ptr(exc), MRB_SYM(__backtrace_locations__), mrb_nil_value());
+  }
+  return backtrace;
 }
 
 static mrb_bool
@@ -669,6 +715,7 @@ static const mrb_mt_entry thread_ext_class_entries[] = {
 
 static const mrb_mt_entry exception_ext_rom_entries[] = {
   MRB_MT_ENTRY(mrb_exc_backtrace_locations, MRB_SYM(backtrace_locations), MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(mrb_exc_set_backtrace_m, MRB_SYM(set_backtrace), MRB_ARGS_REQ(1)),
 };
 
 void
