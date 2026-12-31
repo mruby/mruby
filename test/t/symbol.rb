@@ -224,3 +224,22 @@ assert('Module#attr_accessor with a String, while the symbol table fills up') do
   end
   assert_equal [], bad
 end
+
+assert('Module#attr_writer with a String, while the symbol table fills up') do
+  stress
+  bad = []
+  4.times do |padding|
+    padding.times { |i| "writer-padding-#{i}".to_sym }
+    # the name of the instance variable is to survive the symbol GC as well
+    1500.times do |i|
+      name = "attr_writer_from_a_string_#{padding}_#{i}"
+      c = Class.new
+      names = c.__send__(:attr_writer, name)
+      o = c.new
+      o.__send__(name + "=", i)
+      bad << name unless names.map { |n| n.to_s } == [name + "="] &&
+                         o.instance_variables.map { |n| n.to_s } == ["@" + name]
+    end
+  end
+  assert_equal [], bad
+end

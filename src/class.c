@@ -3910,21 +3910,24 @@ mod_attr_define(mrb_state *mrb, mrb_value mod, mrb_bool reader, mrb_bool writer)
     mrb_sym sym = to_sym(mrb, argv[i]);
     mrb_int at = RARRAY_LEN(names);
     /* A symbol made from a String is held by nothing else yet, and each name
-       that is made from it can start a symbol GC. */
+       that is made from it can start a symbol GC. The same goes for the name
+       of the instance variable, until a proc has it. */
     mrb_ary_push(mrb, names, mrb_symbol_value(sym));
     mrb_value ivar = prepare_ivar_name(mrb, sym);
+    mrb_ary_push(mrb, names, ivar);
     for (int w = 0; w < 2; w++) {
       if (!(w ? writer : reader)) continue;
       mrb_sym mid = w ? prepare_writer_name(mrb, sym) : sym;
+      mrb_ary_set(mrb, names, at++, mrb_symbol_value(mid));
       struct RProc *p = mrb_proc_new_cfunc_with_env(mrb, w ? mrb_attr_writer : mrb_attr_reader, 1, &ivar);
       mrb_proc_set_cfunc_aspec(p, w ? MRB_ARGS_REQ(1) : MRB_ARGS_NONE());
       mrb_method_t m;
       MRB_METHOD_FROM_PROC(m, p);
       MRB_METHOD_SET_VISIBILITY(m, vis);
       mrb_define_method_raw(mrb, c, mid, m);
-      mrb_ary_set(mrb, names, at++, mrb_symbol_value(mid));
       mrb_method_added(mrb, c, mid);
     }
+    mrb_ary_resize(mrb, names, at);
     mrb_gc_arena_restore(mrb, ai);
   }
   return names;
