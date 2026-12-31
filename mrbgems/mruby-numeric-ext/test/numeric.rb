@@ -249,6 +249,57 @@ assert('Integer#digits with Bigint') do
   assert_equal(str_digits.call(n.to_s(16), 16), n.digits(16))
 end
 
+assert('Integer#[] with a length or a range') do
+  n = 0b11010010
+  assert_equal 0b101, n[4, 3]
+  assert_equal 0b101, n[4..6]
+  assert_equal 0b01, n[4...6]
+  assert_equal 0b1101, n[4, 100]
+  assert_equal 0b1101, n[4..]
+  assert_equal [0, 0, 1], [n[4, 0], n[4...4], n[4..4]]
+  assert_equal 0, n[100, 4]
+
+  # a negative length, or an end before the beginning, is no limit
+  assert_equal 0b1101, n[4, -1]
+  assert_equal 0b1101, n[4..2]
+
+  # there are only zeros below position 0
+  assert_equal 0b1000, n[-2, 4]
+  assert_equal 0b1000, n[-2..1]
+  assert_equal 0, n[..0]
+  assert_equal 0, n[...1]
+  assert_equal 0, n[..-1]
+  assert_raise(ArgumentError) { n[..1] }
+
+  m = -6   # ...11111010
+  assert_equal 0b101, m[1, 3]
+  assert_equal 0b101, m[1..3]
+  assert_equal(-3, m[1..])
+  assert_equal 0b11, m[100, 2]
+  bits = 1.size * 8
+  assert_equal 1 << (bits - 3), (-1 << (bits - 3))[0, bits - 2]
+
+  assert_raise(TypeError) { 1[0, nil] }
+  assert_raise(TypeError) { 1["0", 1] }
+  assert_raise(TypeError) { 1["a".."b"] }
+
+  begin
+    1 << bits   # probe: a value past mrb_int needs mruby-bigint
+  rescue RangeError
+    assert_raise(RangeError) { m[1, 100] }
+  else
+    assert_equal((1 << 100) - 3, m[1, 100])
+    big = 0b101 << 100
+    assert_equal 0b101, big[100, 3]
+    assert_equal 0b01, big[100..101]
+    assert_equal big, big[0, 200]
+    assert_equal 0b1011, (-big)[100, 4]
+    assert_equal 0, n[1 << 100, 2]
+    assert_equal 0b1101, n[4, 1 << 100]
+    assert_equal 0b1101, n[4..(1 << 100)]
+  end
+end
+
 assert('Integer.sqrt') do
   assert_equal(4, Integer.sqrt(16))
   assert_equal(10, Integer.sqrt(100))
@@ -325,7 +376,7 @@ assert('Integer#[]') do
   assert_raise(TypeError) { 1["0"] }
   assert_raise(TypeError) { 1[nil] }
   assert_raise(ArgumentError) { 1[] }
-  assert_raise(ArgumentError) { 1[0, 1] }
+  assert_raise(ArgumentError) { 1[0, 1, 2] }
 
   if Object.const_defined?(:Float)
     assert_equal 1, 5[0.9]
