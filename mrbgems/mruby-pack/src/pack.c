@@ -2076,7 +2076,11 @@ mrb_pack_pack(mrb_state *mrb, mrb_value ary)
   if (!mrb_nil_p(buffer)) {
     if (kept < RSTRING_LEN(buffer)) {
       /* in one step, as no byte is to be lost if there is no room */
-      mrb_str_resize(mrb, buffer, kept + ridx);
+      mrb_int len;
+      if (mrb_int_add_overflow(kept, ridx, &len)) {
+        mrb_raise(mrb, E_ARGUMENT_ERROR, "string size too big");
+      }
+      mrb_str_resize(mrb, buffer, len);
       memcpy(RSTRING_PTR(buffer) + kept, RSTRING_PTR(result), (size_t)ridx);
     }
     else {
