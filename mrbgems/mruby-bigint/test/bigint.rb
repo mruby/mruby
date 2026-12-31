@@ -1108,6 +1108,28 @@ assert('Integer#[] with a Bignum holding a small value') do
   end
 end
 
+assert('Integer#[] with a length or a range, and a Bignum holding a small value') do
+  u = ->(i) { BigintTest.unnormalized(i) }
+
+  [0, 1, -1, 210, -210, 1 << 100, -(1 << 100)].each do |i|
+    [-2, 0, 1, 4, 98].each do |pos|
+      [-1, 0, 1, 3, 10].each do |len|
+        assert_equal i[pos, len], i[pos, u.(len)], "#{i}[#{pos}, #{len}]"
+        assert_equal i[pos, len], i[u.(pos), len], "#{i}[#{pos}, #{len}]"
+        assert_equal i[pos..len], i[u.(pos)..u.(len)], "#{i}[#{pos}..#{len}]"
+        assert_equal i[pos...len], i[pos...u.(len)], "#{i}[#{pos}...#{len}]"
+      end
+    end
+  end
+  [0, 1, -1, 210, -210].each do |i|
+    assert_equal i[1, 5], u.(i)[1, 5], i.to_s
+    assert_equal i[-1..5], u.(i)[-1..5], i.to_s
+  end
+  assert_equal 0, u.(0)[nil..nil]
+  assert_equal 0, u.(210)[..u.(0)]
+  assert_raise(ArgumentError) { u.(210)[..u.(1)] }
+end
+
 assert('Integer#[] of a Bignum agrees with a shift') do
   # zero limbs below the lowest set bit make a negative value borrow
   # through them, for limbs of 16 and of 32 bits

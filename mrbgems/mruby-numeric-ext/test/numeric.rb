@@ -279,6 +279,18 @@ assert('Integer#[] with a length or a range') do
   bits = 1.size * 8
   assert_equal 1 << (bits - 3), (-1 << (bits - 3))[0, bits - 2]
 
+  # lengths and positions at both ends of mrb_int
+  half = 1 << (bits - 2)
+  max = half - 1 + half
+  min = -max - 1
+  assert_equal [1, 1, 2], [1[0..max], 1[0, max], 1[-1..max]]
+  assert_equal [0, 0, 0], [0[-1...max], 0[min, 1], 0[min..min]]
+  assert_equal [0, 0], [1[min, 1], 1[min..min]]
+  assert_equal 2, max[-1, 2]
+  assert_raise(ArgumentError) { m[..100] }
+  assert_raise(ArgumentError) { m[..max] }
+  assert_raise(ArgumentError) { m[nil..nil] }
+
   assert_raise(TypeError) { 1[0, nil] }
   assert_raise(TypeError) { 1["0", 1] }
   assert_raise(TypeError) { 1["a".."b"] }
@@ -297,6 +309,11 @@ assert('Integer#[] with a length or a range') do
     assert_equal 0, n[1 << 100, 2]
     assert_equal 0b1101, n[4, 1 << 100]
     assert_equal 0b1101, n[4..(1 << 100)]
+    assert_equal 0, big[..99]
+    assert_equal 0, (-1 << 100)[...100]
+    assert_raise(ArgumentError) { big[..100] }
+    assert_raise(ArgumentError) { (-1 << 100)[..100] }
+    assert_raise(ArgumentError) { m[..(1 << 100)] }
   end
 end
 
