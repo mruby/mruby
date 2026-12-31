@@ -1603,7 +1603,9 @@ flo_round(mrb_state *mrb, mrb_value num)
       /* number * f would be rounded itself: 0.0041 * 10**18 becomes a half,
          and from 2**52 up a double has no half */
       if (ndigits > 14 || ndigits < 0 || fabs(number) * f >= 4503599627370496.0) {
-        number = mrb_float_round_digits(mrb_float(num), (int)ndigits, half);
+        /* the truncated value for negative ndigits, as above */
+        if (ndigits < 0) number = trunc(number);
+        number = mrb_float_round_digits((mrb_float)number, (int)ndigits, half);
       }
       else {
         number = flo_round_half(number, f, half) / f;

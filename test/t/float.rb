@@ -659,6 +659,9 @@ assert('Float#round with half: of a large value') do
   f = 2.5e21
   assert_equal [3e21, 2e21, 2e21], [:up, :down, :even].map {|h| f.round(-21, half: h).to_f }
 
+  # the digits after the point do not count, also past a 32-bit mrb_int
+  assert_equal [2147483670.0, 2147483660.0, 2147483660.0], [:up, :down, :even].map {|h| 2147483665.5.round(-1, half: h).to_f }
+
   # 10**25 is not exact as a Float, and 1.5e25 is above the half
   [:up, :down, :even].each do |h|
     assert_equal 2e25, 1.5e25.round(-25, half: h).to_f
