@@ -517,7 +517,8 @@ struct mrb_state {
   size_t symcapa;
   struct mrb_sym_hash_table *symhash;
   void *sym_pool;
-  mrb_sym dynamic_sym_count;              /* count of dynamic (GC-candidate) symbols */
+  mrb_sym dynamic_sym_count;              /* count of dynamic (GC-candidate) symbols, without those in code */
+  mrb_sym code_sym_count;                 /* names in code made since the last symbol GC */
 #ifndef MRB_USE_ALL_SYMBOLS
   char symbuf[8];                         /* buffer for small symbol names */
 #endif

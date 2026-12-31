@@ -359,7 +359,7 @@ read_irep_record_1(mrb_state *mrb, const uint8_t *bin, const uint8_t *end, size_
 
       if (src + snl + 1 > end) return FALSE;
       if (flags & FLAG_SRC_MALLOC) {
-        syms[i] = mrb_intern(mrb, (char*)src, snl);
+        syms[i] = mrb_intern_code(mrb, (char*)src, snl);
       }
       else {
         syms[i] = mrb_intern_static(mrb, (char*)src, snl);
@@ -838,7 +838,7 @@ read_section_debug(mrb_state *mrb, const uint8_t *start, size_t size, mrb_irep *
       goto debug_exit;
     }
     mrb_sym sym = (flags & FLAG_SRC_MALLOC) ?
-      mrb_intern(mrb, (const char*)bin, (size_t)f_len) :
+      mrb_intern_code(mrb, (const char*)bin, (size_t)f_len) :
       mrb_intern_static(mrb, (const char*)bin, (size_t)f_len);
     mrb_ary_push(mrb, filenames, mrb_symbol_value(sym));
     bin += f_len;
@@ -912,7 +912,7 @@ read_section_lv(mrb_state *mrb, const uint8_t *start, size_t size, mrb_irep *ire
   uint32_t syms_len;
   mrb_value syms;
   mrb_sym (*intern_func)(mrb_state*, const char*, size_t) =
-    (flags & FLAG_SRC_MALLOC)? mrb_intern : mrb_intern_static;
+    (flags & FLAG_SRC_MALLOC)? mrb_intern_code : mrb_intern_static;
 
   bin = start;
   header = (struct rite_section_lv_header const*)bin;

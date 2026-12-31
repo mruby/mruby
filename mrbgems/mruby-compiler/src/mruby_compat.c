@@ -108,7 +108,7 @@ update_context_locals_from_irep(mrb_state *mrb, mrb_ccontext *c, mrc_ccontext *m
     if (name && len > 0) {
       /* a local variable name is no dynamic symbol, and nothing the
          symbol GC walks holds it once the proc that had it is gone */
-      mrb_sym sym = mrb_intern(mrb, name, (size_t)len);
+      mrb_sym sym = mrb_intern_code(mrb, name, (size_t)len);
       mrb_sym_pin(mrb, sym);
       c->syms[count++] = sym;
     }
@@ -180,7 +180,7 @@ parser_init(struct mrb_parser_state *p, mrb_state *mrb, mrb_ccontext *c)
   p->no_return_value = c ? c->no_return_value : FALSE;
   p->upper = c ? c->upper : NULL;
   if (c && c->filename) {
-    p->filename_sym = mrb_intern_cstr(mrb, c->filename);
+    p->filename_sym = mrb_intern_code(mrb, c->filename, strlen(c->filename));
   }
 }
 
@@ -463,7 +463,7 @@ MRB_API void
 mrb_parser_set_filename(struct mrb_parser_state *p, char const *filename)
 {
   if (!p || !filename) return;
-  p->filename_sym = mrb_intern_cstr(p->mrb, filename);
+  p->filename_sym = mrb_intern_code(p->mrb, filename, strlen(filename));
   if (p->cxt) {
     mrb_ccontext_filename(p->mrb, p->cxt, filename);
   }
@@ -754,7 +754,7 @@ mrb_parser_foreach_top_variable(mrb_state *mrb, struct mrb_parser_state *p, mrb_
     mrc_int len = 0;
     const char *name = mrc_sym_name_len(mc, irep->lv[i], &len);
     if (name && len > 0) {
-      mrb_sym sym = mrb_intern(mrb, name, (size_t)len);
+      mrb_sym sym = mrb_intern_code(mrb, name, (size_t)len);
       if (!func(mrb, sym, user)) return;
     }
   }

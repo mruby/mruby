@@ -93,6 +93,7 @@ mrb_presym_max(void)
 #define SYM_FL_DYNAMIC  0x01  /* created at runtime (to_sym, send, etc.) */
 #define SYM_FL_MARK     0x02  /* marked during symbol GC */
 #define SYM_FL_PINNED   0x04  /* dynamic, but never swept (mrb_sym_pin) */
+#define SYM_FL_CODE     0x08  /* dynamic, but a name in code (mrb_intern_code) */
 
 #if MRB_SYMBOL_MAX > 0
 static void mrb_symbol_gc(mrb_state *mrb);
@@ -519,7 +520,7 @@ sym_intern_hash_mode(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
 }
 
 static mrb_sym
-sym_intern(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
+sym_intern(mrb_state *mrb, const char *name, size_t len, mrb_bool lit, mrb_bool code)
 {
   mrb_sym sym;
 
@@ -528,12 +529,12 @@ sym_intern(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
   if (sym > 0) return sym;
 
 #if MRB_SYMBOL_MAX > 0
-  if (!lit && mrb->dynamic_sym_count >= MRB_SYMBOL_MAX) {
+  if (!lit && (code ? mrb->code_sym_count : mrb->dynamic_sym_count) >= MRB_SYMBOL_MAX) {
     mrb_symbol_gc(mrb);
     /* re-check: the symbol might have been reclaimed and re-interned */
     sym = find_symbol(mrb, name, len);
     if (sym > 0) return sym;
-    if (mrb->dynamic_sym_count >= MRB_SYMBOL_MAX) {
+    if (!code && mrb->dynamic_sym_count >= MRB_SYMBOL_MAX) {
       mrb_raise(mrb, E_RUNTIME_ERROR, "symbol table overflow");
     }
   }
@@ -566,7 +567,7 @@ sym_intern(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
 MRB_API mrb_sym
 mrb_intern(mrb_state *mrb, const char *name, size_t len)
 {
-  return sym_intern(mrb, name, len, FALSE);
+  return sym_intern(mrb, name, len, FALSE, FALSE);
 }
 
 /*
@@ -583,7 +584,7 @@ mrb_intern(mrb_state *mrb, const char *name, size_t len)
 MRB_API mrb_sym
 mrb_intern_static(mrb_state *mrb, const char *name, size_t len)
 {
-  return sym_intern(mrb, name, len, TRUE);
+  return sym_intern(mrb, name, len, TRUE, FALSE);
 }
 
 /*
@@ -800,6 +801,31 @@ sym_name_freeable_p(mrb_state *mrb, mrb_sym sym)
 }
 
 /*
+ * Interns a name that a piece of loaded code holds: the symbols of an irep,
+ * the names of its local variables and files. The symbol GC frees it as any
+ * dynamic symbol, but it does not count toward MRB_SYMBOL_MAX, which limits
+ * what a program makes at run time and not how long the program is. These
+ * names start a symbol GC of their own, each time there are MRB_SYMBOL_MAX
+ * new ones, however many of the others there are.
+ */
+mrb_sym
+mrb_intern_code(mrb_state *mrb, const char *name, size_t len)
+{
+  mrb_sym sym = sym_intern(mrb, name, len, FALSE, TRUE);
+#if MRB_SYMBOL_MAX > 0
+  if (sym_name_freeable_p(mrb, sym)) {
+    uint8_t *flags = &mrb->sym_flags[sym - MRB_PRESYM_MAX];
+    if (!(*flags & SYM_FL_CODE)) {
+      if (!(*flags & SYM_FL_PINNED)) mrb->dynamic_sym_count--;
+      *flags |= SYM_FL_CODE;
+      mrb->code_sym_count++;
+    }
+  }
+#endif
+  return sym;
+}
+
+/*
  * Keeps a dynamic symbol out of the symbol GC for good, for a name held
  * where the GC does not look, such as the local variable names a compile
  * context carries over. Such names come from source text and are few. The
@@ -813,7 +839,7 @@ mrb_sym_pin(mrb_state *mrb, mrb_sym sym)
   mrb_sym idx = sym - MRB_PRESYM_MAX;
   if (mrb->sym_flags[idx] & SYM_FL_PINNED) return;
   mrb->sym_flags[idx] |= SYM_FL_PINNED;
-  mrb->dynamic_sym_count--;
+  if (!(mrb->sym_flags[idx] & SYM_FL_CODE)) mrb->dynamic_sym_count--;
 #else
   (void)mrb; (void)sym;
 #endif
@@ -1092,6 +1118,7 @@ mrb_symbol_gc(mrb_state *mrb)
   for (i = 1; i <= mrb->symidx; i++) {
     if ((mrb->sym_flags[i] & SYM_FL_DYNAMIC) &&
         !(mrb->sym_flags[i] & (SYM_FL_MARK|SYM_FL_PINNED))) {
+      if (!(mrb->sym_flags[i] & SYM_FL_CODE)) mrb->dynamic_sym_count--;
       /* Free individually-allocated string */
       mrb_free(mrb, (void*)mrb->symtbl[i]);
       mrb->symtbl[i] = NULL;  /* tombstone */
@@ -1099,7 +1126,7 @@ mrb_symbol_gc(mrb_state *mrb)
       freed++;
     }
   }
-  mrb->dynamic_sym_count -= freed;
+  mrb->code_sym_count = 0;
 
   /* Phase 4: rebuild the hash table without the freed entries. Without
      memory the old table stays: a freed entry is a miss to sym_check, so

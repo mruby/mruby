@@ -418,6 +418,43 @@ assert('symbol GC keeps the names in a backtrace') do
   assert_equal "symbol-gc-backtrace-file.rb:1:in symbol_gc_backtrace_method", e.backtrace[0]
 end
 
+assert('a program can hold more names than MRB_SYMBOL_MAX') do
+  stress
+  # The limit is for the symbols a program makes at run time. The names in the
+  # code do not count, neither while it is loaded nor once it has been, held by
+  # the code or, as the name of a method, by the class.
+  n = 1400   # with three names each
+  c = Class.new
+  c.class_eval((0...n).map { |i|
+    "def method_in_a_long_program_#{i}(arg_in_a_long_program_#{i}) = :value_in_a_long_program_#{i}\n"
+  }.join)
+  GC.start
+  o = c.new
+  assert_equal "value_in_a_long_program_0", o.method_in_a_long_program_0(1).to_s
+  assert_equal "value_in_a_long_program_1399", o.method_in_a_long_program_1399(1).to_s
+
+  made = (0...100).map { |i| "made-by-a-long-program-#{i}".to_sym }
+  assert_equal "made-by-a-long-program-99", made.last.to_s
+end
+
+assert('names in code load while a program holds MRB_SYMBOL_MAX symbols') do
+  stress
+  kept = []
+  begin
+    10000.times { |i| kept << "kept-at-the-limit-#{i}".to_sym }
+    skip 'no symbol limit in this build'
+  rescue RuntimeError
+  end
+
+  # They are not counted, so that they neither run into the limit nor start a
+  # symbol GC for each new one, as one more `to_sym` does.
+  count = GC.stat[:dynamic_symbol_count]
+  names = eval("[" + (0...500).map { |i| ":name_in_code_at_the_limit_#{i}" }.join(",") + "]", nil, "at_the_limit.rb")
+  assert_equal "name_in_code_at_the_limit_499", names.last.to_s
+  assert_equal count, GC.stat[:dynamic_symbol_count]
+  assert_raise(RuntimeError) { "one-more-at-the-limit".to_sym }
+end
+
 assert('eval in a scope whose locals are named after a presym literal') do
   # An anonymous rest parameter is recorded under the local name `*`, which is
   # also one of the compiler's presym literals. Parsing the eval interns the

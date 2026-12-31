@@ -920,6 +920,8 @@ mrb_value mrb_attr_writer(mrb_state *mrb, mrb_value obj);
 mrb_sym mrb_presym_max(void);
 /* keeps a dynamic symbol from the symbol GC for good */
 void mrb_sym_pin(mrb_state *mrb, mrb_sym sym);
+/* interns a name in loaded code, which MRB_SYMBOL_MAX does not limit */
+mrb_sym mrb_intern_code(mrb_state *mrb, const char *name, size_t len);
 
 /* variable */
 mrb_value mrb_vm_special_get(mrb_state*, mrb_sym);
