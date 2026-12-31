@@ -95,6 +95,22 @@ assert('Process.spawn with an environment') do
   assert_raise(TypeError) { Process.spawn({"MRB_SPAWN_TEST" => 1}, "true") }
 end
 
+assert('Process.spawn with unsetenv_others:') do
+  skip SpawnTestUtil.reason if SpawnTestUtil.reason
+  home = ["sh", "-c", 'echo "${HOME-unset} $MRB_SPAWN_TEST"']
+  env = {"MRB_SPAWN_TEST" => "v"}
+  skip "HOME is not set" if SpawnTestUtil.output(*home) == "unset \n"
+  assert_equal "unset \n", SpawnTestUtil.output(*home, unsetenv_others: true)
+  assert_equal "unset v\n", SpawnTestUtil.output(env, *home, unsetenv_others: true)
+  assert_equal "unset v\n", SpawnTestUtil.output(env, home[2], unsetenv_others: true)
+  assert_equal "unset \n", SpawnTestUtil.output({"MRB_SPAWN_TEST" => nil}, *home, unsetenv_others: true)
+  assert_not_equal "unset \n", SpawnTestUtil.output(*home, unsetenv_others: false)
+  assert_not_equal "unset \n", SpawnTestUtil.output(*home, unsetenv_others: nil)
+  assert_true system(env, 'test "${HOME-unset}" = unset', unsetenv_others: true)
+  assert_raise(ArgumentError) { Process.spawn("true", unsetenv_others: 1) }
+  assert_raise(ArgumentError) { Process.spawn("true", "unsetenv_others" => true) }
+end
+
 assert('Process.spawn redirects to an IO and from one') do
   skip SpawnTestUtil.reason if SpawnTestUtil.reason
   r, w = IO.pipe

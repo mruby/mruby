@@ -36,17 +36,19 @@ module Process
   #   other redirections
   # - <code>:close</code>
   #
+  # With <code>unsetenv_others: true</code> the child gets the variables of
+  # _env_ and no others.
+  #
   # Raises SystemCallError when the child cannot be started.
   #
   #   pid = Process.spawn("echo", "hi", out: "/tmp/hi")
   #   Process.wait(pid)
   def self.spawn(*args)
-    env, prog, argv, redirects = __spawn_args(args)
-    __spawn(env, prog, argv, redirects, true)
+    __spawn(*__spawn_args(args), true)
   end
 
   # The arguments of Process.spawn as Process.__spawn takes them:
-  # [env, program, argv, redirections].  The program is also the name
+  # [env, unsetenv_others, program, argv, redirections].  The program is also the name
   # CRuby gives the command in a message: the command line the shell runs,
   # or the program otherwise.
   def self.__spawn_args(args)
@@ -55,7 +57,13 @@ module Process
     env = args.first.is_a?(Hash) ? __spawn_env(args.shift) : nil
     raise ArgumentError, "wrong number of arguments (given 0, expected 1+)" if args.empty?
     prog, argv = __spawn_argv(args)
-    [env, prog, argv, __spawn_redirects(opts)]
+    [env, __spawn_unsetenv_others(opts), prog, argv, __spawn_redirects(opts)]
+  end
+
+  def self.__spawn_unsetenv_others(opts)
+    value = opts && opts[:unsetenv_others]
+    return value if value.nil? || value == true || value == false
+    raise ArgumentError, "expected true or false as unsetenv_others: #{value}"
   end
 
   # [program, argv], with argv nil for a command line the shell runs
@@ -134,6 +142,7 @@ module Process
     return redirects unless opts
     named = []
     opts.each do |key, value|
+      next if key == :unsetenv_others
       fds = key.is_a?(Array) ? key.map { |k| __spawn_fd(k) } : [__spawn_fd(key)]
       if fds.include?(nil)
         raise ArgumentError, "wrong exec option symbol: #{key}" if key.is_a?(Symbol)
@@ -247,8 +256,9 @@ module Kernel
       args = args[0..-2]
       args << opts unless opts.empty?
     end
-    env, prog, argv, redirects = Process.__spawn_args(args)
-    pid = Process.__spawn(env, prog, argv, redirects, exception)
+    spawn_args = Process.__spawn_args(args)
+    prog = spawn_args[2]
+    pid = Process.__spawn(*spawn_args, exception)
     return nil unless pid
     # the status of this child, not one another task leaves in $? meanwhile
     status = Process.waitpid2(pid)[1]

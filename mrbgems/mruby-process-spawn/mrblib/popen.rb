@@ -120,9 +120,9 @@ if Process.respond_to?(:__popen_io)
             child_in, into = __popen_pipe(pipes, named, 0)
             opts[0] = child_in
           end
-          env, prog, argv, redirects = Process.__spawn_args(args + [opts])
+          spawn_args = Process.__spawn_args(args + [opts])
           io = for_fd((out || into).fileno, mode, autoclose: false)
-          pid = Process.__spawn(env, prog, argv, redirects, true)
+          pid = Process.__spawn(*spawn_args, true)
           Process.__popen_io(io, pid, out && into ? into.fileno : -1)
           out.autoclose = false if out
           into.autoclose = false if into

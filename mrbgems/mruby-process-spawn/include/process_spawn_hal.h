@@ -51,10 +51,10 @@ typedef struct mrb_process_spawn_redirect {
  *
  * With argv NULL, `prog` is a command line for the shell; otherwise `prog`
  * is the program, found through PATH, and argv the NULL-terminated
- * argument vector it gets.  The child has this process's environment, with
- * each of the `nenv` names set to its value, or removed where the value is
- * NULL.  The child's descriptors are this process's, apart from the
- * redirections.
+ * argument vector it gets.  The child has this process's environment, or an
+ * empty one with `unsetenv_others`, with each of the `nenv` names set to its
+ * value, or removed where the value is NULL.  The child's descriptors are
+ * this process's, apart from the redirections.
  *
  * @param pid  out: the child, for Process.waitpid
  * @return 0 on success, -1 on error (sets errno, ENOENT for a program that
@@ -62,7 +62,7 @@ typedef struct mrb_process_spawn_redirect {
  */
 int mrb_hal_process_spawn(mrb_state *mrb, const char *prog, char *const argv[],
                           const char *const env_names[], const char *const env_values[],
-                          int nenv,
+                          int nenv, mrb_bool unsetenv_others,
                           const mrb_process_spawn_redirect *redirects, int nredirects,
                           mrb_int *pid);
 
