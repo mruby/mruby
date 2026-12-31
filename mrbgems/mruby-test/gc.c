@@ -434,7 +434,7 @@ gc_make_symbols(mrb_state *mrb, mrb_sym n)
   char name[] = "__two_states_0000000";
 
   for (mrb_sym k = 0; k < n; k++) {
-    for (mrb_sym d = 0, v = k; d < 7; d++, v /= 10) name[19 - d] = (char)('0' + v % 10);
+    for (mrb_sym d = 0, v = k; d < 7; d++, v /= 64) name[19 - d] = (char)('0' + v % 64);
     mrb_intern_cstr(mrb, name);
   }
 }
