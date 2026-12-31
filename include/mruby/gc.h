@@ -84,6 +84,9 @@ typedef struct mrb_gc {
                                       mrb_gc_scheduler_driven); implies auto_step off */
   size_t step_limit;               /* 0=unlimited, >0=absolute step cap */
   size_t malloc_increase;          /* malloc bytes since last GC cycle */
+  size_t malloc_since_major;       /* those before it, since the last major
+                                      GC began or ended */
+  size_t marked_bytes;             /* of strings and arrays marked since then */
   size_t malloc_threshold;         /* 0=disabled, >0=bytes to trigger GC */
   size_t ext_bytes;                /* live external bytes (mrb_gc_adjust_memory_usage) */
   size_t ext_survived;             /* ext_bytes baseline after last full GC */

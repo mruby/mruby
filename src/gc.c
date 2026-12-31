@@ -281,6 +281,7 @@ mrb_static_assert(MRB_GC_RED <= GC_COLOR_MASK);
 static size_t incremental_gc_finish(mrb_state *mrb, mrb_gc *gc);
 static void gc_cycle_reset(mrb_state *mrb, mrb_gc *gc);
 static size_t incremental_gc_run(mrb_state *mrb, mrb_gc *gc);
+static void gc_malloc_step(mrb_state *mrb, mrb_gc *gc, size_t len);
 
 #if MRB_INT_MAX > SIZE_MAX
 # define GC_MALLOC_INCREASE_MAX SIZE_MAX
@@ -298,6 +299,14 @@ gc_malloc_charge(mrb_gc *gc, size_t bytes)
   else {
     gc->malloc_increase += bytes;
   }
+}
+
+/* A collection has answered the pressure of malloc_increase */
+static inline void
+gc_malloc_clear(mrb_gc *gc)
+{
+  gc->malloc_since_major += gc->malloc_increase;
+  gc->malloc_increase = 0;
 }
 
 MRB_API void*
@@ -353,7 +362,7 @@ mrb_realloc_simple(mrb_state *mrb, void *p,  size_t len)
     if (p == NULL &&
         mrb->gc.malloc_threshold > 0 &&
         mrb->gc.malloc_increase >= mrb->gc.malloc_threshold &&
-        !mrb->gc.collecting &&
+        !mrb->gc.collecting && mrb->c && /* there are roots to mark */
         !mrb->gc.disabled && !mrb->gc.iterating && mrb->gc.auto_step) {
       /* Only a fresh allocation (p == NULL) may drive the collector here. A
          realloc (p != NULL) has just freed the caller's old block, but the
@@ -386,8 +395,7 @@ mrb_realloc_simple(mrb_state *mrb, void *p,  size_t len)
          mrb_incremental_gc) so malloc_increase is not cleared for a call
          that would no-op -- the GC task reads malloc_increase as a byte
          pressure signal. */
-      mrb->gc.malloc_increase = 0;
-      mrb_incremental_gc(mrb);
+      gc_malloc_step(mrb, &mrb->gc, len);
     }
   }
 
@@ -1063,6 +1071,19 @@ mrb_obj_alloc(mrb_state *mrb, enum mrb_vtype ttype, struct RClass *cls)
   return mrb_obj_alloc_core(mrb, ttype, cls);
 }
 
+/* A white string or array gets marked, see gc_old_buffers_p() */
+static inline void
+gc_count_buffer(mrb_gc *gc, struct RBasic *obj)
+{
+  if (obj->tt == MRB_TT_STRING) {
+    struct RString *s = (struct RString*)obj;
+    if (!RSTR_NOFREE_P(s) && !RSTR_FSHARED_P(s)) gc->marked_bytes += RSTR_LEN(s);
+  }
+  else if (obj->tt == MRB_TT_ARRAY) {
+    gc->marked_bytes += ARY_LEN((struct RArray*)obj) * sizeof(mrb_value);
+  }
+}
+
 static inline void
 add_gray_list(mrb_gc *gc, struct RBasic *obj)
 {
@@ -1071,6 +1092,7 @@ add_gray_list(mrb_gc *gc, struct RBasic *obj)
     abort();
   }
 #endif
+  gc_count_buffer(gc, obj);
   paint_gray(obj);
   if (gc->gray_stack_top < MRB_GRAY_STACK_SIZE) {
     gc->gray_stack[gc->gray_stack_top++] = obj;
@@ -1392,6 +1414,7 @@ mrb_gc_mark(mrb_state *mrb, struct RBasic *obj)
        recurse to, so this one goes by the gray list */
     if (MRB_FLAG_TEST(obj, MRB_FL_HAS_GIV)) break;
     /* most strings have no children; handle fshared inline */
+    gc_count_buffer(&mrb->gc, obj);
     paint_black(obj);
     mrb_gc_mark(mrb, (struct RBasic*)obj->c);
     if (RSTR_FSHARED_P(obj)) {
@@ -2046,10 +2069,23 @@ clear_all_old(mrb_state *mrb, mrb_gc *gc)
   gc->gray_rescan = NULL;
 }
 
+/* Whether the old generation may hold enough dead buffers for a major cycle.
+   A minor collection makes the buffer in use at the moment old, however soon
+   that is dropped, and one such object for 16 MiB is too few for
+   oldgen_threshold to notice, so their bytes are counted. A large heap takes
+   long to mark, and waits for 64 bytes per object as well. */
+static mrb_bool
+gc_old_buffers_p(const mrb_gc *gc)
+{
+  return gc->malloc_threshold > 0 &&
+         gc->marked_bytes >= gc->malloc_threshold &&
+         gc->marked_bytes / 64 >= gc->live;
+}
+
 static void
 gc_cycle_reset(mrb_state *mrb, mrb_gc *gc)
 {
-  gc->malloc_increase = 0;
+  gc_malloc_clear(gc);
   mrb_assert(gc->live >= gc->live_after_mark);
   {
     mrb_int credit = (mrb_int)((gc->live_after_mark/100) * gc->interval_ratio)
@@ -2057,6 +2093,12 @@ gc_cycle_reset(mrb_state *mrb, mrb_gc *gc)
     if (credit < (mrb_int)GC_STEP_SIZE) credit = (mrb_int)GC_STEP_SIZE;
     gc->gc_debt = -credit;
   }
+
+  if (is_minor_gc(gc) && gc->live <= gc->oldgen_threshold && !gc_old_buffers_p(gc)) {
+    return;                     /* the next cycle is a minor one, too */
+  }
+  gc->malloc_since_major = 0;
+  gc->marked_bytes = 0;
 
   if (is_major_gc(gc)) {
     size_t threshold = gc->live_after_mark/100 * MAJOR_GC_INC_RATIO;
@@ -2071,7 +2113,7 @@ gc_cycle_reset(mrb_state *mrb, mrb_gc *gc)
       mrb_full_gc(mrb);
     }
   }
-  else if (is_minor_gc(gc) && gc->live > gc->oldgen_threshold) {
+  else if (is_minor_gc(gc)) {
     clear_all_old(mrb, gc);
     gc->full = TRUE;
   }
@@ -2133,6 +2175,35 @@ mrb_incremental_gc(mrb_state *mrb)
 #endif
 }
 
+/* Byte pressure crossed malloc_threshold: collect. One step for that would
+   make the number of dead buffers that wait for the end of a cycle depend on
+   the size of the heap: with 200,000 live objects it takes nearly 300 steps,
+   which is more than 4 GiB of buffers. So each threshold crossed since the
+   cycle began doubles the steps to take, and that one ends at the eighth.
+   `len` is the size of the buffer that crossed it: the object the buffer is
+   for has none yet when it is marked. */
+static void
+gc_malloc_step(mrb_state *mrb, mrb_gc *gc, size_t len)
+{
+  size_t steps = 1;
+
+  gc_malloc_clear(gc);
+  gc->marked_bytes += len;
+  if (gc->step_limit == 0) {    /* else the pause is to be a short one */
+    size_t crossed = gc->malloc_since_major / gc->malloc_threshold;
+    steps <<= crossed < 10 ? crossed : 10;
+  }
+#ifdef MRB_GC_PROFILE
+  uint64_t prof_t0 = gc_prof_enter(gc, &gc->prof_sync);
+#endif
+  do {
+    incremental_gc_run(mrb, gc);
+  } while (--steps > 0 && gc->state != MRB_GC_STATE_ROOT);
+#ifdef MRB_GC_PROFILE
+  gc_prof_leave(gc, prof_t0);
+#endif
+}
+
 #ifdef MRB_USE_REDUCTION
 /* Take the GC step an allocation left to the VM, see gc_defer_step().  The
    debt is the one the allocation path counts, so the two never pay for the
@@ -2184,6 +2255,8 @@ mrb_full_gc(mrb_state *mrb)
      just reclaimed still charged, and the next fresh allocation could cross
      the threshold on pressure that no longer exists. */
   gc->malloc_increase = 0;
+  gc->malloc_since_major = 0;
+  gc->marked_bytes = 0;
   gc->ext_survived = gc->ext_bytes;
   {
     mrb_int credit = (mrb_int)((gc->live_after_mark/100) * gc->interval_ratio)

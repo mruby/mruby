@@ -227,6 +227,70 @@ assert('GC.malloc_threshold - byte pressure advances an incremental cycle') do
   end
 end
 
+# The rise in `GC.stat[:live]` over the loops below counts the dead Strings
+# that wait for a collection.  With MRB_GC_STRESS none ever do.
+assert('GC.malloc_threshold - each crossing does more of an incremental cycle') do
+  origin = GC.malloc_threshold
+  origin_mode = GC.generational_mode
+  origin_ratio = GC.step_ratio
+  begin
+    GC.generational_mode = false
+    GC.step_ratio = 1              # 10 objects, so hundreds of steps for a cycle
+    GC.start
+    GC.malloc_threshold = 4096
+    live = GC.stat[:live]
+    200.times { "x" * 4096 }
+    assert_operator GC.stat[:live] - live, :<, 200
+  ensure
+    GC.malloc_threshold = origin
+    GC.step_ratio = origin_ratio
+    GC.generational_mode = origin_mode
+  end
+end
+
+assert('GC.malloc_threshold - frees buffers that became old') do
+  origin = GC.malloc_threshold
+  origin_mode = GC.generational_mode
+  begin
+    GC.generational_mode = true
+    GC.start
+    GC.malloc_threshold = 4096
+    live = GC.stat[:live]
+    size = live * 128              # one is more than 64 bytes for each object
+    s = nil
+    100.times { s = "x" * size }   # `s` is alive in each collection
+    assert_operator GC.stat[:live] - live, :<, 50
+  ensure
+    GC.malloc_threshold = origin
+    GC.generational_mode = origin_mode
+  end
+end
+
+assert('GC.malloc_threshold - buffers that die young start no major cycle') do
+  stress                           # MRB_GC_STRESS collects for each string
+  origin = GC.malloc_threshold
+  origin_mode = GC.generational_mode
+  begin
+    GC.generational_mode = true
+    keep = Array.new(30) { Array.new(1000) { [nil] } }
+    GC.start
+    GC.malloc_threshold = 4 << 20
+    live = GC.stat[:live]
+    peak = 0
+    200.times do                   # 100 MiB
+      32.times { "x" * 16384 }
+      peak = [peak, GC.stat[:live]].max
+    end
+    # A minor GC frees the 256 of a threshold. In a major one those of several
+    # thresholds wait for its end.
+    assert_operator peak - live, :<, 1500
+    assert_equal 30, keep.size
+  ensure
+    GC.malloc_threshold = origin
+    GC.generational_mode = origin_mode
+  end
+end
+
 assert('GC.malloc_threshold - does not mark through stale realloc buffers') do
   origin = GC.malloc_threshold
   begin
