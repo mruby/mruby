@@ -485,6 +485,12 @@ assert("Hash#dig") do
   assert_nil(h.dig(:d))
   assert_nil(h.dig(:d, :e))
   assert_raise(TypeError) { h.dig(:a, :b, :c, :d) }
+
+  proxy = Class.new do
+    undef_method :respond_to?
+    def method_missing(name, *args) = name == :dig ? args : super
+  end
+  assert_equal([0], {a: proxy.new}.dig(:a, 0))
 end
 
 assert("Hash#transform_keys") do

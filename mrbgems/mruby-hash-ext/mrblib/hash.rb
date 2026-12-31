@@ -326,11 +326,13 @@ class Hash
   def dig(idx,*args)
     n = self[idx]
     if args.size > 0
-      # a BasicObject has no #respond_to? to ask
-      if nil != n && Object === n && !n.respond_to?(:dig)
+      begin
+        n&.dig(*args)
+      rescue NoMethodError
+        # a BasicObject has no #respond_to? to ask
+        raise if !(Object === n) || n.respond_to?(:dig)
         raise TypeError, "#{n.class} does not have #dig method"
       end
-      n&.dig(*args)
     else
       n
     end

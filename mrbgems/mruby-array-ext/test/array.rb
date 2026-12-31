@@ -875,6 +875,12 @@ assert("Array#dig") do
 
   basic = Class.new(BasicObject) { def dig(*args) = args }
   assert_equal([0], [basic.new].dig(0, 0))
+
+  proxy = Class.new do
+    undef_method :respond_to?
+    def method_missing(name, *args) = name == :dig ? args : super
+  end
+  assert_equal([0], [proxy.new].dig(0, 0))
 end
 
 assert("Array#slice!") do
