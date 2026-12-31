@@ -1100,6 +1100,9 @@ mrb_ary_shift_m(mrb_state *mrb, mrb_value self)
   return val;
 }
 
+/* moving fewer elements is faster than making the array a shared one */
+#define ARY_UNSHIFT_SHARED_MIN 64
+
 MRB_API mrb_value
 mrb_ary_unshift_values(mrb_state *mrb, mrb_value self,
                        mrb_int argc, const mrb_value argv[])
@@ -1128,13 +1131,22 @@ mrb_ary_unshift_values(mrb_state *mrb, mrb_value self,
     /* more elements than `a` has are those of another array, which shares the
        buffer and keeps it */
     mrb_bool same = argv == ARY_PTR(a) && argc <= len;
+    mrb_int room = 0;
     ary_modify(mrb, a);
     if (ARY_CAPA(a) < len + argc)
       ary_expand_capa(mrb, a, len + argc);
-    ptr = ARY_PTR(a);
-    value_move(ptr + argc, ptr, len);
+    if (len > ARY_UNSHIFT_SHARED_MIN) {
+      /* Most of the free space goes to the front, for the next calls. As after
+         `shift`, a shared array is what can start behind its buffer. */
+      room = ARY_CAPA(a) - len - argc;
+      room -= room / 16;
+      if (room > 0) ary_make_shared(mrb, a, FALSE);
+    }
+    ptr = ARY_PTR(a) + room;
+    value_move(ptr + argc, ptr - room, len);
+    if (room > 0) a->as.heap.ptr = ptr;
     if (same)
-      argv = ptr;
+      argv = ptr + argc;
   }
   array_copy(ptr, argv, argc);
   ARY_SET_LEN(a, len + argc);
@@ -1373,7 +1385,9 @@ ary_subseq(mrb_state *mrb, struct RArray *a, mrb_int beg, mrb_int len)
 {
   struct RArray *b;
 
-  if (!ARY_SHARED_P(a) && len <= ARY_SHIFT_SHARED_MIN) {
+  /* also of a shared array: with a second reference to the buffer the next
+     push or unshift had to copy all of it */
+  if (len <= ARY_SHIFT_SHARED_MIN) {
     return mrb_ary_new_from_values(mrb, len, ARY_PTR(a)+beg);
   }
   ary_make_shared(mrb, a, TRUE);
