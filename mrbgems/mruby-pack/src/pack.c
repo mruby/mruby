@@ -2074,8 +2074,14 @@ mrb_pack_pack(mrb_state *mrb, mrb_value ary)
   }
 
   if (!mrb_nil_p(buffer)) {
-    if (kept < RSTRING_LEN(buffer)) mrb_str_resize(mrb, buffer, kept);
-    mrb_str_cat(mrb, buffer, RSTRING_PTR(result), ridx);
+    if (kept < RSTRING_LEN(buffer)) {
+      /* in one step, as no byte is to be lost if there is no room */
+      mrb_str_resize(mrb, buffer, kept + ridx);
+      memcpy(RSTRING_PTR(buffer) + kept, RSTRING_PTR(result), (size_t)ridx);
+    }
+    else {
+      mrb_str_cat(mrb, buffer, RSTRING_PTR(result), ridx);
+    }
     /* the bytes of the buffer keep their encoding, unless this is text */
     if (!binary) RSTR_ENCODING_SET(mrb_str_ptr(buffer), MRB_STR_ENCODING_DEFAULT);
     return buffer;
