@@ -3,6 +3,7 @@
 #include <mruby/class.h>
 #include <mruby/numeric.h>
 #include <mruby/internal.h>
+#include <string.h>
 
 static mrb_bool
 r_less(mrb_state *mrb, mrb_value a, mrb_value b, mrb_bool excl)
@@ -317,6 +318,60 @@ range_float_step_size(mrb_state *mrb, mrb_value range)
 }
 #endif /* MRB_NO_FLOAT */
 
+#ifndef MRB_NO_FLOAT
+/* The bits of a Float as an integer in the same order: those of a negative one
+   count down from 0. Both zeros are 0, which gives 0.0 back. */
+#ifdef MRB_USE_FLOAT32
+typedef int32_t flo_order;
+#define FLO_ORDER_MIN INT32_MIN
+#else
+typedef int64_t flo_order;
+#define FLO_ORDER_MIN INT64_MIN
+#endif
+
+static flo_order
+flo_to_order(mrb_float f)
+{
+  flo_order i;
+
+  mrb_static_assert(sizeof(i) == sizeof(f));
+  memcpy(&i, &f, sizeof(i));
+  return i < 0 ? -(i - FLO_ORDER_MIN) : i;
+}
+
+static mrb_value
+order_to_flo(mrb_state *mrb, flo_order i)
+{
+  mrb_float f;
+
+  if (i < 0) i = -i + FLO_ORDER_MIN;
+  memcpy(&f, &i, sizeof(f));
+  return mrb_float_value(mrb, f);
+}
+
+/* For #bsearch: the Float with as many Floats down to `lo` as up to `hi` */
+static mrb_value
+range_float_mid(mrb_state *mrb, mrb_value range)
+{
+  mrb_float lo, hi;
+
+  mrb_get_args(mrb, "ff", &lo, &hi);
+  flo_order a = flo_to_order(lo), b = flo_to_order(hi);
+  return order_to_flo(mrb, (a < 0) == (b < 0) ? a + (b - a) / 2 : (a + b) / 2);
+}
+
+/* For #bsearch: the Float next to `f`, above or below it */
+static mrb_value
+range_float_next(mrb_state *mrb, mrb_value range)
+{
+  mrb_float f;
+  mrb_bool up;
+
+  mrb_get_args(mrb, "fb", &f, &up);
+  return order_to_flo(mrb, flo_to_order(f) + (up ? 1 : -1));
+}
+#endif /* MRB_NO_FLOAT */
+
 /*
  * Internal helper method to check if a range would be empty given
  * the specified begin, end, and exclude_end parameters.
@@ -344,6 +399,8 @@ static const mrb_mt_entry range_ext_rom_entries[] = {
   MRB_MT_ENTRY(range_empty_p, MRB_SYM_Q(__empty_range), MRB_ARGS_REQ(3)),
 #ifndef MRB_NO_FLOAT
   MRB_MT_ENTRY(range_float_step_size, MRB_SYM(__float_step_size), MRB_ARGS_REQ(4)),
+  MRB_MT_ENTRY(range_float_mid, MRB_SYM(__float_mid), MRB_ARGS_REQ(2)),
+  MRB_MT_ENTRY(range_float_next, MRB_SYM(__float_next), MRB_ARGS_REQ(2)),
 #endif
 };
 

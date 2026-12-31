@@ -51,6 +51,19 @@ Returns the minimum value in the range. For non-numeric ranges or when a block i
 ('a'..'z').min    #=> "a"
 ```
 
+### `bsearch`
+
+Finds a value in a range of numbers by binary search. The block returns `true` or `false` to find the least value it is `true` for, or a number to find any value it returns 0 for: positive for the values below, negative for those above. Returns `nil` if there is no such value. With no block, it returns an Enumerator (this needs `mruby-enumerator`). If either end is a Float, the values are Floats.
+
+**Example:**
+
+```ruby
+(0..100).bsearch { |x| x * x >= 50 }    #=> 8
+(0..).bsearch { |x| x * x >= 5000 }     #=> 71
+(0..100).bsearch { |x| 42 <=> x }       #=> 42
+(0.0..10.0).bsearch { |x| x * x >= 2 }  #=> 1.4142135623730951
+```
+
 ### `overlap?(other_range)`
 
 Returns `true` if `self` and `other_range` have at least one element in common.

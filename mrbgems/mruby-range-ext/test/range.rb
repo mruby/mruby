@@ -524,3 +524,86 @@ assert('Range#step of floats') do
   assert_equal [1.0, 3.0, 5.0], (1..Float::INFINITY).step(2).first(3)
   assert_raise(ArgumentError) { (1.0..2.0).step(0.0) }
 end
+
+assert('Range#bsearch of Integers') do
+  r = 0..100
+  assert_equal [0, 42, 100, nil], [-5, 42, 100, 101].map {|n| r.bsearch {|x| x >= n } }
+  assert_equal [nil, 0, 42, 100, nil], [-5, 0, 42, 100, 101].map {|n| r.bsearch {|x| n <=> x } }
+  assert_equal [99, nil], [99, 100].map {|n| (0...100).bsearch {|x| x >= n } }
+  assert_equal [-10, -3, 0, 7], [-20, -3, 0, 7].map {|n| (-10..10).bsearch {|x| x >= n } }
+  assert_equal [3, nil], [3, 4].map {|n| (3..3).bsearch {|x| x >= n } }
+  assert_nil((3...3).bsearch { true })
+  assert_nil((5..1).bsearch { true })
+  assert_nil r.bsearch { nil }
+
+  # each value is found
+  (-3..20).each do |i|
+    assert_equal i, (-3..20).bsearch {|x| x >= i }
+    assert_equal i, (-3..20).bsearch {|x| i <=> x }
+  end
+
+  # an open end
+  assert_equal [5, 6, 7, 1000], [0, 6, 7, 1000].map {|n| (5..).bsearch {|x| x >= n } }
+  assert_equal 1000, (5..).bsearch {|x| 1000 <=> x }
+  assert_nil((5..).bsearch {|x| 1 <=> x })
+  assert_equal [5, 4, -1000, nil], [5, 4, -1000, 6].map {|n| (..5).bsearch {|x| x >= n } }
+  assert_equal(-1000, (..5).bsearch {|x| -1000 <=> x })
+  assert_equal 4, (...5).bsearch {|x| x >= 4 }
+  assert_nil((...5).bsearch {|x| x >= 5 })
+
+  # both ends of what mrb_int holds
+  max = 0x7fffffff
+  begin
+    2.times do
+      min = -max - 1
+      assert_equal [min, -1, 0, 12345, max], [min, -1, 0, 12345, max].map {|n| (min..max).bsearch {|x| x >= n } }
+      max = (max * 0x10000 + 0xffff) * 0x10000 + 0xffff
+    end
+  rescue RangeError
+    # 32-bit mrb_int
+  end
+
+  # it does not take many calls
+  n = 0
+  (0..1_000_000).bsearch {|x| n += 1; x >= 777_777 }
+  assert_true n <= 21
+
+  assert_raise(TypeError) { r.bsearch { "a" } }
+  assert_raise(TypeError) { ("a".."z").bsearch { true } }
+  assert_raise(TypeError) { (nil..nil).bsearch { true } }
+  assert_kind_of Enumerator, r.bsearch
+  assert_nil r.bsearch.size
+end
+
+assert('Range#bsearch of Bignums') do
+  begin
+    big = 1 << 100
+  rescue RangeError
+    skip "needs mruby-bigint"
+  end
+  assert_equal big / 3, (0..big).bsearch {|x| x >= big / 3 }
+  assert_equal(-big, (-big..big).bsearch {|x| x >= -big })
+  assert_equal big, (0..).bsearch {|x| big <=> x }
+  assert_equal(-big, (..0).bsearch {|x| x >= -big })
+end
+
+assert('Range#bsearch of Floats') do
+  skip unless Object.const_defined?(:Float)
+  inf = Float::INFINITY
+  r = 0.0..100.0
+  assert_equal [0.0, 0.1, 42.0, 100.0, nil], [-1, 0.1, 42, 100, 101].map {|n| r.bsearch {|x| x >= n } }
+  assert_equal 42.0, r.bsearch {|x| 42 <=> x }
+  assert_float 1.4142135623730951, r.bsearch {|x| x * x >= 2 }
+  assert_nil((0.0...100.0).bsearch {|x| x >= 100 })
+  assert_equal 1.5, (0..100.0).bsearch {|x| x >= 1.5 }
+  assert_equal 1.5, (0.0..100).bsearch {|x| x >= 1.5 }
+  assert_equal [-2.5, 0.0, 2.5], [-2.5, 0, 2.5].map {|n| (-10.0..10.0).bsearch {|x| x >= n } }
+  assert_equal [-inf, -1.5, 1e30, inf], [-inf, -1.5, 1e30, inf].map {|n| (-inf..inf).bsearch {|x| x >= n } }
+  assert_equal 1e30, (0.0..).bsearch {|x| x >= 1e30 }
+  assert_equal(-1e30, (..0.0).bsearch {|x| x >= -1e30 })
+  assert_nil((0.0...inf).bsearch {|x| x >= inf })
+
+  # -0.0 is not among the values
+  assert_equal inf, 1 / (-1.0..1.0).bsearch {|x| x >= 0 }
+  assert_equal inf, 1 / (-0.0..1.0).bsearch { true }
+end
