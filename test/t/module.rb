@@ -1194,6 +1194,16 @@ end
     assert_equal [:b, :a, :m], o.x
     assert_equal [:f, :b, :a, :m], f.x
 
+    # not again when the class has them in another order
+    i = labeled_module('i') { def x; [:i, *super]; end }
+    j = labeled_module('j')
+    k = labeled_module('k') { def x; [:k]; end; prepend i; prepend j }
+    l = labeled_class('l') { prepend i }
+    j.prepend i
+    l.include k
+    2.times { k.prepend j }
+    assert_equal [:i, :i, :k], l.new.x
+
     # a superclass that has one of them doesn't get the module itself
     g = labeled_class('g') { extend b }
     h = labeled_class('h', g) { extend m }

@@ -2379,6 +2379,14 @@ mrb_include_module(mrb_state *mrb, struct RClass *c, struct RClass *m)
   }
 }
 
+/* look for `mod` in the modules prepended to a module, from `p` up to its origin */
+static struct RClass*
+find_prepended(struct RClass *p, struct RClass *mod)
+{
+  while (!(p->flags & MRB_FL_CLASS_IS_ORIGIN) && p->c != mod) p = p->super;
+  return p;
+}
+
 static int
 fix_prepend_module(mrb_state *mrb, struct RBasic *obj, void *data)
 {
@@ -2394,16 +2402,12 @@ fix_prepend_module(mrb_state *mrb, struct RBasic *obj, void *data)
         include_module_at(mrb, ins_pos, ins_pos, m[1], 0);
         break;
       }
-      /* go in front of the modules that were prepended to m[0] before,
-         which are in the same order here */
-      while (!(q->flags & MRB_FL_CLASS_IS_ORIGIN) && q->c != p->c) q = q->super;
-      if (q->flags & MRB_FL_CLASS_IS_ORIGIN) {
-        ins_pos = p;
-        q = m[0]->super;
-      }
-      else {
-        q = q->super;
-      }
+      /* go in front of the modules that were prepended to m[0] before; they
+         are mostly in the same order here, so go on from the last one */
+      q = find_prepended(q, p->c);
+      if (q->flags & MRB_FL_CLASS_IS_ORIGIN) q = find_prepended(m[0]->super, p->c);
+      if (q->flags & MRB_FL_CLASS_IS_ORIGIN) ins_pos = p;
+      else q = q->super;
     }
   }
   return MRB_EACH_OBJ_OK;
