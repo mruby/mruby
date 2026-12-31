@@ -351,8 +351,8 @@ the steps to take, so that the end depends little on the number of
 live objects. With `step_limit` set, it is always a single step.
 
 A minor GC makes the buffers in use at the moment old. So a major GC
-also starts when the bytes allocated since the last one reach
-16 thresholds and 1KiB per live object.
+also starts when the strings and arrays that became old since the last
+one hold `malloc_threshold` bytes and 64 bytes per live object.
 
 Only a fresh allocation may step the collector here; a `realloc`
 has already freed the caller's old block and the caller has not

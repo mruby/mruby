@@ -248,10 +248,35 @@ assert('GC.malloc_threshold - frees buffers that became old') do
     GC.start
     GC.malloc_threshold = 4096
     live = GC.stat[:live]
-    size = live * 64               # 16 of them are 1KiB for each object
+    size = live * 128              # one is more than 64 bytes for each object
     s = nil
     100.times { s = "x" * size }   # `s` is alive in each collection
     assert_operator GC.stat[:live] - live, :<, 50
+  ensure
+    GC.malloc_threshold = origin
+    GC.generational_mode = origin_mode
+  end
+end
+
+assert('GC.malloc_threshold - buffers that die young start no major cycle') do
+  stress                           # MRB_GC_STRESS collects for each string
+  origin = GC.malloc_threshold
+  origin_mode = GC.generational_mode
+  begin
+    GC.generational_mode = true
+    keep = Array.new(30) { Array.new(1000) { [nil] } }
+    GC.start
+    GC.malloc_threshold = 4 << 20
+    live = GC.stat[:live]
+    peak = 0
+    200.times do                   # 100 MiB
+      32.times { "x" * 16384 }
+      peak = [peak, GC.stat[:live]].max
+    end
+    # A minor GC frees the 256 of a threshold. In a major one those of several
+    # thresholds wait for its end.
+    assert_operator peak - live, :<, 1500
+    assert_equal 30, keep.size
   ensure
     GC.malloc_threshold = origin
     GC.generational_mode = origin_mode

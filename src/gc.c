@@ -281,7 +281,7 @@ mrb_static_assert(MRB_GC_RED <= GC_COLOR_MASK);
 static size_t incremental_gc_finish(mrb_state *mrb, mrb_gc *gc);
 static void gc_cycle_reset(mrb_state *mrb, mrb_gc *gc);
 static size_t incremental_gc_run(mrb_state *mrb, mrb_gc *gc);
-static void gc_malloc_step(mrb_state *mrb, mrb_gc *gc);
+static void gc_malloc_step(mrb_state *mrb, mrb_gc *gc, size_t len);
 
 #if MRB_INT_MAX > SIZE_MAX
 # define GC_MALLOC_INCREASE_MAX SIZE_MAX
@@ -395,7 +395,7 @@ mrb_realloc_simple(mrb_state *mrb, void *p,  size_t len)
          mrb_incremental_gc) so malloc_increase is not cleared for a call
          that would no-op -- the GC task reads malloc_increase as a byte
          pressure signal. */
-      gc_malloc_step(mrb, &mrb->gc);
+      gc_malloc_step(mrb, &mrb->gc, len);
     }
   }
 
@@ -1071,6 +1071,19 @@ mrb_obj_alloc(mrb_state *mrb, enum mrb_vtype ttype, struct RClass *cls)
   return mrb_obj_alloc_core(mrb, ttype, cls);
 }
 
+/* A white string or array gets marked, see gc_old_buffers_p() */
+static inline void
+gc_count_buffer(mrb_gc *gc, struct RBasic *obj)
+{
+  if (obj->tt == MRB_TT_STRING) {
+    struct RString *s = (struct RString*)obj;
+    if (!RSTR_NOFREE_P(s) && !RSTR_FSHARED_P(s)) gc->marked_bytes += RSTR_LEN(s);
+  }
+  else if (obj->tt == MRB_TT_ARRAY) {
+    gc->marked_bytes += ARY_LEN((struct RArray*)obj) * sizeof(mrb_value);
+  }
+}
+
 static inline void
 add_gray_list(mrb_gc *gc, struct RBasic *obj)
 {
@@ -1079,6 +1092,7 @@ add_gray_list(mrb_gc *gc, struct RBasic *obj)
     abort();
   }
 #endif
+  gc_count_buffer(gc, obj);
   paint_gray(obj);
   if (gc->gray_stack_top < MRB_GRAY_STACK_SIZE) {
     gc->gray_stack[gc->gray_stack_top++] = obj;
@@ -1400,6 +1414,7 @@ mrb_gc_mark(mrb_state *mrb, struct RBasic *obj)
        recurse to, so this one goes by the gray list */
     if (MRB_FLAG_TEST(obj, MRB_FL_HAS_GIV)) break;
     /* most strings have no children; handle fshared inline */
+    gc_count_buffer(&mrb->gc, obj);
     paint_black(obj);
     mrb_gc_mark(mrb, (struct RBasic*)obj->c);
     if (RSTR_FSHARED_P(obj)) {
@@ -2057,14 +2072,14 @@ clear_all_old(mrb_state *mrb, mrb_gc *gc)
 /* Whether the old generation may hold enough dead buffers for a major cycle.
    A minor collection makes the buffer in use at the moment old, however soon
    that is dropped, and one such object for 16 MiB is too few for
-   oldgen_threshold to notice. A large heap takes long to mark, so it waits for
-   1 KiB per object as well. */
+   oldgen_threshold to notice, so their bytes are counted. A large heap takes
+   long to mark, and waits for 64 bytes per object as well. */
 static mrb_bool
 gc_old_buffers_p(const mrb_gc *gc)
 {
   return gc->malloc_threshold > 0 &&
-         gc->malloc_since_major / 16 >= gc->malloc_threshold &&
-         gc->malloc_since_major / 1024 >= gc->live;
+         gc->marked_bytes >= gc->malloc_threshold &&
+         gc->marked_bytes / 64 >= gc->live;
 }
 
 static void
@@ -2083,6 +2098,7 @@ gc_cycle_reset(mrb_state *mrb, mrb_gc *gc)
     return;                     /* the next cycle is a minor one, too */
   }
   gc->malloc_since_major = 0;
+  gc->marked_bytes = 0;
 
   if (is_major_gc(gc)) {
     size_t threshold = gc->live_after_mark/100 * MAJOR_GC_INC_RATIO;
@@ -2163,13 +2179,16 @@ mrb_incremental_gc(mrb_state *mrb)
    make the number of dead buffers that wait for the end of a cycle depend on
    the size of the heap: with 200,000 live objects it takes nearly 300 steps,
    which is more than 4 GiB of buffers. So each threshold crossed since the
-   cycle began doubles the steps to take, and that one ends at the eighth. */
+   cycle began doubles the steps to take, and that one ends at the eighth.
+   `len` is the size of the buffer that crossed it: the object the buffer is
+   for has none yet when it is marked. */
 static void
-gc_malloc_step(mrb_state *mrb, mrb_gc *gc)
+gc_malloc_step(mrb_state *mrb, mrb_gc *gc, size_t len)
 {
   size_t steps = 1;
 
   gc_malloc_clear(gc);
+  gc->marked_bytes += len;
   if (gc->step_limit == 0) {    /* else the pause is to be a short one */
     size_t crossed = gc->malloc_since_major / gc->malloc_threshold;
     steps <<= crossed < 10 ? crossed : 10;
@@ -2237,6 +2256,7 @@ mrb_full_gc(mrb_state *mrb)
      the threshold on pressure that no longer exists. */
   gc->malloc_increase = 0;
   gc->malloc_since_major = 0;
+  gc->marked_bytes = 0;
   gc->ext_survived = gc->ext_bytes;
   {
     mrb_int credit = (mrb_int)((gc->live_after_mark/100) * gc->interval_ratio)
