@@ -206,3 +206,21 @@ assert('Symbol, new names take the place of those the symbol GC freed') do
     assert_true kept[i].equal?("reuse-kept-#{i}".to_sym)
   end
 end
+
+assert('Module#attr_accessor with a String, while the symbol table fills up') do
+  stress
+  bad = []
+  4.times do |padding|
+    padding.times { |i| "attr-padding-#{i}".to_sym }
+    # three names each, so that one of these passes has the symbol GC between them
+    1500.times do |i|
+      name = "attr_from_a_string_#{padding}_#{i}"
+      c = Class.new
+      names = c.__send__(:attr_accessor, name)
+      made = [name, name + "="]
+      bad << name unless names.map { |n| n.to_s } == made &&
+                         made.all? { |n| c.method_defined?(n) }
+    end
+  end
+  assert_equal [], bad
+end
