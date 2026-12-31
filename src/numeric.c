@@ -1525,16 +1525,18 @@ flo_ceil(mrb_state *mrb, mrb_value num)
 
 /* x * s rounded to an integer, as round_half_up(), round_half_down() and
    round_half_even() of CRuby: the product is rounded itself, so compare the
-   half with x again */
+   half with x again. Not if the product is an integer, unlike CRuby: a half
+   added to a large one can be lost, and the comparison would hold for nothing. */
 static double
 flo_round_half(double x, double s, enum mrb_round_half half)
 {
   double a = fabs(x);
+  double xs = a * s;
   double f;
 
   if (half == MRB_ROUND_HALF_DOWN) {
-    f = round(a * s);
-    if ((double)((f - 0.5) / s) >= a) f -= 1;
+    f = round(xs);
+    if (f > xs && (double)((f - 0.5) / s) >= a) f -= 1;
   }
   else if (half == MRB_ROUND_HALF_EVEN) {
     double u, uf, vs = modf(a, &u) * s;
@@ -1545,14 +1547,31 @@ flo_round_half(double x, double s, enum mrb_round_half half)
     uf = u + f;
     d = vs - f;
     if (d > 0.5) f += 1;
-    else if (d == 0.5 || (double)((uf + 0.5) / s) <= a) f += fmod(uf, 2.0);
+    else if (d == 0.5 || (d > 0 && (double)((uf + 0.5) / s) <= a)) f += fmod(uf, 2.0);
     f += u;
   }
   else {
-    f = round(a * s);
-    if (s != 1.0 && (double)((f + 0.5) / s) <= a) f += 1;
+    f = round(xs);
+    if (f < xs && (double)((f + 0.5) / s) <= a) f += 1;
   }
   return copysign(f, x);
+}
+
+/* x rounded to a multiple of f. The remainder is exact, while x / f can fall
+   on a half that x is not on. */
+static double
+flo_round_to(double x, double f, enum mrb_round_half half)
+{
+  double a = fabs(x);
+  double r = fmod(a, f);
+  double q = round((a - r) / f);
+
+  if (r > f - r ||
+      (r == f - r && (half == MRB_ROUND_HALF_UP ||
+                      (half == MRB_ROUND_HALF_EVEN && fmod(q, 2.0) != 0)))) {
+    q += 1;
+  }
+  return copysign(q * f, x);
 }
 
 static mrb_value
@@ -1603,7 +1622,7 @@ flo_round(mrb_state *mrb, mrb_value num)
         return mrb_float_value(mrb, mrb_float_round_digits(mrb_float(num), (int)ndigits, half));
       }
 
-      if (ndigits < 0) number = flo_round_half(number / f, 1.0, half) * f;
+      if (ndigits < 0) number = flo_round_to(number, f, half);
       else number = flo_round_half(number, f, half) / f;
     }
 
@@ -2477,17 +2496,17 @@ int_round_by(mrb_state *mrb, mrb_value x, mrb_int nd, enum mrb_round_half mode)
     mrb_value n = mrb_bint_sub(mrb, x, r);
     mrb_value h = mrb_bigint_p(f) ? mrb_bint_rshift(mrb, f, 1) : mrb_int_value(mrb, mrb_integer(f)>>1);
     mrb_int cmp = mrb_bigint_p(r) ? mrb_bint_cmp(mrb, r, h) : (mrb_bigint_p(h) ? -mrb_bint_cmp(mrb, h, r) : (mrb_integer(r)-mrb_integer(h)));
-    n = mrb_as_bint(mrb, n);
     if (cmp == 0) {
       /* n is below x, also for a negative x */
       if (mode == MRB_ROUND_HALF_EVEN) {
-        cmp = mrb_bint_bit_at(mrb_as_bint(mrb, mrb_bint_div(mrb, n, f)), 0);
+        cmp = mrb_bint_bit_at(mrb_as_bint(mrb, mrb_bint_div(mrb, mrb_as_bint(mrb, n), f)), 0);
       }
       else {
         cmp = (mrb_bint_sign(mrb, x) > 0) == (mode == MRB_ROUND_HALF_UP);
       }
     }
     if (cmp > 0) {
+      n = mrb_as_bint(mrb, n);
       n = mrb_bint_add(mrb, n, f);
     }
     return n;

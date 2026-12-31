@@ -510,6 +510,8 @@ assert('Integer#round with half:') do
     assert_equal [3 * u, 2 * u, 2 * u], [n.round(-20, half: :up), n.round(-20, half: :down), n.round(-20, half: :even)]
     n = -n
     assert_equal [-3 * u, -2 * u, -2 * u], [n.round(-20, half: :up), n.round(-20, half: :down), n.round(-20, half: :even)]
+    assert_equal 0.hash, h.round(-20, half: :down).hash
+    assert_equal 0.hash, u.round(-21).hash
     assert_equal 2 * u, (2 * u + h - 1).round(-20, half: :even)
     assert_equal 3 * u, (2 * u + h + 1).round(-20, half: :down)
   end

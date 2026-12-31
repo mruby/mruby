@@ -636,6 +636,26 @@ assert('Float#round of a half that scaling moves') do
   # 0.516195 * 10**5 falls just short of 51619.5
   assert_equal 0.5162, 0.516195.round(5)
   assert_equal(-0.5162, -0.516195.round(5))
+
+  # an integer once scaled, too large to add a half to
+  f = 500000000000.1234
+  [:up, :down, :even].each {|h| assert_equal f, f.round(4, half: h) }
+  f = 500000000000.1235
+  [:up, :down, :even].each {|h| assert_equal f, f.round(4, half: h) }
+end
+
+assert('Float#round with half: of a large value') do
+  skip if 1e39.infinite?
+  # the nearest value above 165 * 10**20, not a half
+  f = 1.6500000000000001e22
+  [:up, :down, :even].each {|h| assert_equal 1.7e22, f.round(-21, half: h).to_f }
+  f = 1.6499999999999998e22
+  [:up, :down, :even].each {|h| assert_equal 1.6e22, f.round(-21, half: h).to_f }
+  # halves
+  f = 3.5e21
+  assert_equal [4e21, 3e21, 4e21], [:up, :down, :even].map {|h| f.round(-21, half: h).to_f }
+  f = 2.5e21
+  assert_equal [3e21, 2e21, 2e21], [:up, :down, :even].map {|h| f.round(-21, half: h).to_f }
 end
 
 assert('Float#round, #floor, #ceil, #truncate keep a value with no more digits') do
