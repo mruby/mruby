@@ -11,6 +11,7 @@ original is https://github.com/ruby/ruby/blob/trunk/ext/stringio/stringio.c
 #include "mruby/data.h"
 #include "mruby/class.h"
 #include "mruby/object.h"
+#include "mruby/internal.h"
 
 #if MRUBY_RELEASE_NO >= 30000
 #include "mruby/presym.h"
@@ -24,6 +25,7 @@ original is https://github.com/ruby/ruby/blob/trunk/ext/stringio/stringio.c
 #define FMODE_BINMODE               0x0004
 #define FMODE_APPEND                0x0040
 #define FMODE_TRUNC                 0x0800
+#define FMODE_UTF8                  0x1000 /* set_encoding named UTF-8 */
 
 #define stringio_iv_get(name) mrb_iv_get(mrb, self, MRB_IVSYM(name))
 #define E_IOERROR (mrb_class_get(mrb, "IOError"))
@@ -171,6 +173,32 @@ error:
   return -1;
 }
 
+/* Whether the stream reads binary strings: in binary mode, or where the
+   string is binary itself, unless set_encoding said UTF-8 */
+static mrb_bool
+strio_binary_p(mrb_state *mrb, mrb_value self)
+{
+  mrb_int flags = mrb_fixnum(stringio_iv_get(flags));
+
+  if (flags & FMODE_BINMODE) return TRUE;
+  if (flags & FMODE_UTF8) return FALSE;
+  return RSTR_BINARY_P(mrb_str_ptr(stringio_iv_get(string)));
+}
+
+static mrb_value
+strio_set_binary(mrb_value str, mrb_bool binary)
+{
+  RSTR_ENCODING_SET(mrb_str_ptr(str), binary ? MRB_STR_ENCODING_BINARY : MRB_STR_ENCODING_DEFAULT);
+  return str;
+}
+
+/* A string read from the stream, in the stream's encoding */
+static mrb_value
+strio_str_new(mrb_state *mrb, mrb_value self, const char *p, mrb_int len)
+{
+  return strio_set_binary(mrb_str_new(mrb, p, len), strio_binary_p(mrb, self));
+}
+
 static mrb_value
 strio_substr(mrb_state *mrb, mrb_value self, mrb_int pos, mrb_int len)
 {
@@ -179,8 +207,8 @@ strio_substr(mrb_state *mrb, mrb_value self, mrb_int pos, mrb_int len)
 
   if (len > rlen) len = rlen;
   if (len < 0) len = 0;
-  if (len == 0) return mrb_str_new(mrb, 0, 0);
-  return mrb_str_new(mrb, RSTRING_PTR(str)+pos, len);
+  if (len == 0) return strio_str_new(mrb, self, NULL, 0);
+  return strio_str_new(mrb, self, RSTRING_PTR(str)+pos, len);
 }
 
 static void
@@ -425,9 +453,10 @@ stringio_read(mrb_state *mrb, mrb_value self)
       clen = RSTRING_LEN(string);
       if (clen <= ptr->pos) {
         if (mrb_nil_p(rstr)) {
-          rstr = mrb_str_new(mrb, 0, 0);
+          rstr = strio_str_new(mrb, self, NULL, 0);
         } else {
           mrb_str_resize(mrb, rstr, 0);
+          strio_set_binary(rstr, strio_binary_p(mrb, self));
         }
         return rstr;
       } else {
@@ -440,6 +469,8 @@ stringio_read(mrb_state *mrb, mrb_value self)
   }
   if (mrb_nil_p(rstr)) {
     rstr = strio_substr(mrb, self, ptr->pos, clen);
+    /* read(length) reads bytes, whatever the stream's encoding is */
+    if (!mrb_nil_p(rlen)) strio_set_binary(rstr, TRUE);
   } else {
     mrb_int rest = RSTRING_LEN(string) - ptr->pos;
     if (clen > rest) clen = rest;
@@ -457,6 +488,8 @@ stringio_read(mrb_state *mrb, mrb_value self)
       mrb_str_resize(mrb, rstr, clen);
       memcpy(RSTRING_PTR(rstr), RSTRING_PTR(string) + ptr->pos, sizeof(char) * clen);
     }
+    /* a buffer keeps its encoding in read(length, buffer) */
+    if (mrb_nil_p(rlen)) strio_set_binary(rstr, strio_binary_p(mrb, self));
   }
   ptr->pos += RSTRING_LEN(rstr);
   return rstr;
@@ -512,7 +545,10 @@ strio_write(mrb_state *mrb, mrb_value self, mrb_value str)
     ptr->pos = olen;
   }
   if (ptr->pos == olen) {
+    /* the bytes go in as they are: a binary str leaves the string's encoding */
+    mrb_bool binary = RSTR_BINARY_P(mrb_str_ptr(string));
     mrb_str_append(mrb, string, str);
+    strio_set_binary(string, binary);
   } else {
     strio_extend(mrb, self, ptr->pos, len);
     memmove(RSTRING_PTR(string) + ptr->pos, RSTRING_PTR(str), len);
@@ -591,8 +627,8 @@ stringio_getc(mrb_state *mrb, mrb_value self)
   {
     const char *p = RSTRING_PTR(string) + ptr->pos;
     /* a binary stream reads a byte at a time, as CRuby's does */
-    mrb_int len = (flags & FMODE_BINMODE) ? 1 : utf8_char_len(p, RSTRING_PTR(string) + RSTRING_LEN(string));
-    ret = mrb_str_new(mrb, p, len);
+    mrb_int len = strio_binary_p(mrb, self) ? 1 : utf8_char_len(p, RSTRING_PTR(string) + RSTRING_LEN(string));
+    ret = strio_str_new(mrb, self, p, len);
     ptr->pos += len;
   }
   return ret;
@@ -626,12 +662,11 @@ static mrb_value
 stringio_chr(mrb_state *mrb, mrb_value self)
 {
   mrb_int code;
-  mrb_int flags = mrb_fixnum(stringio_iv_get(flags));
   char buf[4];
   mrb_int len;
 
   mrb_get_args(mrb, "i", &code);
-  if (flags & FMODE_BINMODE) {
+  if (strio_binary_p(mrb, self)) {
     if (code < 0 || 0xff < code) mrb_raisef(mrb, E_RANGE_ERROR, "%i out of char range", code);
     buf[0] = (char)code;
     return mrb_str_new(mrb, buf, 1);
@@ -754,7 +789,7 @@ stringio_gets(mrb_state *mrb, mrb_value self)
         mrb_value tmp = mrb_check_string_type(mrb, str);
         if (mrb_nil_p(tmp)) {
           limit = strio_limit(mrb, str);
-          if (limit == 0) return mrb_str_new(mrb, 0, 0);
+          if (limit == 0) return strio_str_new(mrb, self, NULL, 0);
           str = mrb_rs;
         } else {
           str = tmp;
@@ -767,7 +802,7 @@ stringio_gets(mrb_state *mrb, mrb_value self)
       if (!mrb_nil_p(str)) str = mrb_string_type(mrb, str);
       if (!mrb_nil_p(lim)) {
         limit = strio_limit(mrb, lim);
-        if (limit == 0) return mrb_str_new(mrb, 0, 0);
+        if (limit == 0) return strio_str_new(mrb, self, NULL, 0);
       }
       break;
   }
@@ -782,7 +817,9 @@ stringio_gets(mrb_state *mrb, mrb_value self)
     const char *end = e;
     e = s + limit;
     /* the whole of the character the limit falls in */
-    while (e < end && ((unsigned char)*e & 0xc0) == 0x80) e++;
+    if (!strio_binary_p(mrb, self)) {
+      while (e < end && ((unsigned char)*e & 0xc0) == 0x80) e++;
+    }
   }
   if (mrb_nil_p(str)) {
     str = strio_substr(mrb, self, ptr->pos, e - s);

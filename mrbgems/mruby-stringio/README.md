@@ -39,9 +39,15 @@ defines `IO::SEEK_SET`, `IO::SEEK_CUR` and `IO::SEEK_END` for `seek`.
 - `close`, `close_read`, `close_write`, `closed?`, `closed_read?`,
   `closed_write?`
 - the IO surface a caller may touch: `binmode`, `set_encoding`,
-  `external_encoding` (UTF-8, or what `set_encoding` was given, where
+  `external_encoding` (the String's, or what `set_encoding` was given, where
   `Encoding` exists), `internal_encoding` (nil), `fileno` (nil), `tty?` and
   `isatty` (false), `sync` (true), `sync=`, `fsync` (0), `flush`
+
+A read answers binary Strings when the stream is in binary mode (`"rb"`,
+`binmode`, `set_encoding("BINARY")`) or its String is binary, and `read` with
+a length does unless it is given a buffer, which keeps its own encoding, as in
+`IO#read`. A write leaves the encoding of the String
+as it is.
 
 ## Origin
 
