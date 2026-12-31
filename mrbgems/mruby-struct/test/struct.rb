@@ -253,6 +253,15 @@ assert("Struct#dig with what names no member") do
     def method_missing(name, *args) = name == :dig ? args : super
   end
   assert_equal [0], Struct.new(:a).new(basic.new).dig(:a, 0)
+
+  proxy = Class.new do
+    def method_missing(name, *args) = name == :dig ? args : super
+  end
+  assert_equal [0], Struct.new(:a).new(proxy.new).dig(:a, 0)
+  other = Class.new do
+    def method_missing(name, *args) = super
+  end
+  assert_raise(TypeError) { Struct.new(:a).new(other.new).dig(:a, 0) }
 end
 
 # TODO: suppress redefining Struct warning during test
