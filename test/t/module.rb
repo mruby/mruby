@@ -1163,6 +1163,44 @@ end
     assert_equal [m, c, m, Object], c.ancestors.first(4)
   end
 
+  assert('Module#prepend to a module that is already in use') do
+    a = labeled_module('a') { def x; [:a, *super]; end }
+    b = labeled_module('b') { def x; [:b, *super]; end }
+    m = labeled_module('m') { def x; [:m]; end }
+    n = labeled_module('n') { def x; [:n, *super]; end }
+    c = labeled_class('c') { def x; [:c, *super]; end; include m; include n }
+    d = labeled_class('d') { def x; [:d, *super]; end; include m; prepend n }
+    e = labeled_class('e') { extend m }
+    f = labeled_class('f', e) { def self.x; [:f, *super]; end }
+    o = Object.new.extend(m)
+
+    # right in front of the module, wherever it is
+    m.prepend a
+    assert_equal [c, n, a, m], c.ancestors.first(4)
+    assert_equal [:c, :n, :a, :m], c.new.x
+    assert_equal [n, d, a, m], d.ancestors.first(4)
+    assert_equal [:n, :d, :a, :m], d.new.x
+
+    # and in singleton classes, once for a class and its subclass
+    assert_equal [:a, :m], o.x
+    assert_equal [:a, :m], e.x
+    assert_equal [:f, :a, :m], f.x
+
+    # in front of what was prepended before
+    m.prepend b
+    assert_equal [b, a, m], m.ancestors
+    assert_equal [:c, :n, :b, :a, :m], c.new.x
+    assert_equal [:n, :d, :b, :a, :m], d.new.x
+    assert_equal [:b, :a, :m], o.x
+    assert_equal [:f, :b, :a, :m], f.x
+
+    # a superclass that has one of them doesn't get the module itself
+    g = labeled_class('g') { extend b }
+    h = labeled_class('h', g) { extend m }
+    assert_true h.kind_of?(m)
+    assert_false g.kind_of?(m)
+  end
+
   assert 'Module#prepend + Class#ancestors' do
     bug6658 = '[ruby-core:45919]'
     m = labeled_module("m")

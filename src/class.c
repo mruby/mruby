@@ -2299,7 +2299,7 @@ include_module_at(mrb_state *mrb, struct RClass *c, struct RClass *ins_pos, stru
           goto skip;
         }
       }
-      else if (p->tt == MRB_TT_CLASS) {
+      else if (p->tt == MRB_TT_CLASS || p->tt == MRB_TT_SCLASS) {
         if (!search_super) break;
         superclass_seen = TRUE;
       }
@@ -2379,27 +2379,32 @@ mrb_include_module(mrb_state *mrb, struct RClass *c, struct RClass *m)
   }
 }
 
+/* whether `mod` has been prepended to the module `m`, which has an origin */
+static mrb_bool
+prepended_p(struct RClass *m, struct RClass *mod)
+{
+  for (struct RClass *p = m->super; !(p->flags & MRB_FL_CLASS_IS_ORIGIN); p = p->super) {
+    if (p->c == mod) return TRUE;
+  }
+  return FALSE;
+}
+
 static int
 fix_prepend_module(mrb_state *mrb, struct RBasic *obj, void *data)
 {
   struct RClass **m = (struct RClass**)data;
   struct RClass *c = (struct RClass*)obj;
 
-  if (c->tt == MRB_TT_CLASS || c->tt == MRB_TT_MODULE) {
-    struct RClass *p = c->super;
+  /* a singleton class has the modules of `extend` */
+  if ((c->tt == MRB_TT_CLASS || c->tt == MRB_TT_MODULE || c->tt == MRB_TT_SCLASS) && c != m[0]) {
     struct RClass *ins_pos = c;
-    while (p) {
-      if (c == m[0]) break;
-      if (p == m[0]->super->c) {
-        ins_pos = c;
-      }
-      if (p->tt == MRB_TT_CLASS) break;
+    for (struct RClass *p = c->super; p && p->tt == MRB_TT_ICLASS; p = p->super) {
       if (p->c == m[0]) {
         include_module_at(mrb, ins_pos, ins_pos, m[1], 0);
         break;
       }
-      c = p;
-      p = p->super;
+      /* go in front of the modules that were prepended to m[0] before */
+      if (!prepended_p(m[0], p->c)) ins_pos = p;
     }
   }
   return MRB_EACH_OBJ_OK;
