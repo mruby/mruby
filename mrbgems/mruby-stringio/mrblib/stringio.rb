@@ -5,6 +5,7 @@ class StringIO
   WRITABLE  = 0x0002
   READWRITE = READABLE | WRITABLE
   BINMODE   = 0x0004
+  UTF8      = 0x1000
   APPEND    = 0x0040
   CREATE    = 0x0080
   TRUNC     = 0x0800
@@ -32,7 +33,7 @@ class StringIO
     raise TypeError, "no implicit conversion of #{str.class} into String" unless str.is_a?(String)
     self.pos = 0
     self.lineno = 0
-    @flags = str.frozen? ? READABLE : READWRITE
+    @flags = (str.frozen? ? READABLE : READWRITE) | (@flags & (BINMODE | UTF8))
     @string = str
   end
 
@@ -238,28 +239,34 @@ class StringIO
     (@flags & WRITABLE) == 0
   end
 
-  # Encoding::UTF_8 unless set_encoding or binmode said otherwise; nil
-  # where there is no Encoding (mruby-encoding)
+  # The encoding of the string unless set_encoding or binmode said
+  # otherwise; nil where there is no Encoding (mruby-encoding)
   def external_encoding
     enc = @external_encoding
     return enc if enc
     return nil unless Object.const_defined?(:Encoding)
-    (@flags & BINMODE) == 0 ? Encoding::UTF_8 : Encoding::BINARY
+    return Encoding::BINARY if (@flags & BINMODE) != 0
+    return Encoding::UTF_8 if (@flags & UTF8) != 0
+    @string ? @string.encoding : Encoding::UTF_8
   end
 
   def internal_encoding
     nil
   end
 
-  # Takes the external encoding; nil is the default one again.
+  # Takes the external encoding; nil is the default one, UTF-8. A binary
+  # one is as binmode, and any other reads UTF-8.
   def set_encoding(ext, int = nil, opt = nil)
+    name = ext.to_s.split(":")[0].to_s.upcase
+    @flags &= ~(BINMODE | UTF8)
+    @flags |= (name == "BINARY" || name == "ASCII-8BIT") ? BINMODE : UTF8
     @external_encoding = ext
     self
   end
 
   # Binary mode: getc reads a byte at a time, and the encoding is BINARY
   def binmode
-    @flags |= BINMODE
+    @flags = (@flags & ~UTF8) | BINMODE
     @external_encoding = Object.const_defined?(:Encoding) ? Encoding::BINARY : nil
     self
   end

@@ -997,3 +997,88 @@ assert 'StringIO#eof? after StringIO.open lets go of the string' do
   assert_equal true, escaped.eof?
   assert_equal true, escaped.dup.eof?
 end
+
+# 日本 is 2 characters, or 6 bytes to a binary String
+def binary_strings?
+  "日本".length == 2 && "".respond_to?(:b) && "日本".b.length == 6
+end
+
+assert("StringIO#read(length) reads a binary String") do
+  skip "requires binary Strings" unless binary_strings?
+  io = StringIO.new("日本")
+  assert_equal 6, io.read(6).length
+  io.rewind
+  assert_equal 2, io.read.length
+  io.rewind
+  assert_equal 6, io.sysread(6).length
+  io.rewind
+  assert_equal 6, io.readpartial(6).length
+  io.rewind
+  assert_equal 6, io.read_nonblock(6).length
+  # a buffer keeps its own encoding
+  io.rewind
+  buf = +""
+  assert_equal 2, io.read(6, buf).length
+  io.rewind
+  buf = "".b
+  io.read(6, buf)
+  assert_equal 6, buf.length
+end
+
+assert("StringIO of a binary String reads binary Strings") do
+  skip "requires binary Strings" unless binary_strings?
+  s = "日本\nx".b
+  assert_equal 8, StringIO.new(s).read.length
+  assert_equal 8, StringIO.new(s).read(nil, +"").length
+  assert_equal 7, StringIO.new(s).gets.length
+  assert_equal 1, StringIO.new(s).gets(1).bytesize
+  assert_equal [7, 1], StringIO.new(s).readlines.map { |l| l.length }
+  assert_equal 1, StringIO.new(s).getc.bytesize
+  n = 0
+  StringIO.new(s).each_char { n += 1 }
+  assert_equal 8, n
+  assert_equal 8, StringIO.new(s).dup.read.length
+  io = StringIO.new("abc")
+  io.reopen(s)
+  assert_equal 8, io.read.length
+  io = StringIO.new("a".b)
+  io.ungetc(233)
+  assert_equal 2, io.string.bytesize
+end
+
+assert("StringIO in binary mode reads binary Strings") do
+  skip "requires binary Strings" unless binary_strings?
+  assert_equal 6, StringIO.new("日本", "rb").read.length
+  assert_equal 1, StringIO.new("日本", "rb").gets(1).bytesize
+  assert_equal 6, StringIO.new("日本").binmode.read.length
+  io = StringIO.new("日本", "rb")
+  io.string = "日本"
+  assert_equal 6, io.read.length
+end
+
+assert("StringIO#write keeps the encoding of the String") do
+  skip "requires binary Strings" unless binary_strings?
+  io = StringIO.new
+  io.write("a", "日本".b)
+  assert_equal 3, io.string.length
+  io = StringIO.new("".b)
+  io.write("日本")
+  assert_equal 6, io.string.length
+  io.write("日本")
+  assert_equal 12, io.string.length
+end
+
+assert("StringIO#set_encoding says how the String is read") do
+  skip "requires mruby-encoding" unless Object.const_defined?(:Encoding) && binary_strings?
+  assert_equal Encoding::BINARY, StringIO.new("a".b).external_encoding
+  assert_equal Encoding::UTF_8, StringIO.new("a").external_encoding
+  [Encoding::BINARY, "ASCII-8BIT", "binary"].each do |enc|
+    assert_equal 6, StringIO.new("日本").set_encoding(enc).read.length
+  end
+  assert_equal 2, StringIO.new("日本".b).set_encoding(Encoding::UTF_8).read.length
+  io = StringIO.new("日本".b).set_encoding(nil)
+  assert_equal Encoding::UTF_8, io.external_encoding
+  assert_equal 2, io.read.length
+  assert_equal 2, StringIO.new("日本".b.freeze).set_encoding("UTF-8").read.length
+  assert_equal 2, StringIO.new("日本", "rb").set_encoding("UTF-8").read.length
+end
