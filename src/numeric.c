@@ -1523,6 +1523,22 @@ flo_ceil(mrb_state *mrb, mrb_value num)
  *
  */
 
+/* The product and the quotient as a double. The x87 FPU keeps more digits in a
+   register, which would tell a half that rounding makes from a real one. */
+static double
+flo_scale_up(double x, double s)
+{
+  volatile double d = x * s;
+  return d;
+}
+
+static double
+flo_scale_down(double x, double s)
+{
+  volatile double d = x / s;
+  return d;
+}
+
 /* x * s rounded to an integer, as round_half_up(), round_half_down() and
    round_half_even() of CRuby: the product is rounded itself, so compare the
    half with x again. Not if the product is an integer, unlike CRuby: a half
@@ -1531,28 +1547,28 @@ static double
 flo_round_half(double x, double s, enum mrb_round_half half)
 {
   double a = fabs(x);
-  double xs = a * s;
+  double xs = flo_scale_up(a, s);
   double f;
 
   if (half == MRB_ROUND_HALF_DOWN) {
     f = round(xs);
-    if (f > xs && (double)((f - 0.5) / s) >= a) f -= 1;
+    if (f > xs && flo_scale_down(f - 0.5, s) >= a) f -= 1;
   }
   else if (half == MRB_ROUND_HALF_EVEN) {
-    double u, uf, vs = modf(a, &u) * s;
+    double u, uf, vs = flo_scale_up(modf(a, &u), s);
     double d;
 
-    u *= s;
+    u = flo_scale_up(u, s);
     f = floor(vs);
     uf = u + f;
     d = vs - f;
     if (d > 0.5) f += 1;
-    else if (d == 0.5 || (d > 0 && (double)((uf + 0.5) / s) <= a)) f += fmod(uf, 2.0);
+    else if (d == 0.5 || (d > 0 && flo_scale_down(uf + 0.5, s) <= a)) f += fmod(uf, 2.0);
     f += u;
   }
   else {
     f = round(xs);
-    if (f < xs && (double)((f + 0.5) / s) <= a) f += 1;
+    if (f < xs && flo_scale_down(f + 0.5, s) <= a) f += 1;
   }
   return copysign(f, x);
 }
