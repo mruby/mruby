@@ -21,7 +21,12 @@ You can create `Rational` objects using the `Rational()` method:
 ```ruby
 r1 = Rational(1, 2)  # Represents 1/2
 r2 = Rational(3, 4)  # Represents 3/4
+r3 = Rational("1.5")  # Represents 3/2
+r4 = Rational("2/3")  # Represents 2/3
 ```
+
+`String#to_r` reads the number at the start of a String, and answers 0 where
+there is none.
 
 ### Arithmetic Operations
 

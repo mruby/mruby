@@ -104,10 +104,15 @@ assert 'Kernel#Rational with an operand of a Numeric subclass' do
   assert_rational Rational(2), Rational(1, half)
   assert_rational Rational(4), Rational(2.0, half)
   assert_rational Rational(1), Rational(half, half)
+  # beside a Rational or a String too
+  assert_rational Rational(1), Rational(half, Rational(1, 2))
+  assert_rational Rational(1), Rational(Rational(1, 2), half)
+  assert_rational Rational(1, 4), Rational(half, "2")
+  assert_rational Rational(3), Rational("1.5", half)
   assert_raise(ZeroDivisionError) { Rational(half, 0.0) }
   # no #to_f to go by, and no Numeric
   assert_raise(TypeError) { Rational(Class.new(Numeric).new, 2.0) }
-  assert_raise(TypeError) { Rational("0.5", 2.0) }
+  assert_raise(TypeError) { Rational(:half, 2.0) }
   assert_raise(TypeError) { Rational(nil, 2.0) }
 end
 
@@ -1097,4 +1102,69 @@ assert('Bigint#div, #%, #divmod and #remainder with a Rational') do
   assert_rational Rational(1, 3), (x + 1) % y
   assert_rational Rational(1, 3), (x + 1).remainder(y)
   assert_rational Rational(-1, 3), (-x - 1).remainder(y)
+end
+
+assert 'Kernel#Rational with a String' do
+  assert_equal Rational(3, 2), Rational("1.5")
+  assert_equal Rational(1, 3), Rational("1/3")
+  assert_equal Rational(-125), Rational("-1.25e2")
+  assert_equal Rational(1, 100), Rational("+1e-2")
+  assert_equal Rational(2001, 2), Rational("1_000.5")
+  assert_equal Rational(-1, 2), Rational("-.5")
+  assert_equal Rational(3), Rational("3.")
+  assert_equal Rational(3, 2), Rational("3./2")
+  assert_equal Rational(3, 5), Rational("1.5/2.5")
+  assert_equal Rational(3, 40), Rational("1.5/2e1")
+  assert_equal Rational(10), Rational("1e2/1e1")
+  assert_equal Rational(1, 23), Rational("1/2_3")
+  assert_equal Rational(2), Rational(" 2\n")
+  assert_equal Rational(0), Rational("0.0/3")
+  assert_equal Rational(3), Rational("00012/0004")
+  # zeros at the end of a fraction take no room in the Integers
+  assert_equal Rational(1, 2), Rational("0.5000000000000000000000000")
+  assert_equal Rational(100), Rational("1.0000000000000000_0000000000e2")
+  assert_equal Rational(0), Rational("0.0000000000000000000000000/3")
+  # either argument may be one
+  assert_equal Rational(3, 4), Rational("1.5", "2")
+  assert_equal Rational(3, 4), Rational("1.5", 2)
+  assert_equal Rational(6), Rational(3, "1/2")
+
+  ["", " ", "abc", "1x", "0x1A", "1__0", "1_", "_1", ".", "-", "- 1", "--1",
+   "1 /2", "1/ 2", "1/-2", "1/", "1/x", "1/2x", "1/2/3", "1/2_", "1.5e",
+   "1e+", "1e1.5", "1e_2", "1_e2", "1._5", "1.5_", "1.e2", "1.2.3", "1.x",
+   "1\0", "\0" + "1", "1e99999999999", "1e-99999999999"].each do |s|
+    assert_raise(ArgumentError, s) { Rational(s) }
+  end
+  assert_raise(ZeroDivisionError) { Rational("1/0") }
+  assert_raise(ZeroDivisionError) { Rational("1", "0") }
+end
+
+assert 'Kernel#Rational with a String of a big number' do
+  begin
+    r = Rational("123456789012345678901234567890/3")
+  rescue RangeError
+    skip "requires mruby-bigint"
+  end
+  assert_equal "41152263004115226300411522630/1", r.to_s
+  assert_equal "1/1" + "0" * 40, Rational("1e-40").to_s
+end
+
+assert 'String#to_r' do
+  assert_equal Rational(3, 2), "1.5".to_r
+  assert_equal Rational(-1, 3), " -1/3".to_r
+  assert_equal Rational(1, 100), "1e-2".to_r
+  # what follows the number is ignored
+  assert_equal Rational(1), "1x".to_r
+  assert_equal Rational(1), "1__0".to_r
+  assert_equal Rational(3, 2), "1.5e".to_r
+  assert_equal Rational(1), "1/ 2".to_r
+  assert_equal Rational(1), "1/-2".to_r
+  assert_equal Rational(1, 2), "1/2/3".to_r
+  assert_equal Rational(1), "1.e2".to_r
+  assert_equal Rational(3, 2), "3./2".to_r
+  assert_equal Rational(1), "1\0".to_r
+  # and without one it is 0
+  ["", "abc", ".", "-", "- 1", "_1"].each { |s| assert_equal Rational(0), s.to_r, s }
+  assert_raise(ZeroDivisionError) { "1/0".to_r }
+  assert_raise(ArgumentError) { "1e99999999999".to_r }
 end

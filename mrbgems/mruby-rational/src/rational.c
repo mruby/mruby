@@ -1,6 +1,7 @@
 #include <mruby.h>
 #include <mruby/class.h>
 #include <mruby/numeric.h>
+#include <mruby/string.h>
 #include <mruby/internal.h>
 
 #ifndef MRB_NO_FLOAT
@@ -571,6 +572,24 @@ rat_operand(mrb_state *mrb, mrb_value x)
 }
 #endif
 
+#ifndef MRB_NO_FLOAT
+/* Whether an operand of Rational(a, b) is taken by its Float value: a Float,
+   and a Numeric of no built-in type, which counts as its #to_f */
+static mrb_bool
+rat_by_float_p(mrb_value x)
+{
+  switch (mrb_type(x)) {
+  case MRB_TT_INTEGER:
+  case MRB_TT_BIGINT:
+  case MRB_TT_RATIONAL:
+  case MRB_TT_COMPLEX:
+    return FALSE;
+  default:
+    return TRUE;
+  }
+}
+#endif
+
 static mrb_value
 rational_new(mrb_state *mrb, mrb_value a, mrb_value b)
 {
@@ -598,15 +617,15 @@ rational_new(mrb_state *mrb, mrb_value a, mrb_value b)
   if (mrb_integer_p(a) && mrb_integer_p(b)) {
     return rational_new_i(mrb, mrb_integer(a), mrb_integer(b));
   }
-  /* A pair with a Float in it goes to the last arm, even with a Rational or
+  /* A pair with a Float or such an operand in it goes to the last arm, even with a Rational or
      a Bigint beside the Float. */
   else if ((mrb_type(a) == MRB_TT_RATIONAL || mrb_type(b) == MRB_TT_RATIONAL) &&
-           !mrb_float_p(a) && !mrb_float_p(b)) {
+           !rat_by_float_p(a) && !rat_by_float_p(b)) {
     return mrb_rational_div(mrb, mrb_as_rational(mrb, a), b);
   }
 #ifdef RAT_BIGINT
   else if ((mrb_bigint_p(a) || mrb_bigint_p(b)) &&
-           !mrb_float_p(a) && !mrb_float_p(b)) {
+           !rat_by_float_p(a) && !rat_by_float_p(b)) {
     return rational_new_b(mrb, a, b);
   }
   else {
@@ -630,6 +649,159 @@ rational_new(mrb_state *mrb, mrb_value a, mrb_value b)
 #endif
 }
 
+/* A decimal number in a string: its digits, from p to e, with one point and
+   underscores among them, stand for an integer times ten to the exp */
+struct rat_decimal {
+  const char *p, *e;
+  mrb_int exp;
+};
+
+/* an exponent past this is refused, before it takes the memory */
+#define RAT_EXP_MAX 1000000
+
+/* Reads digits, with single underscores between them, from p; answers the end
+   of them, which is p where there is none */
+static const char*
+rat_scan_digits(const char *p, const char *e)
+{
+  while (p < e && ISDIGIT(*p)) {
+    p++;
+    if (p + 1 < e && *p == '_' && ISDIGIT(p[1])) p++;
+  }
+  return p;
+}
+
+/* Reads `digits[.digits][e[+-]digits]` from p into d; answers the end of it, or
+   NULL where there is no number.  A point needs no digits after it, but then
+   takes no exponent. */
+static const char*
+rat_scan_decimal(mrb_state *mrb, const char *p, const char *e, struct rat_decimal *d)
+{
+  const char *q = rat_scan_digits(p, e);
+  mrb_bool whole = p < q;
+
+  d->p = p;
+  d->e = q;
+  d->exp = 0;
+  if (q < e && *q == '.') {
+    const char *f = rat_scan_digits(q + 1, e);
+    if (f == q + 1) return whole ? f : NULL;
+    /* zeros at the end count for nothing, and may not fit an mrb_int */
+    d->e = f;
+    while (q + 1 < d->e && (d->e[-1] == '0' || d->e[-1] == '_')) d->e--;
+    for (const char *c = q + 1; c < d->e; c++) {
+      if (*c != '_') d->exp--;
+    }
+    q = f;
+  }
+  else if (!whole) {
+    return NULL;
+  }
+  if (q < e && (*q == 'e' || *q == 'E')) {
+    const char *x = q + 1;
+    mrb_bool neg = FALSE;
+    if (x < e && (*x == '+' || *x == '-')) neg = *x++ == '-';
+    const char *xe = rat_scan_digits(x, e);
+    if (x < xe) {
+      int32_t n = 0;
+      for (; x < xe; x++) {
+        if (*x == '_') continue;
+        n = n * 10 + (*x - '0');
+        if (n > RAT_EXP_MAX) mrb_raise(mrb, E_ARGUMENT_ERROR, "exponent is too large");
+      }
+      d->exp += neg ? -n : n;
+      q = xe;
+    }
+  }
+  return q;
+}
+
+/* The digits of d as an Integer, times ten to the zeros */
+static mrb_value
+rat_decimal_int(mrb_state *mrb, const struct rat_decimal *d, mrb_bool neg, mrb_int zeros)
+{
+  mrb_value str = mrb_str_new(mrb, NULL, (d->e - d->p) + zeros + 1);
+  char *s = RSTRING_PTR(str), *o = s;
+
+  *o++ = neg ? '-' : '+';
+  for (const char *c = d->p; c < d->e; c++) {
+    if (ISDIGIT(*c)) *o++ = *c;
+  }
+  while (zeros-- > 0) *o++ = '0';
+  mrb_str_resize(mrb, str, o - s);
+  return mrb_str_to_integer(mrb, str, 10, FALSE);
+}
+
+static mrb_noreturn void
+rat_invalid_str(mrb_state *mrb, mrb_value str)
+{
+  mrb_raisef(mrb, E_ARGUMENT_ERROR, "invalid value for convert(): %!v", str);
+}
+
+/* `[+-]number[/number]` with white space around it.  Where strict, anything
+   else is an ArgumentError; otherwise what follows the number is ignored, and a
+   string without one is 0. */
+static mrb_value
+rat_from_str(mrb_state *mrb, mrb_value str, mrb_bool strict)
+{
+  const char *p = RSTRING_PTR(str), *e = p + RSTRING_LEN(str);
+  struct rat_decimal num, den;
+  mrb_bool neg = FALSE, frac = FALSE;
+
+  /* leaves room for the sums of lengths and exponents below */
+  if (RSTRING_LEN(str) > MRB_INT_MAX / 2 - 3 * RAT_EXP_MAX) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "string is too long");
+  }
+  while (p < e && ISSPACE(*p)) p++;
+  if (p < e && (*p == '+' || *p == '-')) neg = *p++ == '-';
+  p = rat_scan_decimal(mrb, p, e, &num);
+  if (!p) {
+    if (strict) rat_invalid_str(mrb, str);
+    return rational_new_i(mrb, 0, 1);
+  }
+  if (p < e && *p == '/') {
+    const char *q = rat_scan_decimal(mrb, p + 1, e, &den);
+    if (q) {
+      frac = TRUE;
+      p = q;
+    }
+  }
+  if (strict) {
+    while (p < e && ISSPACE(*p)) p++;
+    if (p < e) rat_invalid_str(mrb, str);
+  }
+
+  mrb_int exp = num.exp - (frac ? den.exp : 0);
+  mrb_value n = rat_decimal_int(mrb, &num, neg, exp > 0 ? exp : 0);
+  if (!frac) {
+    den.p = "1";
+    den.e = den.p + 1;
+  }
+  mrb_value d = rat_decimal_int(mrb, &den, FALSE, exp < 0 ? -exp : 0);
+#ifdef RAT_BIGINT
+  if (mrb_bigint_p(n) || mrb_bigint_p(d)) return rational_new_b(mrb, n, d);
+#endif
+  return rational_new_i(mrb, mrb_integer(n), mrb_integer(d));
+}
+
+/*
+ * call-seq:
+ *   str.to_r -> rational
+ *
+ * Returns the number at the start of the string as a rational, exactly;
+ * what follows it is ignored, and without a number the result is 0.
+ *
+ *   "1.5".to_r      #=> (3/2)
+ *   " 2/3 m".to_r   #=> (2/3)
+ *   "1e-2".to_r     #=> (1/100)
+ *   "abc".to_r      #=> (0/1)
+ */
+static mrb_value
+str_to_r(mrb_state *mrb, mrb_value self)
+{
+  return rat_from_str(mrb, self, FALSE);
+}
+
 /*
  * call-seq:
  *   Rational(numerator, denominator = 1) -> rational
@@ -641,12 +813,23 @@ rational_new(mrb_state *mrb, mrb_value a, mrb_value b)
  *   Rational(6, 8)    #=> Rational(3, 4)
  *   Rational(5)       #=> Rational(5, 1)
  *   Rational(-2, 4)   #=> Rational(-1, 2)
+ *
+ * Either may be a String of a decimal number or a fraction of two.
+ *
+ *   Rational("1.5")   #=> Rational(3, 2)
+ *   Rational("2/3")   #=> Rational(2, 3)
+ *   Rational("x")     #=> ArgumentError
  */
 static mrb_value
 rational_m(mrb_state *mrb, mrb_value self)
 {
   mrb_value a, b = ONE;
-  mrb_get_args(mrb, "o|o", &a, &b);
+  mrb_int argc = mrb_get_args(mrb, "o|o", &a, &b);
+  if (mrb_string_p(a)) {
+    a = rat_from_str(mrb, a, TRUE);
+    if (argc == 1) return a;
+  }
+  if (mrb_string_p(b)) b = rat_from_str(mrb, b, TRUE);
   return rational_new(mrb, a, b);
 }
 
@@ -1484,6 +1667,7 @@ void mrb_mruby_rational_gem_init(mrb_state *mrb)
   MRB_MT_INIT_ROM(mrb, rat, rational_rom_entries);
   mrb_define_method_id(mrb, mrb->integer_class, MRB_SYM(to_r), int_to_r, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, mrb->nil_class, MRB_SYM(to_r), nil_to_r, MRB_ARGS_NONE());
+  mrb_define_method_id(mrb, mrb->string_class, MRB_SYM(to_r), str_to_r, MRB_ARGS_NONE());
   mrb_define_module_function_id(mrb, mrb->kernel_module, MRB_SYM(Rational), rational_m, MRB_ARGS_REQ(1)|MRB_ARGS_OPT(1));
 #ifndef MRB_NO_FLOAT
   mrb_define_method_id(mrb, mrb->float_class, MRB_SYM(to_r), float_to_r, MRB_ARGS_NONE());
