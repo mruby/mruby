@@ -167,20 +167,18 @@ int_low_bits(mrb_state *mrb, mrb_value x, mrb_int bits)
 }
 
 /* Whether the lowest bits of x are all 0. It makes no integer of them, as
-   that may not fit. */
+   that may not fit, or be large for nothing. */
 static mrb_bool
 int_low_bits_zero_p(mrb_state *mrb, mrb_value x, mrb_int bits)
 {
   if (bits == BITS_NO_LIMIT) return int_zero_p(mrb, x);
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(x)) {
-    uint64_t len = (uint64_t)mrb_bint_bit_length(x);
-
-    /* the lowest 1 of a negative x can be at `len` */
-    for (uint64_t i = 0; i < (uint64_t)bits && i <= len; i++) {
-      if (mrb_bint_bit_at(x, i)) return FALSE;
-    }
-    return TRUE;
+    /* the lowest 1 is at the bit length at most, where a negative x can
+       have it */
+    if ((uint64_t)bits > (uint64_t)mrb_bint_bit_length(x)) return int_zero_p(mrb, x);
+    mrb_value high = mrb_as_bint(mrb, mrb_bint_rshift(mrb, x, bits));
+    return mrb_bint_cmp(mrb, mrb_as_bint(mrb, mrb_bint_lshift(mrb, high, bits)), x) == 0;
   }
 #endif
   if (bits >= MRB_INT_BIT) return mrb_integer(x) == 0;
@@ -192,10 +190,15 @@ static mrb_value
 int_slice(mrb_state *mrb, mrb_value self, mrb_value beg, mrb_int bits)
 {
   if (int_zero_p(mrb, self)) return mrb_fixnum_value(0);
-  if (mrb_integer_p(beg) && mrb_integer(beg) < 0 &&
-      bits != BITS_NO_LIMIT && bits != BITS_MAX) {
+  if (int_negative_p(mrb, beg) && bits != BITS_NO_LIMIT && bits != BITS_MAX) {
     /* There are only 0s below position 0. Drop the high bits before the
        shift to the left, as they may not fit. */
+#ifdef MRB_USE_BIGINT
+    if (mrb_bigint_p(beg)) {
+      if (mrb_bint_bit_length(beg) >= MRB_INT_BIT) return mrb_fixnum_value(0);
+      beg = mrb_int_value(mrb, mrb_bint_as_int(mrb, beg));
+    }
+#endif
     if (mrb_integer(beg) <= -bits) return mrb_fixnum_value(0);
     self = int_low_bits(mrb, self, bits + mrb_integer(beg));
     bits = BITS_NO_LIMIT;
@@ -223,7 +226,11 @@ int_aref_range(mrb_state *mrb, mrb_value self, mrb_value range)
     if (int_low_bits_zero_p(mrb, self, bits)) return mrb_fixnum_value(0);
     mrb_raise(mrb, E_ARGUMENT_ERROR, "The beginless range for Integer#[] results in infinity");
   }
-  if (!mrb_nil_p(end)) bits = int_range_to_bits(mrb, beg, end, excl);
+  if (!mrb_nil_p(end)) {
+    bits = int_range_to_bits(mrb, beg, end, excl);
+    /* all below position 0 */
+    if (bits != BITS_NO_LIMIT && int_negative_p(mrb, end)) return mrb_fixnum_value(0);
+  }
   return int_slice(mrb, self, beg, bits);
 }
 

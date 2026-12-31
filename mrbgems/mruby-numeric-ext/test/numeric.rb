@@ -308,9 +308,11 @@ assert('Integer#[] with a length or a range') do
     assert_equal 0b1011, (-big)[100, 4]
     assert_equal 0, n[1 << 100, 2]
     assert_equal 0b1101, n[4, 1 << 100]
+    assert_equal [0, 0], [n[-(1 << 100), 2], n[-(1 << 100)..-(1 << 99)]]
     assert_equal 0b1101, n[4..(1 << 100)]
     assert_equal 0, big[..99]
     assert_equal 0, (-1 << 100)[...100]
+    assert_equal 0, (-1 << 200_000)[...200_000]
     assert_raise(ArgumentError) { big[..100] }
     assert_raise(ArgumentError) { (-1 << 100)[..100] }
     assert_raise(ArgumentError) { m[..(1 << 100)] }

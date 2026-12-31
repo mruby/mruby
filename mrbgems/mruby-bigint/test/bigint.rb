@@ -1125,6 +1125,8 @@ assert('Integer#[] with a length or a range, and a Bignum holding a small value'
     assert_equal i[1, 5], u.(i)[1, 5], i.to_s
     assert_equal i[-1..5], u.(i)[-1..5], i.to_s
   end
+  min = -1 << (1.size * 8 - 1)
+  assert_equal [0, 0], [1[u.(min), 1], 1[u.(min)..u.(min)]]
   assert_equal 0, u.(0)[nil..nil]
   assert_equal 0, u.(210)[..u.(0)]
   assert_raise(ArgumentError) { u.(210)[..u.(1)] }
