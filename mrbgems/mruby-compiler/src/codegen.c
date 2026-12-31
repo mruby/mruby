@@ -4896,19 +4896,14 @@ gen_ensure(mrc_codegen_scope *s, mrc_node *tree, uint32_t catch_entry, uint32_t 
   push();
   /* An exception unwinding through the ensure is what `$!` names while it
      runs, and what `$!` held before is put back on the way out.  A normal
-     entry and a `break` or `return` passing through leave the name alone:
-     the register then holds `nil` or a break, neither an exception. */
+     entry leaves the name alone, and so does a `break` or `return` passing
+     through: the register then holds `nil` or a break, and an assignment of
+     the latter to `$!` changes nothing.  OP_RESCUE is not the one to tell
+     them apart, as it may call a `===` of the program. */
   errsave = cursp();
   genop_2(s, OP_GETGV, errsave, new_sym(s, MRC_SYM_2(errinfo)));
   push();
-  /* `::Exception` rather than the lexical name, which a library that keeps
-     an `Exception` of its own would shadow. */
-  genop_1(s, OP_OCLASS, cursp());
-  genop_2(s, OP_GETMCNST, cursp(), new_sym(s, MRC_SYM_1(Exception)));
-  push();
-  pop();
-  genop_2(s, OP_RESCUE, idx, cursp());
-  skip = genjmp2_0(s, OP_JMPNOT, cursp(), NOVAL);
+  skip = genjmp2_0(s, OP_JMPNIL, idx, NOVAL);
   genop_2(s, OP_SETGV, idx, new_sym(s, MRC_SYM_2(errinfo)));
   dispatch(s, skip);
   body_catch = catch_handler_new(s);

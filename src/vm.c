@@ -4189,11 +4189,7 @@ RETRY_TRY_BLOCK:
         RAISE_LIT(mrb, E_TYPE_ERROR, "class or module required for rescue clause");
       }
       ec = mrb_class_ptr(e);
-      if (!mrb_exception_p(exc)) {
-        /* A break unwinding through an ensure has no class to ask. */
-        regs[b] = mrb_false_value();
-      }
-      else if (mrb_likely(mrb_func_basic_p(mrb, e, MRB_OPSYM(eqq), mrb_mod_eqq))) {
+      if (mrb_likely(mrb_func_basic_p(mrb, e, MRB_OPSYM(eqq), mrb_mod_eqq))) {
         regs[b] = mrb_bool_value(mrb_obj_is_kind_of(mrb, exc, ec));
       }
       else {

@@ -1183,6 +1183,7 @@ errinfo_get(mrb_state *mrb)
 static void
 errinfo_set(mrb_state *mrb, mrb_value v)
 {
+  if (mrb_break_p(v)) return;   /* from an ensure that a break passes through */
   mrb->c->errinfo = mrb_exception_p(v) ? mrb_obj_ptr(v) : NULL;
 }
 
