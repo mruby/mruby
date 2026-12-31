@@ -35,6 +35,14 @@ binary_string3 = arr3.pack("S>2") # Packs two 16-bit unsigned integers, big-endi
 # binary_string3 will be "\x12\x34\x56\x78"
 ```
 
+With `buffer:`, the result is appended to the given string, and that string is returned. `@` counts from the beginning of the string, and `X` can take bytes off its end.
+
+```ruby
+buf = "ab"
+[1, 2].pack("C*", buffer: buf)
+# buf is "ab\x01\x02"
+```
+
 ## `String#unpack`
 
 The `String#unpack` method performs the reverse operation of `Array#pack`. It takes a binary string and a template string as input. It extracts data from the binary string according to the directives in the template and converts it into an array of Ruby objects.
@@ -60,6 +68,12 @@ binary_data4 = arr4.pack("w*") # BER-encodes integers of varying sizes
 # binary_data4 will contain BER-compressed data
 arr4_unpacked = binary_data4.unpack("w*") # Decodes BER data back to integers
 # arr4_unpacked will be [127, 128, 16383]
+```
+
+With `offset:`, reading starts at that byte, which is counted from the end if negative. `String#unpack1` takes it too.
+
+```ruby
+"abcd".unpack("C*", offset: 2) # => [99, 100]
 ```
 
 ## Supported Template Directives
