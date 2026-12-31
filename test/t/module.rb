@@ -1211,6 +1211,25 @@ end
     assert_false g.kind_of?(m)
   end
 
+  assert('Module#include into a module that has a prepended one') do
+    a = labeled_module('a') { def x; [:a, *super]; end }
+    b = labeled_module('b') { def x; [:b]; end }
+    m = labeled_module('m') { prepend a; def x; [:m, *super]; end }
+    c = labeled_class('c') { include m }
+    d = labeled_class('d') { prepend m }
+    n = labeled_module('n') { include m }
+    e = labeled_class('e') { include n }
+    o = Object.new.extend(m)
+
+    # reaches all that use the module, as without the prepended one
+    m.include b
+    assert_equal [c, a, m, b], c.ancestors.first(4)
+    assert_equal [a, m, b, d], d.ancestors.first(4)
+    assert_equal [e, n, a, m, b], e.ancestors.first(5)
+    assert_equal [:a, :m, :b], c.new.x
+    assert_equal [:a, :m, :b], o.x
+  end
+
   assert 'Module#prepend + Class#ancestors' do
     bug6658 = '[ruby-core:45919]'
     m = labeled_module("m")
