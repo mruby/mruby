@@ -437,6 +437,24 @@ assert('a program can hold more names than MRB_SYMBOL_MAX') do
   assert_equal "made-by-a-long-program-99", made.last.to_s
 end
 
+assert('names in code load while a program holds MRB_SYMBOL_MAX symbols') do
+  stress
+  kept = []
+  begin
+    10000.times { |i| kept << "kept-at-the-limit-#{i}".to_sym }
+    skip 'no symbol limit in this build'
+  rescue RuntimeError
+  end
+
+  # They are not counted, so that they neither run into the limit nor start a
+  # symbol GC for each new one, as one more `to_sym` does.
+  count = GC.stat[:dynamic_symbol_count]
+  names = eval("[" + (0...500).map { |i| ":name_in_code_at_the_limit_#{i}" }.join(",") + "]", nil, "at_the_limit.rb")
+  assert_equal "name_in_code_at_the_limit_499", names.last.to_s
+  assert_equal count, GC.stat[:dynamic_symbol_count]
+  assert_raise(RuntimeError) { "one-more-at-the-limit".to_sym }
+end
+
 assert('eval in a scope whose locals are named after a presym literal') do
   # An anonymous rest parameter is recorded under the local name `*`, which is
   # also one of the compiler's presym literals. Parsing the eval interns the
