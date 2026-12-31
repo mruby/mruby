@@ -1665,11 +1665,21 @@ check_x(mrb_state *mrb, mrb_int a, mrb_int count, char c)
   }
 }
 
-static void
-prepare_tmpl(mrb_state *mrb, struct tmpl *tmpl)
+/* Take the template and the one keyword argument, undef if it is not given. */
+static mrb_value
+prepare_tmpl(mrb_state *mrb, struct tmpl *tmpl, mrb_sym name)
 {
-  mrb_get_args(mrb, "S", &tmpl->str);
+  mrb_value opt = mrb_undef_value();
+
   tmpl->idx = 0;
+  if (!mrb->c->ci->kw) {   /* most calls, which are spared the lookup */
+    mrb_get_args(mrb, "S", &tmpl->str);
+  }
+  else {
+    const mrb_kwargs kw = { 1, 0, &name, &opt, NULL };
+    mrb_get_args(mrb, "S:", &tmpl->str, &kw);
+  }
+  return opt;
 }
 
 static int
@@ -1845,7 +1855,7 @@ pack_to_str(mrb_state *mrb, mrb_value o, enum pack_dir dir)
 
 /*
  * call-seq:
- *   array.pack(template) -> string
+ *   array.pack(template, buffer: nil) -> string
  *
  * Packs the contents of array into a binary string according to the
  * directives in template. Directives are single characters from the
@@ -1879,6 +1889,11 @@ pack_to_str(mrb_state *mrb, mrb_value o, enum pack_dir dir)
  *   [1, 2, 3].pack("CCC")     #=> "\x01\x02\x03"
  *   [1, 2].pack("S*")         #=> "\x01\x00\x02\x00" (little endian)
  *   ["hello"].pack("A10")     #=> "hello     "
+ *
+ * With `buffer`, the result is appended to that string, which is returned.
+ * `@` counts from its beginning, and `X` can take bytes off its end.
+ *
+ *   [3].pack("C", buffer: "\x01\x02")  #=> "\x01\x02\x03"
  */
 static mrb_value
 mrb_pack_pack(mrb_state *mrb, mrb_value ary)
@@ -1891,7 +1906,19 @@ mrb_pack_pack(mrb_state *mrb, mrb_value ary)
   unsigned int flags;
   enum pack_dir dir;
 
-  prepare_tmpl(mrb, &tmpl);
+  mrb_value buffer = prepare_tmpl(mrb, &tmpl, MRB_SYM(buffer));
+  /* The bytes of the buffer that stay before the result: X and @ can go back
+     into them. The buffer itself is written only at the end, as the methods
+     called for the elements may change it, or raise. */
+  mrb_int kept = 0;
+  if (mrb_undef_p(buffer)) buffer = mrb_nil_value();
+  if (!mrb_nil_p(buffer)) {
+    if (!mrb_string_p(buffer)) {
+      mrb_raisef(mrb, E_TYPE_ERROR, "buffer must be String, not %T", buffer);
+    }
+    mrb_check_frozen(mrb, mrb_str_ptr(buffer));
+    kept = RSTRING_LEN(buffer);
+  }
 
   /* See str_len_ensure(): the length is the room, and it holds NUL until a
      directive writes over it. */
@@ -1917,16 +1944,24 @@ mrb_pack_pack(mrb_state *mrb, mrb_value ary)
       continue;
     }
     else if (dir == PACK_DIR_BACK) {
-      check_x(mrb, ridx, count, 'X');
+      if (count > ridx) {
+        check_x(mrb, kept, count - ridx, 'X');
+        kept -= count - ridx;
+        count = ridx;
+      }
       ridx -= count;
       continue;
     }
     else if (dir == PACK_DIR_ABS) {
+      if (count < kept) {
+        kept = count;
+        ridx = 0;
+        continue;
+      }
+      count -= kept;
       count -= ridx;
       if (count > 0) goto grow;
-      count = -count;
-      check_x(mrb, ridx, count, '@');
-      ridx -= count;
+      ridx += count;
       continue;
     }
 
@@ -2038,6 +2073,14 @@ mrb_pack_pack(mrb_state *mrb, mrb_value ary)
     }
   }
 
+  if (!mrb_nil_p(buffer)) {
+    if (kept < RSTRING_LEN(buffer)) mrb_str_resize(mrb, buffer, kept);
+    mrb_str_cat(mrb, buffer, RSTRING_PTR(result), ridx);
+    /* the bytes of the buffer keep their encoding, unless this is text */
+    if (!binary) RSTR_ENCODING_SET(mrb_str_ptr(buffer), MRB_STR_ENCODING_DEFAULT);
+    return buffer;
+  }
+
   mrb_str_resize(mrb, result, ridx);
   if (binary) RSTR_ENCODING_SET(mrb_str_ptr(result), MRB_STR_ENCODING_BINARY);
   return result;
@@ -2053,10 +2096,13 @@ pack_unpack(mrb_state *mrb, mrb_value str, mrb_bool single)
   mrb_int size;
   const unsigned char *sptr;
 
-  prepare_tmpl(mrb, &tmpl);
-
-  mrb_int srcidx = 0;
+  mrb_value offset = prepare_tmpl(mrb, &tmpl, MRB_SYM(offset));
+  mrb_int srcidx = mrb_undef_p(offset) ? 0 : mrb_as_int(mrb, offset);
   mrb_int srclen = RSTRING_LEN(str);
+  if (srcidx < 0) srcidx += srclen;
+  if (srcidx < 0 || srcidx > srclen) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "offset outside of string");
+  }
   const unsigned char *base = (const unsigned char*)RSTRING_PTR(str);
 
   mrb_value result = mrb_ary_new(mrb);
@@ -2205,15 +2251,17 @@ pack_unpack(mrb_state *mrb, mrb_value str, mrb_bool single)
 
 /*
  * call-seq:
- *   string.unpack(template) -> array
+ *   string.unpack(template, offset: 0) -> array
  *
  * Unpacks the contents of string according to the template string,
  * returning an array of values. Template uses the same format as
- * Array#pack. See Array#pack for template string format.
+ * Array#pack. See Array#pack for template string format. The first
+ * directive reads at the byte `offset`, counted from the end if negative.
  *
  *   "\x01\x02\x03".unpack("CCC")     #=> [1, 2, 3]
  *   "\x01\x00\x02\x00".unpack("S*")  #=> [1, 2] (little endian)
  *   "hello     ".unpack("A10")       #=> ["hello"]
+ *   "\x01\x02\x03".unpack("C*", offset: 1)  #=> [2, 3]
  */
 static mrb_value
 mrb_pack_unpack(mrb_state *mrb, mrb_value str)
@@ -2223,7 +2271,7 @@ mrb_pack_unpack(mrb_state *mrb, mrb_value str)
 
 /*
  * call-seq:
- *   string.unpack1(template) -> object
+ *   string.unpack1(template, offset: 0) -> object
  *
  * Unpacks the first value from string according to the template string.
  * This is equivalent to string.unpack(template)[0] but more efficient
@@ -2242,9 +2290,9 @@ mrb_pack_unpack1(mrb_state *mrb, mrb_value str)
 void
 mrb_mruby_pack_gem_init(mrb_state *mrb)
 {
-  mrb_define_method_id(mrb, mrb->array_class, MRB_SYM(pack), mrb_pack_pack, MRB_ARGS_REQ(1));
-  mrb_define_method_id(mrb, mrb->string_class, MRB_SYM(unpack), mrb_pack_unpack, MRB_ARGS_REQ(1));
-  mrb_define_method_id(mrb, mrb->string_class, MRB_SYM(unpack1), mrb_pack_unpack1, MRB_ARGS_REQ(1));
+  mrb_define_method_id(mrb, mrb->array_class, MRB_SYM(pack), mrb_pack_pack, MRB_ARGS_REQ(1)|MRB_ARGS_KEY(1, 0));
+  mrb_define_method_id(mrb, mrb->string_class, MRB_SYM(unpack), mrb_pack_unpack, MRB_ARGS_REQ(1)|MRB_ARGS_KEY(1, 0));
+  mrb_define_method_id(mrb, mrb->string_class, MRB_SYM(unpack1), mrb_pack_unpack1, MRB_ARGS_REQ(1)|MRB_ARGS_KEY(1, 0));
 }
 
 void

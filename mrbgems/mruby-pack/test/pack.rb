@@ -705,3 +705,91 @@ assert 'unpack("w") of five bytes' do
   assert_equal [1 << 28], "\x81\x80\x80\x80\x00".unpack("w")
   assert_equal [0x7fffffff], "\x87\xff\xff\xff\x7f".unpack("w")
 end
+
+assert('Array#pack with buffer:') do
+  buf = "ab".dup
+  assert_same buf, [1, 2].pack('C*', buffer: buf)
+  assert_equal "ab\x01\x02", buf
+  assert_equal "\x01", [1].pack('C', buffer: nil)
+
+  # longer than the room a result starts with
+  buf = ''.dup
+  100.times { |i| [i, i].pack('Nn', buffer: buf) }
+  assert_equal 600, buf.bytesize
+  assert_equal [99, 99], buf.unpack('Nn', offset: 594)
+
+  # the string of the caller is not changed through a string that shares it
+  long = 'x' * 100
+  part = long[10, 60]
+  assert_equal "xx\x01", [1].pack('X58C', buffer: part)
+  assert_equal 'x' * 100, long
+
+  assert_raise(TypeError) { [1].pack('C', buffer: 1) }
+  assert_raise(FrozenError) { [1].pack('C', buffer: 'a'.freeze) }
+  assert_raise(ArgumentError) { [1].pack('C', foo: 1) }
+end
+
+assert('Array#pack with buffer: and x, X and @') do
+  {
+    'x2C'   => "abcd\0\0\x07",
+    'XC'    => "abc\x07",
+    'X4C'   => "\x07",
+    'CX3C'  => "ab\x08",
+    'x2X3C' => "abc\x07",
+    '@0C'   => "\x07",
+    '@2C'   => "ab\x07",
+    '@4C'   => "abcd\x07",
+    '@6C'   => "abcd\0\0\x07",
+    'C@2C'  => "ab\x08",
+    'C@7C'  => "abcd\x07\0\0\x08",
+    'X2@3C' => "ab\0\x07",
+  }.each do |template, expected|
+    assert_equal expected, [7, 8].pack(template, buffer: 'abcd'.dup), template
+  end
+  assert_raise(ArgumentError) { [].pack('X5', buffer: 'abcd'.dup) }
+  assert_raise(ArgumentError) { [1].pack('CX6', buffer: 'abcd'.dup) }
+end
+
+assert('Array#pack with buffer: that the conversion of an element changes') do
+  # what is left of the buffer stays before the result
+  $pack_buffer = 'abcdef' * 20
+  elem = Object.new
+  def elem.to_s; $pack_buffer.replace('a'); 'b'; end
+  assert_equal "ab=\n", [elem].pack('M', buffer: $pack_buffer)
+  $pack_buffer = nil
+end
+
+assert('Array#pack with buffer: gives text if only U, m, M and u are used') do
+  # the buffer is bytes, and stays so
+  bytes = [0xE3, 0x81].pack('C*')
+  assert_equal 5, [0xE3, 0x81, 0x82].pack('C*', buffer: bytes).size
+  if __ENCODING__ == "UTF-8"
+    # the buffer is text, and stays so
+    assert_equal 2, [0xE3, 0x81, 0x82].pack('C*', buffer: 'a'.dup).size
+    # bytes become text
+    assert_equal 2, [0x3042].pack('U', buffer: [97].pack('C')).size
+  end
+end
+
+assert('String#unpack and String#unpack1 with offset:') do
+  assert_equal [98, 99, 100], 'abcd'.unpack('C*', offset: 1)
+  assert_equal 'cd', 'abcd'.unpack1('a*', offset: 2)
+  assert_equal [nil], 'abc'.unpack('C', offset: 3)
+  assert_nil 'abc'.unpack1('C', offset: 3)
+
+  # bytes, and not characters
+  assert_equal [0x3044], "\xe3\x81\x82\xe3\x81\x84".unpack('U*', offset: 3)
+
+  # from the end
+  assert_equal [99], 'abc'.unpack('C', offset: -1)
+  assert_equal 'abc', 'abc'.unpack1('a*', offset: -3)
+
+  # @ is from the beginning of the string, and X can go before the offset
+  assert_equal ['c'], 'abcdef'.unpack('@2a', offset: 1)
+  assert_equal ['a'], 'abcdef'.unpack('Xa', offset: 1)
+
+  assert_raise(ArgumentError) { 'abc'.unpack('C', offset: 4) }
+  assert_raise(ArgumentError) { 'abc'.unpack1('C', offset: -4) }
+  assert_raise(TypeError) { 'abc'.unpack('C', offset: nil) }
+  assert_raise(ArgumentError) { 'abc'.unpack('C', foo: 1) }
+end
