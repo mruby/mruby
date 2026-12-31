@@ -1027,6 +1027,51 @@ assert('Array#sort!') do
   assert_equal [1, 2, 3], a    # it is sorted.
 end
 
+assert('Array#sort! keeps every element when the comparison fails') do
+  # [2, nil] <=> [2, 0] is nil
+  a = [[3, 1], [2, 0], [2, nil]]
+  assert_raise(ArgumentError) { a.sort! }
+  assert_equal [[2, 0], [2, nil], [3, 1]], a.sort { |x, y| x.inspect <=> y.inspect }
+
+  # A short array and a long one take different routes through the sort. Leave
+  # it at each of the comparisons.
+  [6, 25].each do |size|
+    ascending = Array.new(size) { |i| i }
+    n = 0
+    left = true
+    while left
+      n += 1
+      count = 0
+      left = false
+      a = Array.new(size) { |i| i * 7 % size }
+      a.sort! do |x, y|
+        count += 1
+        if count == n
+          left = true
+          break
+        end
+        x <=> y
+      end
+      assert_equal ascending, a.sort
+    end
+    assert_equal ascending, a
+  end
+end
+
+assert('Array#sort! does not change copies that the block makes') do
+  [6, 30].each do |size|
+    a = Array.new(size) { |i| i * 7 % size }
+    copies = []
+    a.sort! do |x, y|
+      b = a.dup
+      copies << [b, b.map { |z| z }]
+      x <=> y
+    end
+    assert_equal Array.new(size) { |i| i }, a
+    assert_true copies.all? { |b, elements| b == elements }
+  end
+end
+
 assert('Array#sort answers an Array for a subclass') do
   c = Class.new(Array)
   a = c.new([3, 1, 2])

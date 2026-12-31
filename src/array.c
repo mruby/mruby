@@ -2516,11 +2516,14 @@ mrb_cmpint(mrb_state *mrb, mrb_value c, mrb_value a, mrb_value b)
   return 0;
 }
 
+/* The three routines below ask whether one element is greater than another by
+   their places, and only ever swap two of them. The comparison can raise or
+   break out of the sort, and the array is to hold every element once then. */
 static mrb_bool
-sort_cmp(mrb_state *mrb, mrb_value ary, mrb_value a_val, mrb_value b_val, mrb_value blk)
+sort_cmp(mrb_state *mrb, mrb_value ary, mrb_int i, mrb_int j, mrb_value blk)
 {
-  mrb_value *p = RARRAY_PTR(ary);
   mrb_int n = RARRAY_LEN(ary);
+  mrb_value a_val = RARRAY_PTR(ary)[i], b_val = RARRAY_PTR(ary)[j];
 
   mrb_int cmp;
   int ai = mrb_gc_arena_save(mrb);
@@ -2536,25 +2539,24 @@ sort_cmp(mrb_state *mrb, mrb_value ary, mrb_value a_val, mrb_value b_val, mrb_va
           /* Read with mrb_integer(): an Integer too wide to sit in the value
              is an object here, and reading that one as an inline value reads
              its address. */
-          mrb_int a_i = mrb_integer(a_val), b_i = mrb_integer(b_val);
-          cmp = (a_i > b_i) ? 1 : (a_i < b_i) ? -1 : 0;
+          return mrb_integer(a_val) > mrb_integer(b_val);
         }
-        break;
 #ifndef MRB_NO_FLOAT
       case MRB_TT_FLOAT:
         {
-          /* A NaN is greater than, less than and equal to nothing at all, so
-             the pair is reported as one that cannot be compared. Falling out
-             of the two tests below would call it a tie and leave the NaN
+          /* A NaN is greater than, less than and equal to nothing at all, so a
+             pair with one passes neither test below and is reported as one
+             that cannot be compared. Calling it a tie would leave the NaN
              wherever the sort happened to put it. */
           mrb_float a_flo = mrb_float(a_val), b_flo = mrb_float(b_val);
-          cmp = (a_flo > b_flo) ? 1 : (a_flo < b_flo) ? -1 : (a_flo == b_flo) ? 0 : -2;
+          if (a_flo > b_flo) return TRUE;
+          if (a_flo <= b_flo) return FALSE;
+          cmp = -2;
         }
         break;
 #endif
       case MRB_TT_STRING:
-        cmp = mrb_str_cmp(mrb, a_val, b_val);
-        break;
+        return mrb_str_cmp(mrb, a_val, b_val) > 0;
       default:
         cmp = mrb_cmp(mrb, a_val, b_val);
         break;
@@ -2582,98 +2584,79 @@ sort_cmp(mrb_state *mrb, mrb_value ary, mrb_value a_val, mrb_value b_val, mrb_va
     cmp = mrb_cmpint(mrb, c, args[0], args[1]);
   }
   mrb_gc_arena_restore(mrb, ai);
-  if (RARRAY_PTR(ary) != p || RARRAY_LEN(ary) != n) {
+  if (RARRAY_LEN(ary) != n) {
     mrb_raise(mrb, E_RUNTIME_ERROR, "array modified during sort");
   }
+  /* a copy made meanwhile shares the elements, and is to keep their order */
+  ary_modify(mrb, mrb_ary_ptr(ary));
   return cmp > 0;
 }
 
-/* Hole-style sift-down: save root, move larger children up, write once at end.
-   Reduces assignments from 3 per level (swap) to 1 per level (move). */
 static void
-heapify(mrb_state *mrb, mrb_value ary, mrb_value *a, mrb_int index, mrb_int size, mrb_value blk)
+sort_swap(mrb_value ary, mrb_int i, mrb_int j)
 {
-  int ai = mrb_gc_arena_save(mrb);
-  mrb_value val = a[index];  /* save root to hole */
-  mrb_gc_protect(mrb, val);
+  mrb_value *p = RARRAY_PTR(ary);
+  mrb_value tmp = p[i];
+  p[i] = p[j];
+  p[j] = tmp;
+}
 
+/* Moves the element at `index` down until no child of it is greater. */
+static void
+heapify(mrb_state *mrb, mrb_value ary, mrb_int index, mrb_int size, mrb_value blk)
+{
   while (1) {
     mrb_int child = 2 * index + 1;
     if (child >= size) break;
 
     /* pick the larger child */
-    if (child + 1 < size && sort_cmp(mrb, ary, a[child + 1], a[child], blk)) {
+    if (child + 1 < size && sort_cmp(mrb, ary, child + 1, child, blk)) {
       child++;
     }
-    /* if hole value >= larger child, done */
-    if (!sort_cmp(mrb, ary, a[child], val, blk)) break;
+    if (!sort_cmp(mrb, ary, child, index, blk)) break;
 
-    a[index] = a[child];     /* move child up */
+    sort_swap(ary, index, child);
     index = child;
   }
-  a[index] = val;             /* place saved value */
-  mrb_gc_arena_restore(mrb, ai);
 }
 
-/* Floyd's bottom-up heap deletion: sift the hole down to a leaf without
-   comparing against the removed root, then sift up from the leaf position.
+/* Floyd's bottom-up heap deletion: move the new root down to a leaf without
+   comparing against it, then up again from there to its place.
    This reduces comparisons from ~2 log n to ~log n per extraction,
    because most elements end up near the bottom of the heap anyway. */
 static void
-heap_delete_root(mrb_state *mrb, mrb_value ary, mrb_value *a, mrb_int size, mrb_value blk)
+heap_delete_root(mrb_state *mrb, mrb_value ary, mrb_int size, mrb_value blk)
 {
-  int ai = mrb_gc_arena_save(mrb);
-  /* a[0] already holds the value to be re-inserted (set by caller) */
-  mrb_value last = a[0];
-  mrb_gc_protect(mrb, last);
-
-  /* Phase 1: sift the hole down to a leaf (only child-child comparisons) */
-  mrb_int hole = 0;
+  /* Phase 1: down to a leaf (only child-child comparisons) */
+  mrb_int index = 0;
   mrb_int child = 1;
-  while (child + 1 < size) {
+  while (child < size) {
     /* pick the larger child - 1 comparison per level */
-    if (sort_cmp(mrb, ary, a[child + 1], a[child], blk)) {
+    if (child + 1 < size && sort_cmp(mrb, ary, child + 1, child, blk)) {
       child++;
     }
-    a[hole] = a[child];
-    hole = child;
-    child = 2 * hole + 1;
-  }
-  /* handle single child at bottom */
-  if (child < size) {
-    a[hole] = a[child];
-    hole = child;
+    sort_swap(ary, index, child);
+    index = child;
+    child = 2 * index + 1;
   }
 
-  /* Phase 2: sift up from hole to find correct position for last */
-  while (hole > 0) {
-    mrb_int parent = (hole - 1) / 2;
-    if (!sort_cmp(mrb, ary, last, a[parent], blk)) break;
-    a[hole] = a[parent];
-    hole = parent;
+  /* Phase 2: up to the correct position */
+  while (index > 0) {
+    mrb_int parent = (index - 1) / 2;
+    if (!sort_cmp(mrb, ary, index, parent, blk)) break;
+    sort_swap(ary, index, parent);
+    index = parent;
   }
-  a[hole] = last;
-  mrb_gc_arena_restore(mrb, ai);
 }
 
 static void
-insertion_sort(mrb_state *mrb, mrb_value ary, mrb_value *a, mrb_int size, mrb_value blk)
+insertion_sort(mrb_state *mrb, mrb_value ary, mrb_int size, mrb_value blk)
 {
-  int ai = mrb_gc_arena_save(mrb);
   for (mrb_int i = 1; i < size; i++) {
-    mrb_value key = a[i];
-    mrb_int j = i - 1;
-
-    /* Protect key from GC - it's temporarily out of the array during sort */
-    mrb_gc_protect(mrb, key);
-
-    /* Move elements that are greater than key to one position ahead */
-    while (j >= 0 && sort_cmp(mrb, ary, a[j], key, blk)) {
-      a[j + 1] = a[j];
-      j--;
+    /* Move the element ahead of those that are greater */
+    for (mrb_int j = i; j > 0 && sort_cmp(mrb, ary, j - 1, j, blk); j--) {
+      sort_swap(ary, j - 1, j);
     }
-    a[j + 1] = key;
-    mrb_gc_arena_restore(mrb, ai);
   }
 }
 
@@ -2764,20 +2747,18 @@ mrb_ary_sort_bang(mrb_state *mrb, mrb_value ary)
   /* General path */
   if (n <= SMALL_ARRAY_SORT_THRESHOLD) {
     /* Use insertion sort for small arrays */
-    insertion_sort(mrb, ary, a, n, blk);
+    insertion_sort(mrb, ary, n, blk);
   }
   else {
     /* Heap sort with Floyd's bottom-up deletion */
-    /* Phase 1: build max-heap (standard sift-down, hole style) */
+    /* Phase 1: build max-heap (standard sift-down) */
     for (mrb_int i = n / 2 - 1; i >= 0; i--) {
-      heapify(mrb, ary, a, i, n, blk);
+      heapify(mrb, ary, i, n, blk);
     }
     /* Phase 2: extract max elements using Floyd's method */
     for (mrb_int i = n - 1; i > 0; i--) {
-      mrb_value max = a[0];
-      a[0] = a[i];   /* temporary for GC safety */
-      a[i] = max;     /* max goes to final position */
-      heap_delete_root(mrb, ary, a, i, blk);
+      sort_swap(ary, 0, i);     /* max goes to final position */
+      heap_delete_root(mrb, ary, i, blk);
     }
   }
   return ary;
