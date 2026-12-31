@@ -600,26 +600,30 @@ retry:
             /* Integer: encode directly to stack buffer (no allocation) */
             mrb_int code = mrb_integer(val);
 #ifdef MRB_UTF8_STRING
-            /* A value that spells no character writes no byte, and is what
-               CRuby reports here as an invalid character rather than as a
-               range error. */
-            clen = (int)mrb_utf8_to_buf(cbuf, code);
-            if (clen == 0) {
-              mrb_raise(mrb, E_ARGUMENT_ERROR, "invalid character");
+            if (enc != MRB_STR_ENCODING_BINARY) {
+              /* A value that spells no character writes no byte, and is what
+                 CRuby reports here as an invalid character rather than as a
+                 range error. */
+              clen = (int)mrb_utf8_to_buf(cbuf, code);
+              if (clen == 0) {
+                mrb_raise(mrb, E_ARGUMENT_ERROR, "invalid character");
+              }
             }
-#else
-            /* As CRuby does for a binary format string: a negative value
-               is an invalid character, and one past a byte is out of range
-               rather than cut down to its low byte. */
-            if (code < 0) {
-              mrb_raise(mrb, E_ARGUMENT_ERROR, "invalid character");
-            }
-            if (code > 0xff) {
-              mrb_raisef(mrb, E_RANGE_ERROR, "%i out of char range", code);
-            }
-            cbuf[0] = (char)code;
-            clen = 1;
+            else
 #endif
+            {
+              /* As CRuby does for a binary format string: a negative value
+                 is an invalid character, and one past a byte is out of range
+                 rather than cut down to its low byte. */
+              if (code < 0) {
+                mrb_raise(mrb, E_ARGUMENT_ERROR, "invalid character");
+              }
+              if (code > 0xff) {
+                mrb_raisef(mrb, E_RANGE_ERROR, "%i out of char range", code);
+              }
+              cbuf[0] = (char)code;
+              clen = 1;
+            }
             c = cbuf;
           }
           else {
