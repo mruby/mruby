@@ -192,6 +192,14 @@ mrb_int_mul_overflow(mrb_int a, mrb_int b, mrb_int *c)
 
 #endif
 
+/* where a value halfway between two results goes; the default is up, which is
+   away from zero */
+enum mrb_round_half {
+  MRB_ROUND_HALF_UP,
+  MRB_ROUND_HALF_DOWN,
+  MRB_ROUND_HALF_EVEN,
+};
+
 #ifndef MRB_NO_FLOAT
 
 # define MRB_FLT_RADIX          FLT_RADIX
@@ -223,7 +231,7 @@ MRB_API mrb_value mrb_float_to_integer(mrb_state *mrb, mrb_value val);
 
 /* internal functions */
 mrb_float mrb_div_float(mrb_float x, mrb_float y);
-mrb_float mrb_float_round_digits(mrb_float f, int ndigits);
+mrb_float mrb_float_round_digits(mrb_float f, int ndigits, enum mrb_round_half half);
 mrb_value mrb_float_to_str(mrb_state *mrb, mrb_value x, const char *fmt);
 int mrb_format_float(mrb_float f, char *buf, size_t buf_size, char fmt, int prec, char sign);
 

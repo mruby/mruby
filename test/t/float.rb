@@ -600,6 +600,44 @@ assert('Float#floor, #ceil and #truncate keep non-finite values with positive nd
   end
 end
 
+assert('Float#round with half:') do
+  assert_equal [3, 4, -3], [2.5.round(half: :up), 3.5.round(half: :up), -2.5.round(half: :up)]
+  assert_equal [2, 3, -2], [2.5.round(half: :down), 3.5.round(half: :down), -2.5.round(half: :down)]
+  assert_equal [2, 4, -2], [2.5.round(half: :even), 3.5.round(half: :even), -2.5.round(half: :even)]
+  assert_equal [3, 3], [2.5.round(half: nil), 2.5.round(half: "up")]
+  assert_equal [2, 2], [2.5.round(half: "down"), 2.5.round(half: "even")]
+
+  # not halfway
+  assert_equal [2, 3], [2.4.round(half: :down), 2.6.round(half: :down)]
+  assert_equal [2, 3], [2.4.round(half: :even), 2.6.round(half: :even)]
+
+  assert_equal [0.3, 0.2, 0.2], [0.25.round(1, half: :up), 0.25.round(1, half: :down), 0.25.round(1, half: :even)]
+  assert_equal [0.8, 0.7, 0.8], [0.75.round(1, half: :up), 0.75.round(1, half: :down), 0.75.round(1, half: :even)]
+  assert_equal [30, 20, 20], [25.9.round(-1, half: :up), 25.9.round(-1, half: :down), 25.9.round(-1, half: :even)]
+
+  assert_raise(ArgumentError) { 2.5.round(half: :foo) }
+  assert_raise(ArgumentError) { 2.5.round(half: 1) }
+  assert_raise(ArgumentError) { 2.5.round(foo: :up) }
+  assert_raise(FloatDomainError) { Float::NAN.round(half: :even) }
+end
+
+assert('Float#round with half: after 15 digits') do
+  skip if 1e39.infinite?
+  f = 1.0 / 65536   # 0.0000152587890625
+  assert_equal 1.5258789063e-05, f.round(15, half: :up)
+  assert_equal 1.5258789062e-05, f.round(15, half: :down)
+  assert_equal 1.5258789062e-05, f.round(15, half: :even)
+  assert_equal 4.5776367188e-05, (f * 3).round(15, half: :even)
+  assert_equal 4.5776367187e-05, (f * 3).round(15, half: :down)
+end
+
+assert('Float#round of a half that scaling moves') do
+  skip if 1e39.infinite?
+  # 0.516195 * 10**5 falls just short of 51619.5
+  assert_equal 0.5162, 0.516195.round(5)
+  assert_equal(-0.5162, -0.516195.round(5))
+end
+
 assert('Float#round, #floor, #ceil, #truncate keep a value with no more digits') do
   # scaling these up falls just short of an integer
   assert_equal(4.35, 4.35.floor(2))
@@ -731,7 +769,8 @@ assert('Float#round, #floor, #ceil, #truncate, #to_i edge cases') do
   assert_equal(1, 1.5.truncate(*empty))
 
   [:floor, :ceil, :round, :truncate].each do |m|
-    assert_raise(TypeError) { 1.5.__send__(m, foo: 1) }
+    # only #round takes keywords
+    assert_raise(m == :round ? ArgumentError : TypeError) { 1.5.__send__(m, foo: 1) }
     assert_raise(TypeError) { 1.5.__send__(m, "1") }
     assert_raise(ArgumentError) { 1.5.__send__(m, 1, 2) }
   end

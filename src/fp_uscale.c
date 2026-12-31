@@ -9,6 +9,7 @@
 */
 
 #include <mruby.h>
+#include <mruby/numeric.h>
 
 #ifndef MRB_NO_FLOAT
 
@@ -542,12 +543,11 @@ static double parse_decimal(uint64_t d, int p)
 }
 
 /*
- * Rounds f to ndigits decimal places, with halves away from zero. Unlike
- * scaling by a power of ten in floating point, this compares the exact value
- * of f with the half.
+ * Rounds f to ndigits decimal places. Unlike scaling by a power of ten in
+ * floating point, this compares the exact value of f with the half.
  */
 mrb_float
-mrb_float_round_digits(mrb_float f, int ndigits)
+mrb_float_round_digits(mrb_float f, int ndigits, enum mrb_round_half half)
 {
   uint64_t m;
   int e;
@@ -560,7 +560,17 @@ mrb_float_round_digits(mrb_float f, int ndigits)
   if (c.s < 0) return f;
   u = uscale(m, c);
   /* the lowest two bits are the half and whether anything is below it */
-  return (mrb_float)copysign(parse_decimal((u + 2) >> 2, -ndigits), f);
+  m = u >> 2;
+  switch (u & 3) {
+  case 3:
+    m++;
+    break;
+  case 2:
+    if (half == MRB_ROUND_HALF_UP) m++;
+    else if (half == MRB_ROUND_HALF_EVEN) m += m & 1;
+    break;
+  }
+  return (mrb_float)copysign(parse_decimal(m, -ndigits), f);
 }
 
 /* ======== Formatting helpers ======== */

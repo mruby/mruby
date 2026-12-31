@@ -483,6 +483,38 @@ assert('Integer#next', '15.2.8.3.19') do
   assert_equal 2, 1.next
 end
 
+assert('Integer#round with half:') do
+  assert_equal [30, 20, 20], [25.round(-1, half: :up), 25.round(-1, half: :down), 25.round(-1, half: :even)]
+  assert_equal [40, 30, 40], [35.round(-1, half: :up), 35.round(-1, half: :down), 35.round(-1, half: :even)]
+  assert_equal [-30, -20, -20], [-25.round(-1, half: :up), -25.round(-1, half: :down), -25.round(-1, half: :even)]
+  assert_equal [-40, -30, -40], [-35.round(-1, half: :up), -35.round(-1, half: :down), -35.round(-1, half: :even)]
+  assert_equal [10, 0, 0], [5.round(-1, half: nil), 5.round(-1, half: "down"), 5.round(-1, half: "even")]
+  assert_equal [20, 30], [24.round(-1, half: :down), 26.round(-1, half: :down)]
+  assert_equal [20, 30], [24.round(-1, half: :even), 26.round(-1, half: :even)]
+  assert_equal [25, 25], [25.round(half: :down), 25.round(1, half: :even)]
+  assert_raise(ArgumentError) { 25.round(-1, half: :foo) }
+  assert_raise(ArgumentError) { 25.round(-1, half: 1) }
+
+  begin
+    10**20
+  rescue RangeError
+    # mruby-bigint is not enabled
+  else
+    u = 10**20
+    h = 5 * 10**19
+    assert_equal [u, 0, 0], [h.round(-20, half: :up), h.round(-20, half: :down), h.round(-20, half: :even)]
+    n = u + h
+    assert_equal [2 * u, u, 2 * u], [n.round(-20, half: :up), n.round(-20, half: :down), n.round(-20, half: :even)]
+    assert_equal [-2 * u, -u, -2 * u], [-n.round(-20, half: :up), -n.round(-20, half: :down), -n.round(-20, half: :even)]
+    n += u
+    assert_equal [3 * u, 2 * u, 2 * u], [n.round(-20, half: :up), n.round(-20, half: :down), n.round(-20, half: :even)]
+    n = -n
+    assert_equal [-3 * u, -2 * u, -2 * u], [n.round(-20, half: :up), n.round(-20, half: :down), n.round(-20, half: :even)]
+    assert_equal 2 * u, (2 * u + h - 1).round(-20, half: :even)
+    assert_equal 3 * u, (2 * u + h + 1).round(-20, half: :down)
+  end
+end
+
 assert('Integer#round', '15.2.8.3.20') do
   assert_equal 1, 1.round
   assert_equal 1, 1.round(2)
