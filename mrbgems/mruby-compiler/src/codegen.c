@@ -149,6 +149,7 @@ typedef struct scope {
 
   int rlev;                     /* recursion levels */
   uint16_t for_depth;           /* number of for-loop scopes above */
+  uint16_t operand;             /* the next operand gen_target() loads */
 
   /* Kept in the scope generate_code() made: the scope being compiled, from
      which the scopes are given back when an error leaves the codegen */
@@ -2082,8 +2083,8 @@ mrc_generate_code(mrc_ccontext *c, mrc_node *node)
   pm_##name##_node_t *to = (pm_##name##_node_t *)from
 #define CAST(name) CAST3(name,tree,cast)
 
-static void gen_assignment(mrc_codegen_scope *s, mrc_node *tree, mrc_node *rhs, int sp, int val);
-static void gen_massignment(mrc_codegen_scope *s, mrc_node *tree, int rhs, int val, int *ops);
+static void gen_assignment(mrc_codegen_scope *s, mrc_node *tree, int sp, int val);
+static void gen_massignment(mrc_codegen_scope *s, mrc_node *tree, int rhs, int val);
 static void gen_lvar(mrc_codegen_scope *s, mrc_sym name, int depth);
 static void codegen_pattern(mrc_codegen_scope *s, mrc_node *pattern, int target,
                             uint32_t *fail_pos, int known_array_len, int cache);
@@ -2419,264 +2420,214 @@ gen_values(mrc_codegen_scope *s, mrc_node *tree, int val, int limit)
   return gen_values_upto(s, tree, val, limit, cast->arguments.size);
 }
 
-/* An operand that is the same whenever it is read, so that it can be left to
-   where a target is assigned. */
-static mrc_bool
-fixed_operand_p(mrc_node *tree)
-{
-  switch (nint(tree)) {
-    case PM_SELF_NODE:
-    case PM_NIL_NODE:
-    case PM_TRUE_NODE:
-    case PM_FALSE_NODE:
-    case PM_INTEGER_NODE:
-    case PM_SYMBOL_NODE:
-      return TRUE;
-    default:
-      return FALSE;
-  }
-}
-
+/* Go over one operand of a target: evaluate it when `sp` is negative, or else
+   load it at cursp(). An operand that is the same whenever it is read is left
+   to the load. */
 static void
-gen_operand(mrc_codegen_scope *s, mrc_node *tree)
+gen_operand(mrc_codegen_scope *s, mrc_node *tree, int sp)
 {
-  if (!fixed_operand_p(tree)) codegen(s, tree, VAL);
-}
+  int type = nint(tree);
+  mrc_bool fixed = type == PM_SELF_NODE || type == PM_NIL_NODE ||
+                   type == PM_TRUE_NODE || type == PM_FALSE_NODE ||
+                   type == PM_INTEGER_NODE || type == PM_SYMBOL_NODE;
 
-/* Load at cursp() the operand gen_operand() was called for, `*ops` being the
-   register of the next one it evaluated. */
-static void
-load_operand(mrc_codegen_scope *s, mrc_node *tree, int *ops)
-{
-  if (fixed_operand_p(tree)) {
+  if (fixed == (0 <= sp)) {
     uint16_t lineno = s->lineno;
     codegen(s, tree, VAL);
     s->lineno = lineno;         /* the line stays that of the target */
   }
-  else {
-    genop_2(s, OP_MOVE, cursp(), (*ops)++);
+  else if (!fixed) {
+    genop_2(s, OP_MOVE, cursp(), s->operand++);
     push();
   }
 }
 
-/* How many indices an index target has, or -1 when they have to be gathered
-   in an array: a splat, or more of them than a count carries. The limit is 13
-   rather than 14, as the value to assign is an argument too, and a count that
-   reaches CALL_MAXARGS is the mark for an array. */
-static int
-count_indices(pm_arguments_node_t *args)
-{
-  if (args == NULL) return 0;   /* `a[]` */
-  if (13 < args->arguments.size) return -1;
-  for (size_t i = 0; i < args->arguments.size; i++) {
-    if (nint(args->arguments.nodes[i]) == PM_SPLAT_NODE) return -1;
-  }
-  return (int)args->arguments.size;
-}
+static int gen_target_list(mrc_codegen_scope *s, const pm_node_list_t *list, int sp);
 
-/* Evaluate what the targets in `tree` are assigned through, from left to
-   right: the receiver and the indices of `a.b` and `a[i]`, and the `A` of
-   `A::B`. All of it comes before the value of a multiple assignment and
-   before the first target is assigned. The results stay on the stack, for
-   gen_target() to take in the same order. */
+/* A target of a multiple assignment is gone over twice. With a negative `sp`,
+   what it is assigned through is evaluated and left on the stack: the receiver
+   and the indices of `a.b` and `a[i]`, and the `A` of `A::B`. That is done for
+   all targets, from left to right, before the value and before the first target
+   is assigned. The caller then sets `s->operand` to the first of these
+   registers, and the second call, in the same order, assigns the value in `sp`.
+   It copies the operands to the top of the stack, as a send takes the registers
+   above its receiver, where the operands of the targets that follow are. */
 static void
-gen_target_operands(mrc_codegen_scope *s, mrc_node *tree)
+gen_target(mrc_codegen_scope *s, mrc_node *tree, int sp)
 {
+  mrc_node *recv;
+  mrc_sym name;
+  int op = OP_SEND;
+  int n = 0;                    /* registers between the receiver and the value */
+  int argc = 1;
+
+  /* the values, which may be on lines of their own, have moved the line on */
+  if (0 <= sp) s->lineno = node_lineno(s->c, tree);
+
   switch (nint(tree)) {
     case PM_MULTI_WRITE_NODE:
     case PM_MULTI_TARGET_NODE:
     {
       CAST(multi_write);
-      for (size_t i = 0; i < cast->lefts.size; i++) {
-        gen_target_operands(s, cast->lefts.nodes[i]);
+      if (0 <= sp) {
+        gen_massignment(s, tree, sp, NOVAL);
+        return;
       }
+      gen_target_list(s, &cast->lefts, sp);
       if (cast->rest) {
-        gen_target_operands(s, cast->rest);
+        gen_target(s, cast->rest, sp);
       }
-      for (size_t i = 0; i < cast->rights.size; i++) {
-        gen_target_operands(s, cast->rights.nodes[i]);
-      }
-      break;
+      gen_target_list(s, &cast->rights, sp);
+      return;
     }
     case PM_SPLAT_NODE:
     {
       CAST(splat);
       if (cast->expression) {
-        gen_target_operands(s, cast->expression);
+        gen_target(s, cast->expression, sp);
       }
-      break;
+      return;
     }
     case PM_CONSTANT_PATH_TARGET_NODE:
     {
       CAST(constant_path_target);
-      if (cast->parent) {
-        gen_operand(s, cast->parent);
-      }
-      break;
-    }
-    case PM_INDEX_TARGET_NODE:
-    {
-      CAST(index_target);
-      int n = count_indices(cast->arguments);
-      gen_operand(s, cast->receiver);
-      for (int i = 0; i < n; i++) {
-        gen_operand(s, cast->arguments->arguments.nodes[i]);
-      }
-      if (n < 0) {
-        gen_values(s, (mrc_node *)cast->arguments, VAL, 13);
-        push();
-      }
-      break;
-    }
-    case PM_CALL_TARGET_NODE:
-    {
-      CAST(call_target);
-      gen_operand(s, cast->receiver);
-      break;
-    }
-    default:
-      break;
-  }
-}
-
-/* Assign the value in `sp` to one target of a multiple assignment. The
-   operands gen_target_operands() left are copied to the top of the stack, as
-   a send takes the registers above its receiver, where the operands of the
-   targets that follow are. */
-static void
-gen_target(mrc_codegen_scope *s, mrc_node *tree, int sp, int *ops)
-{
-  /* the values, which may be on lines of their own, have moved the line on */
-  s->lineno = node_lineno(s->c, tree);
-
-  switch (nint(tree)) {
-    case PM_CONSTANT_PATH_TARGET_NODE:
-    {
-      CAST(constant_path_target);
-      /* OP_SETMCNST takes the value, which lives in sp, and next to it what
-         the path is looked up in */
-      genop_2(s, OP_MOVE, cursp(), sp);
-      push();
-      if (cast->parent) {
-        load_operand(s, cast->parent, ops);
-      }
-      else {
-        genop_1(s, OP_OCLASS, cursp());
-        push();
-      }
-      pop_n(2);
-      genop_2(s, OP_SETMCNST, cursp(), new_sym(s, cast->name));
-      break;
-    }
-    case PM_MULTI_TARGET_NODE:
-    {
-      gen_massignment(s, tree, sp, NOVAL, ops);
-      break;
-    }
-    case PM_INDEX_TARGET_NODE:
-    {
-      CAST(index_target);
-      int n = count_indices(cast->arguments);
-      load_operand(s, cast->receiver, ops);
-      if (n < 0) {
-        /* the indices are in an array, and the value joins them there */
-        genop_2(s, OP_MOVE, cursp(), (*ops)++);
-        push();
+      if (0 <= sp) {
+        /* OP_SETMCNST takes the value, which lives in sp, and next to it what
+           the path is looked up in */
         genop_2(s, OP_MOVE, cursp(), sp);
-        push();          /* the value, which is also the block slot the send
-                            reads after the array */
-        pop();
-        pop();
-        genop_2(s, OP_ARYPUSH, cursp(), 1);
-        pop();
-        genop_3(s, OP_SEND, cursp(), new_sym(s, MRC_OPSYM_2(aset)), CALL_MAXARGS);
+        push();
+      }
+      if (cast->parent) {
+        gen_operand(s, cast->parent, sp);
+      }
+      if (0 <= sp) {
+        if (!cast->parent) {
+          genop_1(s, OP_OCLASS, cursp());
+          push();
+        }
+        pop_n(2);
+        genop_2(s, OP_SETMCNST, cursp(), new_sym(s, cast->name));
+      }
+      return;
+    }
+    case PM_INDEX_TARGET_NODE:
+    {
+      CAST(index_target);
+      pm_arguments_node_t *args = cast->arguments; /* NULL for `a[]` */
+      recv = cast->receiver;
+      name = MRC_OPSYM_2(aset);
+      gen_operand(s, recv, sp);
+      if (args == NULL) break;
+      n = (int)args->arguments.size;
+      /* The indices are gathered in an array when there is a splat, or more of
+         them than a count carries. The limit is 13 rather than 14, as the
+         value to assign is an argument too, and a count that reaches
+         CALL_MAXARGS is the mark for an array. */
+      if (13 < n || (args->base.flags & PM_ARGUMENTS_NODE_FLAGS_CONTAINS_SPLAT)) {
+        if (sp < 0) {
+          gen_values(s, (mrc_node *)args, VAL, 13);
+        }
+        else {
+          genop_2(s, OP_MOVE, cursp(), s->operand++);
+        }
+        push();
+        argc = CALL_MAXARGS;
         break;
       }
       for (int i = 0; i < n; i++) {
-        load_operand(s, cast->arguments->arguments.nodes[i], ops);
+        gen_operand(s, args->arguments.nodes[i], sp);
       }
-      /* the value to assign lives in sp */
-      genop_2(s, OP_MOVE, cursp(), sp);
-      push();  /* reserve the value register so nregs accounts for it */
-      push(); pop();  /* and the block slot the send, or the fallback of
-                         OP_SETIDX, sets */
-      pop_n(n+2);
-      if (n == 1) {
-        genop_1(s, OP_SETIDX, cursp());
-      }
-      else {
-        genop_3(s, OP_SEND, cursp(), new_sym(s, MRC_OPSYM_2(aset)), n+1);
-      }
+      argc = n + 1;
+      if (n == 1) op = OP_SETIDX;
       break;
     }
     case PM_CALL_TARGET_NODE:
     {
       CAST(call_target);
-      /* a written `self` is a call on self, so OP_SSEND, which fills the
-         receiver register itself */
-      int noself = nint(cast->receiver) == PM_SELF_NODE;
-      if (noself) {
+      recv = cast->receiver;
+      name = cast->name;
+      if (nint(recv) == PM_SELF_NODE) {
+        /* a written `self` is a call on self, so OP_SSEND, which fills the
+           receiver register itself */
+        if (sp < 0) return;
         push();
+        op = OP_SSEND;
       }
       else {
-        load_operand(s, cast->receiver, ops);
+        gen_operand(s, recv, sp);
       }
-      /* the value to assign lives in sp and goes in the register after the
-         receiver, which the index arm above reserves the same way: the
-         OP_SEND below reads its one argument from there and its block from
-         the register after that, so both have to be counted or `nregs` leaves
-         the frame short of them */
-      genop_2(s, OP_MOVE, cursp(), sp);
-      push();  /* reserve the value register so nregs accounts for it */
-      push(); pop();  /* touch block slot so nregs covers the OP_SEND */
-      pop_n(2);
-      genop_3(s, noself ? OP_SSEND : OP_SEND, cursp(), new_sym(s, cast->name), 1);
       break;
     }
     default:
-      gen_assignment(s, tree, NULL, sp, NOVAL);
-      break;
+      if (0 <= sp) gen_assignment(s, tree, sp, NOVAL);
+      return;
+  }
+  if (sp < 0) return;
+
+  /* The value goes in the register after the receiver and the indices. That one
+     and the block slot, which the send or the fallback of OP_SETIDX sets, are
+     reserved so that `nregs` accounts for them. */
+  genop_2(s, OP_MOVE, cursp(), sp);
+  push();
+  if (argc == CALL_MAXARGS) {
+    /* the value joins the indices in the array, and leaves its register to be
+       the block slot */
+    pop_n(2);
+    genop_2(s, OP_ARYPUSH, cursp(), 1);
+    pop();
+  }
+  else {
+    push();
+    pop_n(n+3);
+  }
+  if (op == OP_SETIDX) {
+    genop_1(s, OP_SETIDX, cursp());
+  }
+  else {
+    genop_3(s, op, cursp(), new_sym(s, name), argc);
   }
 }
 
-static void
-gen_assignment(mrc_codegen_scope *s, mrc_node *tree, mrc_node *rhs, int sp, int val)
+/* gen_target() for the targets in `list`. They are assigned the values in `sp`
+   and up, which end at cursp(), and nil when there are no more of them. Return
+   the register after the last value taken. */
+static int
+gen_target_list(mrc_codegen_scope *s, const pm_node_list_t *list, int sp)
 {
-  int idx;
+  int end = cursp();
 
-  switch (nint(tree)) {
-    case PM_LOCAL_VARIABLE_WRITE_NODE:
-    case PM_LOCAL_VARIABLE_TARGET_NODE:
-    case PM_INSTANCE_VARIABLE_WRITE_NODE:
-    case PM_INSTANCE_VARIABLE_TARGET_NODE:
-    case PM_CONSTANT_WRITE_NODE:
-    case PM_CONSTANT_TARGET_NODE:
-    case PM_GLOBAL_VARIABLE_WRITE_NODE:
-    case PM_GLOBAL_VARIABLE_TARGET_NODE:
-    case PM_CLASS_VARIABLE_WRITE_NODE:
-    case PM_CLASS_VARIABLE_TARGET_NODE:
-    case PM_MULTI_TARGET_NODE:
-    case PM_REQUIRED_PARAMETER_NODE:
-    case PM_INDEX_TARGET_NODE:
-    case PM_CALL_TARGET_NODE:
-    {
-      if (rhs) {
-        codegen(s, rhs, VAL);
-        pop();
-        sp = cursp();
-      }
-      break;
+  for (size_t i = 0; i < list->size; i++) {
+    if (sp < end) {
+      gen_target(s, list->nodes[i], sp);
+      if (0 <= sp) sp++;
     }
-    case PM_CONSTANT_PATH_WRITE_NODE:
-    case PM_CONSTANT_PATH_TARGET_NODE:
-      break;
-    default:
-    {
-      codegen_error(s, "Not implemented (#1)");
-      break;
+    else {
+      genop_1(s, OP_LOADNIL, end);
+      push();
+      gen_target(s, list->nodes[i], end);
+      pop();
     }
   }
+  return sp;
+}
 
+/* Assign the value in `sp` to the target of a `for` or a `rescue`, with what it
+   is assigned through evaluated here. */
+static void
+gen_single_target(mrc_codegen_scope *s, mrc_node *tree, int sp)
+{
+  int ops = cursp();
+  gen_target(s, tree, -1);
+  int n = cursp() - ops;
+  s->operand = ops;
+  gen_target(s, tree, sp);
+  pop_n(n);
+}
+
+/* Assign the value in `sp` to a variable or a constant. */
+static void
+gen_assignment(mrc_codegen_scope *s, mrc_node *tree, int sp, int val)
+{
   switch (nint(tree)) {
     case PM_LOCAL_VARIABLE_WRITE_NODE:
     case PM_LOCAL_VARIABLE_TARGET_NODE:
@@ -2708,31 +2659,6 @@ gen_assignment(mrc_codegen_scope *s, mrc_node *tree, mrc_node *rhs, int sp, int 
       gen_setxv(s, OP_SETCONST, sp, cast->name, val);
       break;
     }
-    case PM_CONSTANT_PATH_WRITE_NODE:
-    {
-      CAST(constant_path_write);
-      if (sp) {
-        gen_move(s, cursp(), sp, 0);
-      }
-      sp = cursp();
-      push();
-      if (cast->target->parent) {
-        codegen(s, cast->target->parent, VAL);
-        idx = new_sym(s, cast->target->name);
-      }
-      else {   /* NODE_COLON3 */
-        genop_1(s, OP_OCLASS, cursp());
-        push();
-        idx = new_sym(s, cast->target->name);
-      }
-      if (rhs) {
-        codegen(s, rhs, VAL); pop();
-        gen_move(s, sp, cursp(), 0);
-      }
-      pop_n(2);
-      genop_2(s, OP_SETMCNST, sp, idx);
-      break;
-    }
     case PM_GLOBAL_VARIABLE_WRITE_NODE:
     case PM_GLOBAL_VARIABLE_TARGET_NODE:
     {
@@ -2747,21 +2673,9 @@ gen_assignment(mrc_codegen_scope *s, mrc_node *tree, mrc_node *rhs, int sp, int 
       gen_setxv(s, OP_SETCV, sp, cast->name, val);
       break;
     }
-    case PM_CONSTANT_PATH_TARGET_NODE:
-    case PM_MULTI_TARGET_NODE:
-    case PM_INDEX_TARGET_NODE:
-    case PM_CALL_TARGET_NODE:
-    {
-      int ops = cursp();
-      gen_target_operands(s, tree);
-      int n = cursp() - ops;
-      gen_target(s, tree, sp, &ops);
-      pop_n(n);
-      break;
-    }
     default:
     {
-      codegen_error(s, "Not implemented (#2)");
+      codegen_error(s, "Not implemented (#1)");
       break;
     }
   }
@@ -3247,9 +3161,9 @@ gen_masgn_ary(mrc_codegen_scope *s, int rhs)
 }
 #endif
 
-/* `ops` is where the operands of the targets are; see gen_target_operands(). */
+/* `s->operand` is where the operands of the targets are; see gen_target(). */
 static void
-gen_massignment(mrc_codegen_scope *s, mrc_node *tree, int rhs, int val, int *ops)
+gen_massignment(mrc_codegen_scope *s, mrc_node *tree, int rhs, int val)
 {
   CAST(multi_write);
   int n = cast->lefts.size, post = cast->rights.size;
@@ -3281,7 +3195,7 @@ gen_massignment(mrc_codegen_scope *s, mrc_node *tree, int rhs, int val, int *ops
       int sp = cursp();
       genop_3(s, OP_AREF, sp, base, idx++);
       push();
-      gen_target(s, cast->lefts.nodes[i], sp, ops);
+      gen_target(s, cast->lefts.nodes[i], sp);
       pop();
     }
   }
@@ -3294,14 +3208,9 @@ gen_massignment(mrc_codegen_scope *s, mrc_node *tree, int rhs, int val, int *ops
     push_n(post+1);
     genop_3(s, OP_APOST, sp, idx, post);
     if (has_rest) { /* rest */
-      pm_node_t *rest_expr = ((pm_splat_node_t *)cast->rest)->expression;
-      if (rest_expr) {
-        gen_target(s, rest_expr, sp, ops);
-      }
+      gen_target(s, cast->rest, sp);
     }
-    for (int i = 0; i < post; i++) {
-      gen_target(s, cast->rights.nodes[i], sp+i+1, ops);
-    }
+    gen_target_list(s, &cast->rights, sp+1);
     pop_n(post+1);
     if (0 <= scratch) { /* the value is the original array, not a rebased one */
       pop();
@@ -4210,7 +4119,7 @@ for_body(mrc_codegen_scope *s, mrc_node *tree)
   /* generate loop variable */
   n2 = cast->index;
   genop_W(s, OP_ENTER, 0x40000);
-  gen_assignment(s, n2, NULL, 1, NOVAL);
+  gen_single_target(s, n2, 1);
   /* construct loop */
   lp = loop_push(s, LOOP_FOR);
   lp->pc1 = new_label(s);
@@ -4631,7 +4540,7 @@ lambda_body(mrc_codegen_scope *s, mrc_node *tree, mrc_node *body, pm_constant_id
       pos = 1;
       for (i = 0; i < ma; i++) {
         if (nint(margs[i]) == PM_MULTI_TARGET_NODE) {
-          gen_massignment(s, margs[i], pos, NOVAL, NULL);
+          gen_massignment(s, margs[i], pos, NOVAL);
           // Enabling the following three lines would generate VM code equivalent to mruby-compiler,
           // but it would not work in mruby/c.
           // It appears to work correctly even when commented out, so it is left commented out
@@ -4646,7 +4555,7 @@ lambda_body(mrc_codegen_scope *s, mrc_node *tree, mrc_node *body, pm_constant_id
       pos = ma+oa+ra+1;
       for (i = 0; i < pa; i++) {
         if (nint(pargs[i]) == PM_MULTI_TARGET_NODE) {
-          gen_massignment(s, pargs[i], pos, NOVAL, NULL);
+          gen_massignment(s, pargs[i], pos, NOVAL);
           // Enabling the following three lines would generate VM code equivalent to mruby-compiler,
           // but it would not work in mruby/c.
           // It appears to work correctly even when commented out, so it is left commented out
@@ -4859,7 +4768,7 @@ gen_rescue(mrc_codegen_scope *s, mrc_node *tree, uint32_t *pos1, int *exc, uint3
   /* exc_var: `=> e` */
   if (rescue->reference) {
     push();   /* keep the exception: the receiver of `=> a.b` goes above it */
-    gen_assignment(s, rescue->reference, NULL, *exc, NOVAL);
+    gen_single_target(s, rescue->reference, *exc);
     pop();
   }
   /* handle body */
@@ -5638,12 +5547,9 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
   case NODE_TYPE##_WRITE_NODE: \
     { \
       CAST_TYPE##_write_node_t *cast = (CAST_TYPE##_write_node_t *)tree; \
-      gen_assignment(s, tree, (mrc_node *)cast->value, 0, val); \
-      break; \
-    } \
-  case NODE_TYPE##_TARGET_NODE: \
-    { \
-      gen_assignment(s, tree, NULL, 0, val); \
+      codegen(s, cast->value, VAL); \
+      pop(); \
+      gen_assignment(s, tree, cursp(), val); \
       break; \
     }
     case_WRITE_NODE(PM_INSTANCE_VARIABLE, pm_instance_variable)
@@ -5651,90 +5557,74 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
     case_WRITE_NODE(PM_CONSTANT, pm_constant)
     case_WRITE_NODE(PM_GLOBAL_VARIABLE, pm_global_variable)
     case_WRITE_NODE(PM_CLASS_VARIABLE, pm_global_variable)
-    case_WRITE_NODE(PM_CONSTANT_PATH, pm_constant_path)
+    case PM_CONSTANT_PATH_WRITE_NODE:
+    {
+      CAST(constant_path_write);
+      int sp = cursp();
+      push();
+      /* `A` of `A::B = v` is evaluated before the value */
+      if (cast->target->parent) {
+        codegen(s, cast->target->parent, VAL);
+      }
+      else {   /* NODE_COLON3 */
+        genop_1(s, OP_OCLASS, cursp());
+        push();
+      }
+      int idx = new_sym(s, cast->target->name);
+      codegen(s, cast->value, VAL); pop();
+      gen_move(s, sp, cursp(), 0);
+      pop_n(2);
+      genop_2(s, OP_SETMCNST, sp, idx);
+      if (val) push();
+      break;
+    }
     case PM_MULTI_WRITE_NODE:
     {
       CAST(multi_write);
-      size_t len = 0, n = 0, post = 0;
       CAST3(array, cast->value, t);
       int ops = cursp();
-      gen_target_operands(s, tree);
+      gen_target(s, tree, -1);
       int rhs = cursp();
       int held = rhs - ops;
 
       if (!val && nint((mrc_node *)t) == PM_ARRAY_NODE && !(t->base.flags & PM_ARRAY_NODE_FLAGS_CONTAINS_SPLAT) ) {
         /* fixed rhs */
-        len = t->elements.size;
-        for (size_t i = 0; i < len; i++) {
+        for (size_t i = 0; i < t->elements.size; i++) {
           codegen(s, t->elements.nodes[i], VAL);
         }
-        if (0 < cast->lefts.size) {
-          n = 0;
-          for (size_t i = 0; i < cast->lefts.size; i++) {
-            if (i < len) {
-              gen_target(s, cast->lefts.nodes[i], rhs+n, &ops);
-              n++;
-            }
-            else {
-              int sp = cursp();
-              genop_1(s, OP_LOADNIL, sp);
-              push();
-              gen_target(s, cast->lefts.nodes[i], sp, &ops);
-              pop();
-            }
-          }
-        }
-        post = cast->rights.size;
+        s->operand = ops;
+        int sp = gen_target_list(s, &cast->lefts, rhs);
         if (cast->rest) {
           /* `a, = ...` and `a, * = ...` have no target for the rest */
           pm_node_t *rest_expr = nint(cast->rest) == PM_IMPLICIT_REST_NODE
             ? NULL : ((pm_splat_node_t *)cast->rest)->expression;
-          int rn;
-          if (len < post + n) {
-            rn = 0;
-          }
-          else {
-            rn = len - post - n;
-          }
+          int reg = cursp();
+          int rn = reg - sp - (int)cast->rights.size;
+          if (rn < 0) rn = 0;
           if (rest_expr) {
-            if (cursp() == rhs+n) {
-              genop_2(s, OP_ARRAY, cursp(), rn);
+            if (reg == sp) {
+              genop_2(s, OP_ARRAY, reg, rn);
             }
             else {
-              genop_3(s, OP_ARRAY2, cursp(), rhs+n, rn);
+              genop_3(s, OP_ARRAY2, reg, sp, rn);
             }
-            int sp = cursp();
             /* the array is above the values but not reserved; a target that is
                a call or an index assigns through a send whose receiver is built
                at cursp() and would overwrite it */
             push();
-            gen_target(s, rest_expr, sp, &ops);
+            gen_target(s, rest_expr, reg);
             pop();
           }
-          n += rn;
+          sp += rn;
         }
-        if (0 < post) {
-          for (size_t i = 0; i < post; i++) {
-            if (n < len) {
-              gen_target(s, cast->rights.nodes[i], rhs+n, &ops);
-              n++;
-            }
-            else {
-              int sp = cursp();
-              genop_1(s, OP_LOADNIL, sp);
-              push();
-              gen_target(s, cast->rights.nodes[i], sp, &ops);
-              pop();
-              n++;
-            }
-          }
-        }
-        pop_n(len);
+        gen_target_list(s, &cast->rights, sp);
+        pop_n(cursp() - rhs);
       }
       else {
         /* variable rhs */
         codegen(s, cast->value, VAL);
-        gen_massignment(s, tree, rhs, val, &ops);
+        s->operand = ops;
+        gen_massignment(s, tree, rhs, val);
         pop();
       }
       pop_n(held);
