@@ -294,6 +294,57 @@ gc_add_region_undersized(mrb_state *mrb, mrb_value self)
   return mrb_int_value(mrb, pages);
 }
 
+/* the name a dfree interns, and the symbol it got */
+static const char *gc_dfree_name;
+static mrb_sym gc_dfree_sym;
+
+static void
+gc_intern_dfree(mrb_state *mrb, void *p)
+{
+  (void)p;
+  if (gc_dfree_name) {
+    const char *name = gc_dfree_name;
+    gc_dfree_name = NULL;
+    gc_dfree_sym = mrb_intern_cstr(mrb, name);
+  }
+}
+
+static const struct mrb_data_type gc_intern_type = {
+  "gc_intern", gc_intern_dfree
+};
+
+/* Intern names while the GC sweeps an object whose dfree interns the same
+   name. Returns 0, 1 if that never came about, or 2 if there were two symbols
+   for one name. */
+static mrb_value
+gc_intern_in_dfree(mrb_state *mrb, mrb_value self)
+{
+  mrb_state *sub = mrb_open_core();
+  mrb_int code = 1;
+
+  (void)self;
+  if (MRB_OPEN_FAILURE(sub)) {
+    if (sub) mrb_close(sub);
+    return mrb_int_value(mrb, -1);
+  }
+  sub->gc.malloc_threshold = 200;
+  for (int i = 0; i < 1000 && code != 2; i++) {
+    char name[] = "__interned_in_dfree_0000";
+    int ai = mrb_gc_arena_save(sub);
+
+    mrb_data_object_alloc(sub, sub->object_class, sub, &gc_intern_type);
+    mrb_gc_arena_restore(sub, ai);
+    for (int d = 0, v = i; d < 4; d++, v /= 10) name[23 - d] = (char)('0' + v % 10);
+    gc_dfree_sym = 0;
+    gc_dfree_name = name;
+    mrb_sym sym = mrb_intern_cstr(sub, name);
+    gc_dfree_name = NULL;
+    if (gc_dfree_sym != 0) code = gc_dfree_sym == sym ? 0 : 2;
+  }
+  mrb_close(sub);
+  return mrb_int_value(mrb, code);
+}
+
 /* gc_emergency_in_sweep() needs a collection that stops half way, and a size
    that no allocator can give; AddressSanitizer ends the program at such a
    size */
@@ -431,6 +482,7 @@ mrb_init_test_gc(mrb_state *mrb)
   struct RClass *o = mrb->object_class;
 
   mrb_define_method(mrb, o, "__gc_add_region_undersized", gc_add_region_undersized, MRB_ARGS_NONE());
+  mrb_define_method(mrb, o, "__gc_intern_in_dfree", gc_intern_in_dfree, MRB_ARGS_NONE());
   mrb_define_method(mrb, o, "__gc_ext_alloc_reset", gc_ext_alloc_reset, MRB_ARGS_NONE());
   mrb_define_method(mrb, o, "__gc_ext_alloc_freed", gc_ext_alloc_freed, MRB_ARGS_NONE());
   mrb_define_method(mrb, o, "__gc_ext_live_bytes", gc_ext_live_bytes, MRB_ARGS_NONE());

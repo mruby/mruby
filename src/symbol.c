@@ -443,15 +443,31 @@ migrate_to_hash_table(mrb_state *mrb)
 static void
 symtbl_reserve(mrb_state *mrb)
 {
-  if (mrb->sym_free_count > 0) return;
-  if (mrb->symcapa <= mrb->symidx + 1) {
-    size_t symcapa = mrb->symcapa;
-    if (symcapa == 0) symcapa = 100;
-    else symcapa = (size_t)(symcapa * 6 / 5);
-    mrb->symtbl = (const char**)mrb_realloc(mrb, (void*)mrb->symtbl, sizeof(char*)*symcapa);
-    mrb->sym_flags = (uint8_t*)mrb_realloc(mrb, mrb->sym_flags, symcapa);
-    memset(mrb->sym_flags + mrb->symcapa, 0, symcapa - mrb->symcapa);
-    mrb->symcapa = symcapa;
+  mrb_bool collected = FALSE;
+
+  while (mrb->sym_free_count == 0 && mrb->symcapa <= mrb->symidx + 1) {
+    size_t symcapa = mrb->symcapa == 0 ? 100 : (size_t)(mrb->symcapa * 6 / 5);
+    mrb_bool gc_disabled = mrb->gc.disabled;
+    void *tbl, *flags = NULL;
+
+    /* No GC inside of the realloc: a dfree that interns a name would grow the
+       table there, and free the block that is being moved here. */
+    mrb->gc.disabled = TRUE;
+    tbl = mrb_realloc_simple(mrb, (void*)mrb->symtbl, sizeof(char*)*symcapa);
+    if (tbl) {
+      mrb->symtbl = (const char**)tbl;
+      flags = mrb_realloc_simple(mrb, mrb->sym_flags, symcapa);
+    }
+    mrb->gc.disabled = gc_disabled;
+    if (flags) {
+      mrb->sym_flags = (uint8_t*)flags;
+      memset(mrb->sym_flags + mrb->symcapa, 0, symcapa - mrb->symcapa);
+      mrb->symcapa = symcapa;
+      return;
+    }
+    if (collected || mrb->gc.collecting) mrb_raise_nomemory(mrb);
+    mrb_full_gc(mrb);
+    collected = TRUE;
   }
 }
 
@@ -464,6 +480,7 @@ symtbl_take(mrb_state *mrb)
 {
   mrb_sym sym;
 
+  mrb->sym_made++;
   if (mrb->sym_free_count == 0) return ++mrb->symidx;
   sym = mrb->sym_free;
   while (mrb->symtbl[sym] != NULL) sym++;
@@ -472,8 +489,12 @@ symtbl_take(mrb_state *mrb)
   return sym;
 }
 
+/* Add a name, unless other names came in since `made` was read: an allocation
+ * can run the GC, and a dfree intern a name. That can be the same name, or
+ * have taken the room there was, so the answer is 0 and the caller has to
+ * start again. */
 static mrb_sym
-sym_intern_common(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
+sym_intern_common(mrb_state *mrb, const char *name, size_t len, mrb_bool lit, mrb_sym made)
 {
   mrb_sym sym;
   const char *entry;
@@ -501,8 +522,11 @@ sym_intern_common(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
     memcpy(p+ilen, name, len);
     p[ilen+len] = 0;
     entry = p;  /* Untagged = heap */
-    /* the allocation can run the GC, and a dfree can take the room */
-    symtbl_reserve(mrb);
+  }
+
+  if (made != mrb->sym_made) {
+    if (!lit) mrb_free(mrb, (void*)entry);
+    return 0;
   }
 
   sym = symtbl_take(mrb);
@@ -518,14 +542,15 @@ sym_intern_common(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
 }
 
 static mrb_sym
-sym_intern_linear_mode(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
+sym_intern_linear_mode(mrb_state *mrb, const char *name, size_t len, mrb_bool lit, mrb_sym made)
 {
-  mrb_sym sym = sym_intern_common(mrb, name, len, lit);
+  mrb_sym sym = sym_intern_common(mrb, name, len, lit, made);
+  if (sym == 0) return 0;
   return (sym+MRB_PRESYM_MAX);
 }
 
 static mrb_sym
-sym_intern_hash_mode(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
+sym_intern_hash_mode(mrb_state *mrb, const char *name, size_t len, mrb_bool lit, mrb_sym made)
 {
   struct mrb_sym_hash_table *ht = mrb->symhash;
 
@@ -537,7 +562,8 @@ sym_intern_hash_mode(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
       mrb_raise_nomemory(mrb);   /* the table is as it was */
     }
   }
-  mrb_sym sym = sym_intern_common(mrb, name, len, lit);
+  mrb_sym sym = sym_intern_common(mrb, name, len, lit, made);
+  if (sym == 0) return 0;
   symhash_put(mrb, ht, sym);
   return (sym+MRB_PRESYM_MAX);
 }
@@ -545,9 +571,11 @@ sym_intern_hash_mode(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
 static mrb_sym
 sym_intern(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
 {
-  mrb_sym sym;
+  mrb_sym sym, made;
 
   sym_validate_len(mrb, len);
+ retry:
+  made = mrb->sym_made;
   sym = find_symbol(mrb, name, len);
   if (sym > 0) return sym;
 
@@ -570,11 +598,13 @@ sym_intern(mrb_state *mrb, const char *name, size_t len, mrb_bool lit)
 
   /* Add new symbol using current mode */
   if (using_hash_table(mrb)) {
-    return sym_intern_hash_mode(mrb, name, len, lit);
+    sym = sym_intern_hash_mode(mrb, name, len, lit, made);
   }
   else {
-    return sym_intern_linear_mode(mrb, name, len, lit);
+    sym = sym_intern_linear_mode(mrb, name, len, lit, made);
   }
+  if (sym == 0) goto retry;
+  return sym;
 }
 
 /*
