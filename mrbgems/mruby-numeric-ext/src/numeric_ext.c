@@ -174,35 +174,27 @@ int_low_bits_zero_p(mrb_state *mrb, mrb_value x, mrb_int bits)
   if (bits == BITS_NO_LIMIT) return int_zero_p(mrb, x);
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(x)) {
-    /* the lowest 1 is at the bit length at most, where a negative x can
-       have it */
-    if ((uint64_t)bits > (uint64_t)mrb_bint_bit_length(x)) return int_zero_p(mrb, x);
-    mrb_value high = mrb_as_bint(mrb, mrb_bint_rshift(mrb, x, bits));
-    return mrb_bint_cmp(mrb, mrb_as_bint(mrb, mrb_bint_lshift(mrb, high, bits)), x) == 0;
+    if (int_zero_p(mrb, x)) return TRUE;
+    /* x & -x is the lowest 1 alone */
+    mrb_value low = mrb_as_bint(mrb, mrb_bint_and(mrb, x, mrb_as_bint(mrb, mrb_bint_neg(mrb, x))));
+    return (uint64_t)mrb_bint_bit_length(low) > (uint64_t)bits;
   }
 #endif
   if (bits >= MRB_INT_BIT) return mrb_integer(x) == 0;
   return ((mrb_uint)mrb_integer(x) & (((mrb_uint)1 << bits) - 1)) == 0;
 }
 
-/* `bits` bits of self from position `beg` */
+/* `bits` bits of self from position `beg`. For a negative `beg`, `top` is the
+   number of those from position 0 up, where the 0s below it end. */
 static mrb_value
-int_slice(mrb_state *mrb, mrb_value self, mrb_value beg, mrb_int bits)
+int_slice(mrb_state *mrb, mrb_value self, mrb_value beg, mrb_int bits, mrb_int top)
 {
-  if (int_zero_p(mrb, self)) return mrb_fixnum_value(0);
-  if (int_negative_p(mrb, beg) && bits != BITS_NO_LIMIT && bits != BITS_MAX) {
-    /* There are only 0s below position 0. Drop the high bits before the
-       shift to the left, as they may not fit. */
-#ifdef MRB_USE_BIGINT
-    if (mrb_bigint_p(beg)) {
-      if (mrb_bint_bit_length(beg) >= MRB_INT_BIT) return mrb_fixnum_value(0);
-      beg = mrb_int_value(mrb, mrb_bint_as_int(mrb, beg));
-    }
-#endif
-    if (mrb_integer(beg) <= -bits) return mrb_fixnum_value(0);
-    self = int_low_bits(mrb, self, bits + mrb_integer(beg));
+  if (bits != BITS_NO_LIMIT && int_negative_p(mrb, beg)) {
+    /* drop the high bits before the shift to the left, as they may not fit */
+    self = int_low_bits(mrb, self, top);
     bits = BITS_NO_LIMIT;
   }
+  if (int_zero_p(mrb, self)) return mrb_fixnum_value(0);
   return int_low_bits(mrb, mrb_funcall_argv(mrb, self, MRB_OPSYM(rshift), 1, &beg), bits);
 }
 
@@ -213,25 +205,21 @@ int_aref_range(mrb_state *mrb, mrb_value self, mrb_value range)
   mrb_value end = mrb_range_end(mrb, range);
   mrb_bool excl = mrb_range_excl_p(mrb, range);
   mrb_int bits = BITS_NO_LIMIT;
+  mrb_int top = BITS_NO_LIMIT;
 
   if (!mrb_nil_p(beg)) beg = mrb_ensure_integer_type(mrb, beg);
-  if (!mrb_nil_p(end)) end = mrb_ensure_integer_type(mrb, end);
+  if (!mrb_nil_p(end)) {
+    end = mrb_ensure_integer_type(mrb, end);
+    top = int_negative_p(mrb, end) ? 0 : int_range_to_bits(mrb, mrb_fixnum_value(0), end, excl);
+  }
 
   if (mrb_nil_p(beg)) {
     /* the bits start infinitely far below position 0 */
-    if (!mrb_nil_p(end)) {
-      if (int_negative_p(mrb, end)) return mrb_fixnum_value(0);
-      bits = int_range_to_bits(mrb, mrb_fixnum_value(0), end, excl);
-    }
-    if (int_low_bits_zero_p(mrb, self, bits)) return mrb_fixnum_value(0);
+    if (int_low_bits_zero_p(mrb, self, top)) return mrb_fixnum_value(0);
     mrb_raise(mrb, E_ARGUMENT_ERROR, "The beginless range for Integer#[] results in infinity");
   }
-  if (!mrb_nil_p(end)) {
-    bits = int_range_to_bits(mrb, beg, end, excl);
-    /* all below position 0 */
-    if (bits != BITS_NO_LIMIT && int_negative_p(mrb, end)) return mrb_fixnum_value(0);
-  }
-  return int_slice(mrb, self, beg, bits);
+  if (!mrb_nil_p(end)) bits = int_range_to_bits(mrb, beg, end, excl);
+  return int_slice(mrb, self, beg, bits, top);
 }
 
 /*
@@ -272,7 +260,15 @@ int_aref(mrb_state *mrb, mrb_value self)
   mrb_get_args(mrb, "o|o", &pos, &len);
   pos = mrb_ensure_integer_type(mrb, pos);
   len = mrb_ensure_integer_type(mrb, len);
-  return int_slice(mrb, self, pos, int_to_bits(mrb, len));
+
+  mrb_int bits = int_to_bits(mrb, len);
+  mrb_int top = 0;
+  if (bits != BITS_NO_LIMIT && int_negative_p(mrb, pos)) {
+    /* of opposite signs, so this cannot overflow */
+    mrb_value end = mrb_num_add(mrb, pos, len);
+    if (!int_negative_p(mrb, end)) top = int_to_bits(mrb, end);
+  }
+  return int_slice(mrb, self, pos, bits, top);
 }
 
 /*

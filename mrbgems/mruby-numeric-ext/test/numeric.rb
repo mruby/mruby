@@ -285,7 +285,7 @@ assert('Integer#[] with a length or a range') do
   min = -max - 1
   assert_equal [1, 1, 2], [1[0..max], 1[0, max], 1[-1..max]]
   assert_equal [0, 0, 0], [0[-1...max], 0[min, 1], 0[min..min]]
-  assert_equal [0, 0], [1[min, 1], 1[min..min]]
+  assert_equal [0, 0, 0, 0], [1[min, 1], 1[min, max], 1[min..min], 1[min...0]]
   assert_equal 2, max[-1, 2]
   assert_raise(ArgumentError) { m[..100] }
   assert_raise(ArgumentError) { m[..max] }
@@ -309,6 +309,8 @@ assert('Integer#[] with a length or a range') do
     assert_equal 0, n[1 << 100, 2]
     assert_equal 0b1101, n[4, 1 << 100]
     assert_equal [0, 0], [n[-(1 << 100), 2], n[-(1 << 100)..-(1 << 99)]]
+    assert_equal [0, 0], [n[-(1 << 100), 1 << 99], n[-(1 << 100)...0]]
+    assert_raise(ArgumentError) { (1 - (1 << 100))[...1] }
     assert_equal 0b1101, n[4..(1 << 100)]
     assert_equal 0, big[..99]
     assert_equal 0, (-1 << 100)[...100]
