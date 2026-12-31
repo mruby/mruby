@@ -61,6 +61,22 @@ assert('Struct#== and #eql? with a member that replaces the storage') do
   end
 end
 
+assert('Struct#hash') do
+  c = Struct.new(:m1, :m2)
+  assert_equal c.new(1, "a").hash, c.new(1, "a").hash
+  assert_not_equal c.new(1, 2).hash, c.new(2, 1).hash
+  assert_not_equal c.new(1, 2).hash, Struct.new(:m1, :m2).new(1, 2).hash
+
+  points = {}
+  20.times { |i| points[c.new(i, i)] = i }
+  assert_equal 7, points[c.new(7, 7)]
+  assert_nil points[c.new(7, 8)]
+
+  s = c.new(1)
+  s.m2 = s
+  assert_true s.hash.is_a?(Integer)
+end
+
 assert('Struct#== and #eql? with recursive members') do
   c = Struct.new(:m0, :m1, :m2, :m3)
   a = c.new

@@ -848,6 +848,33 @@ mrb_struct_eql(mrb_state *mrb, mrb_value s)
 
 /*
  * call-seq:
+ *   struct.hash   -> integer
+ *
+ * Returns the hash value of the struct. Two structs that are `eql?` have the
+ * same hash value, so either one finds the other as a key in a Hash.
+ */
+static mrb_value
+mrb_struct_hash(mrb_state *mrb, mrb_value s)
+{
+  struct RClass *c = mrb_obj_class(mrb, s);
+  uint32_t hash = mrb_byte_hash((const uint8_t*)&c, sizeof(c));
+
+  /* a member can lead back to this struct; stop there */
+  if (MRB_RECURSIVE_UNARY_P(mrb, MRB_SYM(hash), s)) {
+    return mrb_int_value(mrb, hash);
+  }
+  int ai = mrb_gc_arena_save(mrb);
+  for (mrb_int i=0; i<RSTRUCT_LEN(s); i++) {
+    uint32_t h = mrb_obj_hash_code(mrb, RSTRUCT_PTR(s)[i]);
+    hash = mrb_byte_hash_step((const uint8_t*)&h, sizeof(h), hash);
+    mrb_gc_arena_restore(mrb, ai);
+  }
+
+  return mrb_int_value(mrb, hash);
+}
+
+/*
+ * call-seq:
  *    struct.length   -> Integer
  *    struct.size     -> Integer
  *
@@ -1041,6 +1068,7 @@ static const mrb_mt_entry struct_rom_entries[] = {
   MRB_MT_ENTRY(mrb_struct_initialize, MRB_SYM(initialize), MRB_ARGS_ANY()),  /* 15.2.18.4.8  */
   MRB_MT_ENTRY(mrb_struct_init_copy, MRB_SYM(initialize_copy), MRB_ARGS_REQ(1) | MRB_MT_PRIVATE),  /* 15.2.18.4.9  */
   MRB_MT_ENTRY(mrb_struct_eql,        MRB_SYM_Q(eql), MRB_ARGS_REQ(1)),  /* 15.2.18.4.12(x)  */
+  MRB_MT_ENTRY(mrb_struct_hash,       MRB_SYM(hash),         MRB_ARGS_NONE()),
   MRB_MT_ENTRY(mrb_struct_to_s,       MRB_SYM(to_s),         MRB_ARGS_NONE()),  /* 15.2.18.4.11(x) */
   MRB_MT_ENTRY(mrb_struct_to_s,       MRB_SYM(inspect),      MRB_ARGS_NONE()),  /* 15.2.18.4.10(x) */
   MRB_MT_ENTRY(mrb_struct_len,        MRB_SYM(size),         MRB_ARGS_NONE()),

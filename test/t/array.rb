@@ -964,6 +964,22 @@ assert('Array#hash', '15.2.12.5.35') do
 
   assert_true(a.hash.is_a? Integer)
   assert_equal([1,2].hash, [1,2].hash)
+  assert_not_equal([1,2].hash, [2,1].hash)
+  assert_equal([[1, "a"], nil].hash, [[1, "a"], nil].hash)
+
+  str = Class.new { def hash; "1"; end }
+  assert_raise(TypeError) { [str.new].hash }
+
+  # it is the elements that count, not what #each yields
+  c = Class.new(Array) { def each; yield 5; end }
+  assert_equal([1, 2].hash, c.new([1, 2]).hash)
+
+  # an element may change the array
+  a = [1, "2"]
+  clear = Class.new { define_method(:hash) { a.clear; 3 } }
+  a << clear.new << "4"
+  assert_true a.hash.is_a?(Integer)
+  assert_equal [], a
 end
 
 assert('Array#<=>', '15.2.12.5.36') do

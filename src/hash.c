@@ -423,7 +423,7 @@ key_hash_code(mrb_state *mrb, mrb_value key, const struct RHash *h)
 #ifdef MRB_USE_BIGINT
     if (mrb_bigint_p(hash_code_obj)) hash_code_obj = mrb_bint_hash(mrb, hash_code_obj);
 #endif
-    hash_code = U32(tt) ^ int_hash_code(mrb_integer(hash_code_obj));
+    hash_code = U32(tt) ^ int_hash_code(mrb_as_int(mrb, hash_code_obj));
     /* a rehash comes here for each key, and the number may be an object */
     mrb_gc_arena_restore(mrb, ai);
     break;

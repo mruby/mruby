@@ -392,22 +392,6 @@ module Enumerable
   # ISO 15.3.2.2.20
   alias to_a entries
 
-  # redefine #hash 15.3.1.3.15
-  def hash
-    if __method_recursive?(:hash)
-      # Recursion detected, return a fixed value to break the loop
-      return 0
-    end
-
-    h = 12347
-    i = 0
-    self.each do |e|
-      h = __update_hash(h, i, e.hash)
-      i += 1
-    end
-    h
-  end
-
   # `$~` is the caller's in these, as in `grep(/(\d+)/) { $1 }`
   __share_svar
 end

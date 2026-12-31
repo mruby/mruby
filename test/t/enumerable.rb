@@ -237,3 +237,19 @@ assert('Enumerable passes values yielded together to the block as one') do
   e.find(&->(x, k: 1) { r = [x, k] })
   assert_equal [[1, 2], 1], r
 end
+
+assert('Enumerable does not change #hash') do
+  room = Class.new do
+    include Enumerable
+    def initialize; @names = []; end
+    def add(name); @names << name; end
+    def each(&block); @names.each(&block); end
+  end
+  rooms = Array.new(20) { room.new }
+  numbers = {}
+  rooms.each_with_index { |r, i| numbers[r] = i }
+
+  # these are the same keys after they changed
+  rooms.each { |r| r.add("a") }
+  assert_equal (0...20).to_a, rooms.map { |r| numbers[r] }
+end
