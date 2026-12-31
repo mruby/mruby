@@ -1557,23 +1557,6 @@ flo_round_half(double x, double s, enum mrb_round_half half)
   return copysign(f, x);
 }
 
-/* x rounded to a multiple of f. The remainder is exact, while x / f can fall
-   on a half that x is not on. */
-static double
-flo_round_to(double x, double f, enum mrb_round_half half)
-{
-  double a = fabs(x);
-  double r = fmod(a, f);
-  double q = round((a - r) / f);
-
-  if (r > f - r ||
-      (r == f - r && (half == MRB_ROUND_HALF_UP ||
-                      (half == MRB_ROUND_HALF_EVEN && fmod(q, 2.0) != 0)))) {
-    q += 1;
-  }
-  return copysign(q * f, x);
-}
-
 static mrb_value
 flo_round(mrb_state *mrb, mrb_value num)
 {
@@ -1617,13 +1600,14 @@ flo_round(mrb_state *mrb, mrb_value num)
       if (ndigits < 0) number = 0;
     }
     else {
-      /* number * f would be rounded itself: 0.0041 * 10**18 becomes a half */
-      if (ndigits > 14) {
-        return mrb_float_value(mrb, mrb_float_round_digits(mrb_float(num), (int)ndigits, half));
+      /* number * f would be rounded itself: 0.0041 * 10**18 becomes a half,
+         and from 2**52 up a double has no half */
+      if (ndigits > 14 || ndigits < 0 || fabs(number) * f >= 4503599627370496.0) {
+        number = mrb_float_round_digits(mrb_float(num), (int)ndigits, half);
       }
-
-      if (ndigits < 0) number = flo_round_to(number, f, half);
-      else number = flo_round_half(number, f, half) / f;
+      else {
+        number = flo_round_half(number, f, half) / f;
+      }
     }
 
     if (ndigits > 0) {

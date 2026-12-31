@@ -642,6 +642,8 @@ assert('Float#round of a half that scaling moves') do
   [:up, :down, :even].each {|h| assert_equal f, f.round(4, half: h) }
   f = 500000000000.1235
   [:up, :down, :even].each {|h| assert_equal f, f.round(4, half: h) }
+  f = 2000000000000001.5
+  [:up, :down, :even].each {|h| assert_equal f, f.round(1, half: h) }
 end
 
 assert('Float#round with half: of a large value') do
@@ -656,6 +658,14 @@ assert('Float#round with half: of a large value') do
   assert_equal [4e21, 3e21, 4e21], [:up, :down, :even].map {|h| f.round(-21, half: h).to_f }
   f = 2.5e21
   assert_equal [3e21, 2e21, 2e21], [:up, :down, :even].map {|h| f.round(-21, half: h).to_f }
+
+  # 10**25 is not exact as a Float, and 1.5e25 is above the half
+  [:up, :down, :even].each do |h|
+    assert_equal 2e25, 1.5e25.round(-25, half: h).to_f
+    assert_equal(-2e25, -1.5e25.round(-25, half: h).to_f)
+    assert_equal 0, 1e20.round(-300, half: h)
+    assert_equal 1e300, 1.1e300.round(-300, half: h).to_f
+  end
 end
 
 assert('Float#round, #floor, #ceil, #truncate keep a value with no more digits') do
