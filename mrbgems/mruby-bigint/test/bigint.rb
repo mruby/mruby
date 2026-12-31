@@ -1086,6 +1086,19 @@ assert('Integer#bit_length of a Bignum holding a small value') do
   end
 end
 
+assert('Integer#+ and #- with a Bignum holding a small value') do
+  vals = [0, 1, -1, 2, -2, 5, -5, 1 << 40, -(1 << 40), 1 << 100, -(1 << 100)]
+  [0, 1, -1, 3, -3].each do |i|
+    u = BigintTest.unnormalized(i)
+    vals.each do |j|
+      assert_equal i + j, u + j, "#{i} + #{j}"
+      assert_equal j + i, j + u, "#{j} + #{i}"
+      assert_equal i - j, u - j, "#{i} - #{j}"
+      assert_equal j - i, j - u, "#{j} - #{i}"
+    end
+  end
+end
+
 assert('Integer#[] with a Bignum holding a small value') do
   u = ->(i) { BigintTest.unnormalized(i) }
 
