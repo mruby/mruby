@@ -359,6 +359,22 @@ assert('sprintf("%c") with an integer that is not a byte') do
   assert_raise(ArgumentError) { sprintf("%c", -1) }
 end
 
+assert('sprintf("%c") with an integer and a binary format string') do
+  skip unless "".respond_to?(:force_encoding)
+  # As CRuby does: the integer is a byte, not a code point written in UTF-8,
+  # and one past a byte is out of range.
+  fmt = "%c".force_encoding(Encoding::BINARY)
+  assert_equal [200], (fmt % 200).bytes
+  assert_equal [255], (fmt % 255).bytes
+  assert_equal "A", fmt % 65
+  assert_raise(RangeError) { fmt % 256 }
+  assert_raise(RangeError) { fmt % 0x3042 }
+  assert_raise(ArgumentError) { fmt % -1 }
+  # the same once a byte-read argument has made the result binary
+  bin = "\xFF".force_encoding(Encoding::BINARY)
+  assert_equal [255, 200], ("%s%c" % [bin, 200]).bytes
+end
+
 assert('sprintf("%c") with a UTF-16 surrogate') do
   skip unless __ENCODING__ == "UTF-8"
   # A surrogate has a spelling here even though it is not a character: CRuby
