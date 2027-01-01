@@ -637,6 +637,16 @@ assert("Set#select!") do
   assert_equal(Set[1,2,4,5,7,8,10], set)
 end
 
+assert("Set#delete_if and others left before the end") do
+  {delete_if: true, reject!: true, keep_if: false, select!: false}.each do |meth, reject|
+    set = Set[1, 2, 3, 4]
+    assert_equal(:left, set.__send__(meth) { |i| break :left if i == 3; (i == 1) == reject })
+    assert_equal([2, 3, 4], set.to_a, meth.to_s)
+    assert_raise(RuntimeError) { set.__send__(meth) { |i| raise "x" if i == 4; reject } }
+    assert_equal([4], set.to_a, meth.to_s)
+  end
+end
+
 assert("Set#merge") do
   set = Set[1,2,3]
 

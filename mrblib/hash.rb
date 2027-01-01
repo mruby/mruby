@@ -171,17 +171,14 @@ class Hash
     # otherwise refuse a frozen receiver.
     __check_frozen
 
-    keys = []
+    ret = nil
     self.each {|k,v|
       if yield(k, v)
-        keys.push(k)
+        self.delete(k)
+        ret = self
       end
     }
-    return nil if keys.size == 0
-    keys.each {|k|
-      self.delete(k)
-    }
-    self
+    ret
   end
 
   ##
@@ -228,17 +225,14 @@ class Hash
     # otherwise refuse a frozen receiver.
     __check_frozen
 
-    keys = []
+    ret = nil
     self.each {|k,v|
       unless yield(k, v)
-        keys.push(k)
+        self.delete(k)
+        ret = self
       end
     }
-    return nil if keys.size == 0
-    keys.each {|k|
-      self.delete(k)
-    }
-    self
+    ret
   end
 
   ##
