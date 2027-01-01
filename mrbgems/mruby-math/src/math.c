@@ -638,8 +638,16 @@ math_sqrt(mrb_state *mrb, mrb_value obj)
 static mrb_value
 math_cbrt(mrb_state *mrb, mrb_value obj)
 {
-  mrb_float x = cbrt(get_float_arg(mrb));
-  return mrb_float_value(mrb, x);
+  mrb_float x = get_float_arg(mrb);
+  double r = cbrt(x);
+#ifdef __GLIBC__
+  /* the cbrt() of glibc can be one ulp off, even for a perfect cube;
+     one step of Newton's method corrects that */
+  if (isfinite(r) && r != 0.0) {
+    r = (2.0 * r + (x / r / r)) / 3.0;
+  }
+#endif
+  return mrb_float_value(mrb, (mrb_float)r);
 }
 
 
