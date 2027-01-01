@@ -359,8 +359,8 @@ class Range
   private def __step_size(b, e, n)
     return nil unless Numeric === b && (e.nil? || Numeric === e)
     if Object.const_defined?(:Float) && (Float === b || Float === e || Float === n)
-      fin = e.nil? ? (n < 0 ? -Float::INFINITY : Float::INFINITY) : e.to_f
-      count = __float_step_size(b.to_f, fin, n.to_f, exclude_end?)
+      n = n.to_f
+      count = __float_step_size(b.to_f, e ? e.to_f : n * Float::INFINITY, n, exclude_end?)
       count.infinite? ? count : count.to_i
     else
       b.__step_size(e, n, exclude_end?)
@@ -370,11 +370,7 @@ class Range
   # The elements are those of ruby_float_step() of CRuby: begin + i * unit,
   # and the end itself where the product passes it
   private def __float_step(beg, e, unit, excl)
-    if e.nil?
-      fin = unit < 0 ? -Float::INFINITY : Float::INFINITY
-    else
-      fin = e.to_f
-    end
+    fin = e ? e.to_f : unit * Float::INFINITY
     count = __float_step_size(beg, fin, unit, excl)
     if unit.infinite?
       yield beg if 0 < count

@@ -863,7 +863,7 @@ assert("Enumerator#size of the enumerators of #step with a Float") do
   assert_equal 0, 1.step(-inf, 2).size
   assert_equal 1, 1.step(5, inf).size
   big = 1.5 * 2.0 ** (2.0 ** 200 == inf ? 127 : 1023)
-  assert_equal 3, (-big).step(big, big).size
+  assert_equal inf, (-big).step(big, big).size # the distance overflows
   assert_equal 1, big.step(big, 0.5).size
   assert_equal 8, (-big).step(-big * 0.3, big * 0.1).size
   assert_equal 0, 1.step(5, -inf).size
