@@ -1246,7 +1246,10 @@ ht_shift(mrb_state *mrb, struct RHash *h, mrb_value *keyp, mrb_value *valp)
 {
   hash_entry *ea = ht_ea(h), *entry = ht_first(h);
   if (entry) {
-    IB_CYCLE_BY_KEY(mrb, h, entry->key, it) {
+    mrb_value key = entry->key;
+    IB_CYCLE_BY_KEY(mrb, h, key, it) {
+      /* gone if `hash` took it out, and then the index does not have it */
+      entry_check_vacated(mrb, entry, key);
       if (ib_it_get(it) != U32(entry - ea)) continue;
       *keyp = entry->key;
       *valp = entry->val;
@@ -1321,16 +1324,14 @@ repair_hash_body(mrb_state *mrb, void *ud)
 }
 
 /* The hash code a key is indexed by while a table is repaired.  A key whose
-   `hash` raises, and once `ask` is false every key that would call Ruby, is
-   put on one fixed probe chain: a lookup no longer finds it, but the table it
-   sits in stays sound. */
+   `hash` raises is put on one fixed probe chain: a lookup no longer finds it,
+   but the table it sits in stays sound. */
 static uint32_t
-repair_hash_code(mrb_state *mrb, const struct RHash *h, mrb_value key, mrb_bool ask)
+repair_hash_code(mrb_state *mrb, const struct RHash *h, mrb_value key)
 {
   struct repair_hash a = { h, key, 0 };
   mrb_bool error;
 
-  if (!ask && key_hash_calls_p(h, key)) return 0;
   mrb_protect_error(mrb, repair_hash_body, &a, &error);
   return error ? 0 : a.code;
 }
@@ -1340,60 +1341,48 @@ repair_hash_code(mrb_state *mrb, const struct RHash *h, mrb_value key, mrb_bool 
  * rehash had not reached unindexed and the size counting entries it had
  * already merged (#7862, #7864).  The live entries are packed and counted, and
  * the index is emptied first: every lookup misses then, but nothing else is
- * out of step, so the Ruby the hash codes call meets a sound table.  The codes
- * are gathered before any is put in the index; when that Ruby changes the
- * table, the repair starts over, and after a few rounds it stops asking.
+ * out of step, so the Ruby the hash codes call meets a sound table, which it
+ * cannot change.  The codes are gathered before any is put in the index.
  */
 static void
 h_repair(mrb_state *mrb, struct RHash *h)
 {
-  for (int round = 0;; round++) {
-    if (h_ar_p(h)) {
-      if (!ar_ea(h)) return;    /* cleared: nothing left out of step */
-      uint32_t n = ea_compress(ar_ea(h), ar_ea_n_used(h));
-      ar_set_size(h, n);
-      ar_set_ea_n_used(h, n);
-      return;
-    }
-
-    hash_entry *ea = ht_ea(h);
-    uint32_t n = ea_compress(ea, ht_ea_n_used(h));
-    ht_set_size(h, n);
-    ht_set_ea_n_used(h, n);
-    if (n <= AR_MAX_SIZE) {
-      ht_to_ar(mrb, h);
-      return;
-    }
-
-    uint32_t bit = ib_bit_for(n);
-    size_t ib_size = ib_byte_size_for(bit);
-    hash_table *ht = (hash_table*)mrb_realloc(mrb, h_ht(h), sizeof(hash_table) + ib_size);
-    h_set_ht(h, ht);
-    memset(ht_ib(h), 0xff, ib_size);
-    ib_set_bit(h, bit);
-
-    uint32_t *codes = (uint32_t*)mrb_malloc(mrb, sizeof(uint32_t) * n);
-    uint32_t i;
-    for (i = 0; i < n; i++) {
-      codes[i] = repair_hash_code(mrb, h, ea[i].key, round < 3);
-      if (h_ar_p(h) || h_ht(h) != ht || ht_ea(h) != ea ||
-          ht_size(h) != n || ht_ea_n_used(h) != n || ib_bit(h) != bit) {
-        break;
-      }
-    }
-    if (i == n) {
-      memset(ht_ib(h), 0xff, ib_size);
-      for (i = 0; i < n; i++) {
-        index_buckets_iter it = ib_it_init_code(h, codes[i]);
-        do {
-          ib_it_next(&it);
-        } while (!ib_it_empty_p(&it));
-        ib_it_set(&it, i);
-      }
-    }
-    mrb_free(mrb, codes);
-    if (i == n) return;
+  if (h_ar_p(h)) {
+    uint32_t n = ea_compress(ar_ea(h), ar_ea_n_used(h));
+    ar_set_size(h, n);
+    ar_set_ea_n_used(h, n);
+    return;
   }
+
+  hash_entry *ea = ht_ea(h);
+  uint32_t n = ea_compress(ea, ht_ea_n_used(h));
+  ht_set_size(h, n);
+  ht_set_ea_n_used(h, n);
+  if (n <= AR_MAX_SIZE) {
+    ht_to_ar(mrb, h);
+    return;
+  }
+
+  uint32_t bit = ib_bit_for(n);
+  size_t ib_size = ib_byte_size_for(bit);
+  h_set_ht(h, (hash_table*)mrb_realloc(mrb, h_ht(h), sizeof(hash_table) + ib_size));
+  memset(ht_ib(h), 0xff, ib_size);
+  ib_set_bit(h, bit);
+
+  uint32_t *codes = (uint32_t*)mrb_malloc(mrb, sizeof(uint32_t) * n);
+  h_rehashing_on(h);
+  for (uint32_t i = 0; i < n; i++) {
+    codes[i] = repair_hash_code(mrb, h, ea[i].key);
+  }
+  h_rehashing_off(h);
+  for (uint32_t i = 0; i < n; i++) {
+    index_buckets_iter it = ib_it_init_code(h, codes[i]);
+    do {
+      ib_it_next(&it);
+    } while (!ib_it_empty_p(&it));
+    ib_it_set(&it, i);
+  }
+  mrb_free(mrb, codes);
 }
 
 static mrb_value
@@ -1499,7 +1488,9 @@ h_rehash(mrb_state *mrb, struct RHash *h)
   }
   else {
     mrb_bool error;
+    h_rehashing_on(h);
     mrb_value exc = mrb_protect_error(mrb, ht_rehash_body, h, &error);
+    h_rehashing_off(h);
     if (error) {
       h_repair(mrb, h);
       mrb_exc_raise(mrb, exc);
@@ -1521,6 +1512,7 @@ static void
 h_replace(mrb_state *mrb, struct RHash *h, struct RHash *orig_h)
 {
   uint32_t size = h_size(orig_h);
+  h_check_rehashing(mrb, orig_h);       /* a copy would stay without the rest */
   if (size == 0) {
     h_clear(mrb, h);
   }
