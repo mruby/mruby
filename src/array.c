@@ -2171,11 +2171,37 @@ mrb_ary_eql(mrb_state *mrb, mrb_value ary1)
 
   int ai = mrb_gc_arena_save(mrb);
   for (mrb_int i=0; i<RARRAY_LEN(ary1); i++) {
-    mrb_value eq = mrb_funcall_argv1(mrb, mrb_ary_entry(ary1, i), MRB_SYM_Q(eql), mrb_ary_entry(ary2, i));
-    if (!mrb_test(eq)) return mrb_false_value();
+    if (!mrb_eql(mrb, mrb_ary_entry(ary1, i), mrb_ary_entry(ary2, i))) return mrb_false_value();
     mrb_gc_arena_restore(mrb, ai);
   }
   return mrb_true_value();
+}
+
+/*
+ * call-seq:
+ *   array.hash -> integer
+ *
+ *  Returns the hash value of `self`. Two arrays that are `eql?` have the same
+ *  hash value, so either one finds the other as a key in a Hash.
+ */
+static mrb_value
+mrb_ary_hash(mrb_state *mrb, mrb_value self)
+{
+  mrb_int len = RARRAY_LEN(self);
+  uint32_t hash = mrb_byte_hash((const uint8_t*)&len, sizeof(len));
+
+  /* an element can lead back to this array; stop there */
+  if (MRB_RECURSIVE_UNARY_P(mrb, MRB_SYM(hash), self)) {
+    return mrb_int_value(mrb, hash);
+  }
+  int ai = mrb_gc_arena_save(mrb);
+  for (mrb_int i=0; i<RARRAY_LEN(self); i++) {
+    uint32_t h = mrb_obj_hash_code(mrb, RARRAY_PTR(self)[i]);
+    hash = mrb_byte_hash_step((const uint8_t*)&h, sizeof(h), hash);
+    mrb_gc_arena_restore(mrb, ai);
+  }
+
+  return mrb_int_value(mrb, hash);
 }
 
 /*
@@ -2796,6 +2822,7 @@ static const mrb_mt_entry array_rom_entries[] = {
   MRB_MT_ENTRY(mrb_ary_empty_p,      MRB_SYM_Q(empty),         MRB_ARGS_NONE()),                   /* 15.2.12.5.12 */
   MRB_MT_ENTRY(mrb_ary_eq,           MRB_OPSYM(eq),            MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(mrb_ary_eql,          MRB_SYM_Q(eql),           MRB_ARGS_REQ(1)),
+  MRB_MT_ENTRY(mrb_ary_hash,         MRB_SYM(hash),            MRB_ARGS_NONE()),                   /* 15.2.12.5.35 */
   MRB_MT_ENTRY(mrb_ary_first,        MRB_SYM(first),           MRB_ARGS_OPT(1)),                   /* 15.2.12.5.13 */
   MRB_MT_ENTRY(mrb_ary_index_m,      MRB_SYM(index),           MRB_ARGS_OPT(1)),                   /* 15.2.12.5.14 */
   MRB_MT_ENTRY(mrb_ary_init,         MRB_SYM(initialize),      MRB_ARGS_OPT(2) | MRB_MT_PRIVATE),  /* 15.2.12.5.15 */

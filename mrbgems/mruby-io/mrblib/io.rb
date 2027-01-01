@@ -265,23 +265,6 @@ class IO
   end
 
 
-
-  #
-  # call-seq:
-  #   ios.hash   -> integer
-  #
-  # Compute a hash based on the IO object. Two IO objects with the same
-  # content will have the same hash code (and will compare using eql?).
-  # We must define IO#hash here because IO includes Enumerable and
-  # Enumerable#hash will call IO#read() otherwise.
-  #
-  def hash
-    # We must define IO#hash here because IO includes Enumerable and
-    # Enumerable#hash will call IO#read() otherwise
-    self.__id__
-  end
-
-
   # Alias for eof?
   alias_method :eof, :eof?
   # Alias for pos

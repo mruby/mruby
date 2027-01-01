@@ -1082,3 +1082,9 @@ assert("StringIO#set_encoding says how the String is read") do
   assert_equal 2, StringIO.new("日本".b.freeze).set_encoding("UTF-8").read.length
   assert_equal 2, StringIO.new("日本", "rb").set_encoding("UTF-8").read.length
 end
+
+assert("StringIO#hash does not read the stream") do
+  io = StringIO.new("a\nb\n")
+  assert_true io.hash.is_a?(Integer)
+  assert_equal "a\nb\n", io.read
+end
