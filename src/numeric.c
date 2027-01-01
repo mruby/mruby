@@ -184,6 +184,32 @@ mrb_int_noconv(mrb_state *mrb, mrb_value y)
   mrb_raisef(mrb, E_TYPE_ERROR, "can't convert %Y into Integer", y);
 }
 
+/* the arguments of #round: [ndigits], half: :up */
+static enum mrb_round_half
+round_args(mrb_state *mrb, mrb_int *ndigits)
+{
+  *ndigits = 0;
+  if (!mrb->c->ci->kw) {
+    mrb_get_args(mrb, "|i", ndigits);
+    return MRB_ROUND_HALF_UP;
+  }
+
+  mrb_sym name = MRB_SYM(half);
+  mrb_value half;
+  const mrb_kwargs kw = {1, 0, &name, &half, NULL};
+
+  mrb_get_args(mrb, "|i:", ndigits, &kw);
+  if (mrb_undef_p(half) || mrb_nil_p(half)) return MRB_ROUND_HALF_UP;
+
+  mrb_value str = mrb_symbol_p(half) ? mrb_sym_str(mrb, mrb_symbol(half)) : half;
+  if (mrb_string_p(str)) {
+    if (MRB_STR_CASECMP_P(str, "up")) return MRB_ROUND_HALF_UP;
+    if (MRB_STR_CASECMP_P(str, "down")) return MRB_ROUND_HALF_DOWN;
+    if (MRB_STR_CASECMP_P(str, "even")) return MRB_ROUND_HALF_EVEN;
+  }
+  mrb_raisef(mrb, E_ARGUMENT_ERROR, "invalid rounding mode: %v", half);
+}
+
 #ifndef MRB_NO_FLOAT
 /**
  * Compares an integer with a Float without rounding either operand.
@@ -1288,7 +1314,7 @@ flo_rounding_int(mrb_state *mrb, mrb_float f)
 static mrb_value flo_to_i(mrb_state *mrb, mrb_value num);
 static mrb_value int_ceil_by(mrb_state *mrb, mrb_value x, mrb_int nd);
 static mrb_value int_floor_by(mrb_state *mrb, mrb_value x, mrb_int nd);
-static mrb_value int_round_by(mrb_state *mrb, mrb_value x, mrb_int nd);
+static mrb_value int_round_by(mrb_state *mrb, mrb_value x, mrb_int nd, enum mrb_round_half half);
 
 static inline mrb_bool
 no_args_p(mrb_state *mrb)
@@ -1462,11 +1488,18 @@ flo_ceil(mrb_state *mrb, mrb_value num)
 /* 15.2.9.3.12 */
 /*
  *  call-seq:
- *     flt.round([ndigits])  ->  integer or float
+ *     flt.round([ndigits], half: :up)  ->  integer or float
  *
  *  Rounds *flt* to a given precision in decimal digits (default 0 digits).
  *  Precision may be negative.  Returns a floating-point number when ndigits
- *  is more than zero.
+ *  is more than zero.  A value halfway between two results goes away from
+ *  zero, or as `half` says: `:up`, `:down` (toward zero) or `:even` (toward
+ *  the even digit).
+ *
+ *     2.5.round               #=> 3
+ *     2.5.round(half: :down)  #=> 2
+ *     2.5.round(half: :even)  #=> 2
+ *     3.5.round(half: :even)  #=> 4
  *
  *     1.4.round      #=> 1
  *     1.5.round      #=> 2
@@ -1490,19 +1523,80 @@ flo_ceil(mrb_state *mrb, mrb_value num)
  *
  */
 
+/* The product and the quotient as a double. The x87 FPU keeps more digits in a
+   register, which would tell a half that rounding makes from a real one. */
+static double
+flo_scale_up(double x, double s)
+{
+  volatile double d = x * s;
+  return d;
+}
+
+static double
+flo_scale_down(double x, double s)
+{
+  volatile double d = x / s;
+  return d;
+}
+
+/* x * s rounded to an integer, as round_half_up(), round_half_down() and
+   round_half_even() of CRuby: the product is rounded itself, so compare the
+   half with x again. Not if the product is an integer, unlike CRuby: a half
+   added to a large one can be lost, and the comparison would hold for nothing. */
+static double
+flo_round_half(double x, double s, enum mrb_round_half half)
+{
+  double a = fabs(x);
+  double xs = flo_scale_up(a, s);
+  double f;
+
+  if (half == MRB_ROUND_HALF_DOWN) {
+    f = round(xs);
+    if (f > xs && flo_scale_down(f - 0.5, s) >= a) f -= 1;
+  }
+  else if (half == MRB_ROUND_HALF_EVEN) {
+    double u, uf, vs = flo_scale_up(modf(a, &u), s);
+    double d;
+
+    u = flo_scale_up(u, s);
+    f = floor(vs);
+    uf = u + f;
+    d = vs - f;
+    if (d > 0.5) {
+      f += 1;
+    }
+    else if (d > 0) {
+      double mid = flo_scale_down(uf + 0.5, s);
+
+      if (d == 0.5 || (xs != floor(xs) && mid <= a)) {
+        /* take the even one only if x is on the half before scaling too */
+        if (mid < a) f += 1;
+        else if (mid == a) f += fmod(uf, 2.0);
+      }
+    }
+    f += u;
+  }
+  else {
+    f = round(xs);
+    if (f < xs && flo_scale_down(f + 0.5, s) <= a) f += 1;
+  }
+  return copysign(f, x);
+}
+
 static mrb_value
 flo_round(mrb_state *mrb, mrb_value num)
 {
   double number = mrb_float(num);
   mrb_int ndigits = 0;
+  enum mrb_round_half half = MRB_ROUND_HALF_UP;
 
   if (!no_args_p(mrb)) {
-    mrb_get_args(mrb, "|i", &ndigits);
+    half = round_args(mrb, &ndigits);
   }
 
   if (ndigits == 0) {
     mrb_check_num_exact(mrb, number);
-    number = round(number);
+    number = flo_round_half(number, 1.0, half);
   }
   else {
     double f;
@@ -1519,7 +1613,7 @@ flo_round(mrb_state *mrb, mrb_value num)
 #endif
     {
       /* round the truncated value, as CRuby does, so the result is exact */
-      return int_round_by(mrb, flo_to_i(mrb, num), ndigits);
+      return int_round_by(mrb, flo_to_i(mrb, num), ndigits, half);
     }
 
     if (ndigits < -DBL_MAX_10_EXP-1) return mrb_fixnum_value(0);
@@ -1532,18 +1626,16 @@ flo_round(mrb_state *mrb, mrb_value num)
       if (ndigits < 0) number = 0;
     }
     else {
-      /* number * f would be rounded itself: 0.0041 * 10**18 becomes a half */
-      if (ndigits > 14) {
-        return mrb_float_value(mrb, mrb_float_round_digits(mrb_float(num), (int)ndigits));
+      /* number * f would be rounded itself: 0.0041 * 10**18 becomes a half,
+         and from 2**52 up a double has no half */
+      if (ndigits > 14 || ndigits < 0 || fabs(number) * f >= 4503599627370496.0) {
+        /* the truncated value for negative ndigits, as above */
+        if (ndigits < 0) number = trunc(number);
+        number = mrb_float_round_digits((mrb_float)number, (int)ndigits, half);
       }
-
-      if (ndigits < 0) number /= f;
-      else number *= f;
-
-      number = round(number);
-
-      if (ndigits < 0) number *= f;
-      else number /= f;
+      else {
+        number = flo_round_half(number, f, half) / f;
+      }
     }
 
     if (ndigits > 0) {
@@ -2375,16 +2467,23 @@ int_floor(mrb_state *mrb, mrb_value x)
 /* 15.2.8.3.20 Integer#round */
 /*
  *  call-seq:
- *     int.round          ->  int
- *     int.round(ndigits) ->  int
+ *     int.round                     ->  int
+ *     int.round(ndigits, half: :up) ->  int
  *
  *  Returns self.
  *
  *  When the precision (ndigits) is negative, the returned value is an integer
- *  with at least `ndigits.abs` trailing zeros.
+ *  with at least `ndigits.abs` trailing zeros.  A value halfway between two
+ *  results goes away from zero, or as `half` says: `:up`, `:down` (toward
+ *  zero) or `:even` (toward the even digit).
+ *
+ *     25.round(-1)               #=> 30
+ *     25.round(-1, half: :down)  #=> 20
+ *     25.round(-1, half: :even)  #=> 20
+ *     35.round(-1, half: :even)  #=> 40
  */
 static mrb_value
-int_round_by(mrb_state *mrb, mrb_value x, mrb_int nd)
+int_round_by(mrb_state *mrb, mrb_value x, mrb_int nd, enum mrb_round_half mode)
 {
   mrb_value f = int_rounding_unit(mrb, x, nd);
   if (mrb_undef_p(f)) {
@@ -2393,6 +2492,10 @@ int_round_by(mrb_state *mrb, mrb_value x, mrb_int nd)
     if (!mrb_integer_p(x)) return mrb_fixnum_value(0);
     for (mrb_int i = nd + 1; i < 0; i++) {
       if (mrb_int_mul_overflow(half, 10, &half)) return mrb_fixnum_value(0);
+    }
+    /* 0 is the even one */
+    if (mode != MRB_ROUND_HALF_UP && (mrb_integer(x) == half || mrb_integer(x) == -half)) {
+      return mrb_fixnum_value(0);
     }
     if (mrb_integer(x) >= half) return int_power_of_ten(mrb, nd);
     if (mrb_integer(x) > -half) return mrb_fixnum_value(0);
@@ -2405,7 +2508,16 @@ int_round_by(mrb_state *mrb, mrb_value x, mrb_int nd)
     mrb_value n = mrb_bint_sub(mrb, x, r);
     mrb_value h = mrb_bigint_p(f) ? mrb_bint_rshift(mrb, f, 1) : mrb_int_value(mrb, mrb_integer(f)>>1);
     mrb_int cmp = mrb_bigint_p(r) ? mrb_bint_cmp(mrb, r, h) : (mrb_bigint_p(h) ? -mrb_bint_cmp(mrb, h, r) : (mrb_integer(r)-mrb_integer(h)));
-    if ((cmp > 0) || (cmp == 0 && mrb_bint_cmp(mrb, x, mrb_fixnum_value(0)) > 0)) {
+    if (cmp == 0) {
+      /* n is below x, also for a negative x */
+      if (mode == MRB_ROUND_HALF_EVEN) {
+        cmp = mrb_bint_bit_at(mrb_as_bint(mrb, mrb_bint_div(mrb, mrb_as_bint(mrb, n), f)), 0);
+      }
+      else {
+        cmp = (mrb_bint_sign(mrb, x) > 0) == (mode == MRB_ROUND_HALF_UP);
+      }
+    }
+    if (cmp > 0) {
       n = mrb_as_bint(mrb, n);
       n = mrb_bint_add(mrb, n, f);
     }
@@ -2417,6 +2529,11 @@ int_round_by(mrb_state *mrb, mrb_value x, mrb_int nd)
   mrb_int c = a % b;
   mrb_int half = b / 2;
   a -= c;
+  if ((c == half || c == -half) &&
+      (mode == MRB_ROUND_HALF_DOWN ||
+       (mode == MRB_ROUND_HALF_EVEN && a / b % 2 == 0))) {
+    return mrb_int_value(mrb, a);
+  }
   if (c < 0) {
     if (-c < half) return mrb_int_value(mrb, a);
     if (mrb_int_sub_overflow(a, b, &c)) {
@@ -2443,7 +2560,10 @@ int_round_by(mrb_state *mrb, mrb_value x, mrb_int nd)
 static mrb_value
 int_round(mrb_state *mrb, mrb_value x)
 {
-  return int_round_by(mrb, x, int_rounding_digits(mrb));
+  mrb_int nd;
+  enum mrb_round_half half = round_args(mrb, &nd);
+
+  return int_round_by(mrb, x, nd, half);
 }
 
 /* 15.2.8.3.26 Integer#truncate */
@@ -3229,7 +3349,7 @@ static const mrb_mt_entry integer_rom_entries[] = {
   MRB_MT_ENTRY(int_rshift,           MRB_OPSYM(rshift), MRB_ARGS_REQ(1)),  /* 15.2.8.3.13 */
   MRB_MT_ENTRY(int_ceil,             MRB_SYM(ceil),     MRB_ARGS_OPT(1)),  /* 15.2.8.3.14 */
   MRB_MT_ENTRY(int_floor,            MRB_SYM(floor),    MRB_ARGS_OPT(1)),  /* 15.2.8.3.17 */
-  MRB_MT_ENTRY(int_round,            MRB_SYM(round),    MRB_ARGS_OPT(1)),  /* 15.2.8.3.20 */
+  MRB_MT_ENTRY(int_round,            MRB_SYM(round),    MRB_ARGS_OPT(1)|MRB_ARGS_KEY(1,0)),  /* 15.2.8.3.20 */
   MRB_MT_ENTRY(int_truncate,         MRB_SYM(truncate), MRB_ARGS_OPT(1)),  /* 15.2.8.3.26 */
   MRB_MT_ENTRY(int_hash,             MRB_SYM(hash),                MRB_ARGS_NONE()),  /* 15.2.8.3.18 */
   MRB_MT_ENTRY(int_to_s,             MRB_SYM(to_s),     MRB_ARGS_OPT(1)),  /* 15.2.8.3.25 */
@@ -3264,7 +3384,7 @@ static const mrb_mt_entry float_rom_entries[] = {
   MRB_MT_ENTRY(flo_floor,      MRB_SYM(floor), MRB_ARGS_OPT(1)),  /* 15.2.9.3.10 */
   MRB_MT_ENTRY(flo_infinite_p, MRB_SYM_Q(infinite), MRB_ARGS_NONE()),  /* 15.2.9.3.11 */
   MRB_MT_ENTRY(flo_step_count, MRB_SYM(__step_count), MRB_ARGS_REQ(2)),
-  MRB_MT_ENTRY(flo_round,      MRB_SYM(round), MRB_ARGS_OPT(1)),  /* 15.2.9.3.12 */
+  MRB_MT_ENTRY(flo_round,      MRB_SYM(round), MRB_ARGS_OPT(1)|MRB_ARGS_KEY(1,0)),  /* 15.2.9.3.12 */
   MRB_MT_ENTRY(mrb_obj_itself, MRB_SYM(to_f),     MRB_ARGS_NONE()),  /* 15.2.9.3.13 */
   MRB_MT_ENTRY(flo_to_i,       MRB_SYM(to_i),     MRB_ARGS_NONE()),  /* 15.2.9.3.14 */
   MRB_MT_ENTRY(flo_truncate,   MRB_SYM(truncate), MRB_ARGS_OPT(1)),  /* 15.2.9.3.15 */

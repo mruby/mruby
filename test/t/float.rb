@@ -600,6 +600,82 @@ assert('Float#floor, #ceil and #truncate keep non-finite values with positive nd
   end
 end
 
+assert('Float#round with half:') do
+  assert_equal [3, 4, -3], [2.5.round(half: :up), 3.5.round(half: :up), -2.5.round(half: :up)]
+  assert_equal [2, 3, -2], [2.5.round(half: :down), 3.5.round(half: :down), -2.5.round(half: :down)]
+  assert_equal [2, 4, -2], [2.5.round(half: :even), 3.5.round(half: :even), -2.5.round(half: :even)]
+  assert_equal [3, 3], [2.5.round(half: nil), 2.5.round(half: "up")]
+  assert_equal [2, 2], [2.5.round(half: "down"), 2.5.round(half: "even")]
+
+  # not halfway
+  assert_equal [2, 3], [2.4.round(half: :down), 2.6.round(half: :down)]
+  assert_equal [2, 3], [2.4.round(half: :even), 2.6.round(half: :even)]
+
+  assert_equal [0.3, 0.2, 0.2], [0.25.round(1, half: :up), 0.25.round(1, half: :down), 0.25.round(1, half: :even)]
+  assert_equal [0.8, 0.7, 0.8], [0.75.round(1, half: :up), 0.75.round(1, half: :down), 0.75.round(1, half: :even)]
+  assert_equal [30, 20, 20], [25.9.round(-1, half: :up), 25.9.round(-1, half: :down), 25.9.round(-1, half: :even)]
+
+  assert_raise(ArgumentError) { 2.5.round(half: :foo) }
+  assert_raise(ArgumentError) { 2.5.round(half: 1) }
+  assert_raise(ArgumentError) { 2.5.round(foo: :up) }
+  assert_raise(FloatDomainError) { Float::NAN.round(half: :even) }
+end
+
+assert('Float#round with half: after 15 digits') do
+  skip if 1e39.infinite?
+  f = 1.0 / 65536   # 0.0000152587890625
+  assert_equal 1.5258789063e-05, f.round(15, half: :up)
+  assert_equal 1.5258789062e-05, f.round(15, half: :down)
+  assert_equal 1.5258789062e-05, f.round(15, half: :even)
+  assert_equal 4.5776367188e-05, (f * 3).round(15, half: :even)
+  assert_equal 4.5776367187e-05, (f * 3).round(15, half: :down)
+end
+
+assert('Float#round of a half that scaling moves') do
+  skip if 1e39.infinite?
+  # 0.516195 * 10**5 falls just short of 51619.5
+  assert_equal 0.5162, 0.516195.round(5)
+  assert_equal(-0.5162, -0.516195.round(5))
+
+  # just above a half, and on it once scaled
+  assert_equal [0.9, 0.9, 0.9], [:up, :down, :even].map {|h| 0.8500000000000001.round(1, half: h) }
+
+  # an integer once scaled, too large to add a half to
+  f = 500000000000.1234
+  [:up, :down, :even].each {|h| assert_equal f, f.round(4, half: h) }
+  f = 500000000000.1235
+  [:up, :down, :even].each {|h| assert_equal f, f.round(4, half: h) }
+  f = 300000000000000.125
+  [:up, :down, :even].each {|h| assert_equal f, f.round(1, half: h) }
+  f = 2000000000000001.5
+  [:up, :down, :even].each {|h| assert_equal f, f.round(1, half: h) }
+end
+
+assert('Float#round with half: of a large value') do
+  skip if 1e39.infinite?
+  # the nearest value above 165 * 10**20, not a half
+  f = 1.6500000000000001e22
+  [:up, :down, :even].each {|h| assert_equal 1.7e22, f.round(-21, half: h).to_f }
+  f = 1.6499999999999998e22
+  [:up, :down, :even].each {|h| assert_equal 1.6e22, f.round(-21, half: h).to_f }
+  # halves
+  f = 3.5e21
+  assert_equal [4e21, 3e21, 4e21], [:up, :down, :even].map {|h| f.round(-21, half: h).to_f }
+  f = 2.5e21
+  assert_equal [3e21, 2e21, 2e21], [:up, :down, :even].map {|h| f.round(-21, half: h).to_f }
+
+  # the digits after the point do not count, also past a 32-bit mrb_int
+  assert_equal [2147483670.0, 2147483660.0, 2147483660.0], [:up, :down, :even].map {|h| 2147483665.5.round(-1, half: h).to_f }
+
+  # 10**25 is not exact as a Float, and 1.5e25 is above the half
+  [:up, :down, :even].each do |h|
+    assert_equal 2e25, 1.5e25.round(-25, half: h).to_f
+    assert_equal(-2e25, -1.5e25.round(-25, half: h).to_f)
+    assert_equal 0, 1e20.round(-300, half: h)
+    assert_equal 1e300, 1.1e300.round(-300, half: h).to_f
+  end
+end
+
 assert('Float#round, #floor, #ceil, #truncate keep a value with no more digits') do
   # scaling these up falls just short of an integer
   assert_equal(4.35, 4.35.floor(2))
@@ -731,7 +807,8 @@ assert('Float#round, #floor, #ceil, #truncate, #to_i edge cases') do
   assert_equal(1, 1.5.truncate(*empty))
 
   [:floor, :ceil, :round, :truncate].each do |m|
-    assert_raise(TypeError) { 1.5.__send__(m, foo: 1) }
+    # only #round takes keywords
+    assert_raise(m == :round ? ArgumentError : TypeError) { 1.5.__send__(m, foo: 1) }
     assert_raise(TypeError) { 1.5.__send__(m, "1") }
     assert_raise(ArgumentError) { 1.5.__send__(m, 1, 2) }
   end
