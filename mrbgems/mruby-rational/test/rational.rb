@@ -580,6 +580,33 @@ assert 'Integer#<=>(Rational)' do
   assert_cmp(1, 3, Rational(8,3))
 end
 
+assert 'Integer compared with a Rational is exact' do
+  n = begin
+    10 ** 17
+  rescue RangeError
+    skip
+  end
+  # as Floats all of them are 1.0
+  below, above = Rational(n - 3, n), Rational(n + 3, n)
+  assert_equal [1, -1, 0], [1 <=> below, 1 <=> above, 1 <=> Rational(n, n)]
+  assert_equal [true, false], [1 < above, 1 < below]
+  assert_equal [false, true], [1 >= above, 1 >= below]
+  assert_equal [below, 1, above], [above, 1, below].sort
+  assert_false (1..2).include?(below)
+  # the end of its loop is such a comparison (#8403)
+  assert_equal Rational(1, 3), Rational(1, 3).rationalize(Rational(1, n))
+end
+
+assert 'Bigint compared with a Rational is exact' do
+  n = begin
+    2 ** 70
+  rescue RangeError
+    skip
+  end
+  half = Rational(n * 2 + 1, 2)
+  assert_equal [-1, 1, 0], [n <=> half, n + 1 <=> half, n <=> Rational(n)]
+end
+
 assert 'Float#<=>(Rational)' do
   skip 'no Float in this build' unless RATIONAL_FLOAT
   assert_cmp(-1, -2.1, Rational(-9,5))

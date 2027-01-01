@@ -3025,7 +3025,10 @@ cmpnum(mrb_state *mrb, mrb_value v1, mrb_value v2)
   switch (mrb_type(v2)) {
 #ifdef MRB_USE_RATIONAL
   case MRB_TT_RATIONAL:
+    /* an Integer and a Rational are compared exactly, by the latter */
+    if (!mrb_float_p(v1)) goto reverse;
 #endif
+    /* fall through */
   case MRB_TT_INTEGER:
     if (mrb_fixnum_p(v2)) {
       y = (mrb_float)mrb_integer(v2);
@@ -3042,6 +3045,9 @@ cmpnum(mrb_state *mrb, mrb_value v1, mrb_value v2)
     /* fall through */
 #ifdef MRB_USE_COMPLEX
   case MRB_TT_COMPLEX:
+#endif
+#ifdef MRB_USE_RATIONAL
+  reverse:
 #endif
     return cmpnum_rev_answer(mrb, mrb_funcall_argv(mrb, v2, MRB_OPSYM(cmp), 1, &v1));
   }
