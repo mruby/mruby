@@ -1182,3 +1182,23 @@ assert('Kernel#clone with freeze: and an initialize_clone defined from a method 
   assert_kind_of c, c.new.clone
   assert_raise(ArgumentError) { c.new.clone(freeze: true) }
 end
+
+assert 'Method#=== called from C runs the method behind an alias' do
+  # `when *[m]` calls `m === obj` from C, where the body gets a frame of its
+  # own. As in the arity test above, the alias proc has no irep to run there.
+  a = Class.new {
+    attr_reader :seen
+    def orig(x) (@seen ||= []) << [:a, x]; x == 5 end
+  }
+  b = Class.new(a) {
+    def orig(x) (@seen ||= []) << [:b, x]; super end
+    alias_method :again, :orig
+  }
+
+  obj = b.new
+  m = obj.method(:again)
+  assert_equal :matched, (case 5 when *[m] then :matched end)
+  assert_nil (case 4 when *[m] then :matched end)
+  # super goes by the name and the class of the method the alias stands for
+  assert_equal [[:b, 5], [:a, 5], [:b, 4], [:a, 4]], obj.seen
+end
