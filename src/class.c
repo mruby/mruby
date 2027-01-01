@@ -2047,7 +2047,7 @@ get_args_v(mrb_state *mrb, mrb_args_format format, void** ptr, va_list *ap)
           for (mrb_int j = required; j > 0; j--, kname++, values++) {
             mrb_value k = mrb_symbol_value(*kname);
             if (!mrb_hash_key_p(mrb, ksrc, k)) {
-              mrb_raisef(mrb, E_ARGUMENT_ERROR, "missing keyword: %n", *kname);
+              mrb_raisef(mrb, E_ARGUMENT_ERROR, "missing keyword: %!n", *kname);
             }
             /* protect before the delete: the protect can run a full GC, and
                once deleted the value is held by `values` alone */
@@ -2076,7 +2076,7 @@ get_args_v(mrb_state *mrb, mrb_args_format format, void** ptr, va_list *ap)
         }
         else if (!mrb_hash_empty_p(mrb, ksrc)) {
           ksrc = mrb_hash_first_key(mrb, ksrc);
-          mrb_raisef(mrb, E_ARGUMENT_ERROR, "unknown keyword: %v", ksrc);
+          mrb_raisef(mrb, E_ARGUMENT_ERROR, "unknown keyword: %!v", ksrc);
         }
       }
       break;
