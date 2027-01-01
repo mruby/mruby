@@ -240,21 +240,6 @@ static const char uu_encode_table[64] = {
   'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z', '[', '\\', ']', '^', '_'
 };
 
-/* UU-decoding lookup table for ASCII 32-127 */
-static const int8_t uu_decode_table[96] = {
-  /* ASCII 32-47: ` ! " # $ % & ' ( ) * + , - . / */
-  0,  1,  2,  3,  4,  5,  6,  7,  8,  9, 10, 11, 12, 13, 14, 15,
-  /* ASCII 48-63: 0 1 2 3 4 5 6 7 8 9 : ; < = > ? */
-  16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31,
-  /* ASCII 64-79: @ A B C D E F G H I J K L M N O */
-  32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47,
-  /* ASCII 80-95: P Q R S T U V W X Y Z [ \ ] ^ _ */
-  48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63,
-  /* ASCII 96-127: ` a b c... (invalid for UU, but ` = 0 for decoding) */
-  0, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
-  -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1
-};
-
 /* template parsing optimization structures */
 typedef struct {
   enum pack_dir dir;
@@ -1574,75 +1559,49 @@ pack_uu(mrb_state *mrb, mrb_value src, mrb_value dst, mrb_int didx, int count)
   return dlen;
 }
 
+/* The six bits of the next character. None are taken where the line is short
+   of them, or the data is, and they are zero then. */
+static uint32_t
+uu_bits(const unsigned char **sp, const unsigned char *send)
+{
+  const unsigned char *s = *sp;
+
+  if (s >= send || *s < ' ' || *s > '`') return 0;
+  *sp = s + 1;
+  return (uint32_t)(*s - ' ') & 0x3F;
+}
+
+/* As CRuby, reads lines for as long as one starts with a length, and leaves
+   what follows to the next directive. */
 static mrb_int
 unpack_uu(mrb_state *mrb, const void *src, mrb_int slen, mrb_value ary)
 {
   const unsigned char *s = (const unsigned char*)src;
   const unsigned char *send = s + slen;
-  mrb_value result = mrb_str_new(mrb, 0, slen * 3 / 4); /* estimate result size */
+  mrb_int room = slen / 4 * 3 + slen % 4 * 3 / 4; /* slen * 3 may overflow */
+  mrb_value result = mrb_str_new(mrb, NULL, room);
   char *dptr = RSTRING_PTR(result);
-  char *dptr_start = dptr;
 
-  while (s < send) {
-    /* Skip empty lines and whitespace */
-    while (s < send && (*s == '\n' || *s == '\r' || *s == ' ' || *s == '\t')) {
-      s++;
+  while (s < send && *s > ' ' && *s <= '`') {
+    mrb_int len = (*s++ - ' ') & 0x3F;
+
+    /* a length can promise more than there is */
+    if (len > room) len = room;
+    room -= len;
+    while (len > 0) {
+      uint32_t group = 0;
+      for (int i = 0; i < 4; i++) group = group << 6 | uu_bits(&s, send);
+      for (int i = 16; i >= 0 && len > 0; i -= 8, len--) *dptr++ = (char)(group >> i);
     }
-    if (s >= send) break;
-
-    /* Read line length */
-    int line_len = 0;
-    if (*s >= 32 && *s < 128 && uu_decode_table[*s - 32] >= 0) {
-      line_len = uu_decode_table[*s - 32];
-      s++;
-    }
-    else {
-      break; /* Invalid length character */
-    }
-
-    /* Empty line indicates end */
-    if (line_len == 0) {
-      break;
-    }
-
-    /* Decode line data */
-    int bytes_decoded = 0;
-    while (bytes_decoded < line_len && s + 3 < send) {
-      /* Decode 4 characters to 3 bytes */
-      int c[4];
-      int valid = 1;
-
-      for (int i = 0; i < 4; i++) {
-        if (s >= send || *s < 32 || *s >= 128 || uu_decode_table[*s - 32] < 0) {
-          valid = 0;
-          break;
-        }
-        c[i] = uu_decode_table[*s++ - 32];
-      }
-
-      if (!valid) break;
-
-      /* Combine 4 x 6-bit values into 3 x 8-bit values */
-      uint32_t group = (c[0] << 18) | (c[1] << 12) | (c[2] << 6) | c[3];
-
-      /* Extract up to 3 bytes, don't exceed line length */
-      int bytes_to_extract = (line_len - bytes_decoded > 3) ? 3 : (line_len - bytes_decoded);
-
-      for (int i = 0; i < bytes_to_extract; i++) {
-        *dptr++ = (group >> (16 - i * 8)) & 0xFF;
-        bytes_decoded++;
-      }
-    }
-
-    /* Skip to end of line */
-    while (s < send && *s != '\n' && *s != '\r') {
-      s++;
-    }
+    /* one more character can be a checksum */
+    if (s < send && *s != '\r' && *s != '\n') s++;
+    if (s < send && *s == '\r') s++;
+    if (s < send && *s == '\n') s++;
   }
 
-  result = mrb_str_resize(mrb, result, (mrb_int)(dptr - dptr_start));
+  result = mrb_str_resize(mrb, result, (mrb_int)(dptr - RSTRING_PTR(result)));
   mrb_ary_push(mrb, ary, result);
-  return slen;
+  return (mrb_int)(s - (const unsigned char*)src);
 }
 
 static int

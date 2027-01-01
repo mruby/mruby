@@ -134,6 +134,21 @@ assert('unpack("M") keeps the input from an = that starts no escape') do
   assert_equal ["a=\r"], "a=\r".unpack("M")
 end
 
+assert('unpack("u") leaves what follows the lines') do
+  assert_equal ["hey", "rest"], "#:&5Y\nrest".unpack("ua*")
+  assert_equal ["heyhey", "rest"], "#:&5Y\r\n#:&5Y\nrest".unpack("ua*")
+  assert_equal ["hey", "rest"], "#:&5Y+\nrest".unpack("ua*")   # a checksum
+  assert_equal ["hey", "\nrest"], "#:&5Y\n\nrest".unpack("ua*")
+  assert_equal ["", "haunboc"], "haunboc".unpack("ua*")
+  assert_equal ["", ""], "".unpack("ua*")
+  # a line of no bytes
+  assert_equal ["", "rest"], "`\nrest".unpack("ua*")
+
+  # what a line is short of is zero, and it is no more than the input has room for
+  assert_equal ["h`\0", "rest"], "#:&\nrest".unpack("ua*")
+  assert_equal ["hey\0\0\0\0", "rest"], "M:&5Y\nrest".unpack("ua*")
+end
+
 # pack & unpack 'u' (UU-encode)
 assert('pack("u")') do
   # Basic string test with known good values
