@@ -733,6 +733,68 @@ math_erfc(mrb_state *mrb, mrb_value obj)
   return mrb_float_value(mrb, x);
 }
 
+/*
+ * call-seq:
+ *    Math.gamma(x)  -> float
+ *
+ *  Calculates the gamma function of x. For a positive integer n,
+ *  Math.gamma(n) is the factorial of n-1.
+ *
+ *    Math.gamma(5)    #=> 24.0
+ *    Math.gamma(0.5)  #=> 1.772453850905516
+ */
+static mrb_value
+math_gamma(mrb_state *mrb, mrb_value obj)
+{
+  double x = get_float_arg(mrb);
+
+  if (x == floor(x)) {
+    if (x < 0.0) {
+      domain_error(mrb, "gamma");
+    }
+    if (1.0 <= x && x <= 23.0) {
+      /* the factorials up to 22! are exact in a double; tgamma() may not be */
+      double f = 1.0;
+      for (int i = 2; i < (int)x; i++) f *= i;
+      return mrb_float_value(mrb, (mrb_float)f);
+    }
+    if (x == 0.0) {
+      return mrb_float_value(mrb, signbit(x) ? -INFINITY : INFINITY);
+    }
+  }
+  return mrb_float_value(mrb, (mrb_float)tgamma(x));
+}
+
+/*
+ * call-seq:
+ *    Math.lgamma(x)  -> [float, -1 or 1]
+ *
+ *  Returns the logarithm of the absolute value of the gamma function of x,
+ *  and the sign of the gamma function.
+ *
+ *    Math.lgamma(0.5)   #=> [0.5723649429247001, 1]
+ *    Math.lgamma(-0.5)  #=> [1.265512123484645, -1]
+ */
+static mrb_value
+math_lgamma(mrb_state *mrb, mrb_value obj)
+{
+  double x = get_float_arg(mrb);
+  double n = floor(x);
+  int sign = 1;
+
+  if (isinf(x) && x < 0.0) {
+    domain_error(mrb, "lgamma");
+  }
+  if (x == 0.0) {
+    if (signbit(x)) sign = -1;
+  }
+  else if (x < 0.0 && x != n && fmod(n, 2.0) != 0.0) {
+    /* negative between -1 and 0, -3 and -2, and so on */
+    sign = -1;
+  }
+  return mrb_assoc_new(mrb, mrb_float_value(mrb, (mrb_float)lgamma(x)), mrb_fixnum_value(sign));
+}
+
 /* ------------------------------------------------------------------------*/
 void
 mrb_mruby_math_gem_init(mrb_state* mrb)
@@ -786,6 +848,9 @@ mrb_mruby_math_gem_init(mrb_state* mrb)
 
   mrb_define_module_function_id(mrb, math, MRB_SYM(erf),  math_erf,  MRB_ARGS_REQ(1));
   mrb_define_module_function_id(mrb, math, MRB_SYM(erfc), math_erfc, MRB_ARGS_REQ(1));
+
+  mrb_define_module_function_id(mrb, math, MRB_SYM(gamma), math_gamma, MRB_ARGS_REQ(1));
+  mrb_define_module_function_id(mrb, math, MRB_SYM(lgamma), math_lgamma, MRB_ARGS_REQ(1));
 }
 
 void

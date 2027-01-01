@@ -116,6 +116,45 @@ assert('Math.erfc') do
   assert_float(1.8427007929497148, Math.erfc(-1))
 end
 
+assert('Math.gamma') do
+  fact = 1.0
+  (1..14).each do |n|
+    fact *= n - 1 if n > 1
+    assert_equal(fact, Math.gamma(n))
+  end
+  assert_equal(1124000727777607680000.0, Math.gamma(23))
+  assert_float(1.772453850905516, Math.gamma(0.5))
+  assert_float(-3.544907701811032, Math.gamma(-0.5))
+  assert_float(2.363271801207355, Math.gamma(-1.5))
+  assert_equal(Float::INFINITY, Math.gamma(0.0))
+  assert_equal(-Float::INFINITY, Math.gamma(-0.0))
+  assert_equal(Float::INFINITY, Math.gamma(200))
+  assert_equal(Float::INFINITY, Math.gamma(Float::INFINITY))
+  assert_predicate(Math.gamma(Float::NAN), :nan?)
+  assert_raise(Math::DomainError) { Math.gamma(-1) }
+  assert_raise(Math::DomainError) { Math.gamma(-Float::INFINITY) }
+  assert_raise(TypeError) { Math.gamma("1") }
+end
+
+assert('Math.lgamma') do
+  [[0.5, 0.5723649429247001, 1], [-0.5, 1.265512123484645, -1],
+   [-1.5, 0.860047015376481, 1], [-2.5, -0.05624371649767405, -1],
+   [3, 0.6931471805599453, 1], [30, 71.25703896716801, 1]].each do |x, log, sign|
+    v = Math.lgamma(x)
+    assert_float(log, v[0])
+    assert_equal(sign, v[1])
+  end
+  inf = Float::INFINITY
+  assert_equal([0.0, 1], Math.lgamma(1))
+  assert_equal([inf, 1], Math.lgamma(0.0))
+  assert_equal([inf, -1], Math.lgamma(-0.0))
+  assert_equal([inf, 1], Math.lgamma(-1))
+  assert_equal([inf, 1], Math.lgamma(-2))
+  assert_equal([inf, 1], Math.lgamma(inf))
+  assert_raise(Math::DomainError) { Math.lgamma(-inf) }
+  assert_raise(TypeError) { Math.lgamma(nil) }
+end
+
 assert('Math.acos') do
   assert_float(0 * Math::PI / 4, Math.acos( 1.0))
   assert_float(1 * Math::PI / 4, Math.acos( 1.0 / Math.sqrt(2)))
