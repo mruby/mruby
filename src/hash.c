@@ -1006,8 +1006,12 @@ ib_init(mrb_state *mrb, struct RHash *h, uint32_t ib_bit, size_t ib_byte_size,
   hash_entry *ea = ht_ea(h);
   memset(ht_ib(h), 0xff, ib_byte_size);
   ib_set_bit(h, ib_bit);
-  for (uint32_t i = 0, n_used = ht_ea_n_used(h); i < n_used; i++) {
-    uint32_t code = codes ? codes[i] : obj_hash_code(mrb, ea[i].key, h);
+  for (uint32_t i = 0, n_used = ht_ea_n_used(h), n = 0; i < n_used; i++) {
+    /* Never index a deleted slot: its key is the undef sentinel, which must
+       not reach Ruby #eql? on a later probe (#8389). `codes` holds one code
+       per live entry, in entry order. */
+    if (entry_deleted_p(&ea[i])) continue;
+    uint32_t code = codes ? codes[n++] : obj_hash_code(mrb, ea[i].key, h);
     index_buckets_iter it = ib_it_init_code(h, code);
     do {
       ib_it_next(&it);
@@ -1041,8 +1045,15 @@ h_reindex(mrb_state *mrb, struct RHash *h, uint32_t ib_bit)
   const uint32_t *codes = h_key_codes(mrb, h);
 
   if (h_ar_p(h)) {
-    mrb_assert(ar_size(h) == ar_ea_n_used(h));
-    ht_init(mrb, h, ar_size(h), ar_ea(h), ar_ea_capa(h), NULL, ib_bit, codes);
+    uint32_t size = ar_size(h);
+    if (size != ar_ea_n_used(h)) {
+      /* Pack the live entries first, as the hash-table path does, so no
+         deleted slot is carried into the index (#8389). */
+      size = ea_compress(ar_ea(h), ar_ea_n_used(h));
+      ar_set_size(h, size);
+      ar_set_ea_n_used(h, size);
+    }
+    ht_init(mrb, h, size, ar_ea(h), ar_ea_capa(h), NULL, ib_bit, codes);
   }
   else {
     uint32_t size = ht_size(h);
@@ -1262,6 +1273,13 @@ repair_hash_code(mrb_state *mrb, const struct RHash *h, mrb_value key)
   return error ? 0 : a.code;
 }
 
+static mrb_value
+ar_rehash_body(mrb_state *mrb, void *ud)
+{
+  ar_rehash(mrb, (struct RHash*)ud);
+  return mrb_nil_value();
+}
+
 /*
  * Bring h back in step after a rehash raised partway, leaving the entries the
  * rehash had not reached unindexed and the size counting entries it had
@@ -1402,7 +1420,19 @@ h_rehash(mrb_state *mrb, struct RHash *h)
     h_clear(mrb, h);
   }
   else if (h_ar_p(h)) {
-    ar_rehash(mrb, h);
+    /* The array path asks the keys already written for #eql? just as the
+       hash-table path does, so it needs the same guard: a key that deletes
+       an entry already passed and inserts another would otherwise leave a
+       deleted slot inside the used range, to be indexed as the undef
+       sentinel when the table grows past AR_MAX_SIZE (#8389). */
+    mrb_bool error;
+    h_rehashing_on(h);
+    mrb_value exc = mrb_protect_error(mrb, ar_rehash_body, h, &error);
+    h_rehashing_off(h);
+    if (error) {
+      h_repair(mrb, h);
+      mrb_exc_raise(mrb, exc);
+    }
   }
   else {
     mrb_bool error;
