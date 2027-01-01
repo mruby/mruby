@@ -3,6 +3,7 @@
 #include <mruby/array.h>
 #include <mruby/string.h>
 #include <mruby/class.h>
+#include <mruby/range.h>
 #include <mruby/internal.h>
 
 #ifndef MRB_NO_FLOAT
@@ -42,25 +43,12 @@ int_bit_length(mrb_state *mrb, mrb_value self)
   return mrb_int_value(mrb, bits);
 }
 
-/*
- *  call-seq:
- *     int[n] -> 0 or 1
- *
- *  Returns the bit of self at position `n`; position 0 is the least
- *  significant bit. A negative integer is read as a two's complement of
- *  unlimited width, so its bits at position bit_length and up are all 1.
- *  Returns 0 for a negative `n`.
- *
- *     0b1010[0]    # => 0
- *     0b1010[1]    # => 1
- *     0b1010[100]  # => 0
- *     (-1)[100]    # => 1
- *     0b1010[-1]   # => 0
- */
+/* The bit of self at position `pos`. */
 static mrb_value
-int_aref(mrb_state *mrb, mrb_value self)
+int_bit_at(mrb_state *mrb, mrb_value self, mrb_value pos)
 {
-  mrb_value pos = mrb_ensure_integer_type(mrb, mrb_get_arg1(mrb));
+  pos = mrb_ensure_integer_type(mrb, pos);
+
   /* 64 bits for every mrb_int: a bigint can have more bits than a
      32-bit mrb_int counts */
   uint64_t n;
@@ -98,6 +86,189 @@ int_aref(mrb_state *mrb, mrb_value self)
   mrb_int x = mrb_integer(self);
   if (n >= MRB_INT_BIT) return mrb_fixnum_value(x < 0);
   return mrb_fixnum_value((mrb_int)(((mrb_uint)x >> n) & 1));
+}
+
+static mrb_bool
+int_negative_p(mrb_state *mrb, mrb_value x)
+{
+#ifdef MRB_USE_BIGINT
+  if (mrb_bigint_p(x)) return mrb_bint_sign(mrb, x) < 0;
+#endif
+  return mrb_integer(x) < 0;
+}
+
+static mrb_bool
+int_zero_p(mrb_state *mrb, mrb_value x)
+{
+#ifdef MRB_USE_BIGINT
+  /* C code can make a bigint of 0 */
+  if (mrb_bigint_p(x)) return mrb_bint_sign(mrb, x) == 0;
+#endif
+  return mrb_integer(x) == 0;
+}
+
+/* The number of bits to take: -1 stands for no limit, and MRB_INT_MAX for
+   any number from there up. */
+#define BITS_NO_LIMIT (-1)
+#define BITS_MAX      MRB_INT_MAX
+
+static mrb_int
+int_to_bits(mrb_state *mrb, mrb_value len)
+{
+  if (int_negative_p(mrb, len)) return BITS_NO_LIMIT;
+#ifdef MRB_USE_BIGINT
+  if (mrb_bigint_p(len)) {
+    if (mrb_bint_bit_length(len) >= MRB_INT_BIT) return BITS_MAX;
+    return (mrb_int)mrb_bint_as_uint64(mrb, len);
+  }
+#endif
+  return mrb_integer(len);
+}
+
+/* The number of bits from `beg` to `end`, neither of them nil. */
+static mrb_int
+int_range_to_bits(mrb_state *mrb, mrb_value beg, mrb_value end, mrb_bool excl)
+{
+  mrb_int bits;
+
+  if (mrb_cmp(mrb, beg, end) > 0) return BITS_NO_LIMIT;
+  if (mrb_integer_p(beg) && mrb_integer_p(end)) {
+    mrb_uint n = (mrb_uint)mrb_integer(end) - (mrb_uint)mrb_integer(beg);
+    bits = n < (mrb_uint)BITS_MAX ? (mrb_int)n : BITS_MAX;
+  }
+  else {
+    bits = int_to_bits(mrb, mrb_num_sub(mrb, end, beg));
+  }
+  return excl || bits == BITS_MAX ? bits : bits + 1;
+}
+
+static mrb_value
+int_low_bits(mrb_state *mrb, mrb_value x, mrb_int bits)
+{
+  if (bits == BITS_NO_LIMIT) return x;
+  if (mrb_integer_p(x)) {
+    if (bits < MRB_INT_BIT) {
+      mrb_uint mask = ((mrb_uint)1 << bits) - 1;
+      return mrb_int_value(mrb, (mrb_int)((mrb_uint)mrb_integer(x) & mask));
+    }
+    if (mrb_integer(x) >= 0) return x;
+  }
+#ifdef MRB_USE_BIGINT
+  else if (!int_negative_p(mrb, x) &&
+           (uint64_t)bits >= (uint64_t)mrb_bint_bit_length(x)) {
+    return x;
+  }
+#endif
+  /* a negative x has no end of 1s, so this can be as long as `bits` */
+  mrb_value len = mrb_int_value(mrb, bits);
+  mrb_value mask = mrb_funcall_argv(mrb, mrb_fixnum_value(1), MRB_OPSYM(lshift), 1, &len);
+  mask = mrb_num_sub(mrb, mask, mrb_fixnum_value(1));
+  return mrb_funcall_argv(mrb, x, MRB_OPSYM(and), 1, &mask);
+}
+
+/* Whether the lowest bits of x are all 0. It makes no integer of them, as
+   that may not fit, or be large for nothing. */
+static mrb_bool
+int_low_bits_zero_p(mrb_state *mrb, mrb_value x, mrb_int bits)
+{
+  if (bits == BITS_NO_LIMIT) return int_zero_p(mrb, x);
+#ifdef MRB_USE_BIGINT
+  if (mrb_bigint_p(x)) {
+    if (int_zero_p(mrb, x)) return TRUE;
+    /* x & -x is the lowest 1 alone */
+    mrb_value low = mrb_as_bint(mrb, mrb_bint_and(mrb, x, mrb_as_bint(mrb, mrb_bint_neg(mrb, x))));
+    return (uint64_t)mrb_bint_bit_length(low) > (uint64_t)bits;
+  }
+#endif
+  if (bits >= MRB_INT_BIT) return mrb_integer(x) == 0;
+  return ((mrb_uint)mrb_integer(x) & (((mrb_uint)1 << bits) - 1)) == 0;
+}
+
+/* `bits` bits of self from position `beg`. For a negative `beg`, `top` is the
+   number of those from position 0 up, where the 0s below it end. */
+static mrb_value
+int_slice(mrb_state *mrb, mrb_value self, mrb_value beg, mrb_int bits, mrb_int top)
+{
+  if (bits != BITS_NO_LIMIT && int_negative_p(mrb, beg)) {
+    /* drop the high bits before the shift to the left, as they may not fit */
+    self = int_low_bits(mrb, self, top);
+    bits = BITS_NO_LIMIT;
+  }
+  if (int_zero_p(mrb, self)) return mrb_fixnum_value(0);
+  return int_low_bits(mrb, mrb_funcall_argv(mrb, self, MRB_OPSYM(rshift), 1, &beg), bits);
+}
+
+static mrb_value
+int_aref_range(mrb_state *mrb, mrb_value self, mrb_value range)
+{
+  mrb_value beg = mrb_range_beg(mrb, range);
+  mrb_value end = mrb_range_end(mrb, range);
+  mrb_bool excl = mrb_range_excl_p(mrb, range);
+  mrb_int bits = BITS_NO_LIMIT;
+  mrb_int top = BITS_NO_LIMIT;
+
+  if (!mrb_nil_p(beg)) beg = mrb_ensure_integer_type(mrb, beg);
+  if (!mrb_nil_p(end)) {
+    end = mrb_ensure_integer_type(mrb, end);
+    top = int_negative_p(mrb, end) ? 0 : int_range_to_bits(mrb, mrb_fixnum_value(0), end, excl);
+  }
+
+  if (mrb_nil_p(beg)) {
+    /* the bits start infinitely far below position 0 */
+    if (int_low_bits_zero_p(mrb, self, top)) return mrb_fixnum_value(0);
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "The beginless range for Integer#[] results in infinity");
+  }
+  if (!mrb_nil_p(end)) bits = int_range_to_bits(mrb, beg, end, excl);
+  return int_slice(mrb, self, beg, bits, top);
+}
+
+/*
+ *  call-seq:
+ *     int[n]           -> 0 or 1
+ *     int[offset, len] -> integer
+ *     int[range]       -> integer
+ *
+ *  With one integer, returns the bit of self at position `n`; position 0 is
+ *  the least significant bit. A negative integer is read as a two's complement
+ *  of unlimited width, so its bits at position bit_length and up are all 1.
+ *  Returns 0 for a negative `n`.
+ *
+ *     0b1010[0]    # => 0
+ *     0b1010[1]    # => 1
+ *     0b1010[100]  # => 0
+ *     (-1)[100]    # => 1
+ *     0b1010[-1]   # => 0
+ *
+ *  With an offset and a length, or a range of positions, returns the integer
+ *  that those bits make: `int[offset, len]` is
+ *  `(int >> offset) & ((1 << len) - 1)`.
+ *
+ *     0b11010010[4, 3]   # => 0b101
+ *     0b11010010[4..6]   # => 0b101
+ *     0b11010010[4..]    # => 0b1101
+ */
+static mrb_value
+int_aref(mrb_state *mrb, mrb_value self)
+{
+  mrb_value pos, len;
+
+  if (mrb_get_argc(mrb) == 1) {
+    pos = mrb_get_arg1(mrb);
+    if (mrb_range_p(pos)) return int_aref_range(mrb, self, pos);
+    return int_bit_at(mrb, self, pos);
+  }
+  mrb_get_args(mrb, "o|o", &pos, &len);
+  pos = mrb_ensure_integer_type(mrb, pos);
+  len = mrb_ensure_integer_type(mrb, len);
+
+  mrb_int bits = int_to_bits(mrb, len);
+  mrb_int top = 0;
+  if (bits != BITS_NO_LIMIT && int_negative_p(mrb, pos)) {
+    /* of opposite signs, so this cannot overflow */
+    mrb_value end = mrb_num_add(mrb, pos, len);
+    if (!int_negative_p(mrb, end)) top = int_to_bits(mrb, end);
+  }
+  return int_slice(mrb, self, pos, bits, top);
 }
 
 /*
@@ -560,7 +731,7 @@ static const mrb_mt_entry integer_ext_rom_entries[] = {
   MRB_MT_ENTRY(int_digits,     MRB_SYM(digits), MRB_ARGS_OPT(1)),
   MRB_MT_ENTRY(int_size,       MRB_SYM(size),    MRB_ARGS_NONE()),
   MRB_MT_ENTRY(int_bit_length, MRB_SYM(bit_length), MRB_ARGS_NONE()),
-  MRB_MT_ENTRY(int_aref,       MRB_OPSYM(aref),  MRB_ARGS_REQ(1)),
+  MRB_MT_ENTRY(int_aref,       MRB_OPSYM(aref),  MRB_ARGS_ARG(1,1)),
   MRB_MT_ENTRY(int_odd,        MRB_SYM_Q(odd),   MRB_ARGS_NONE()),
   MRB_MT_ENTRY(int_even,       MRB_SYM_Q(even),  MRB_ARGS_NONE()),
   MRB_MT_ENTRY(int_gcd,        MRB_SYM(gcd), MRB_ARGS_REQ(1)),

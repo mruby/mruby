@@ -5757,7 +5757,8 @@ bint_add(mrb_state *mrb, mrb_value x, mrb_value y, mrb_bool norm)
 
   if (mrb_integer_p(y)) {
     mrb_int n = mrb_integer(y);
-    if (int_fit_limb_p(n)) {
+    /* only where |a| is above |n|, as mpz_sub_int() does not change the sign */
+    if (int_fit_limb_p(n) && a.sz > 1 && a.p[a.sz - 1] != 0) {
       mpz_init_set(ctx, &z, &a);
       if ((n > 0) ^ (z.sn > 0)) {
         mpz_sub_int(ctx, &z, n<0 ? -n : n);

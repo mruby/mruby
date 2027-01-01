@@ -1086,6 +1086,19 @@ assert('Integer#bit_length of a Bignum holding a small value') do
   end
 end
 
+assert('Integer#+ and #- with a Bignum holding a small value') do
+  vals = [0, 1, -1, 2, -2, 5, -5, 1 << 40, -(1 << 40), 1 << 100, -(1 << 100)]
+  [0, 1, -1, 3, -3].each do |i|
+    u = BigintTest.unnormalized(i)
+    vals.each do |j|
+      assert_equal i + j, u + j, "#{i} + #{j}"
+      assert_equal j + i, j + u, "#{j} + #{i}"
+      assert_equal i - j, u - j, "#{i} - #{j}"
+      assert_equal j - i, j - u, "#{j} - #{i}"
+    end
+  end
+end
+
 assert('Integer#[] with a Bignum holding a small value') do
   u = ->(i) { BigintTest.unnormalized(i) }
 
@@ -1106,6 +1119,30 @@ assert('Integer#[] with a Bignum holding a small value') do
       assert_equal i[n], u.(i)[u.(n)], "#{i}[#{n}] with both"
     end
   end
+end
+
+assert('Integer#[] with a length or a range, and a Bignum holding a small value') do
+  u = ->(i) { BigintTest.unnormalized(i) }
+
+  [0, 1, -1, 210, -210, 1 << 100, -(1 << 100)].each do |i|
+    [-2, 0, 1, 4, 98].each do |pos|
+      [-1, 0, 1, 3, 10].each do |len|
+        assert_equal i[pos, len], i[pos, u.(len)], "#{i}[#{pos}, #{len}]"
+        assert_equal i[pos, len], i[u.(pos), len], "#{i}[#{pos}, #{len}]"
+        assert_equal i[pos..len], i[u.(pos)..u.(len)], "#{i}[#{pos}..#{len}]"
+        assert_equal i[pos...len], i[pos...u.(len)], "#{i}[#{pos}...#{len}]"
+      end
+    end
+  end
+  [0, 1, -1, 210, -210].each do |i|
+    assert_equal i[1, 5], u.(i)[1, 5], i.to_s
+    assert_equal i[-1..5], u.(i)[-1..5], i.to_s
+  end
+  min = -1 << (1.size * 8 - 1)
+  assert_equal [0, 0], [1[u.(min), 1], 1[u.(min)..u.(min)]]
+  assert_equal 0, u.(0)[nil..nil]
+  assert_equal 0, u.(210)[..u.(0)]
+  assert_raise(ArgumentError) { u.(210)[..u.(1)] }
 end
 
 assert('Integer#[] of a Bignum agrees with a shift') do
