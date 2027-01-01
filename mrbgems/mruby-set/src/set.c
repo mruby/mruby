@@ -122,7 +122,7 @@ typedef struct kset {
 #define kset_is_end(s, k) ((k) >= kset_end(s))
 
 #define KSET_FOREACH(s, k) \
-  for (kset_iter_t k = kset_begin(s); !kset_is_end(s, k); k++) \
+  for (kset_iter_t k = 0; !kset_is_end(s, k); k++) \
     if (kset_exist(s, k))
 
 /* Helper macros for set state checking */
@@ -683,9 +683,7 @@ static mrb_value
 set_core_first(mrb_state *mrb, mrb_value self)
 {
   kset_t *set = set_get_kset(mrb, self);
-  if (!kset_is_empty(set)) {
-    KSET_FOREACH(set, k) return kset_key(set, k);
-  }
+  if (!kset_is_empty(set)) return kset_key(set, kset_begin(set));
   return mrb_nil_value();
 }
 
