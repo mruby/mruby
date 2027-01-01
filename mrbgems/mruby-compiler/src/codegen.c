@@ -5590,7 +5590,10 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
       int rhs = cursp();
       int held = rhs - ops;
 
-      if (!val && nint((mrc_node *)t) == PM_ARRAY_NODE && !(t->base.flags & PM_ARRAY_NODE_FLAGS_CONTAINS_SPLAT) ) {
+      /* How many values the rest gets is the third operand of OP_ARRAY2, a byte.
+         With more of them, all the values go into an array first. */
+      if (!val && nint((mrc_node *)t) == PM_ARRAY_NODE && !(t->base.flags & PM_ARRAY_NODE_FLAGS_CONTAINS_SPLAT) &&
+          (!cast->rest || t->elements.size <= 255 + cast->lefts.size + cast->rights.size)) {
         /* fixed rhs */
         for (size_t i = 0; i < t->elements.size; i++) {
           codegen(s, t->elements.nodes[i], VAL);
