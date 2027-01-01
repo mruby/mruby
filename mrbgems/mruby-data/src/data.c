@@ -208,6 +208,24 @@ data_alloc(mrb_state *mrb, struct RClass *c, mrb_int n, mrb_value *vals)
   return data;
 }
 
+/* Raise for `argc` positional arguments where there are not as many members */
+static void
+data_argnum_error(mrb_state *mrb, mrb_value members, mrb_int argc)
+{
+  mrb_int n = RARRAY_LEN(members);
+
+  if (argc > n) {
+    mrb_argnum_error(mrb, argc, 0, (int)n);
+  }
+
+  mrb_value names = mrb_str_new(mrb, NULL, 0);
+  for (mrb_int i = argc; i < n; i++) {
+    if (i > argc) mrb_str_cat_lit(mrb, names, ", ");
+    mrb_str_cat_str(mrb, names, mrb_inspect(mrb, RARRAY_PTR(members)[i]));
+  }
+  mrb_raisef(mrb, E_ARGUMENT_ERROR, "missing keyword%s: %v", n - argc > 1 ? "s" : "", names);
+}
+
 /*
  * call-seq:
  *   DataClass.new(*args)     -> data_instance
@@ -242,8 +260,7 @@ mrb_data_new(mrb_state *mrb, mrb_value self)
     const mrb_kwargs kw = {0, 0, NULL, NULL, &kwrest};
     mrb_get_args(mrb, "*:", &argv, &argc, &kw);
     if (argc > n) {
-      mrb_raisef(mrb, E_ARGUMENT_ERROR,
-                 "wrong number of arguments (given %i, expected 0..%i)", argc, n);
+      data_argnum_error(mrb, members, argc);
     }
     mrb_value hash = mrb_hash_new_capa(mrb, n);
     for (mrb_int i = 0; i < argc; i++) {
@@ -273,7 +290,7 @@ mrb_data_new(mrb_state *mrb, mrb_value self)
     mrb_int argc;
     mrb_get_args(mrb, "*", &vals, &argc);
     if (n != argc) {
-      mrb_raise(mrb, E_ARGUMENT_ERROR, "wrong number of arguments");
+      data_argnum_error(mrb, members, argc);
     }
   }
 

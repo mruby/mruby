@@ -15,7 +15,7 @@ assert('Data.[]') do
   c = Data.define(:m1, :m2)
   assert_equal c.new(1, 2), c[1, 2]
   assert_equal c.new(1, 2), c[m1: 1, m2: 2]
-  assert_raise(ArgumentError) { c[1] }
+  assert_raise_with_message(ArgumentError, "missing keyword: :m2") { c[1] }
   assert_raise(NoMethodError) { Data[1] }
 end
 
@@ -75,6 +75,14 @@ assert('data dup') do
   assert_nothing_raised {
     assert_equal(cc, cc.dup)
   }
+end
+
+assert('Data.new with a wrong number of positional arguments') do
+  c = Data.define(:a, :b, :c)
+  assert_raise_with_message(ArgumentError, "missing keyword: :c") { c.new(1, 2) }
+  assert_raise_with_message(ArgumentError, "missing keywords: :a, :b, :c") { c.new }
+  assert_raise_with_message(ArgumentError, "wrong number of arguments (given 4, expected 0..3)") { c.new(1, 2, 3, 4) }
+  assert_raise_with_message(ArgumentError, "wrong number of arguments (given 1, expected 0)") { Data.define.new(1) }
 end
 
 assert('Data inspect') do
@@ -179,7 +187,7 @@ assert 'Data with overridden initialize (keyword style)' do
   assert_equal "JPY", b.unit
 
   # too many positional arguments
-  assert_raise(ArgumentError) { c.new(1, 2, 3) }
+  assert_raise_with_message(ArgumentError, "wrong number of arguments (given 3, expected 0..2)") { c.new(1, 2, 3) }
 
   # #with copies stored values and does NOT re-run the custom initialize
   d = Data.define(:v) do
