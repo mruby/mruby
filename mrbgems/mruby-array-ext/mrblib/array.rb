@@ -493,7 +493,8 @@ class Array
   #  a.permutation(3).to_a #=> [[1,2,3],[1,3,2],[2,1,3],[2,3,1],[3,1,2],[3,2,1]]
   #  a.permutation(0).to_a #=> [[]] # one permutation of length 0
   #  a.permutation(4).to_a #=> []   # no permutations of length 4
-  def permutation(n=self.size, &block)
+  def permutation(n = nil, &block)
+    n = size if n.nil?
     __combination(:permutation, n, &block)
   end
 
@@ -674,7 +675,7 @@ class Array
 
   def __combination(mode, k, &block)
     k = Integer.__ensure(k)
-    return to_enum(mode, k) { nil } unless block
+    return to_enum(mode, k) { __combination_size(mode, k) } unless block
 
     case k
     when 0
@@ -696,6 +697,31 @@ class Array
     end
 
     self
+  end
+
+  # internal method: how many arrays `__combination` yields
+  def __combination_size(mode, k)
+    n = size
+    return 0 if k < 0
+    return n ** k if mode == :repeated_permutation
+    if mode == :repeated_combination
+      return k == 0 ? 1 : 0 if n == 0
+      n += k - 1
+    end
+    return 0 if k > n
+    count = 1
+    if mode == :permutation
+      k.times { |i| count *= n - i }
+    else
+      k = n - k if k > n - k
+      # count * (n - i) / (i + 1), which is exact, without a product that
+      # is larger than the result
+      k.times { |i|
+        q, r = count.divmod(i + 1)
+        count = q * (n - i) + r * (n - i) / (i + 1)
+      }
+    end
+    count
   end
 
   ##

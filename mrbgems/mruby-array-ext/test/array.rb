@@ -1519,3 +1519,22 @@ assert('Array#max and #min with a number') do
   assert_equal [], [1, "a"].max(0)
   assert_equal [], [1, "a"].min(0)
 end
+
+assert("the size of the enumerators of Array#combination and others") do
+  modes = [:combination, :permutation, :repeated_combination, :repeated_permutation]
+  sizes = ->(a, k) { modes.map { |mode| a.__send__(mode, k).size } }
+  assert_equal [3, 6, 6, 9], sizes.([1, 2, 3], 2)
+  assert_equal [0, 0, 15, 81], sizes.([1, 2, 3], 4)
+  assert_equal [1, 1, 1, 1], sizes.([1, 2, 3], 0)
+  assert_equal [0, 0, 0, 0], sizes.([1, 2, 3], -1)
+  assert_equal [1, 1, 1, 1], sizes.([], 0)
+  assert_equal [0, 0, 0, 0], sizes.([], 1)
+  # fits in 32 bits, which 15 times as much does not
+  assert_equal 155117520, Array.new(30).combination(15).size
+  assert_equal 155117520, Array.new(16).repeated_combination(15).size
+  assert_equal 6, [1, 2, 3].permutation.size
+  assert_equal 6, [1, 2, 3].permutation(nil).size
+  6.times do |k|
+    assert_equal modes.map { |mode| [1, 2, 3, 4].__send__(mode, k).to_a.size }, sizes.([1, 2, 3, 4], k)
+  end
+end
