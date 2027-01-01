@@ -5,6 +5,10 @@ MRuby::Gem::Specification.new('mruby-io') do |spec|
   spec.summary = 'IO and File class'
 
   spec.build.defines << "HAVE_MRUBY_IO_GEM"
+  # IO::EAGAINWaitReadable is an Errno::EAGAIN, and so has to be made after it
+  if build.gems.any? {|g| g.name == 'mruby-errno'}
+    spec.add_dependency 'mruby-errno', core: 'mruby-errno'
+  end
   spec.add_test_dependency 'mruby-time', core: 'mruby-time'
   spec.add_test_dependency 'mruby-errno', core: 'mruby-errno'
   spec.add_test_dependency 'mruby-kernel-ext', core: 'mruby-kernel-ext'

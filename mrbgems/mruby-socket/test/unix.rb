@@ -63,7 +63,21 @@ assert('UNIXServer lets clients wait for accept') do
   end
 end
 
-# assert('UNIXServer#accept_nonblock') - would block if fails
+assert('UNIXServer#accept_nonblock') do
+  with_unix_server do |path, server|
+    assert_raise(IO::EAGAINWaitReadable) { server.accept_nonblock }
+    assert_equal :wait_readable, server.accept_nonblock(exception: false)
+    client = UNIXSocket.new(path)
+    peer = server.accept_nonblock
+    begin
+      assert_kind_of UNIXSocket, peer
+      assert_false SocketTest.nonblock?(peer.fileno)
+    ensure
+      peer.close
+      client.close
+    end
+  end
+end
 
 assert('UNIXServer#addr') do
   with_unix_server do |path, server|

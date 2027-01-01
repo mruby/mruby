@@ -49,4 +49,17 @@ end
 #assert('UDPSocket#recv') do
 
 #assert('UDPSocket#bind') do
-#assert('UDPSocket#recvfrom_nonblock') do
+assert('UDPSocket#recvfrom_nonblock') do
+  skip "left out on Windows" if SocketTest.win?
+  s = UDPSocket.new
+  begin
+    s.bind("127.0.0.1", 0)
+    assert_raise(IO::EAGAINWaitReadable) { s.recvfrom_nonblock(10) }
+    assert_equal :wait_readable, s.recvfrom_nonblock(10, exception: false)
+    s.send("abc", 0, "127.0.0.1", s.addr[1])
+    IO.select([s])
+    assert_equal "abc", s.recvfrom_nonblock(10)[0]
+  ensure
+    s.close
+  end
+end
