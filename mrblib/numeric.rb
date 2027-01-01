@@ -31,6 +31,26 @@ class Numeric
       self
     end
   end
+
+  # How many values there are from `self` to `num` by `step`, neither self nor
+  # step being a Float. The distance between numbers of different signs may
+  # overflow where the count does not, so that is not calculated.
+  def __step_size(num, step, excl)
+    return 0 if num && (step > 0 ? self > num : self < num)
+    if num.nil? || num.infinite?
+      return Object.const_defined?(:Float) ? Float::INFINITY : nil
+    end
+    if (self < 0) == (num < 0)
+      count, rest = (num - self).divmod(step)
+    else
+      count, rest = num.divmod(step)
+      q, r = divmod(step)
+      count -= q
+      count -= 1 if step > 0 ? rest < r : rest > r
+      rest -= r
+    end
+    excl && rest == 0 ? count : count + 1
+  end
 end
 
 ##
@@ -130,11 +150,7 @@ class Integer
       return to_enum(:step, num, step) {
         i = __coerce_step_counter(step)
         next i.step(num, step).size unless i.equal?(self)
-        next 0 if num && (step > 0 ? self > num : self < num)
-        if num.nil? || num.infinite?
-          next Object.const_defined?(:Float) ? Float::INFINITY : nil
-        end
-        (num - self).div(step) + 1
+        __step_size(num, step, false)
       }
     end
 
@@ -188,7 +204,8 @@ class Float
         num = step > 0 ? Float::INFINITY : -Float::INFINITY if num.nil?
         next (step > 0 ? self <= num : self >= num) ? 1 : 0 if step.infinite?
         next 0 if step > 0 ? self > num : step < 0 && self < num
-        n = __step_count(num, step) || (num - self) / step
+        # num - self may overflow where the count does not
+        n = __step_count(num, step) || num / step - self / step
         n.infinite? ? n : n.floor + 1
       }
     end

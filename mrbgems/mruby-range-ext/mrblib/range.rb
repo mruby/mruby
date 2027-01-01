@@ -358,18 +358,13 @@ class Range
   # How many elements #step gives, or nil if only walking the range tells
   private def __step_size(b, e, n)
     return nil unless Numeric === b && (e.nil? || Numeric === e)
-    if Object.const_defined?(:Float)
-      if Float === b || Float === e || Float === n
-        fin = e.nil? ? (n < 0 ? -Float::INFINITY : Float::INFINITY) : e.to_f
-        count = __float_step_size(b.to_f, fin, n.to_f, exclude_end?)
-        return count.infinite? ? count : count.to_i
-      end
-      return Float::INFINITY if e.nil?
+    if Object.const_defined?(:Float) && (Float === b || Float === e || Float === n)
+      fin = e.nil? ? (n < 0 ? -Float::INFINITY : Float::INFINITY) : e.to_f
+      count = __float_step_size(b.to_f, fin, n.to_f, exclude_end?)
+      count.infinite? ? count : count.to_i
+    else
+      b.__step_size(e, n, exclude_end?)
     end
-    return nil if e.nil?
-    return 0 if 0 < n ? e < b : b < e
-    count = (e - b).div(n)
-    exclude_end? && b + count * n == e ? count : count + 1
   end
 
   # The elements are those of ruby_float_step() of CRuby: begin + i * unit,

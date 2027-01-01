@@ -480,6 +480,10 @@ assert('Range#step without a block has a size') do
   assert_equal 3, (10...1).step(-3).size
   assert_equal 0, (1..10).step(-3).size
   assert_equal 0, (1...1).step(3).size
+  assert_equal 2, (-2147483647..1).step(2147483647).size
+  assert_equal 3, (-5..5).step(4).size
+  assert_equal 2, (-4...4).step(4).size
+  assert_equal 2, (4...-4).step(-4).size
   # only walking these tells
   assert_nil ("a".."e").step(2).size
   assert_nil ("a".."aaa").step("a").size

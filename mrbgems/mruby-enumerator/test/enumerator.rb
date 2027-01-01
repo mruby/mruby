@@ -827,6 +827,10 @@ assert("Enumerator#size of the enumerators of Integer#step") do
   assert_equal 0, 1.step(10, -3).size
   assert_equal 4, 1.step(by: 3, to: 10).size
   assert_equal 4, 1.step(10, 3).with_index.size
+  assert_equal 2, -2147483647.step(1, 2147483647).size
+  assert_equal 2, 2147483647.step(-1, -2147483647).size
+  assert_equal 3, -5.step(5, 4).size
+  assert_equal 3, 5.step(-5, -4).size
   assert_raise(ArgumentError) { 1.step("a").size }
 end
 
@@ -845,6 +849,8 @@ assert("Enumerator#size of the enumerators of #step with a Float") do
   assert_equal inf, 1.0.step(-inf, -2).size
   assert_equal 0, 1.step(-inf, 2).size
   assert_equal 1, 1.step(5, inf).size
+  big = 1.5 * 2.0 ** (2.0 ** 200 == inf ? 127 : 1023)
+  assert_equal 3, (-big).step(big, big).size
   assert_equal 0, 1.step(5, -inf).size
   assert_raise(FloatDomainError) { 1.step(Float::NAN).size }
   assert_raise(FloatDomainError) { 1.step(5, Float::NAN).size }
