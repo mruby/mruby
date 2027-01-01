@@ -105,6 +105,14 @@ struct loopinfo {
   struct loopinfo *prev;
 };
 
+/* A jump, or a chain of jumps to one place, that waits for its destination */
+struct pending_jump {
+  uint32_t pos;                 /* what genjmp() answered for it */
+  uint32_t last;                /* the operand the chain goes on from, which is
+                                   another one once the jump is relayed */
+  uint32_t first;               /* the operand farthest back */
+};
+
 typedef struct scope {
   mrc_pool *mpool; // -> *page
 
@@ -122,6 +130,9 @@ typedef struct scope {
   uint32_t aspec;               /* the operand of this scope's `OP_ENTER` */
 
   struct loopinfo *loop;
+  struct pending_jump *jumps;
+  uint16_t njumps, jcapa;
+  uint32_t relay_pc;            /* where to look at the jumps again */
   const char *filename;
   uint16_t lineno;
   const uint8_t *loc;           /* start of the node being compiled */
@@ -855,17 +866,52 @@ no_peephole(mrc_codegen_scope *s)
 
 #define JMPLINK_START UINT32_MAX
 
+/* A jump is relayed once it is this long, so that there is room left for the
+   code of a node that is not made of others. */
+#define JMP_RELAY_DISTANCE 0x7000
+
+static struct pending_jump*
+find_jump(mrc_codegen_scope *s, uint32_t pos)
+{
+  for (int i = s->njumps-1; i >= 0; i--) {
+    if (s->jumps[i].pos == pos) return &s->jumps[i];
+  }
+  return NULL;
+}
+
+static void
+add_jump(mrc_codegen_scope *s, uint32_t pos, uint32_t first)
+{
+  if (s->njumps == s->jcapa) {
+    uint16_t capa = s->jcapa ? s->jcapa * 2 : 16;
+    s->jumps = (struct pending_jump*)codegen_realloc(s, s->jumps,
+      sizeof(struct pending_jump)*s->jcapa, sizeof(struct pending_jump)*capa);
+    s->jcapa = capa;
+  }
+  if (s->njumps == 0) s->relay_pc = first + JMP_RELAY_DISTANCE;
+  struct pending_jump *j = &s->jumps[s->njumps++];
+  j->pos = j->last = pos;
+  j->first = first;
+}
+
 static void
 gen_jmpdst(mrc_codegen_scope *s, uint32_t pc)
 {
+  struct pending_jump *j;
+
   /* A jump that starts a link chain has no destination yet. Its operand is
      the end-of-chain marker 0, which dispatch() reads as such; a link always
      points back to an earlier operand, so it never encodes as 0. Encoding
      the marker as a jump to address 0 instead made every new chain fail
      with "too big jump offset" once the code passed 32KB. */
   if (pc == JMPLINK_START) {
+    add_jump(s, s->pc, s->pc);
     gen_S(s, 0);
     return;
+  }
+  if ((j = find_jump(s, pc)) != NULL) {
+    pc = j->last;
+    j->pos = j->last = s->pc;
   }
   uint32_t pos2 = s->pc+2;
   int32_t off = pc - pos2;
@@ -883,7 +929,14 @@ genjmp(mrc_codegen_scope *s, mrc_code i, uint32_t pc)
 
   genop_0(s, i);
   pos = s->pc;
-  gen_jmpdst(s, pc);
+  if (i == OP_JMPUW && pc == JMPLINK_START) {
+    /* `break` runs the `ensure` clauses between it and its destination, so it
+       cannot stop on the way */
+    gen_S(s, 0);
+  }
+  else {
+    gen_jmpdst(s, pc);
+  }
   return pos;
 }
 
@@ -1551,16 +1604,14 @@ gen_binop(mrc_codegen_scope *s, mrc_sym op, uint16_t dst)
   }
 }
 
-#define JMPLINK_START UINT32_MAX
-
+/* Let a jump go to the current pc, and answer the next one of its chain, or
+   0 at the end. */
 static uint32_t
-dispatch(mrc_codegen_scope *s, uint32_t pos0)
+patch_jump(mrc_codegen_scope *s, uint32_t pos0)
 {
   int32_t pos1;
   int32_t offset;
   int16_t newpos;
-
-  if (pos0 == JMPLINK_START) return 0;
 
   pos1 = pos0 + 2;
   offset = s->pc - pos1;
@@ -1574,6 +1625,19 @@ dispatch(mrc_codegen_scope *s, uint32_t pos0)
   return pos1+newpos;
 }
 
+static uint32_t
+dispatch(mrc_codegen_scope *s, uint32_t pos0)
+{
+  struct pending_jump *j;
+
+  if (pos0 == JMPLINK_START) return 0;
+  if ((j = find_jump(s, pos0)) != NULL) {
+    pos0 = j->last;
+    *j = s->jumps[--s->njumps];
+  }
+  return patch_jump(s, pos0);
+}
+
 static void
 dispatch_linked(mrc_codegen_scope *s, uint32_t pos)
 {
@@ -1582,6 +1646,35 @@ dispatch_linked(mrc_codegen_scope *s, uint32_t pos)
     pos = dispatch(s, pos);
     if (pos==0) break;
   }
+}
+
+/* The operand of a jump has 16 bits.  Before a jump that still waits for its
+   destination gets too long, let it go to another jump here, which waits in
+   its place. */
+static void
+relay_jumps(mrc_codegen_scope *s)
+{
+  uint32_t first = s->pc;
+
+  for (int i = 0; i < s->njumps; i++) {
+    if (s->jumps[i].first < first) first = s->jumps[i].first;
+  }
+  if (s->pc - first >= JMP_RELAY_DISTANCE) {
+    genop_0(s, OP_JMP);         /* over the jumps below */
+    uint32_t over = s->pc;
+    gen_S(s, 0);
+    for (int i = 0; i < s->njumps; i++) {
+      struct pending_jump *j = &s->jumps[i];
+      uint32_t pos = j->last;
+      while (pos != 0) pos = patch_jump(s, pos);
+      genop_0(s, OP_JMP);
+      j->first = j->last = s->pc;
+      gen_S(s, 0);
+    }
+    patch_jump(s, over);
+    first = s->pc;
+  }
+  s->relay_pc = first + JMP_RELAY_DISTANCE;
 }
 
 static int
@@ -3378,6 +3471,7 @@ codegen_pattern(mrc_codegen_scope *s, mrc_node *pattern, int target, uint32_t *f
     s->rlev = rlev;
     codegen_error(s, "too complex pattern");
   }
+  if (s->pc >= s->relay_pc) relay_jumps(s);
   codegen_pattern_1(s, pattern, target, fail_pos, known_array_len, cache);
   s->rlev = rlev;
 }
@@ -3543,6 +3637,10 @@ codegen_pattern_1(mrc_codegen_scope *s, mrc_node *pattern, int target, uint32_t 
         s->iseq[left_fail - 2] = OP_JMPIF;
         /* Clear offset to mark end of success chain */
         emit_S(s, left_fail, 0);
+        struct pending_jump *j = find_jump(s, left_fail);
+        uint32_t first = j->first;
+        j->first = left_fail;
+        if (prev_link != JMPLINK_START) add_jump(s, prev_link, first);
         success_pos = left_fail;
         /* Continue with remaining fail chain */
         left_fail = prev_link;
@@ -5445,6 +5543,7 @@ start_node(mrc_codegen_scope *s, mrc_node *tree)
 {
   uint32_t token_pos = tree->location.start;
 
+  if (s->pc >= s->relay_pc) relay_jumps(s);
   if (s->filename_index+1 < s->c->filename_table_length) {
     if (s->c->filename_table[s->filename_index+1].start <= token_pos) {
       /* The scope generate_code() starts in emits nothing and has no irep to
@@ -6034,7 +6133,7 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
         pos = genjmp2_0(s, op_jmp, cursp(), val);
         codegen(s, value, VAL);
         pop();
-        dispatch(s, pos);
+        new_label(s);           /* the value is read twice, here and by []= */
       }
       if (val && vsp >= 0) {
         gen_move(s, vsp, cursp(), 0);

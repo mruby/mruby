@@ -514,3 +514,75 @@ assert('a forward jump compiles after 32KB of bytecode') do
   File.write script.path, src
   assert_mruby("20000\n[:if, :and, :or, :rescue, :alt, 3]\n", "", true, [script.path])
 end
+
+assert('a forward jump compiles over 32KB of bytecode') do
+  # The operand of a jump has 16 bits, so a long one goes by others on its way
+  script = Tempfile.new('test.rb')
+  list = (0...15000).to_a.join(',')
+  File.write script.path, <<~RUBY
+    def memo = (@memo ||= [#{list}])
+    p memo.size, memo.size
+    h = {}
+    h[:a] ||= [#{list}]
+    h[:a] &&= [#{list}, 0]
+    p h[:a].size
+    def opt(a = [#{list}], b = [#{list}], c: [#{list}]) = [a, b, c].map(&:size)
+    p opt, opt([1]), opt([1], [2], c: [])
+    p ->(a = [#{list}], b: [#{list}], c:) {}.arity
+    def str(s)
+      case s
+      #{(0...3000).map { |i| "when 's#{i}', /\\Ax#{i}\\z/ then 'v#{i}'" }.join("\n")}
+      else :none
+      end
+    end
+    p str('s0'), str('x0'), str('x1500'), str('s2999'), str('')
+    def pat(x)
+      case x
+      #{(0...3000).map { |i| "in [#{i}, 0 | 1 => y] then [:v#{i}, y]" }.join("\n")}
+      else :none
+      end
+    end
+    p pat([0, 0]), pat([1500, 1]), pat([2999, 0]), pat([2999, 2])
+    def body(x, r)
+      begin
+        return r if x == :return
+        raise 'e' if x == :raise
+        [#{list}]
+        r << :body
+      rescue
+        [#{list}]
+        r << :rescue
+      else
+        [#{list}]
+        r << :else
+      ensure
+        [#{list}]
+        r << :ensure
+      end
+      r
+    end
+    p body(:return, []), body(:raise, []), body(nil, [])
+  RUBY
+  out = <<~OUT
+    15000
+    15000
+    15001
+    [15000, 15000, 15000]
+    [1, 15000, 15000]
+    [1, 1, 0]
+    -2
+    "v0"
+    "v0"
+    "v1500"
+    "v2999"
+    :none
+    [:v0, 0]
+    [:v1500, 1]
+    [:v2999, 0]
+    :none
+    [:ensure]
+    [:rescue, :ensure]
+    [:body, :else, :ensure]
+  OUT
+  assert_mruby(out, "", true, [script.path])
+end

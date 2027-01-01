@@ -342,6 +342,7 @@ mrbc -Boutput source.rb           # C array format
 | Max symbols per irep   | 65535                         |
 | Max operand (standard) | 255 (8-bit)                   |
 | Max operand (extended) | 65535 (16-bit)                |
+| Max loop body          | 32KB (the jump back)          |
 
 ## Source Files
 
