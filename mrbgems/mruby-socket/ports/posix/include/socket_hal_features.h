@@ -36,4 +36,9 @@
 # define MRB_HAL_SOCKET_HAS_GETPEEREID
 #endif
 
+/* A write to a socket whose peer is gone sends the process SIGPIPE, which
+   ends it by default.  No method comes with this; `src/` has the port see to
+   it for each socket it is given, so that the write fails with EPIPE. */
+#define MRB_HAL_SOCKET_HAS_SIGPIPE
+
 #endif /* MRUBY_SOCKET_HAL_FEATURES_H */

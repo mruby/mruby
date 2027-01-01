@@ -49,6 +49,7 @@ it does not implement fails to link.
 | `MRB_HAL_SOCKET_HAS_SOCKETPAIR`  | `Socket.socketpair`                        | o                        |     |
 | `MRB_HAL_SOCKET_HAS_FD_IO`       | `BasicSocket#sysseek`                      | o                        |     |
 | `MRB_HAL_SOCKET_HAS_GETPEEREID`  | `BasicSocket#getpeereid`                   | o, on macOS and the BSDs |     |
+| `MRB_HAL_SOCKET_HAS_SIGPIPE`     | none, see below                            | o                        |     |
 
 `MRB_HAL_SOCKET_HAS_FD_IO` guards no port function. It says a socket is a
 file descriptor that read(2), write(2) and lseek(2) take, so `BasicSocket`
@@ -59,6 +60,12 @@ has to be one `IO.new` accepts and `IO#close` closes as a socket, and both
 of those are mruby-io's, which today knows a Winsock handle and no other;
 a port for another such host brings that knowledge to mruby-io before it
 leaves this macro out.
+
+`MRB_HAL_SOCKET_HAS_SIGPIPE` says a write to a socket whose peer is gone sends
+the process `SIGPIPE`, which ends it by default. Where the signal still has
+that default when a socket is made, the port gives it a handler that does
+nothing, as CRuby does when it starts. The write then raises `Errno::EPIPE`. A
+host program that ignores the signal, or has a handler of its own, keeps that.
 
 The Ruby layer is not gated. `UNIXSocket.new`, `UNIXServer.new`,
 `UNIXSocket.socketpair` and `Socket.unpack_sockaddr_un` keep their bodies on

@@ -51,6 +51,20 @@ assert('UNIXServer.new') do
   end
 end
 
+assert('writing to a socket whose peer is gone') do
+  # it is an exception, not the end of the process
+  %w[write puts print << syswrite send].each do |m|
+    s1, s2 = UNIXSocket.pair
+    begin
+      s2.close
+      args = m == "send" ? ["a", 0] : ["a"]
+      assert_raise(Errno::EPIPE, m) { s1.__send__(m, *args) }
+    ensure
+      s1.close
+    end
+  end
+end
+
 assert('UNIXServer lets clients wait for accept') do
   with_unix_server do |path, server|
     socks = []

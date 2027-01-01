@@ -22,6 +22,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <ifaddrs.h>
+#include <signal.h>
 #include <string.h>
 #include <errno.h>
 
@@ -41,6 +42,28 @@ mrb_hal_socket_final(mrb_state *mrb)
 {
   (void)mrb;
   /* No cleanup needed for POSIX sockets */
+}
+
+static void
+sigpipe_handler(int sig)
+{
+  (void)sig;
+}
+
+void
+mrb_hal_socket_survive_sigpipe(void)
+{
+  struct sigaction sa;
+
+  if (sigaction(SIGPIPE, NULL, &sa) != 0) return;
+  if ((sa.sa_flags & SA_SIGINFO) || sa.sa_handler != SIG_DFL) return;
+  /* a handler that does nothing rather than SIG_IGN, which the programs that
+     are run from here would inherit */
+  memset(&sa, 0, sizeof(sa));
+  sa.sa_handler = sigpipe_handler;
+  sigemptyset(&sa.sa_mask);
+  sa.sa_flags = SA_RESTART;
+  sigaction(SIGPIPE, &sa, NULL);
 }
 
 /*

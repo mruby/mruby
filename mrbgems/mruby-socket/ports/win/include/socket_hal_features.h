@@ -26,4 +26,6 @@
 
 /* No getpeereid(2): `BasicSocket#getpeereid` is undefined. */
 
+/* No SIGPIPE: a send() to a peer that is gone just fails. */
+
 #endif /* MRUBY_SOCKET_HAL_FEATURES_H */
