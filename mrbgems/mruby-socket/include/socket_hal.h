@@ -107,6 +107,12 @@ int mrb_hal_socket_getpeereid(mrb_state *mrb, int fd, mrb_int *euid, mrb_int *eg
 int mrb_hal_socket_socketpair(mrb_state *mrb, int domain, int type, int protocol, int sv[2]);
 #endif
 
+#ifdef MRB_HAL_SOCKET_HAS_SIGPIPE
+/* Keep SIGPIPE from ending the process, unless the program has said what to
+ * do about it */
+void mrb_hal_socket_survive_sigpipe(void);
+#endif
+
 /* Enumerate local IP addresses for all network interfaces.
  * Returns an Array of String values, each a binary sockaddr_in (AF_INET) or
  * sockaddr_in6 (AF_INET6) ready to be passed to Addrinfo.new.  Loopback,

@@ -419,7 +419,9 @@ class BasicSocket < IO
   #   sock = BasicSocket.for_fd(3)
   #
   def self.for_fd(fd)
-    super(fd, "r+")
+    sock = super(fd, "r+")
+    sock._is_socket = true      # #initialize was not called
+    sock
   end
 
   #def connect_address

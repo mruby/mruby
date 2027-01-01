@@ -959,6 +959,9 @@ mrb_basicsocket_set_is_socket(mrb_state *mrb, mrb_value self)
   struct mrb_io *io_p = (struct mrb_io*)DATA_PTR(self);
   if (io_p) {
     io_p->is_socket = b;
+#ifdef MRB_HAL_SOCKET_HAS_SIGPIPE
+    if (b) mrb_hal_socket_survive_sigpipe();
+#endif
   }
 
   return mrb_bool_value(b);
