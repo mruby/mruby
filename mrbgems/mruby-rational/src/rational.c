@@ -578,15 +578,8 @@ rat_operand(mrb_state *mrb, mrb_value x)
 static mrb_bool
 rat_by_float_p(mrb_value x)
 {
-  switch (mrb_type(x)) {
-  case MRB_TT_INTEGER:
-  case MRB_TT_BIGINT:
-  case MRB_TT_RATIONAL:
-  case MRB_TT_COMPLEX:
-    return FALSE;
-  default:
-    return TRUE;
-  }
+  return !(mrb_integer_p(x) || mrb_bigint_p(x) ||
+           mrb_type(x) == MRB_TT_RATIONAL || mrb_type(x) == MRB_TT_COMPLEX);
 }
 #endif
 
@@ -617,15 +610,14 @@ rational_new(mrb_state *mrb, mrb_value a, mrb_value b)
   if (mrb_integer_p(a) && mrb_integer_p(b)) {
     return rational_new_i(mrb, mrb_integer(a), mrb_integer(b));
   }
-  /* A pair with a Float or such an operand in it goes to the last arm, even with a Rational or
-     a Bigint beside the Float. */
-  else if ((mrb_type(a) == MRB_TT_RATIONAL || mrb_type(b) == MRB_TT_RATIONAL) &&
-           !rat_by_float_p(a) && !rat_by_float_p(b)) {
+  /* A pair with a Float or such an operand in it goes to the last arm, even
+     with a Rational or a Bigint beside the Float. */
+  mrb_bool exact = !rat_by_float_p(a) && !rat_by_float_p(b);
+  if (exact && (mrb_type(a) == MRB_TT_RATIONAL || mrb_type(b) == MRB_TT_RATIONAL)) {
     return mrb_rational_div(mrb, mrb_as_rational(mrb, a), b);
   }
 #ifdef RAT_BIGINT
-  else if ((mrb_bigint_p(a) || mrb_bigint_p(b)) &&
-           !rat_by_float_p(a) && !rat_by_float_p(b)) {
+  else if (exact && (mrb_bigint_p(a) || mrb_bigint_p(b))) {
     return rational_new_b(mrb, a, b);
   }
   else {
@@ -661,7 +653,7 @@ struct rat_decimal {
 
 /* Reads digits, with single underscores between them, from p; answers the end
    of them, which is p where there is none */
-static const char*
+static mrb_noinline const char*
 rat_scan_digits(const char *p, const char *e)
 {
   while (p < e && ISDIGIT(*p)) {
@@ -674,7 +666,7 @@ rat_scan_digits(const char *p, const char *e)
 /* Reads `digits[.digits][e[+-]digits]` from p into d; answers the end of it, or
    NULL where there is no number.  A point needs no digits after it, but then
    takes no exponent. */
-static const char*
+static mrb_noinline const char*
 rat_scan_decimal(mrb_state *mrb, const char *p, const char *e, struct rat_decimal *d)
 {
   const char *q = rat_scan_digits(p, e);
@@ -716,10 +708,11 @@ rat_scan_decimal(mrb_state *mrb, const char *p, const char *e, struct rat_decima
   return q;
 }
 
-/* The digits of d as an Integer, times ten to the zeros */
-static mrb_value
+/* The digits of d as an Integer, times ten to the zeros if more than 0 */
+static mrb_noinline mrb_value
 rat_decimal_int(mrb_state *mrb, const struct rat_decimal *d, mrb_bool neg, mrb_int zeros)
 {
+  if (zeros < 0) zeros = 0;
   mrb_value str = mrb_str_new(mrb, NULL, (d->e - d->p) + zeros + 1);
   char *s = RSTRING_PTR(str), *o = s;
 
@@ -732,12 +725,6 @@ rat_decimal_int(mrb_state *mrb, const struct rat_decimal *d, mrb_bool neg, mrb_i
   return mrb_str_to_integer(mrb, str, 10, FALSE);
 }
 
-static mrb_noreturn void
-rat_invalid_str(mrb_state *mrb, mrb_value str)
-{
-  mrb_raisef(mrb, E_ARGUMENT_ERROR, "invalid value for convert(): %!v", str);
-}
-
 /* `[+-]number[/number]` with white space around it.  Where strict, anything
    else is an ArgumentError; otherwise what follows the number is ignored, and a
    string without one is 0. */
@@ -746,8 +733,11 @@ rat_from_str(mrb_state *mrb, mrb_value str, mrb_bool strict)
 {
   const char *p = RSTRING_PTR(str), *e = p + RSTRING_LEN(str);
   struct rat_decimal num, den;
-  mrb_bool neg = FALSE, frac = FALSE;
+  mrb_bool neg = FALSE;
 
+  den.p = "1";
+  den.e = den.p + 1;
+  den.exp = 0;
   /* leaves room for the sums of lengths and exponents below */
   if (RSTRING_LEN(str) > MRB_INT_MAX / 2 - 3 * RAT_EXP_MAX) {
     mrb_raise(mrb, E_ARGUMENT_ERROR, "string is too long");
@@ -756,32 +746,28 @@ rat_from_str(mrb_state *mrb, mrb_value str, mrb_bool strict)
   if (p < e && (*p == '+' || *p == '-')) neg = *p++ == '-';
   p = rat_scan_decimal(mrb, p, e, &num);
   if (!p) {
-    if (strict) rat_invalid_str(mrb, str);
-    return rational_new_i(mrb, 0, 1);
+    if (!strict) return rational_new_i(mrb, 0, 1);
+    goto invalid;
   }
   if (p < e && *p == '/') {
-    const char *q = rat_scan_decimal(mrb, p + 1, e, &den);
+    struct rat_decimal d;
+    const char *q = rat_scan_decimal(mrb, p + 1, e, &d);
     if (q) {
-      frac = TRUE;
+      den = d;
       p = q;
     }
   }
   if (strict) {
     while (p < e && ISSPACE(*p)) p++;
-    if (p < e) rat_invalid_str(mrb, str);
+    if (p < e) {
+    invalid:
+      mrb_raisef(mrb, E_ARGUMENT_ERROR, "invalid value for convert(): %!v", str);
+    }
   }
 
-  mrb_int exp = num.exp - (frac ? den.exp : 0);
-  mrb_value n = rat_decimal_int(mrb, &num, neg, exp > 0 ? exp : 0);
-  if (!frac) {
-    den.p = "1";
-    den.e = den.p + 1;
-  }
-  mrb_value d = rat_decimal_int(mrb, &den, FALSE, exp < 0 ? -exp : 0);
-#ifdef RAT_BIGINT
-  if (mrb_bigint_p(n) || mrb_bigint_p(d)) return rational_new_b(mrb, n, d);
-#endif
-  return rational_new_i(mrb, mrb_integer(n), mrb_integer(d));
+  mrb_int exp = num.exp - den.exp;
+  mrb_value n = rat_decimal_int(mrb, &num, neg, exp);
+  return rational_new(mrb, n, rat_decimal_int(mrb, &den, FALSE, -exp));
 }
 
 /*
