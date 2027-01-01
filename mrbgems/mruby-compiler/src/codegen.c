@@ -5439,23 +5439,10 @@ codegen_defined(mrc_codegen_scope *s, mrc_node *value, int val)
   s->rlev = rlev;
 }
 
+/* Go on to the file and the line a node is in. */
 static void
-codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
+start_node(mrc_codegen_scope *s, mrc_node *tree)
 {
-  int rlev = s->rlev;
-
-  if (!tree) {
-    if (val) {
-      genop_1(s, OP_LOADNIL, cursp());
-      push();
-    }
-    return;
-  }
-
-  s->rlev++;
-  if (s->rlev > MRC_CODEGEN_LEVEL_MAX) {
-    codegen_error(s, "too complex expression");
-  }
   uint32_t token_pos = tree->location.start;
 
   if (s->filename_index+1 < s->c->filename_table_length) {
@@ -5473,10 +5460,120 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
     }
   }
 
-  int nt = nint(tree);
-
   s->lineno = node_lineno(s->c, tree);
   s->loc = s->c->p->start + tree->location.start;
+}
+
+/* `a && b` and `a || b`.  With `left_ready` the left side has been evaluated
+   already and sits at cursp()-1. */
+static void
+gen_and_or(mrc_codegen_scope *s, mrc_node *tree, int val, int left_ready)
+{
+  mrc_bool and_p = nint(tree) == PM_AND_NODE;
+  mrc_node *left = and_p ? ((pm_and_node_t *)tree)->left : ((pm_or_node_t *)tree)->left;
+  mrc_node *right = and_p ? ((pm_and_node_t *)tree)->right : ((pm_or_node_t *)tree)->right;
+
+  if (and_p ? true_always(left) : false_always(left)) {
+    codegen(s, right, val);
+    return;
+  }
+  if (and_p ? false_always(left) : true_always(left)) {
+    codegen(s, left, val);
+    return;
+  }
+  if (!left_ready) codegen(s, left, VAL);
+  pop();
+  uint32_t pos = genjmp2_0(s, and_p ? OP_JMPNOT : OP_JMPIF, cursp(), val);
+  codegen(s, right, val);
+  dispatch(s, pos);
+}
+
+static void
+gen_link(mrc_codegen_scope *s, mrc_node *tree, int val, int ready)
+{
+  if (nint(tree) == PM_CALL_NODE) {
+    gen_call(s, tree, val, (tree->flags & PM_CALL_NODE_FLAGS_SAFE_NAVIGATION) ? 1 : 0, ready);
+  }
+  else {
+    gen_and_or(s, tree, val, ready);
+  }
+}
+
+/* The receiver of a call and the left side of `&&` and `||`, if that is a
+   call, `&&` or `||` as well. */
+static mrc_node*
+previous_link(mrc_node *tree)
+{
+  mrc_node *t;
+
+  switch (nint(tree)) {
+  case PM_CALL_NODE:
+    if (tree->flags & PM_CALL_NODE_FLAGS_ATTRIBUTE_WRITE) return NULL;
+    t = ((pm_call_node_t *)tree)->receiver;
+    break;
+  case PM_AND_NODE:
+    t = ((pm_and_node_t *)tree)->left;
+    break;
+  default:
+    t = ((pm_or_node_t *)tree)->left;
+    break;
+  }
+  if (t == NULL) return NULL;
+  switch (nint(t)) {
+  case PM_CALL_NODE: case PM_AND_NODE: case PM_OR_NODE:
+    return t;
+  default:
+    return NULL;
+  }
+}
+
+/* `a.b.c`, `a + b + c` and `a && b && c` nest as deep as they are long, each
+   link in the one after it.  So they are generated in a loop from the first
+   link, without a limit on their length. */
+static void
+gen_chain(mrc_codegen_scope *s, mrc_node *tree, int val)
+{
+  mrc_node *buf[8], **links = buf;
+  size_t n = 0;
+
+  for (mrc_node *t = previous_link(tree); t; t = previous_link(t)) n++;
+  if (n > sizeof(buf)/sizeof(buf[0])) {
+    links = (mrc_node **)codegen_palloc(s, sizeof(mrc_node *)*n);
+  }
+  n = 0;
+  for (mrc_node *t = previous_link(tree); t; t = previous_link(t)) {
+    start_node(s, t);
+    links[n++] = t;
+  }
+  for (size_t i = n; i > 0; i--) {
+    gen_link(s, links[i-1], VAL, i < n);
+  }
+  gen_link(s, tree, val, n > 0);
+}
+
+static void
+codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
+{
+  int rlev = s->rlev;
+  uint32_t ends = JMPLINK_START; /* the jumps to the end of if ... elsif ... */
+
+  if (!tree) {
+    if (val) {
+      genop_1(s, OP_LOADNIL, cursp());
+      push();
+    }
+    return;
+  }
+
+  s->rlev++;
+  if (s->rlev > MRC_CODEGEN_LEVEL_MAX) {
+    codegen_error(s, "too complex expression");
+  }
+
+ again:
+  start_node(s, tree);
+
+  int nt = nint(tree);
 
   switch (nt) {
     case PM_PROGRAM_NODE: {
@@ -6132,9 +6229,10 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
     break;
   }
     case PM_CALL_NODE:
+    case PM_AND_NODE:
+    case PM_OR_NODE:
     {
-      CAST(call);
-      gen_call(s, tree, val, (cast->base.flags & PM_CALL_NODE_FLAGS_SAFE_NAVIGATION) ? 1 : 0, 0);
+      gen_chain(s, tree, val);
       break;
     }
     case PM_ARRAY_NODE:
@@ -6610,10 +6708,13 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
         codegen(s, statements, val);
         if (val) pop();
         if (subsequent || val) {
-          pos2 = genjmp_0(s, OP_JMP);
+          ends = genjmp(s, OP_JMP, ends);
           dispatch(s, pos1);
-          codegen(s, subsequent, val);
-          dispatch(s, pos2);
+          if (subsequent) {     /* an `elsif` is not nested in the `if` */
+            tree = subsequent;
+            goto again;
+          }
+          codegen(s, NULL, val);
         }
         else {
           dispatch(s, pos1);
@@ -6621,14 +6722,10 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
       }
       else {                   /* empty then-part */
         if (subsequent) {
-          if (nil_p) {
-            pos1 = genjmp2_0(s, OP_JMPNIL, cursp(), val);
-          }
-          else {
-            pos1 = genjmp2_0(s, OP_JMPIF, cursp(), val);
-          }
-          codegen(s, subsequent, val);
-          dispatch(s, pos1);
+          pos1 = genjmp2(s, nil_p ? OP_JMPNIL : OP_JMPIF, cursp(), ends, val);
+          if (pos1 != JMPLINK_START) ends = pos1;
+          tree = subsequent;
+          goto again;
         }
         else if (val && !nil_p) {
           genop_1(s, OP_LOADNIL, cursp());
@@ -6641,44 +6738,6 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
     {
       CAST(else);
       codegen(s, (mrc_node *)cast->statements, val);
-      break;
-    }
-    case PM_AND_NODE:
-    {
-      CAST(and);
-      uint32_t pos;
-      if (true_always(cast->left)) {
-        codegen(s, cast->right, val);
-        goto exit;
-      }
-      if (false_always(cast->left)) {
-        codegen(s, cast->left, val);
-        goto exit;
-      }
-      codegen(s, cast->left, VAL);
-      pop();
-      pos = genjmp2_0(s, OP_JMPNOT, cursp(), val);
-      codegen(s, cast->right, val);
-      dispatch(s, pos);
-      break;
-    }
-    case PM_OR_NODE:
-    {
-      CAST(or);
-      uint32_t pos;
-      if (true_always(cast->left)) {
-        codegen(s, cast->left, val);
-        goto exit;
-      }
-      if (false_always(cast->left)) {
-        codegen(s, cast->right, val);
-        goto exit;
-      }
-      codegen(s, cast->left, VAL);
-      pop();
-      pos = genjmp2_0(s, OP_JMPIF, cursp(), val);
-      codegen(s, cast->right, val);
-      dispatch(s, pos);
       break;
     }
     case PM_PARENTHESES_NODE:
@@ -7770,5 +7829,6 @@ codegen(mrc_codegen_scope *s, mrc_node *tree, int val)
     }
   }
  exit:
+  dispatch_linked(s, ends);
   s->rlev = rlev;
 }
