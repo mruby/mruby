@@ -574,13 +574,14 @@ assert('String#swapcase! leaves what the bytes read as standing') do
 end
 
 assert('the prefix and suffix cuts ask again about the bytes they break') do
-  # `delete_prefix!` and `delete_suffix!` match by their bytes with nothing
-  # asked about where characters end, so either can cut a character in two and
-  # leave its head or its tail standing on its own. Where the cut lands on a
-  # byte that begins a character it leaves whole characters on both sides and
-  # what the rest is read as still stands; where it lands inside one, the
-  # answer has to be asked again. Each string below is read once before the
-  # cut, so the answer asked for after it is the one the cut left behind.
+  # `delete_suffix!`, and `delete_prefix!` given a byte string, match by
+  # their bytes with nothing asked about where characters end, so either can
+  # cut a character in two and leave its head or its tail standing on its
+  # own. Where the cut lands on a byte that begins a character it leaves whole
+  # characters on both sides and what the rest is read as still stands; where
+  # it lands inside one, the answer has to be asked again. Each string below
+  # is read once before the cut, so the answer asked for after it is the one
+  # the cut left behind.
   if UTF8STRING
     a = "あ"
     assert_true a.valid_encoding?
@@ -590,7 +591,7 @@ assert('the prefix and suffix cuts ask again about the bytes they break') do
 
     b = "あ"
     assert_true b.valid_encoding?
-    b.delete_prefix!("\xE3")
+    b.delete_prefix!("\xE3".b)
     assert_equal "\x81\x82".b, b.b
     assert_false b.valid_encoding?
 
@@ -599,7 +600,7 @@ assert('the prefix and suffix cuts ask again about the bytes they break') do
     base = "あ" * 100
     c = base.dup
     assert_true c.valid_encoding?
-    c.delete_prefix!("\xE3")
+    c.delete_prefix!("\xE3".b)
     assert_false c.valid_encoding?
     assert_true base.valid_encoding?
 
