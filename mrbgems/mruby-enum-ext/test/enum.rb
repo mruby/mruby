@@ -657,3 +657,37 @@ assert('Enumerable#sum of Floats') do
   # what is no number is added by its own `+`
   assert_equal [0.1, 1], [0.1].sum([]) { |x| [x, 1] }
 end
+
+assert("Hash#first") do
+  h = {}
+  assert_nil h.first
+  assert_equal [], h.first(2)
+  h[nil] = false
+  h[1] = 2
+  assert_equal [nil, false], h.first
+  assert_equal [[nil, false], [1, 2]], h.first(3)
+  assert_raise(ArgumentError) { h.first(-1) }
+
+  # emptied from the front by #delete and #shift, and filled again
+  h = {}
+  100.times { |i| h[i] = -i }
+  a = []
+  until h.empty?
+    k, v = h.first
+    a << k
+    assert_equal(-k, v)
+    k % 3 == 0 ? h.shift : h.delete(k)
+    h[k + 100] = -k - 100 if k < 40
+  end
+  assert_equal (0...140).to_a, a
+  assert_nil h.first
+
+  # it goes by #each where that is another one
+  c = Class.new(Hash) { def each; yield [:own, 1]; end }
+  h = c.new
+  h[1] = 2
+  assert_equal [:own, 1], h.first
+  h = {1 => 2}
+  def h.each; yield [:single, 1]; end
+  assert_equal [:single, 1], h.first
+end
