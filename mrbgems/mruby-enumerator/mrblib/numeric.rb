@@ -2,13 +2,14 @@ class Numeric
   # internal method: how many values #step gives from `self` to `num`, for the
   # size of its enumerator, and that of Range#step
   def __step_size(num, step, excl=false)
+    if num.nil? && !step.infinite?
+      return Object.const_defined?(:Float) ? Float::INFINITY : nil
+    end
     # with a Float the values are counted as Floats
     i = __coerce_step_counter(num, step)
     return i.__step_size(num, step) unless i.equal?(self)
-    return 0 if num && (step > 0 ? self > num : self < num)
-    if num.nil? || num.infinite?
-      return Object.const_defined?(:Float) ? Float::INFINITY : nil
-    end
+    return 0 if step > 0 ? self > num : self < num
+    return Float::INFINITY if num.infinite?
     if Integer === self && Integer === step
       # exact, where the distance to a Float may be rounded
       last = step > 0 ? num.floor : num.ceil
