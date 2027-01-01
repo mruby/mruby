@@ -125,6 +125,18 @@ class Integer
 
   ##
   #  call-seq:
+  #    int.gcdlcm(other_int) -> [integer, integer]
+  #
+  #  Returns the greatest common divisor and the least common multiple.
+  #
+  #    12.gcdlcm(18)  #=> [6, 36]
+  #
+  def gcdlcm(other)
+    [gcd(other), lcm(other)]
+  end
+
+  ##
+  #  call-seq:
   #    int.integer?  ->  true
   #
   #  Returns true since this is an Integer.

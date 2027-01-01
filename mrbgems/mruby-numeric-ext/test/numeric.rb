@@ -164,6 +164,13 @@ assert('Integer#lcm') do
   assert_equal(1 << (1.size * 8 - 1), min.lcm(1))
 end
 
+assert('Integer#gcdlcm') do
+  assert_equal([6, 36], 12.gcdlcm(18))
+  assert_equal([2, 12], -4.gcdlcm(6))
+  assert_equal([5, 0], 0.gcdlcm(5))
+  assert_raise(TypeError) { 3.gcdlcm(nil) }
+end
+
 assert('Integer#ceildiv') do
   assert_equal(0, 0.ceildiv(3))
   assert_equal(1, 1.ceildiv(3))
