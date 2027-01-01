@@ -387,6 +387,15 @@ end
 #assert('IO#putc', '15.2.20.5.12') do
 #assert('IO#puts', '15.2.20.5.13') do
 
+assert('IO#puts adds a newline where there is none') do
+  # around the lengths where the way it is written changes
+  [0, 1, 255, 256, 65535, 65536].each do |n|
+    line = "a" * n + "\n"
+    File.open($mrbtest_io_wfname, "wb") { |f| f.puts "a" * n, line }
+    assert_true File.open($mrbtest_io_wfname, "rb") { |f| f.read } == line * 2, n.to_s
+  end
+end
+
 assert('IO#puts with an element that replaces the array') do
   # #to_s runs while the array is being walked, and replacing it with a shorter
   # one moves the buffer out from under the traversal.
