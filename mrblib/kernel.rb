@@ -25,7 +25,9 @@ module Kernel
   #
   # ISO 15.3.1.3.29
   module_function def loop(&block)
-    return to_enum(:loop) unless block
+    unless block
+      return to_enum(:loop) { Float::INFINITY if Object.const_defined?(:Float) }
+    end
 
     while true
       yield
