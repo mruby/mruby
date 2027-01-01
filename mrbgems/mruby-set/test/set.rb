@@ -1589,3 +1589,45 @@ assert('Set#compare_by_identity called by the #hash of an element') do
   assert_true s.include?(o)
   assert_true s.include?(5)
 end
+
+assert("Set#first") do
+  s = Set.new
+  assert_nil s.first
+  assert_equal [], s.first(2)
+  s << false << 1
+  assert_equal false, s.first
+  assert_equal [false, 1], s.first(3)
+  assert_raise(ArgumentError) { s.first(-1) }
+
+  # emptied from the front, and filled again
+  s = Set.new(1..100)
+  a = []
+  until s.empty?
+    x = s.first
+    a << x
+    s.delete(x)
+    s << x + 100 if x < 40
+  end
+  assert_equal (1..139).to_a, a
+  assert_nil s.first
+  s << 7
+  assert_equal 7, s.first
+  assert_equal [7], s.to_a
+
+  # those that are not at the front go first
+  s = Set.new(1..10)
+  [3, 2, 5, 1].each { |i| s.delete(i) }
+  assert_equal 4, s.first
+  assert_equal [4, 6, 7, 8, 9, 10], s.dup.to_a
+  s.clear
+  assert_nil s.first
+
+  # it goes by #each where that is another one
+  c = Class.new(Set) { def each; yield :own; end }
+  assert_equal :own, c.new([1]).first
+  c = Class.new(Set) { def to_a = super.sort }
+  assert_equal 1, c.new([3, 1, 2]).first
+  s = Set.new([1])
+  def s.each; yield :single; end
+  assert_equal :single, s.first
+end

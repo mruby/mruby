@@ -220,6 +220,22 @@ class Set
 
   #
   # call-seq:
+  #   set.first -> obj or nil
+  #   set.first(n) -> array
+  #
+  # Returns the first element, or an array of the first n elements.
+  #
+  #   Set.new([3, 1, 2]).first     #=> 3
+  #   Set.new([3, 1, 2]).first(2)  #=> [3, 1]
+  #   Set.new.first                #=> nil
+  #
+  def first(*args)
+    # #each copies the elements, which is a lot to do for one of them
+    args.empty? && __core_each? ? __first : super
+  end
+
+  #
+  # call-seq:
   #   set.delete_if { |obj| block } -> set
   #   set.delete_if -> enumerator
   #

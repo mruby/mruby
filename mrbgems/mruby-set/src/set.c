@@ -81,10 +81,12 @@ kset_hash_identity(mrb_value key)
  * The table of a Set. The elements are in an array, in the order they were
  * added, and an open addressing index of their positions follows it:
  *
- *   [keys: kset_capa(n_buckets)] [used: uint32_t] [index: n_buckets]
+ *   [keys: kset_capa(n_buckets)] [used: uint32_t] [first: uint32_t] [index: n_buckets]
  *
  * `used` is the number of the keys taken. A deleted element leaves undef in
- * its place, which is not used again before the table is rebuilt. An index
+ * its place, which is not used again before the table is rebuilt. `first` is
+ * the position of the first key that is not deleted, so that a set emptied from
+ * the front is not searched for it each time. An index
  * entry is the position of a key plus one, or zero for an empty one, in the
  * smallest type that has room for them. That of a deleted element stays, so
  * that a probe goes on over it. There are thus as many entries taken as there
@@ -110,15 +112,17 @@ typedef struct kset {
 #define kset_small_p(s) ((s)->n_buckets == 0)
 #define kset_keys(s) ((mrb_value*)(s)->data)
 #define kset_used(s) (*(uint32_t*)(kset_keys(s) + kset_capa((s)->n_buckets)))
-#define kset_index(s) ((void*)(&kset_used(s) + 1))
+#define kset_first(s) ((&kset_used(s))[1])
+#define kset_index(s) ((void*)(&kset_used(s) + 2))
 #define kset_size(s) ((s)->size)
 #define kset_key(s, k) (kset_keys(s)[k])
 #define kset_exist(s, k) (!mrb_undef_p(kset_key(s, k)))
+#define kset_begin(s) (kset_small_p(s) ? 0 : kset_first(s))
 #define kset_end(s) (kset_small_p(s) ? (s)->size : kset_used(s))
 #define kset_is_end(s, k) ((k) >= kset_end(s))
 
 #define KSET_FOREACH(s, k) \
-  for (kset_iter_t k = 0; !kset_is_end(s, k); k++) \
+  for (kset_iter_t k = kset_begin(s); !kset_is_end(s, k); k++) \
     if (kset_exist(s, k))
 
 /* Helper macros for set state checking */
@@ -168,7 +172,7 @@ static size_t
 kset_data_size(uint32_t n_buckets)
 {
   if (n_buckets == 0) return sizeof(mrb_value) * KSET_SMALL_LIMIT;
-  return sizeof(mrb_value) * kset_capa(n_buckets) + sizeof(uint32_t) + kset_index_size(n_buckets);
+  return sizeof(mrb_value) * kset_capa(n_buckets) + sizeof(uint32_t) * 2 + kset_index_size(n_buckets);
 }
 
 static void
@@ -176,7 +180,7 @@ kset_clear(kset_t *set)
 {
   set->size = 0;
   if (!kset_small_p(set)) {
-    kset_used(set) = 0;
+    kset_used(set) = kset_first(set) = 0;
     memset(kset_index(set), 0, kset_index_size(set->n_buckets));
   }
 }
@@ -420,6 +424,10 @@ kset_del(kset_t *set, kset_iter_t k)
   }
   else {
     keys[k] = mrb_undef_value();
+    if (k == kset_first(set)) {
+      do k++; while (!kset_is_end(set, k) && !kset_exist(set, k));
+      kset_first(set) = k;
+    }
   }
 }
 
@@ -657,6 +665,28 @@ set_to_a(mrb_state *mrb, mrb_value self)
   }
 
   return ary;
+}
+
+/* internal method: whether #each, and #to_a that it goes over, are the ones of
+   Set, as this method is */
+static mrb_value
+set_core_each_p(mrb_state *mrb, mrb_value self)
+{
+  struct RClass *each = mrb_class(mrb, self), *to_a = each;
+  mrb_method_search_vm(mrb, &each, MRB_SYM(each));
+  mrb_method_search_vm(mrb, &to_a, MRB_SYM(to_a));
+  return mrb_bool_value(each == to_a && each == mrb->c->ci->u.target_class);
+}
+
+/* internal method: the first element, without a copy of all */
+static mrb_value
+set_core_first(mrb_state *mrb, mrb_value self)
+{
+  kset_t *set = set_get_kset(mrb, self);
+  if (!kset_is_empty(set)) {
+    KSET_FOREACH(set, k) return kset_key(set, k);
+  }
+  return mrb_nil_value();
 }
 
 /*
@@ -1877,6 +1907,8 @@ static const mrb_mt_entry set_rom_entries[] = {
   MRB_MT_ENTRY(set_delete,            MRB_SYM(delete), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(set_delete_p,          MRB_SYM_Q(delete), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(set_init,              MRB_SYM(__init),         MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(set_core_each_p,       MRB_SYM_Q(__core_each), MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(set_core_first,        MRB_SYM(__first), MRB_ARGS_NONE()),
   MRB_MT_ENTRY(set_core_merge,        MRB_SYM(__merge), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(set_core_subtract,     MRB_SYM(__subtract), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(set_core_union,        MRB_SYM(__union), MRB_ARGS_REQ(1)),
