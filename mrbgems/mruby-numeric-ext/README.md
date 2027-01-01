@@ -26,6 +26,7 @@ This gem adds the following methods:
 - `[offset, len]`, `[range]`: Returns the integer that the bits at those positions make. `0b11010010[4, 3] #=> 5`; `0b11010010[4..6] #=> 5`; `0b11010010[4..] #=> 13`.
 - `ceildiv(other)`: Returns the result of `self` divided by `other`, rounded up to the nearest integer.
 - `integer?`: Returns `true` (overrides `Numeric#integer?`).
+- `pred`: Returns `self - 1`.
 - `remainder(numeric)`: Returns the remainder of `self` divided by `numeric`. Equivalent to `x - y * (x / y).truncate`.
 - `pow(numeric)`: Returns `self` raised to the power of `numeric`.
 - `pow(integer, integer)`: Returns modular exponentiation (`(self ** exponent) % modulus`).
@@ -34,6 +35,12 @@ This gem adds the following methods:
 - `odd?`: Returns `true` if the integer is odd, `false` otherwise.
 - `even?`: Returns `true` if the integer is even, `false` otherwise.
 - `Integer.sqrt(integer)`: (Class method) Returns the integer square root of the given non-negative integer.
+
+### Float Class
+
+- `next_float`: Returns the least Float greater than `self`. `1.0.next_float #=> 1.0000000000000002`.
+- `prev_float`: Returns the greatest Float less than `self`. `1.0.prev_float #=> 0.9999999999999999`.
+- `remainder(numeric)`: Returns the remainder of `self` divided by `numeric`.
 
 ## How to use
 
