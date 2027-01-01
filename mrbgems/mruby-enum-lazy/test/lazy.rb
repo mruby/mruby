@@ -332,3 +332,20 @@ assert("Enumerator::Lazy#to_enum with a block for the size") do
   assert_equal [:size, 2], e.size
   assert_equal [[1, 2], [3, 4], [5]], e.to_a
 end
+
+assert("Enumerator::Lazy#eager") do
+  seen = []
+  e = [1, 2, 3, 4].lazy.map {|i| seen << i; i * 2 }.eager
+  assert_equal Enumerator, e.class
+  assert_equal [], seen
+  assert_equal [2, 4], e.first(2)
+  assert_equal [1, 2], seen
+
+  assert_equal [3, 5, 7, 9], e.map {|i| i + 1 }
+  assert_equal [4, 8], e.select {|i| i % 4 == 0 }
+  assert_equal [2, 4, 2], [e.next, e.next, e.rewind.next]
+  assert_equal [3, 5], e.lazy.map {|i| i + 1 }.first(2)
+
+  assert_equal 4, e.size
+  assert_nil [1, 2].lazy.select {|i| i }.eager.size
+end

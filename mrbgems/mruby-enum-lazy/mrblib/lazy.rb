@@ -577,5 +577,19 @@ class Enumerator
     #   #=> [1, 2, 3]
     #
     alias force to_a
+
+    #
+    # call-seq:
+    #   lazy.eager -> enumerator
+    #
+    # Returns an Enumerator of the same elements that is not lazy: its #map,
+    # #select and so on return arrays. Nothing is enumerated until then.
+    #
+    #   (1..Float::INFINITY).lazy.map {|i| i * 2 }.take(3).eager.map {|i| i + 1 }
+    #   #=> [3, 5, 7]
+    #
+    def eager
+      Enumerator.new(self)
+    end
   end
 end
