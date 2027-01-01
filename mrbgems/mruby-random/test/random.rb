@@ -113,6 +113,15 @@ assert("return class of Kernel#rand") do
   assert_kind_of(Float, rand(0.5))
 end
 
+assert("Kernel#rand and Random#rand with nil") do
+  srand(5)
+  expected = [rand, rand(10)]
+  srand(5)
+  assert_equal expected, [rand(nil), rand(10)]
+  assert_raise(ArgumentError) { Random.rand(nil) }
+  assert_raise(ArgumentError) { Random.new(5).rand(nil) }
+end
+
 assert("Array#shuffle") do
   orig = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
   ary = orig.dup
