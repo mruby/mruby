@@ -170,6 +170,7 @@ DEFINE_DECREMENTER(ht, size)                                    /* ht_dec_size  
 DEFINE_GETTER(h, size, uint32_t, size)                          /* h_size                        */
 DEFINE_ACCESSOR(h, ht, hash_table*, hsh.ht)                     /* h_ht         h_set_ht         */
 DEFINE_SWITCHER(ht, HT)                                         /* h_ht_on  h_ht_off  h_ht_p     */
+DEFINE_SWITCHER(rehashing, REHASHING)                           /* h_rehashing_on  h_rehashing_off  h_rehashing_p */
 
 MRB_INLINE void h_identity_on(struct RHash *h) {
   h->flags |= MRB_HASH_COMPARE_BY_IDENTITY;
@@ -292,7 +293,9 @@ static uint32_t ib_bit_to_capa(uint32_t bit);
 static hash_entry *ib_it_entry(index_buckets_iter *it);
 static void ht_init(
   mrb_state *mrb, struct RHash *h, uint32_t size,
-  hash_entry *ea, uint32_t ea_capa, hash_table *ht, uint32_t ib_bit);
+  hash_entry *ea, uint32_t ea_capa, hash_table *ht, uint32_t ib_bit,
+  const uint32_t *codes);
+static void h_reindex(mrb_state *mrb, struct RHash *h, uint32_t ib_bit);
 static void ht_set(mrb_state *mrb, struct RHash *h, mrb_value key, mrb_value val);
 static mrb_value h_key_for(mrb_state *mrb, struct RHash *h, mrb_value key);
 
@@ -720,7 +723,7 @@ ar_set(mrb_state *mrb, struct RHash *h, mrb_value key, mrb_value val)
     if (ea_capa == ea_n_used) {
       if (size == ea_n_used) {
         if (size == AR_MAX_SIZE) {
-          ht_init(mrb, h, size, ar_ea(h), ea_capa, NULL, IB_INIT_BIT);
+          h_reindex(mrb, h, IB_INIT_BIT);
           ht_set(mrb, h, key, val);
           return;
         }
@@ -989,24 +992,91 @@ ib_byte_size_for(uint32_t ib_bit)
   return U32(sizeof(uint32_t) * ary_size);
 }
 
+/* Whether key_hash_code() asks the key itself, that is, calls Ruby. */
+static mrb_bool
+key_hash_calls_p(const struct RHash *h, mrb_value key)
+{
+  if (h_identity_p(h)) return FALSE;
+  switch (mrb_type(key)) {
+  case MRB_TT_STRING:
+  case MRB_TT_TRUE:
+  case MRB_TT_FALSE:
+  case MRB_TT_SYMBOL:
+  case MRB_TT_INTEGER:
+#ifndef MRB_NO_FLOAT
+  case MRB_TT_FLOAT:
+#endif
+    return FALSE;
+  default:
+    return TRUE;
+  }
+}
+
+struct key_codes {
+  struct RHash *h;
+  uint32_t *codes;
+};
+
+static mrb_value
+key_codes_body(mrb_state *mrb, void *ud)
+{
+  struct key_codes *a = (struct key_codes*)ud;
+  struct RHash *h = a->h;
+  hash_entry *ea = h_ar_p(h) ? ar_ea(h) : ht_ea(h);
+  uint32_t n_used = h_ar_p(h) ? ar_ea_n_used(h) : ht_ea_n_used(h), n = 0;
+
+  EA_EACH_USED(ea, n_used, entry) {
+    if (!entry_deleted_p(entry)) a->codes[n++] = key_hash_code(mrb, entry->key, h);
+  }
+  return mrb_nil_value();
+}
+
+/*
+ * The hash codes of the entries of h in their order, or NULL when no key has
+ * to be asked for its own.  An index is built from these: the Ruby a key is
+ * asked with can raise, and what is still in place then is the index h had.
+ * It cannot change h, as the codes would not be those of the entries then.
+ */
+static uint32_t*
+h_key_codes(mrb_state *mrb, struct RHash *h)
+{
+  hash_entry *ea = h_ar_p(h) ? ar_ea(h) : ht_ea(h);
+  uint32_t n_used = h_ar_p(h) ? ar_ea_n_used(h) : ht_ea_n_used(h), i = 0;
+
+  while (entry_deleted_p(&ea[i]) || !key_hash_calls_p(h, ea[i].key)) {
+    if (++i == n_used) return NULL;
+  }
+
+  struct key_codes a = { h, (uint32_t*)mrb_temp_alloc(mrb, sizeof(uint32_t) * h_size(h)) };
+  mrb_bool error;
+  h_rehashing_on(h);
+  mrb_value exc = mrb_protect_error(mrb, key_codes_body, &a, &error);
+  h_rehashing_off(h);
+  if (error) mrb_exc_raise(mrb, exc);
+  return a.codes;
+}
+
 static void
-ib_init(mrb_state *mrb, struct RHash *h, uint32_t ib_bit, size_t ib_byte_size)
+ib_init(mrb_state *mrb, struct RHash *h, uint32_t ib_bit, size_t ib_byte_size,
+        const uint32_t *codes)
 {
   hash_entry *ea = ht_ea(h);
   memset(ht_ib(h), 0xff, ib_byte_size);
   ib_set_bit(h, ib_bit);
-  EA_EACH_USED(ea, ht_ea_n_used(h), entry) {
-    IB_CYCLE_BY_KEY(mrb, h, entry->key, it) {
-      if (!ib_it_empty_p(it)) continue;
-      ib_it_set(it, U32(entry - ea));
-      break;
-    }
+  for (uint32_t i = 0, n_used = ht_ea_n_used(h); i < n_used; i++) {
+    uint32_t code = codes ? codes[i] : key_hash_code(mrb, ea[i].key, h);
+    index_buckets_iter it = ib_it_init_code(h, code);
+    do {
+      ib_it_next(&it);
+    } while (!ib_it_empty_p(&it));
+    ib_it_set(&it, i);
   }
 }
 
 static void
 ht_init(mrb_state *mrb, struct RHash *h, uint32_t size,
-        hash_entry *ea, uint32_t ea_capa, hash_table *ht, uint32_t ib_bit)
+        hash_entry *ea, uint32_t ea_capa, hash_table *ht, uint32_t ib_bit,
+        const uint32_t *codes)
 {
   size_t ib_byte_size = ib_byte_size_for(ib_bit);
   size_t ht_byte_size = sizeof(hash_table) + ib_byte_size;
@@ -1017,7 +1087,26 @@ ht_init(mrb_state *mrb, struct RHash *h, uint32_t size,
   ht_set_ea(h, ea);
   ht_set_ea_capa(h, ea_capa);
   ht_set_ea_n_used(h, size);
-  ib_init(mrb, h, ib_bit, ib_byte_size);
+  ib_init(mrb, h, ib_bit, ib_byte_size, codes);
+}
+
+/* Give h an index of ib_bit for the entries it has, and pack those. */
+static void
+h_reindex(mrb_state *mrb, struct RHash *h, uint32_t ib_bit)
+{
+  int ai = mrb_gc_arena_save(mrb);
+  const uint32_t *codes = h_key_codes(mrb, h);
+
+  if (h_ar_p(h)) {
+    mrb_assert(ar_size(h) == ar_ea_n_used(h));
+    ht_init(mrb, h, ar_size(h), ar_ea(h), ar_ea_capa(h), NULL, ib_bit, codes);
+  }
+  else {
+    uint32_t size = ht_size(h);
+    if (size != ht_ea_n_used(h)) ea_compress(ht_ea(h), ht_ea_n_used(h));
+    ht_init(mrb, h, size, ht_ea(h), ht_ea_capa(h), h_ht(h), ib_bit, codes);
+  }
+  mrb_gc_arena_restore(mrb, ai);
 }
 
 static void
@@ -1079,8 +1168,7 @@ ht_set(mrb_state *mrb, struct RHash *h, mrb_value key, mrb_value val)
   uint32_t size = ht_size(h);
   uint32_t ib_bit_width = ib_bit(h), ib_capa = ib_bit_to_capa(ib_bit_width);
   if (ib_upper_bound_for(ib_capa) <= size) {
-    if (size != ht_ea_n_used(h)) ea_compress(ht_ea(h), ht_ea_n_used(h));
-    ht_init(mrb, h, size, ht_ea(h), ht_ea_capa(h), h_ht(h), ++ib_bit_width);
+    h_reindex(mrb, h, ++ib_bit_width);
   }
   else if (size != ht_ea_n_used(h)) {
     if (ib_capa - EA_N_RESERVED_INDICES <= ht_ea_n_used(h)) goto compress;
@@ -1091,9 +1179,8 @@ ht_set(mrb_state *mrb, struct RHash *h, mrb_value key, mrb_value val)
       }
       if (ea_next_capa_for(size, EA_MAX_CAPA) <= ht_ea_capa(h)) {
        compress:
-        ea_compress(ht_ea(h), ht_ea_n_used(h));
+        h_reindex(mrb, h, ib_bit_width);
         ht_adjust_ea(mrb, h, size, ht_ea_capa(h));
-        ht_init(mrb, h, size, ht_ea(h), ht_ea_capa(h), h_ht(h), ib_bit_width);
       }
     }
   }
@@ -1186,7 +1273,7 @@ ht_rehash(mrb_state *mrb, struct RHash *h)
   }
   uint32_t w_size = 0, ea_capa = ht_ea_capa(h), ea_n_used = ht_ea_n_used(h);
   hash_entry *ea = ht_ea(h);
-  ht_init(mrb, h, 0, ea, ea_capa, h_ht(h), ib_bit_for(size));
+  ht_init(mrb, h, 0, ea, ea_capa, h_ht(h), ib_bit_for(size), NULL);
   ht_set_size(h, size);
   /* an entry Ruby adds from the loop goes after the ones still to be read */
   ht_set_ea_n_used(h, ea_n_used);
@@ -1217,26 +1304,6 @@ ht_rehash(mrb_state *mrb, struct RHash *h)
   mrb_assert(size == w_size);
   ht_set_ea_n_used(h, size);
   size <= AR_MAX_SIZE ? ht_to_ar(mrb, h) : ht_adjust_ea(mrb, h, size, ea_capa);
-}
-
-/* Whether key_hash_code() asks the key itself, that is, calls Ruby. */
-static mrb_bool
-key_hash_calls_p(const struct RHash *h, mrb_value key)
-{
-  if (h_identity_p(h)) return FALSE;
-  switch (mrb_type(key)) {
-  case MRB_TT_STRING:
-  case MRB_TT_TRUE:
-  case MRB_TT_FALSE:
-  case MRB_TT_SYMBOL:
-  case MRB_TT_INTEGER:
-#ifndef MRB_NO_FLOAT
-  case MRB_TT_FLOAT:
-#endif
-    return FALSE;
-  default:
-    return TRUE;
-  }
 }
 
 struct repair_hash {
@@ -1440,6 +1507,16 @@ h_rehash(mrb_state *mrb, struct RHash *h)
   }
 }
 
+/* `hash` and `eql?` of a key are called while h gets a new index, and that
+   would not be the one of its entries after a change. */
+static void
+h_check_rehashing(mrb_state *mrb, const struct RHash *h)
+{
+  if (h_rehashing_p(h)) {
+    mrb_raise(mrb, E_RUNTIME_ERROR, "hash used during rehash");
+  }
+}
+
 static void
 h_replace(mrb_state *mrb, struct RHash *h, struct RHash *orig_h)
 {
@@ -1619,7 +1696,7 @@ mrb_hash_new_capa(mrb_state *mrb, mrb_int capa)
       ar_init(h, 0, ea, size, 0);
     }
     else {
-      ht_init(mrb, h, 0, ea, size, NULL, ib_bit_for(size));
+      ht_init(mrb, h, 0, ea, size, NULL, ib_bit_for(size), NULL);
     }
     return mrb_obj_value(h);
   }
@@ -1630,7 +1707,10 @@ static mrb_value mrb_hash_default(mrb_state *mrb, mrb_value hash);
 static void
 hash_modify(mrb_state *mrb, mrb_value hash)
 {
-  mrb_check_frozen(mrb, mrb_hash_ptr(hash));
+  struct RHash *h = mrb_hash_ptr(hash);
+
+  mrb_check_frozen(mrb, h);
+  h_check_rehashing(mrb, h);
 }
 
 static mrb_value

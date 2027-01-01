@@ -1277,6 +1277,67 @@ assert('Hash scans with the matched entry vacated by an eql? callback') do
   end
 end
 
+assert('Hash keeps its keys when #hash raises while it makes room') do
+  # More room means a new index, and that takes the hash code of every key. The
+  # old one was gone when a key raised, and the keys after it with it.
+  key = Class.new do
+    attr_reader :n
+    def initialize(n, busy) @n, @busy = n, busy end
+    def eql?(other) n == other.n end
+    def hash
+      raise "busy" if @busy[0] == n
+      n
+    end
+  end
+
+  [false, true].each do |delete|
+    busy, h, keys, raised = [], {}, [], 0
+    100.times do |i|
+      h.delete(keys.shift) if delete && i >= 20
+      busy[0] = keys[1]&.n
+      k = key.new(i, busy)
+      begin
+        h[k] = i
+      rescue RuntimeError
+        raised += 1
+        busy[0] = nil
+        assert_equal keys.size, h.size
+        assert_true keys.all? { |x| h[x] == x.n }
+        h[k] = i
+      end
+      busy[0] = nil
+      keys << k
+    end
+    assert_operator raised, :>, 1
+    assert_equal keys.map(&:n), h.values
+    assert_true keys.all? { |x| h[x] == x.n }
+  end
+end
+
+assert('Hash refuses a change by a key it asks while it makes room') do
+  # The hash codes would not be those of the entries any more, and the size is
+  # the same again after a delete and an insert
+  key = Class.new do
+    attr_reader :n
+    def initialize(n, change) @n, @change = n, change end
+    def eql?(other) n == other.n end
+    def hash
+      change = n == 3 ? @change.pop : nil
+      change.call if change
+      n
+    end
+  end
+
+  [16, 24].each do |size|
+    change, h = [], {}
+    size.times { |i| h[key.new(i, change)] = i }
+    change << ->{ h.delete(key.new(1, [])); h[key.new(100, [])] = 100 }
+    assert_raise(RuntimeError) { h[key.new(size, change)] = size }
+    assert_equal (0...size).to_a, h.values
+    assert_true h.keys.all? { |k| h[k] == k.n }
+  end
+end
+
 assert('Hash scans that read the entry back after a callback') do
   # The same delete-and-reinsert, reached from the scans that read an entry
   # again once a callback has returned: #inspect prints the value after the
