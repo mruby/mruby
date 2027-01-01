@@ -59,6 +59,8 @@ class Enumerator
     # `size` is what #size returns, or a Proc that gives it.
     #
     def initialize(obj, size=nil, &block)
+      @from = obj
+      @from_meth = :each if block
       super(size){|yielder|
         if @chain
           @chain.call(->(val, packed) { yielder << val })
@@ -83,12 +85,33 @@ class Enumerator
     end
 
     # internal method: a Lazy whose elements are the ones `chain` calls its
-    # argument with, each along with its `packed`. `size` is a Proc for its
-    # #size, if that can be told without enumerating.
-    def __chain(size=nil, &chain)
+    # argument with, each along with its `packed`. `meth` and `args` are the
+    # call that made it, for #inspect. `size` is a Proc for its #size, if that
+    # can be told without enumerating.
+    def __chain(meth, args=[], size=nil, &chain)
       lz = Lazy.new(self, size)
-      lz.instance_eval { @chain = chain }
+      lz.instance_eval {
+        @chain = chain
+        @from_meth = meth
+        @from_args = args
+      }
       lz
+    end
+
+    #
+    # call-seq:
+    #   lazy.inspect -> string
+    #
+    # Returns a string with the object the elements come from and the methods
+    # chained to it.
+    #
+    #   (1..3).lazy.map {|i| i * 2 }.take(2).inspect
+    #   #=> "#<Enumerator::Lazy: #<Enumerator::Lazy: #<Enumerator::Lazy: 1..3>:map>:take(2)>"
+    #
+    def inspect
+      return super unless Generator === @obj # made by #to_enum
+      # #each may have been given arguments
+      __inspect(@from, @from_meth, @from_args || @args)
     end
 
     #
@@ -136,7 +159,7 @@ class Enumerator
     #   #=> [2, 4]
     #
     def compact
-      __chain {|out|
+      __chain(:compact) {|out|
         __each_element {|val, packed|
           out.call(val, packed) unless nil.equal?(val)
         }
@@ -158,7 +181,7 @@ class Enumerator
     #
     def map(&block)
       raise ArgumentError, "tried to call lazy map without a block" unless block
-      __chain(-> { size }) {|out|
+      __chain(:map, [], -> { size }) {|out|
         __each_element {|val, packed|
           out.call(packed ? block.call(*val) : block.call(val), false)
         }
@@ -179,7 +202,7 @@ class Enumerator
     #
     def select(&block)
       raise ArgumentError, "tried to call lazy select without a block" unless block
-      __chain {|out|
+      __chain(:select) {|out|
         __each_element {|val, packed|
           out.call(val, packed) if block.call(val)
         }
@@ -199,7 +222,7 @@ class Enumerator
     #
     def filter_map(&block)
       raise ArgumentError, "tried to call lazy filter_map without a block" unless block
-      __chain {|out|
+      __chain(:filter_map) {|out|
         __each_element {|val, packed|
           result = packed ? block.call(*val) : block.call(val)
           out.call(result, false) if result
@@ -218,7 +241,7 @@ class Enumerator
     #
     def reject(&block)
       raise ArgumentError, "tried to call lazy reject without a block" unless block
-      __chain {|out|
+      __chain(:reject) {|out|
         __each_element {|val, packed|
           out.call(val, packed) unless block.call(val)
         }
@@ -237,7 +260,7 @@ class Enumerator
     #   #=> [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     #
     def grep(pattern, &block)
-      __chain {|out|
+      __chain(:grep, [pattern]) {|out|
         __each_element {|val, packed|
           if pattern === val
             if block
@@ -262,7 +285,7 @@ class Enumerator
     #   #=> [1, 5, 6]
     #
     def grep_v(pattern, &block)
-      __chain {|out|
+      __chain(:grep_v, [pattern]) {|out|
         __each_element {|val, packed|
           unless pattern === val
             if block
@@ -287,7 +310,7 @@ class Enumerator
     def drop(n)
       n = Integer.__ensure(n)
       raise ArgumentError, "attempt to drop negative size" if n < 0
-      __chain(-> { (s = size) && (s > n ? s - n : 0) }) {|out|
+      __chain(:drop, [n], -> { (s = size) && (s > n ? s - n : 0) }) {|out|
         dropped = 0
         __each_element {|val, packed|
           if dropped < n
@@ -310,7 +333,7 @@ class Enumerator
     #
     def drop_while(&block)
       raise ArgumentError, "tried to call lazy drop_while without a block" unless block
-      __chain {|out|
+      __chain(:drop_while) {|out|
         dropping = true
         __each_element {|val, packed|
           if dropping
@@ -338,8 +361,8 @@ class Enumerator
       n = Integer.__ensure(n)
       raise ArgumentError, "attempt to take negative size" if n < 0
       limit = -> { (s = size) && (s < n ? s : n) }
-      return __chain(limit) {|out| } if n == 0
-      __chain(limit) {|out|
+      return __chain(:take, [n], limit) {|out| } if n == 0
+      __chain(:take, [n], limit) {|out|
         taken = 0
         __each_element {|val, packed|
           out.call(val, packed)
@@ -360,7 +383,7 @@ class Enumerator
     #
     def take_while(&block)
       raise ArgumentError, "tried to call lazy take_while without a block" unless block
-      __chain {|out|
+      __chain(:take_while) {|out|
         __each_element {|val, packed|
           if packed ? block.call(*val) : block.call(val)
             out.call(val, packed)
@@ -385,7 +408,7 @@ class Enumerator
     #
     def flat_map(&block)
       raise ArgumentError, "tried to call lazy flat_map without a block" unless block
-      __chain {|out|
+      __chain(:flat_map) {|out|
         __each_element {|val, packed|
           result = packed ? block.call(*val) : block.call(val)
           if Array === result
@@ -417,7 +440,7 @@ class Enumerator
           raise TypeError, "wrong argument type #{a.class} (must respond to :each)"
         end
       }
-      __chain(-> { size }) {|out|
+      __chain(:zip, args, -> { size }) {|out|
         enums = args.map {|a| a.to_enum}
         __each_element {|val, packed|
           ary = [val]
@@ -502,7 +525,7 @@ class Enumerator
     #   #=> [1, 2, 0]
     #
     def uniq(&block)
-      __chain {|out|
+      __chain(:uniq) {|out|
         hash = {}
         __each_element {|val, packed|
           if block
@@ -533,7 +556,7 @@ class Enumerator
     #
     def tap_each(&block)
       raise ArgumentError, "tried to call lazy tap_each without a block" unless block
-      __chain {|out|
+      __chain(:tap_each) {|out|
         __each_element {|val, packed|
           block.call(val)
           out.call(val, packed)
@@ -554,7 +577,7 @@ class Enumerator
     #
     def with_index(offset=0, &block)
       offset = offset.nil? ? 0 : Integer.__ensure(offset)
-      __chain(-> { size }) {|out|
+      __chain(:with_index, [offset], -> { size }) {|out|
         n = offset
         __each_element {|val, packed|
           if block

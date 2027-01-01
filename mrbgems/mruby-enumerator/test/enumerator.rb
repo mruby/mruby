@@ -108,6 +108,8 @@ assert 'Enumerator#inspect' do
   assert_equal('#<Enumerator: "FooObject":foo(1, 2, 3)>', e.inspect)
   e = nil.enum_for(:to_s)
   assert_equal('#<Enumerator: nil:to_s>', e.inspect)
+  e = [1].to_enum(:foo, "a", nil, [:b])
+  assert_equal('#<Enumerator: [1]:foo("a", nil, [:b])>', e.inspect)
 end
 
 assert 'Enumerator#each' do
