@@ -1529,6 +1529,9 @@ assert("the size of the enumerators of Array#combination and others") do
   assert_equal [0, 0, 0, 0], sizes.([1, 2, 3], -1)
   assert_equal [1, 1, 1, 1], sizes.([], 0)
   assert_equal [0, 0, 0, 0], sizes.([], 1)
+  # fits in 32 bits, which 15 times as much does not
+  assert_equal 155117520, Array.new(30).combination(15).size
+  assert_equal 155117520, Array.new(16).repeated_combination(15).size
   assert_equal 6, [1, 2, 3].permutation.size
   assert_equal 6, [1, 2, 3].permutation(nil).size
   6.times do |k|

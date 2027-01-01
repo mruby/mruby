@@ -714,7 +714,12 @@ class Array
       k.times { |i| count *= n - i }
     else
       k = n - k if k > n - k
-      k.times { |i| count = count * (n - i) / (i + 1) }
+      # count * (n - i) / (i + 1), which is exact, without a product that
+      # is larger than the result
+      k.times { |i|
+        q, r = count.divmod(i + 1)
+        count = q * (n - i) + r * (n - i) / (i + 1)
+      }
     end
     count
   end
