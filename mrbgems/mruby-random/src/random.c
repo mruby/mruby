@@ -345,6 +345,12 @@ random_rand_impl(mrb_state *mrb, rand_state *t, mrb_bool kernel)
   }
   mrb_value orig = arg;
 
+  if (mrb_nil_p(arg)) {
+    /* Kernel#rand takes nil as no limit */
+    if (!kernel) invalid_argument(mrb, orig);
+    return random_rand(mrb, t, 0);
+  }
+
 #ifndef MRB_NO_FLOAT
   if (mrb_float_p(arg)) {
     if (!kernel) {
