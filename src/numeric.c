@@ -797,8 +797,10 @@ coerce_step_counter(mrb_state *mrb, mrb_value self)
 {
   mrb->c->ci->mid = 0;
 #ifndef MRB_NO_FLOAT
-  mrb_value step = mrb_get_arg1(mrb);
-  if (mrb_float_p(step)) {
+  mrb_value num, step;
+  mrb_get_args(mrb, "oo", &num, &step);
+  if (mrb_float_p(step) ||
+      (!mrb_obj_is_kind_of(mrb, self, mrb->integer_class) && (mrb_nil_p(num) || mrb_float_p(num)))) {
     return mrb_ensure_float_type(mrb, self);
   }
 #endif
@@ -3263,6 +3265,7 @@ static const mrb_mt_entry numeric_rom_entries[] = {
   MRB_MT_ENTRY(num_finite_p,   MRB_SYM_Q(finite), MRB_ARGS_NONE()),
   MRB_MT_ENTRY(num_infinite_p, MRB_SYM_Q(infinite), MRB_ARGS_NONE()),
   MRB_MT_ENTRY(num_eql,        MRB_SYM_Q(eql), MRB_ARGS_REQ(1)),  /* 15.2.8.3.16 */
+  MRB_MT_ENTRY(coerce_step_counter, MRB_SYM(__coerce_step_counter), MRB_ARGS_REQ(2)),
 #ifndef MRB_NO_FLOAT
   MRB_MT_ENTRY(num_fdiv, MRB_SYM(fdiv), MRB_ARGS_REQ(1)),
 #endif
@@ -3316,7 +3319,6 @@ static const mrb_mt_entry integer_rom_entries[] = {
   MRB_MT_ENTRY(int_to_s,             MRB_SYM(to_s),     MRB_ARGS_OPT(1)),  /* 15.2.8.3.25 */
   MRB_MT_ENTRY(int_to_s,             MRB_SYM(inspect),  MRB_ARGS_OPT(1)),
   MRB_MT_ENTRY(int_divmod,           MRB_SYM(divmod),   MRB_ARGS_REQ(1)),  /* 15.2.8.3.30(x) */
-  MRB_MT_ENTRY(coerce_step_counter,  MRB_SYM(__coerce_step_counter), MRB_ARGS_REQ(1)),
 #ifndef MRB_NO_FLOAT
   MRB_MT_ENTRY(int_fdiv, MRB_SYM(fdiv), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(int_to_f, MRB_SYM(to_f), MRB_ARGS_NONE()),  /* 15.2.8.3.23 */

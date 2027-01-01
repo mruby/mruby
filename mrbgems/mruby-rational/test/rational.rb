@@ -1241,3 +1241,34 @@ assert 'Float#rationalize' do
   assert_raise(FloatDomainError) { Float::INFINITY.rationalize }
   assert_raise(NoMethodError) { 0.3.rationalize(nil) }
 end
+
+assert 'Rational#step' do
+  h = Rational(1, 2)
+  steps = ->(recv, *args, **kw) do
+    a = []
+    recv.step(*args, **kw) { |i| a << i; break if a.size == 4 }
+    a
+  end
+  assert_equal [h, Rational(3, 2), Rational(5, 2)], steps.call(h, 3)
+  assert_equal [h, Rational(1), Rational(3, 2), Rational(2)], steps.call(h, 2, h)
+  assert_equal [h, Rational(0), Rational(-1, 2)], steps.call(h, by: -h, to: -h)
+  assert_true steps.call(h, 2, h).all? { |i| Rational === i }
+  assert_equal [], steps.call(h, 0)
+  assert_same h, h.step(3) { }
+  assert_raise(ArgumentError) { h.step(3, 0) { break } }
+end
+
+assert 'Rational#step with a Float or without a limit' do
+  skip unless Object.const_defined?(:Float)
+  h = Rational(1, 2)
+  steps = ->(*args) do
+    a = []
+    h.step(*args) { |i| a << i; break if a.size == 3 }
+    assert_true a.all? { |i| Float === i }
+    a
+  end
+  assert_equal [0.5, 1.5], steps.call(2.0)
+  assert_equal [0.5, 0.75, 1.0], steps.call(1, 0.25)
+  assert_equal [0.5, 1.5, 2.5], steps.call
+  assert_equal [0.5, 0.0, -0.5], steps.call(nil, -h)
+end

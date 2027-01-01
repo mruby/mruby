@@ -377,3 +377,7 @@ assert('Complex#dup and #clone') do
   assert_same n, n.clone(freeze: true)
   assert_raise(ArgumentError) { n.clone(freeze: false) }
 end
+
+assert 'Complex has no #step' do
+  assert_raise(NoMethodError) { Complex(1, 0).step(3) { break } }
+end

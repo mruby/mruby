@@ -31,6 +31,52 @@ class Numeric
       self
     end
   end
+
+  ##
+  # Calls the given block from `self` to `num`
+  # incremented by `step` (default 1). They can be
+  # given as the keywords `to` and `by` as well.
+  # Each value is a Float if `step` is one, and for a receiver other than an
+  # Integer if `num` is one or is not given, too.
+  #
+  def step(num=nil, step=nil, by: nil, to: nil, &block)
+    unless to.nil?
+      raise ArgumentError, "to is given twice" if num
+      num = to
+    end
+    unless by.nil?
+      raise ArgumentError, "step is given twice" if step
+      step = by
+    end
+    step = 1 if step.nil?
+    raise ArgumentError, "step can't be 0" if step == 0
+    return to_enum(:step, num, step) { __step_size(num, step) } unless block
+
+    i = __coerce_step_counter(num, step)
+    unless i.equal?(self)
+      i.step(num, step, &block)
+      return self
+    end
+    if num == self || step.infinite?
+      yield(i) if step > 0 && i <= (num||i) || step < 0 && i >= (num||-i)
+    elsif num == nil
+      while true
+        yield(i)
+        i += step
+      end
+    elsif step > 0
+      while i <= num
+        yield(i)
+        i += step
+      end
+    else
+      while i >= num
+        yield(i)
+        i += step
+      end
+    end
+    self
+  end
 end
 
 ##
@@ -107,50 +153,6 @@ class Integer
       i += 1
     end
     yield i if i <= num
-    self
-  end
-
-  ##
-  # Calls the given block from `self` to `num`
-  # incremented by `step` (default 1). They can be
-  # given as the keywords `to` and `by` as well.
-  #
-  def step(num=nil, step=nil, by: nil, to: nil, &block)
-    unless to.nil?
-      raise ArgumentError, "to is given twice" if num
-      num = to
-    end
-    unless by.nil?
-      raise ArgumentError, "step is given twice" if step
-      step = by
-    end
-    step = 1 if step.nil?
-    raise ArgumentError, "step can't be 0" if step == 0
-    return to_enum(:step, num, step) { __step_size(num, step) } unless block
-
-    i = __coerce_step_counter(step)
-    unless i.equal?(self)
-      i.step(num, step, &block)
-      return self
-    end
-    if num == self || step.infinite?
-      yield(i) if step > 0 && i <= (num||i) || step < 0 && i >= (num||-i)
-    elsif num == nil
-      while true
-        yield(i)
-        i += step
-      end
-    elsif step > 0
-      while i <= num
-        yield(i)
-        i += step
-      end
-    else
-      while i >= num
-        yield(i)
-        i += step
-      end
-    end
     self
   end
 end

@@ -283,3 +283,22 @@ assert('mrb_as_float conversions and TypeError messages') do
   end
   assert_equal big.to_f, 0.0 + big if big
 end
+
+assert('Numeric#step of a subclass') do
+  c = Class.new(Numeric) do
+    attr_reader :v
+    def initialize(v) @v = v end
+    def +(o) self.class.new(@v + o) end
+    def <=>(o) @v <=> (self.class === o ? o.v : o) end
+  end
+  steps = ->(*args) do
+    a = []
+    recv = c.new(1)
+    assert_same recv, recv.step(*args) { |i| a << i }
+    a.map { |i| assert_kind_of(c, i); i.v }
+  end
+  assert_equal [1, 2, 3], steps.call(3)
+  assert_equal [1, 3], steps.call(c.new(4), 2)
+  assert_equal [1, 0, -1], steps.call(-1, -1)
+  assert_equal [], steps.call(0)
+end

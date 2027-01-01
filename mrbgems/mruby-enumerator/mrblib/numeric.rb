@@ -3,7 +3,7 @@ class Numeric
   # size of its enumerator, and that of Range#step
   def __step_size(num, step, excl=false)
     # with a Float the values are counted as Floats
-    i = Integer === self ? __coerce_step_counter(step) : self
+    i = __coerce_step_counter(num, step)
     return i.__step_size(num, step) unless i.equal?(self)
     return 0 if num && (step > 0 ? self > num : self < num)
     if num.nil? || num.infinite?
