@@ -300,39 +300,38 @@ class Range
       hi = float ? __float_next(hi, false) : hi - 1
     end
 
-    # look for the open end, in steps that double
     found = nil
-    step = 1
-    while lo.nil? || hi.nil?
-      up = hi.nil?
-      mid = up ? lo + step : hi - step
-      res = yield mid
-      side = __bsearch_side(res)
-      return mid if side == 0
-      found = mid if res == true
-      if side < 0
-        hi = mid - 1
-        break if up
-      else
-        lo = mid + 1
-        break unless up
-      end
-      step *= 2
-    end
-
-    while lo <= hi
-      if float
+    n = 0
+    while lo.nil? || hi.nil? || lo <= hi
+      # look for an open end in steps that double
+      if hi.nil?
+        mid = lo + (1 << n)
+        n += 1
+      elsif lo.nil?
+        mid = hi - (1 << n)
+        n += 1
+      elsif float
         mid = __float_mid(lo, hi)
-      elsif (lo < 0) == (hi < 0)
-        mid = lo + (hi - lo) / 2
       else
-        mid = (lo + hi) / 2
+        mid = (lo & hi) + ((lo ^ hi) >> 1) # lo + hi may be too large
       end
+
       res = yield mid
-      side = __bsearch_side(res)
-      return mid if side == 0
+      case res
+      when true
+        found = mid
+        side = -1
+      when false, nil
+        side = 1
+      when Numeric
+        side = res <=> 0
+        raise ArgumentError, "comparison of #{res.class} with 0 failed" if side.nil?
+        return mid if side == 0
+      else
+        raise TypeError, "wrong argument type #{res.class} (must be numeric, true, false or nil)"
+      end
+
       if side < 0
-        found = mid if res == true
         break if mid == lo
         hi = float ? __float_next(mid, false) : mid - 1
       else
@@ -341,23 +340,6 @@ class Range
       end
     end
     found
-  end
-
-  # Where to go on from a value that the block gave `res` for: negative for
-  # below it, positive for above, and 0 if this is the one
-  private def __bsearch_side(res)
-    case res
-    when true
-      -1
-    when false, nil
-      1
-    when Numeric
-      cmp = res <=> 0
-      raise ArgumentError, "comparison of #{res.class} with 0 failed" if cmp.nil?
-      cmp
-    else
-      raise TypeError, "wrong argument type #{res.class} (must be numeric, true, false or nil)"
-    end
   end
 
   private def __add_step(v, e, n, up)
