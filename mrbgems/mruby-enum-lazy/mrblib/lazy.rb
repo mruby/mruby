@@ -30,7 +30,7 @@ module Enumerable
   #   p pythagorean_triples.take_while { |*, z| z < 100 }.force
   #
   def lazy
-    Enumerator::Lazy.new(self)
+    Enumerator::Lazy.new(self, -> { size if respond_to?(:size) })
   end
 end
 
@@ -43,7 +43,7 @@ class Enumerator
   class Lazy < Enumerator
     #
     # call-seq:
-    #   Lazy.new(obj, &block)
+    #   Lazy.new(obj, size = nil, &block)
     #
     # Creates a new Lazy enumerator. When the enumerator is actually enumerated
     # (e.g. by calling #force), obj will be enumerated and each value passed
@@ -56,8 +56,10 @@ class Enumerator
     #     end
     #   end
     #
-    def initialize(obj, &block)
-      super(){|yielder|
+    # `size` is what #size returns, or a Proc that gives it.
+    #
+    def initialize(obj, size=nil, &block)
+      super(size){|yielder|
         if @chain
           @chain.call(->(val, packed) { yielder << val })
         elsif block
@@ -81,9 +83,10 @@ class Enumerator
     end
 
     # internal method: a Lazy whose elements are the ones `chain` calls its
-    # argument with, each along with its `packed`
-    def __chain(&chain)
-      lz = Lazy.new(self)
+    # argument with, each along with its `packed`. `size` is a Proc for its
+    # #size, if that can be told without enumerating.
+    def __chain(size=nil, &chain)
+      lz = Lazy.new(self, size)
       lz.instance_eval { @chain = chain }
       lz
     end
@@ -111,12 +114,14 @@ class Enumerator
       unless self.respond_to?(meth)
         raise ArgumentError, "undefined method #{meth}"
       end
-      lz = Lazy.new(self, &block)
+      lz = Lazy.new(self)
       obj = self
       lz.instance_eval {
         @obj = obj
         @meth = meth
         @args = args
+        @size = block || NONE
+        @sized_by_args = !block.nil?
       }
       lz
     end
@@ -152,7 +157,7 @@ class Enumerator
     #   #=> [1, 4, 9]
     #
     def map(&block)
-      __chain {|out|
+      __chain(-> { size }) {|out|
         __each_element {|val, packed|
           out.call(packed ? block.call(*val) : block.call(val), false)
         }
@@ -280,7 +285,7 @@ class Enumerator
     def drop(n)
       n = Integer.__ensure(n)
       raise ArgumentError, "attempt to drop negative size" if n < 0
-      __chain {|out|
+      __chain(-> { (s = size) && (s > n ? s - n : 0) }) {|out|
         dropped = 0
         __each_element {|val, packed|
           if dropped < n
@@ -329,8 +334,9 @@ class Enumerator
     def take(n)
       n = Integer.__ensure(n)
       raise ArgumentError, "attempt to take negative size" if n < 0
-      return __chain {|out| } if n == 0
-      __chain {|out|
+      limit = -> { (s = size) && (s < n ? s : n) }
+      return __chain(limit) {|out| } if n == 0
+      __chain(limit) {|out|
         taken = 0
         __each_element {|val, packed|
           out.call(val, packed)
@@ -406,7 +412,7 @@ class Enumerator
           raise TypeError, "wrong argument type #{a.class} (must respond to :each)"
         end
       }
-      __chain {|out|
+      __chain(-> { size }) {|out|
         enums = args.map {|a| a.to_enum}
         __each_element {|val, packed|
           ary = [val]
@@ -542,7 +548,7 @@ class Enumerator
     #
     def with_index(offset=0, &block)
       offset = offset.nil? ? 0 : Integer.__ensure(offset)
-      __chain {|out|
+      __chain(-> { size }) {|out|
         n = offset
         __each_element {|val, packed|
           if block

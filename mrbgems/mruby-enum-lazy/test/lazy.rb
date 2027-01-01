@@ -280,3 +280,55 @@ assert("Enumerator::Lazy does not rescue StopIteration") do
   e = [10, 20].each
   assert_raise(StopIteration) { a.lazy.map {|i| i + e.next }.to_a }
 end
+
+assert("Enumerator::Lazy#size") do
+  a = [4, 5, 6, 7]
+  assert_equal 4, a.lazy.size
+  assert_equal 4, a.lazy.map {|i| i }.size
+  assert_equal 4, a.lazy.zip([1]).size
+  assert_equal 4, a.lazy.with_index.size
+  assert_equal 4, a.lazy.each_with_index.map {|i, _| i }.size
+  assert_equal 0, a.lazy.take(0).size
+  assert_equal 2, a.lazy.take(2).size
+  assert_equal 4, a.lazy.take(9).size
+  assert_equal 2, a.lazy.drop(2).size
+  assert_equal 0, a.lazy.drop(9).size
+  assert_equal 2, a.lazy.map {|i| i }.take(3).drop(1).size
+  assert_equal 2, a.lazy.each_slice(3).size
+
+  # how many elements these give is not known before they are enumerated
+  assert_nil a.lazy.select {|i| i }.size
+  assert_nil a.lazy.reject {|i| i }.size
+  assert_nil a.lazy.flat_map {|i| [i] }.size
+  assert_nil a.lazy.take_while {|i| i }.size
+  assert_nil a.lazy.uniq.size
+  assert_nil a.lazy.select {|i| i }.take(2).size
+  assert_nil Enumerator.new {|y| y << 1 }.lazy.map {|i| i }.size
+
+  # the size is the one at the time of the call
+  b = [1]
+  lazy = b.lazy.map {|i| i }
+  b << 2
+  assert_equal 2, lazy.size
+end
+
+assert("Enumerator::Lazy#size of an endless one") do
+  skip unless Object.const_defined?(:Float)
+  inf = Float::INFINITY
+  assert_equal inf, loop.lazy.size
+  assert_equal inf, loop.lazy.map { 1 }.drop(3).size
+  assert_equal 3, loop.lazy.map { 1 }.take(3).size
+end
+
+assert("Enumerator::Lazy.new with a size") do
+  assert_equal 7, Enumerator::Lazy.new([1, 2], 7) {|y, v| y << v }.size
+  assert_equal 8, Enumerator::Lazy.new([1, 2], -> { 8 }) {|y, v| y << v }.size
+  assert_nil Enumerator::Lazy.new([1, 2]) {|y, v| y << v }.size
+  assert_equal [1, 2], Enumerator::Lazy.new([1, 2], 7) {|y, v| y << v }.to_a
+end
+
+assert("Enumerator::Lazy#to_enum with a block for the size") do
+  e = (1..5).lazy.to_enum(:each_slice, 2) {|n| [:size, n] }
+  assert_equal [:size, 2], e.size
+  assert_equal [[1, 2], [3, 4], [5]], e.to_a
+end
