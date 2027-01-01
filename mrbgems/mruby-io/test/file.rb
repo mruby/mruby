@@ -934,4 +934,26 @@ assert('File.expand_path, File.absolute_path and File.basename read a string arg
   assert_equal "foo", File.basename(MRubyIOTestPathHook.new("d/foo" + ext) { sfx.replace(ext) }, sfx)
 end
 
+assert('File.chmod and File.chown hold all of their names while to_path runs') do
+  path = "#{$mrbtest_io_wfname}.names-test"
+  calls = 0
+  name = MRubyIOTestPathHook.new(path) do
+    calls += 1
+    GC.start
+    # takes the memory of a list of names that was freed
+    Array.new(50) { Array.new(4) }
+  end
+  File.open(path, "w") {}
+  begin
+    assert_equal 4, File.chmod(0600, name, name, name, name)
+    assert_equal 4, calls
+    if File.respond_to?(:chown)
+      assert_equal 4, File.chown(nil, nil, name, name, name, name)
+      assert_equal 8, calls
+    end
+  ensure
+    File.delete(path)
+  end
+end
+
 MRubyIOTestUtil.io_test_cleanup
