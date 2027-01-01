@@ -1330,6 +1330,23 @@ assert('Hash scans that read the entry back after a callback') do
   h.keys.each { |x| assert_true(h.key?(x)) }
 end
 
+assert('Hash#rehash with many keys whose #hash raises') do
+  # what each of them raised is not kept until all were asked
+  key = Class.new do
+    def initialize(busy) @busy = busy end
+    def hash; raise "busy" if @busy[0]; 1 end
+    def eql?(other) equal?(other) end
+  end
+  busy, h = [], {}
+  150.times { |i| h[key.new(busy)] = i }
+  busy[0] = true
+  assert_raise_with_message(RuntimeError, "busy") { h.rehash }
+  busy[0] = nil
+  assert_equal 150, h.size
+  h.clear
+  assert_equal 0, h.size
+end
+
 assert('Hash#rehash and #shift with a key that changes the hash') do
   key = Class.new do
     attr_reader :n
