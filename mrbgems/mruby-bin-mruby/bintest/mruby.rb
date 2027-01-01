@@ -457,6 +457,37 @@ assert('the loader refuses instructions that reach outside their irep') do
   forge.(8, 14)     # SSEND with 14 arguments in a frame of 5 registers
 end
 
+assert('a long chain of operators, calls or elsif compiles') do
+  # Each link is nested in the one after it, and an `elsif` in the clause
+  # before it.  The nesting is limited, but these are not deep to a reader.
+  script = Tempfile.new('test.rb')
+  n = 1000
+  File.write script.path, <<~RUBY
+    a = 1; f = nil
+    p #{(['a'] * n).join(' + ')}
+    p (#{(1..n).map { |i| "'#{i % 10}'" }.join(" +\n")}).size
+    p a#{'.succ' * n}
+    p a#{'&.succ' * n}
+    p f&.x#{'.nil?.!' * n}
+    p a#{'.then { |x| x + 1 }' * n}
+    p((#{(['a'] * n).join(' && ')} && :and))
+    p((#{(['f'] * n).join(' || ')} || :or))
+    p((#{(['f && a'] * n).join(' || ')}))
+    def find(x)
+      if x == 0 then :v0
+      #{(1...n).map { |i| "elsif x == #{i} then :v#{i}" }.join("\n")}
+      end
+    end
+    p find(0), find(500), find(#{n - 1}), find(-1)
+    if a == 0
+    #{"elsif a == 0 # nothing to do\n" * n}
+    else p :else
+    end
+  RUBY
+  out = "1000\n1000\n1001\n1001\ntrue\n1001\n:and\n:or\nnil\n:v0\n:v500\n:v999\nnil\n:else\n"
+  assert_mruby(out, "", true, [script.path])
+end
+
 assert('a forward jump compiles after 32KB of bytecode') do
   # A jump whose destination is not known yet starts a chain of jumps that
   # codegen patches once it reaches the destination. The start of a chain was
