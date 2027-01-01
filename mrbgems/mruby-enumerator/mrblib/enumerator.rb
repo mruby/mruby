@@ -893,6 +893,7 @@ module Enumerable
   # returns `true` instead of `false`.
   #
   def chunk_while(&block)
+    raise ArgumentError, "tried to create Proc object without a block" unless block
     enum = self
     Enumerator.new do |y|
       n = 0

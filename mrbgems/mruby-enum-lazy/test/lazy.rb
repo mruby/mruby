@@ -264,10 +264,17 @@ assert("Enumerator::Lazy#take and #take_while after #chunk") do
   assert_equal [], a.take(0).to_a
 end
 
-assert("Enumerator::Lazy#filter and #filter_map without a block") do
+assert("Enumerator::Lazy methods without a block") do
   assert_raise(ArgumentError) { [].lazy.select }
   assert_raise(ArgumentError) { [].lazy.filter }
   assert_raise(ArgumentError) { [].lazy.filter_map }
+  assert_raise(ArgumentError) { [].lazy.map }
+  assert_raise(ArgumentError) { [].lazy.flat_map }
+  assert_raise(ArgumentError) { [].lazy.reject }
+  assert_raise(ArgumentError) { [].lazy.take_while }
+  assert_raise(ArgumentError) { [].lazy.drop_while }
+  assert_raise(ArgumentError) { [].lazy.chunk_while }
+  assert_raise(ArgumentError) { [].lazy.tap_each }
 end
 
 assert("Enumerator::Lazy does not rescue StopIteration") do

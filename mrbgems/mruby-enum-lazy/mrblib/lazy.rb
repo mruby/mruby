@@ -157,6 +157,7 @@ class Enumerator
     #   #=> [1, 4, 9]
     #
     def map(&block)
+      raise ArgumentError, "tried to call lazy map without a block" unless block
       __chain(-> { size }) {|out|
         __each_element {|val, packed|
           out.call(packed ? block.call(*val) : block.call(val), false)
@@ -216,6 +217,7 @@ class Enumerator
     #   #=> [1, 3, 5]
     #
     def reject(&block)
+      raise ArgumentError, "tried to call lazy reject without a block" unless block
       __chain {|out|
         __each_element {|val, packed|
           out.call(val, packed) unless block.call(val)
@@ -307,6 +309,7 @@ class Enumerator
     #   #=> [4, 5, 6]
     #
     def drop_while(&block)
+      raise ArgumentError, "tried to call lazy drop_while without a block" unless block
       __chain {|out|
         dropping = true
         __each_element {|val, packed|
@@ -356,6 +359,7 @@ class Enumerator
     #   #=> [1, 2, 3]
     #
     def take_while(&block)
+      raise ArgumentError, "tried to call lazy take_while without a block" unless block
       __chain {|out|
         __each_element {|val, packed|
           if packed ? block.call(*val) : block.call(val)
@@ -380,6 +384,7 @@ class Enumerator
     #   #=> ["f", "o", "o", "b", "a", "r"]
     #
     def flat_map(&block)
+      raise ArgumentError, "tried to call lazy flat_map without a block" unless block
       __chain {|out|
         __each_element {|val, packed|
           result = packed ? block.call(*val) : block.call(val)
@@ -527,6 +532,7 @@ class Enumerator
     #   #=> [2, 4, 6]  (prints "saw: 1", "saw: 2", ... along the way)
     #
     def tap_each(&block)
+      raise ArgumentError, "tried to call lazy tap_each without a block" unless block
       __chain {|out|
         __each_element {|val, packed|
           block.call(val)
