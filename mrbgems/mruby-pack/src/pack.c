@@ -1625,7 +1625,7 @@ check_x(mrb_state *mrb, mrb_int a, mrb_int count, char c)
 }
 
 /* Take the template and the one keyword argument, undef if it is not given. */
-static mrb_value
+static mrb_noinline mrb_value
 prepare_tmpl(mrb_state *mrb, struct tmpl *tmpl, mrb_sym name)
 {
   mrb_value opt = mrb_undef_value();
