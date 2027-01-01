@@ -210,8 +210,12 @@ class Float
         num = step > 0 ? Float::INFINITY : -Float::INFINITY if num.nil?
         next (step > 0 ? self <= num : self >= num) ? 1 : 0 if step.infinite?
         next 0 if step > 0 ? self > num : step < 0 && self < num
-        # num - self may overflow where the count does not
-        n = __step_count(num, step) || num / step - self / step
+        n = __step_count(num, step)
+        if n.nil?
+          n = num - self
+          # the distance may overflow where the count does not
+          n = n.infinite? ? num / step - self / step : n / step
+        end
         n.infinite? ? n : n.floor + 1
       }
     end
