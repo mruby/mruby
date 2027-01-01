@@ -6158,6 +6158,10 @@ mrb_bint_powm(mrb_state *mrb, mrb_value x, mrb_value exp, mrb_value mod)
   mrb_bool neg_mod = FALSE;
   MPZ_CTX_INIT(mrb, ctx, pool);
 
+  bint_operand(mrb, &exp, &b, ebuf);
+  if (b.sn < 0) {
+    mrb_raise(mrb, E_RANGE_ERROR, "int.pow(n,m): n must be positive");
+  }
   bint_operand(mrb, &x, &a, abuf);
   bint_operand(mrb, &mod, &c, cbuf);
   if (zero_p(&c) || uzero_p(&c)) {
@@ -6168,10 +6172,6 @@ mrb_bint_powm(mrb_state *mrb, mrb_value x, mrb_value exp, mrb_value mod)
      temporary was never freed. */
   if ((size_t)c.sz * DIG_SIZE > MRB_BIGINT_BIT_LIMIT / 2) {
     mrb_raise(mrb, E_RANGE_ERROR, "modulus too large");
-  }
-  bint_operand(mrb, &exp, &b, ebuf);
-  if (b.sn < 0) {
-    mrb_raise(mrb, E_ARGUMENT_ERROR, "int.pow(n,m): n must be positive");
   }
   if (c.sn < 0) {
     neg_mod = TRUE;
