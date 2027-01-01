@@ -43,6 +43,42 @@ assert('Float#remainder') do
   assert_equal 4.0, (2.0**65).remainder(-7.0)
 end
 
+assert('Float#next_float and Float#prev_float') do
+  skip unless Object.const_defined?(:Float)
+  inf = Float::INFINITY
+  max = Float::MAX
+  eps = Float::EPSILON
+
+  assert_equal 1.0 + eps, 1.0.next_float
+  assert_equal 1.0 - eps / 2, 1.0.prev_float
+  assert_equal(-1.0 + eps / 2, -1.0.next_float)
+  assert_equal(-1.0 - eps, -1.0.prev_float)
+
+  # the smallest Float above 0.0, from either zero
+  tiny = 0.0.next_float
+  assert_true tiny > 0.0
+  assert_equal 0.0, tiny / 2
+  assert_equal tiny, -0.0.next_float
+  assert_equal(-tiny, 0.0.prev_float)
+  assert_equal inf, 1 / tiny.prev_float
+  assert_equal(-inf, 1 / (-tiny).next_float)
+
+  assert_equal inf, max.next_float
+  assert_equal inf, inf.next_float
+  assert_equal max, inf.prev_float
+  assert_equal(-max, (-inf).next_float)
+  assert_equal(-inf, (-max).prev_float)
+  assert_equal(-inf, (-inf).prev_float)
+  assert_true Float::NAN.next_float.nan?
+  assert_true Float::NAN.prev_float.nan?
+end
+
+assert('Integer#pred') do
+  assert_equal 4, 5.pred
+  assert_equal(-1, 0.pred)
+  assert_equal(-2, -1.pred)
+end
+
 assert('Integer#zero?') do
   assert_equal true, 0.zero?
   assert_equal false, 1.zero?

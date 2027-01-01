@@ -64,6 +64,19 @@ end
 class Integer
   ##
   #  call-seq:
+  #    int.pred  ->  integer
+  #
+  #  Returns `self` - 1.
+  #
+  #    1.pred   #=> 0
+  #    -1.pred  #=> -2
+  #
+  def pred
+    self - 1
+  end
+
+  ##
+  #  call-seq:
   #    int.allbits?(mask)  ->  true or false
   #
   #  Returns `true` if all bits of ``int` & `mask`` are 1.

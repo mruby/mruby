@@ -647,6 +647,44 @@ flo_remainder(mrb_state *mrb, mrb_value self)
   if (isinf(b)) return mrb_float_value(mrb, a);
   return mrb_float_value(mrb, fmod(a, b));
 }
+
+#ifdef MRB_USE_FLOAT32
+# define flo_nextafter(x, y) nextafterf(x, y)
+#else
+# define flo_nextafter(x, y) nextafter(x, y)
+#endif
+
+/*
+ *  call-seq:
+ *     float.next_float  ->  float
+ *
+ *  Returns the least Float greater than `self`.
+ *
+ *     1.0.next_float              # => 1.0000000000000002
+ *     Float::MAX.next_float       # => Infinity
+ *     Float::INFINITY.next_float  # => Infinity
+ */
+static mrb_value
+flo_next_float(mrb_state *mrb, mrb_value self)
+{
+  return mrb_float_value(mrb, flo_nextafter(mrb_float(self), INFINITY));
+}
+
+/*
+ *  call-seq:
+ *     float.prev_float  ->  float
+ *
+ *  Returns the greatest Float less than `self`.
+ *
+ *     1.0.prev_float               # => 0.9999999999999999
+ *     Float::INFINITY.prev_float   # => 1.7976931348623157e+308
+ *     (-Float::MAX).prev_float     # => -Infinity
+ */
+static mrb_value
+flo_prev_float(mrb_state *mrb, mrb_value self)
+{
+  return mrb_float_value(mrb, flo_nextafter(mrb_float(self), -INFINITY));
+}
 #endif
 
 /*
@@ -736,6 +774,8 @@ mrb_mruby_numeric_ext_gem_init(mrb_state* mrb)
 
   mrb_define_alias_id(mrb, fc, MRB_SYM(modulo), MRB_OPSYM(mod));
   mrb_define_method_id(mrb, fc, MRB_SYM(remainder), flo_remainder, MRB_ARGS_REQ(1));
+  mrb_define_method_id(mrb, fc, MRB_SYM(next_float), flo_next_float, MRB_ARGS_NONE());
+  mrb_define_method_id(mrb, fc, MRB_SYM(prev_float), flo_prev_float, MRB_ARGS_NONE());
 
   mrb_define_const_id(mrb, fc, MRB_SYM(RADIX),        mrb_fixnum_value(MRB_FLT_RADIX));
   mrb_define_const_id(mrb, fc, MRB_SYM(MANT_DIG),     mrb_fixnum_value(MRB_FLT_MANT_DIG));
