@@ -856,7 +856,8 @@ mrb_format_float(mrb_float f, char *buf, size_t buf_size, char fmt, int prec, ch
 #ifdef MRB_USE_FLOAT32
       if (exp < -4 || exp >= 7) {
 #else
-      if (exp < -4 || exp >= 15) {
+      /* digits after the point keep a large number in the f format */
+      if (exp < -4 || (exp >= 15 && nd <= exp + 1)) {
 #endif
         /* e format */
         *s++ = digs[0];
