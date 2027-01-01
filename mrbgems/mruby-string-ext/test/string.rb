@@ -1908,6 +1908,19 @@ assert('String#delete_prefix and #delete_suffix around a multibyte character') d
   assert_equal "あ", "あい".delete_suffix!("い")
 end
 
+assert('String#start_with? and #delete_prefix do not stop inside a character') do
+  assert_false "h\u00e9llo".start_with?("h\xc3")
+  assert_true "h\u00e9llo".start_with?("h\u00e9")
+  assert_true "\xc3x".start_with?("\xc3")
+  assert_true "h\xc3".start_with?("h\xc3")
+  assert_true "h\u00e9llo".start_with?("h\xc3".b)
+  assert_equal "h\u00e9llo", "h\u00e9llo".delete_prefix("h\xc3")
+  assert_equal "h\xc3\xa9\xff", "h\xc3\xa9\xff".delete_prefix("h\xc3")
+  assert_equal "llo", "h\u00e9llo".delete_prefix("h\u00e9")
+  assert_nil "h\u00e9llo".delete_prefix!("h\xc3")
+  assert_equal "x", "\xc3x".delete_prefix!("\xc3")
+end if UTF8STRING
+
 assert('String#sub! and #gsub! find what #sub and #gsub find') do
   # a byte string matches inside a character
   assert_equal "あ".sub("\x81".b, "x"), "あ".dup.sub!("\x81".b, "x")

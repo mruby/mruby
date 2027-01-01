@@ -230,6 +230,25 @@ str_append_as_bytes(mrb_state *mrb, mrb_value self)
   return str_concat0(mrb, self, TRUE);
 }
 
+/* Whether the first `len` bytes of `str`, which a prefix has matched, end
+   where a character of `str` ends. A prefix whose bytes stop inside a
+   character starts nothing, as in CRuby: "\u00e9".start_with?("\xc3") is
+   false. A byte string is matched by bytes, as String#index matches it. */
+static mrb_bool
+str_prefix_at_boundary_p(mrb_value str, mrb_value prefix, mrb_int len)
+{
+#ifdef MRB_UTF8_STRING
+  struct RString *s = mrb_str_ptr(str);
+  if (RSTR_SINGLE_BYTE_P(s) || RSTR_BINARY_P(mrb_str_ptr(prefix))) return TRUE;
+  const char *b = RSTR_PTR(s);
+  const char *p = b + len;
+  return mrb_utf8_char_head(b, p, b + RSTR_LEN(s)) == p;
+#else
+  (void)str; (void)prefix; (void)len;
+  return TRUE;
+#endif
+}
+
 /*
  *  call-seq:
  *     str.start_with?([prefixes]+)   -> true or false
@@ -258,7 +277,8 @@ str_start_with(mrb_state *mrb, mrb_value self)
     size_t len_l = RSTRING_LEN(self);
     size_t len_r = RSTRING_LEN(sub);
     if (len_l >= len_r) {
-      if (memcmp(RSTRING_PTR(self), RSTRING_PTR(sub), len_r) == 0) {
+      if (memcmp(RSTRING_PTR(self), RSTRING_PTR(sub), len_r) == 0 &&
+          str_prefix_at_boundary_p(self, sub, (mrb_int)len_r)) {
         return mrb_true_value();
       }
     }
@@ -1509,17 +1529,19 @@ str_prefix_p(mrb_state *mrb, mrb_value str, const char *prefix_ptr, mrb_int pref
 static mrb_value
 str_del_prefix_bang(mrb_state *mrb, mrb_value self)
 {
-  mrb_int plen;
-  const char *ptr;
+  mrb_value prefix;
 
-  mrb_get_args(mrb, "s", &ptr, &plen);
+  mrb_get_args(mrb, "S", &prefix);
   mrb_check_frozen(mrb, mrb_obj_ptr(self));
+  const char *ptr = RSTRING_PTR(prefix);
+  mrb_int plen = RSTRING_LEN(prefix);
   struct RString *str = RSTRING(self);
   if (plen == 0) return mrb_nil_value();
   mrb_int slen = RSTR_LEN(str);
   if (plen > slen) return mrb_nil_value();
   char *s = RSTR_PTR(str);
   if (!str_prefix_p(mrb, self, ptr, plen)) return mrb_nil_value();
+  if (!str_prefix_at_boundary_p(self, prefix, plen)) return mrb_nil_value();
   /* The prefix matched, so its bytes are the ones being cut. */
   mrb_bool keep_cr = str_cut_keeps_cr(str, ptr, plen);
   if (!mrb_frozen_p(str) && (RSTR_SHARED_P(str) || RSTR_FSHARED_P(str))) {
@@ -1550,13 +1572,15 @@ str_del_prefix_bang(mrb_state *mrb, mrb_value self)
 static mrb_value
 str_del_prefix(mrb_state *mrb, mrb_value self)
 {
-  mrb_int plen;
-  const char *ptr;
+  mrb_value prefix;
 
-  mrb_get_args(mrb, "s", &ptr, &plen);
+  mrb_get_args(mrb, "S", &prefix);
+  const char *ptr = RSTRING_PTR(prefix);
+  mrb_int plen = RSTRING_LEN(prefix);
   mrb_int slen = RSTRING_LEN(self);
   if (plen > slen) return mrb_str_dup(mrb, self);
-  if (!str_prefix_p(mrb, self, ptr, plen))
+  if (!str_prefix_p(mrb, self, ptr, plen) ||
+      !str_prefix_at_boundary_p(self, prefix, plen))
     return mrb_str_dup(mrb, self);
   return mrb_str_byte_subseq(mrb, self, plen, slen-plen);
 }
