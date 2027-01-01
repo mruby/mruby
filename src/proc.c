@@ -594,6 +594,21 @@ bb_size(int ext)
   }
 }
 
+/* where the jump whose operand is at pc leads to, through the OP_JMPs the
+   compiler puts on the way of a long one */
+static const mrb_code*
+jmp_dst(const mrb_code *pc, const mrb_code *end)
+{
+  int off = (int16_t)PEEK_S(pc);
+
+  pc += 2 + off;
+  while (off >= 0 && pc + 3 <= end && *pc == OP_JMP) {
+    off = (int16_t)PEEK_S(pc+1);
+    pc += 3 + off;
+  }
+  return pc;
+}
+
 /*
  * Whether the keyword parameter idx of the irep is required, or whether any
  * is when idx is negative. OP_ENTER's aspec counts the keywords, not which
@@ -615,7 +630,7 @@ mrb_irep_keyreq_p(const mrb_irep *irep, mrb_aspec aspec, int idx)
   if (op > 0) {
     pc += op * 3;
     if (pc + 3 > end || *pc != OP_JMP) return FALSE;
-    pc += 3 + (int16_t)PEEK_S(pc+1);
+    pc = jmp_dst(pc+1, end);
   }
   for (int i = 0; i < MRB_ASPEC_KEY(aspec); i++) {
     if (pc < irep->iseq || !(pc = insn_ext(pc, end, &ext))) return FALSE;
@@ -630,7 +645,7 @@ mrb_irep_keyreq_p(const mrb_irep *irep, mrb_aspec aspec, int idx)
     if (!(pc = insn_ext(pc, end, &ext)) || *pc != OP_JMPIF) return FALSE;
     pc += (ext == OP_EXT1 || ext == OP_EXT3) ? 3 : 2;
     if (pc + 2 > end) return FALSE;
-    pc += 2 + (int16_t)PEEK_S(pc);
+    pc = jmp_dst(pc, end);
     if (pc < irep->iseq || !(pc = insn_ext(pc, end, &ext)) || *pc != OP_KARG) return FALSE;
     pc += 1 + bb_size(ext);
   }
