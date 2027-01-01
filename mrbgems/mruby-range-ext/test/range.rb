@@ -471,6 +471,31 @@ assert('Range#step') do
   assert_raise(ArgumentError) { (..2).step(1) { } }
 end
 
+assert('Range#step without a block has a size') do
+  assert_equal 4, (1..10).step(3).size
+  assert_equal 3, (1...10).step(3).size
+  assert_equal 4, (1...11).step(3).size
+  assert_equal 4, ((1..10) % 3).size
+  assert_equal 4, (10..1).step(-3).size
+  assert_equal 3, (10...1).step(-3).size
+  assert_equal 0, (1..10).step(-3).size
+  assert_equal 0, (1...1).step(3).size
+  # only walking these tells
+  assert_nil ("a".."e").step(2).size
+  assert_nil ("a".."aaa").step("a").size
+end
+
+assert('Range#step without a block has a size with Floats') do
+  skip unless Object.const_defined?(:Float)
+  assert_equal 3, (1.0..2.0).step(0.5).size
+  assert_equal 2, (1.0...2.0).step(0.5).size
+  assert_equal 19, (1..10).step(0.5).size
+  assert_equal Float::INFINITY, (1..).step(2).size
+  assert_equal Float::INFINITY, (1.0..).step(-2).size
+  assert_equal 1, (1..10).step(Float::INFINITY).size
+  assert_raise(FloatDomainError) { (1..10).step(Float::NAN).size }
+end
+
 assert('Range#step of strings and symbols') do
   assert_equal ["a", "c", "e"], ("a".."e").step(2).to_a
   assert_equal ["a", "c"], ("a"..."e").step(2).to_a

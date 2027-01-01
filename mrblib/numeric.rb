@@ -126,7 +126,17 @@ class Integer
     end
     step = 1 if step.nil?
     raise ArgumentError, "step can't be 0" if step == 0
-    return to_enum(:step, num, step) unless block
+    unless block
+      return to_enum(:step, num, step) {
+        i = __coerce_step_counter(step)
+        next i.step(num, step).size unless i.equal?(self)
+        next 0 if num && (step > 0 ? self > num : self < num)
+        if num.nil? || num.infinite?
+          next Object.const_defined?(:Float) ? Float::INFINITY : nil
+        end
+        (num - self).div(step) + 1
+      }
+    end
 
     i = __coerce_step_counter(step)
     unless i.equal?(self)
@@ -173,7 +183,15 @@ class Float
     end
     step = 1 if step.nil?
     raise ArgumentError, "step can't be 0" if step == 0
-    return to_enum(:step, num, step) unless block
+    unless block
+      return to_enum(:step, num, step) {
+        num = step > 0 ? Float::INFINITY : -Float::INFINITY if num.nil?
+        next (step > 0 ? self <= num : self >= num) ? 1 : 0 if step.infinite?
+        next 0 if step > 0 ? self > num : step < 0 && self < num
+        n = __step_count(num, step) || (num - self) / step
+        n.infinite? ? n : n.floor + 1
+      }
+    end
 
     i = self
     if num == self || step.infinite?

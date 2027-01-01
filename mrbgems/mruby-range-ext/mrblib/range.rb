@@ -232,7 +232,7 @@ class Range
       raise TypeError, "#{n.class} can't be coerced into #{(b || e).class}" unless Numeric === n
       raise ArgumentError, "step can't be 0" if n == 0
     end
-    return to_enum(:step, n) { nil } unless block
+    return to_enum(:step, n) { __step_size(b, e, n) } unless block
     raise ArgumentError, "#step iteration for beginless ranges is meaningless" if b.nil?
 
     if Numeric === b && (e.nil? || Numeric === e)
@@ -353,6 +353,23 @@ class Range
       yield v
       v += n
     end
+  end
+
+  # How many elements #step gives, or nil if only walking the range tells
+  private def __step_size(b, e, n)
+    return nil unless Numeric === b && (e.nil? || Numeric === e)
+    if Object.const_defined?(:Float)
+      if Float === b || Float === e || Float === n
+        fin = e.nil? ? (n < 0 ? -Float::INFINITY : Float::INFINITY) : e.to_f
+        count = __float_step_size(b.to_f, fin, n.to_f, exclude_end?)
+        return count.infinite? ? count : count.to_i
+      end
+      return Float::INFINITY if e.nil?
+    end
+    return nil if e.nil?
+    return 0 if 0 < n ? e < b : b < e
+    count = (e - b).div(n)
+    exclude_end? && b + count * n == e ? count : count + 1
   end
 
   # The elements are those of ruby_float_step() of CRuby: begin + i * unit,

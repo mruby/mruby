@@ -817,3 +817,35 @@ assert("Enumerator#size of the enumerators of Integer and String") do
     assert_equal e.to_a.size, e.size
   end
 end
+
+assert("Enumerator#size of the enumerators of Integer#step") do
+  assert_equal 4, 1.step(10, 3).size
+  assert_equal 3, 1.step(9, 3).size
+  assert_equal 1, 1.step(1, 3).size
+  assert_equal 0, 1.step(0, 3).size
+  assert_equal 4, 10.step(1, -3).size
+  assert_equal 0, 1.step(10, -3).size
+  assert_equal 4, 1.step(by: 3, to: 10).size
+  assert_equal 4, 1.step(10, 3).with_index.size
+  assert_raise(ArgumentError) { 1.step("a").size }
+end
+
+assert("Enumerator#size of the enumerators of #step with a Float") do
+  skip unless Object.const_defined?(:Float)
+  inf = Float::INFINITY
+  assert_equal 3, 1.0.step(2.0, 0.5).size
+  assert_equal 3, 2.0.step(1.0, -0.5).size
+  assert_equal 0, 1.0.step(2.0, -0.5).size
+  assert_equal 11, 1.0.step(2.0, 0.1).size
+  assert_equal 3, 1.step(2, 0.5).size
+  assert_equal 2, 1.step(2.5).size
+  assert_equal inf, 1.step.size
+  assert_equal inf, 1.0.step(by: -2).size
+  assert_equal inf, 1.step(inf, 2).size
+  assert_equal inf, 1.0.step(-inf, -2).size
+  assert_equal 0, 1.step(-inf, 2).size
+  assert_equal 1, 1.step(5, inf).size
+  assert_equal 0, 1.step(5, -inf).size
+  assert_raise(FloatDomainError) { 1.step(Float::NAN).size }
+  assert_raise(FloatDomainError) { 1.step(5, Float::NAN).size }
+end
