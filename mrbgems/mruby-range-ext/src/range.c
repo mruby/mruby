@@ -173,7 +173,6 @@ range_int_size(mrb_state *mrb, mrb_value beg, mrb_value end, mrb_bool excl)
  *    ('a'..'z').size  #=> nil
  */
 
-#ifndef MRB_NO_FLOAT
 static mrb_value
 range_size(mrb_state *mrb, mrb_value range)
 {
@@ -181,9 +180,11 @@ range_size(mrb_state *mrb, mrb_value range)
   mrb_value beg = RANGE_BEG(r);
   mrb_value end = RANGE_END(r);
 
+#ifndef MRB_NO_FLOAT
   if (mrb_float_p(beg)) {
     mrb_raise(mrb, E_TYPE_ERROR, "can't iterate from Float");
   }
+#endif
   if (mrb_nil_p(beg)) {
     mrb_raise(mrb, E_TYPE_ERROR, "can't iterate from nil");
   }
@@ -192,9 +193,11 @@ range_size(mrb_state *mrb, mrb_value range)
     mrb_raise(mrb, E_TYPE_ERROR, "can't iterate from Rational");
   }
 #endif
+#ifndef MRB_NO_FLOAT
   if (RANGE_INT_P(beg) && mrb_nil_p(end)) {
     return mrb_float_value(mrb, INFINITY);
   }
+#endif
 
   mrb_bool excl = RANGE_EXCL(r);
 #ifdef MRB_USE_RATIONAL
@@ -205,12 +208,13 @@ range_size(mrb_state *mrb, mrb_value range)
     end = last;
   }
 #endif
-  mrb_float beg_f, end_f;
-  mrb_bool num_p = TRUE;
-
   if (RANGE_INT_P(beg) && RANGE_INT_P(end)) {
     return range_int_size(mrb, beg, end, excl);
   }
+
+#ifndef MRB_NO_FLOAT
+  mrb_float beg_f, end_f;
+  mrb_bool num_p = TRUE;
 
   if (mrb_integer_p(beg)) {
     beg_f = (mrb_float)mrb_integer(beg);
@@ -250,29 +254,9 @@ range_size(mrb_state *mrb, mrb_value range)
       return mrb_float_value(mrb, INFINITY);
     return mrb_float_to_integer(mrb, mrb_float_value(mrb, n+1));
   }
+#endif
   return mrb_nil_value();
 }
-#else
-static mrb_value
-range_size(mrb_state *mrb, mrb_value range)
-{
-  struct RRange *r = mrb_range_ptr(mrb, range);
-
-  mrb_value beg = RANGE_BEG(r);
-  mrb_value end = RANGE_END(r);
-  if (mrb_nil_p(beg)) {
-    mrb_raise(mrb, E_TYPE_ERROR, "can't iterate from nil");
-  }
-  if (mrb_integer_p(beg) && mrb_nil_p(end)) {
-    return mrb_nil_value();
-  }
-
-  if (RANGE_INT_P(beg) && RANGE_INT_P(end)) {
-    return range_int_size(mrb, beg, end, RANGE_EXCL(r));
-  }
-  return mrb_nil_value();
-}
-#endif /* MRB_NO_FLOAT */
 
 #ifndef MRB_NO_FLOAT
 /*

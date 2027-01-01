@@ -700,7 +700,6 @@ assert 'Range#size with a Rational' do
   assert_equal 3, (1...Rational(7, 2)).size
   assert_equal 3, (1...Rational(4, 1)).size
   assert_equal 0, (1..Rational(-1, 2)).size
-  skip 'no Float in this build' unless RATIONAL_FLOAT
   assert_raise(TypeError) { (Rational(1, 3)..Rational(4, 3)).size }
 end
 
