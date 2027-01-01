@@ -56,7 +56,7 @@ mrb_hal_socket_survive_sigpipe(void)
   struct sigaction sa;
 
   if (sigaction(SIGPIPE, NULL, &sa) != 0) return;
-  if ((sa.sa_flags & SA_SIGINFO) || sa.sa_handler != SIG_DFL) return;
+  if (sa.sa_handler != SIG_DFL) return;
   /* a handler that does nothing rather than SIG_IGN, which the programs that
      are run from here would inherit */
   memset(&sa, 0, sizeof(sa));
