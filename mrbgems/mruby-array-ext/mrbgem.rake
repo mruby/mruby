@@ -7,4 +7,5 @@ MRuby::Gem::Specification.new('mruby-array-ext') do |spec|
   # ObjectSpace.each_object; the overflow it guards against is otherwise
   # unreachable from plain Ruby.
   spec.add_test_dependency 'mruby-objectspace', core: 'mruby-objectspace'
+  spec.add_test_dependency 'mruby-enumerator', core: 'mruby-enumerator'
 end

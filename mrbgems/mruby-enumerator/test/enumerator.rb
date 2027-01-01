@@ -778,6 +778,8 @@ assert("Enumerator#size") do
   assert_equal 3, a.each.size
   assert_equal 3, a.each.with_index.size
   assert_nil Object.new.to_enum(:foo).size
+  assert_nil a.index.size
+  assert_nil a.rindex.size
   assert_nil 5.to_enum(:foo).size
   assert_nil "abc".to_enum(:foo).size
 end

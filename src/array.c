@@ -1696,6 +1696,22 @@ mrb_ary_last(mrb_state *mrb, mrb_value self)
   return mrb_ary_new_from_values(mrb, size, ARY_PTR(a) + alen - size);
 }
 
+static mrb_value
+ary_enum_no_size(mrb_state *mrb, mrb_value self)
+{
+  return mrb_nil_value();
+}
+
+/* `to_enum(meth) { nil }`: an enumerator that may stop early has no size */
+static mrb_value
+ary_enum_unsized(mrb_state *mrb, mrb_value self, mrb_sym meth)
+{
+  mrb_value arg = mrb_symbol_value(meth);
+  mrb_value blk = mrb_obj_value(mrb_proc_new_cfunc(mrb, ary_enum_no_size));
+
+  return mrb_funcall_with_block(mrb, self, MRB_SYM(to_enum), 1, &arg, blk);
+}
+
 /*
  *  call-seq:
  *     ary.index(val)            -> int or nil
@@ -1718,7 +1734,7 @@ mrb_ary_index_m(mrb_state *mrb, mrb_value self)
   mrb_int argc = mrb_get_args(mrb, "|o&", &obj, &blk);
 
   if (argc == 0 && mrb_nil_p(blk)) {
-    return mrb_funcall_argv1(mrb, self, MRB_SYM(to_enum), mrb_symbol_value(MRB_SYM(index)));
+    return ary_enum_unsized(mrb, self, MRB_SYM(index));
   }
 
   /* a block given along with an argument is not used */
@@ -1762,7 +1778,7 @@ mrb_ary_rindex_m(mrb_state *mrb, mrb_value self)
   mrb_int argc = mrb_get_args(mrb, "|o&", &obj, &blk);
 
   if (argc == 0 && mrb_nil_p(blk)) {
-    return mrb_funcall_argv1(mrb, self, MRB_SYM(to_enum), mrb_symbol_value(MRB_SYM(rindex)));
+    return ary_enum_unsized(mrb, self, MRB_SYM(rindex));
   }
 
   for (mrb_int i = RARRAY_LEN(self) - 1; i >= 0; i--) {
