@@ -42,6 +42,14 @@ assert("Random.new with a Float seed") do
   assert_equal Random.new(1).rand(1 << 30), Random.new(1.5).rand(1 << 30)
 end
 
+assert("Random.new and Kernel#rand with a Float that is not finite") do
+  skip unless Object.const_defined?(:Float)
+  assert_raise(FloatDomainError) { Random.new(Float::NAN) }
+  assert_raise(FloatDomainError) { Random.new(Float::INFINITY) }
+  assert_raise(FloatDomainError) { rand(Float::NAN) }
+  assert_raise(FloatDomainError) { rand(Float::INFINITY) }
+end
+
 assert("Random#initialize refuses a frozen receiver") do
   r = Random.new(1).freeze
   assert_raise(FrozenError) { r.__send__(:initialize, 2) }

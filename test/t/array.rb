@@ -87,6 +87,10 @@ assert('Array#[] with a Float index that stands for no Integer') do
   assert_raise(RangeError) { a[nan] = 1 }
   assert_equal([ "a", "b", "c" ], a)
 
+  # what has to fit a C integer is out of range, not a FloatDomainError
+  e = assert_raise(RangeError) { a[nan] }
+  assert_equal RangeError, e.class
+
   # an index a Float does stand for is still truncated toward zero
   assert_equal("b", a[1.9])
   assert_equal("c", a[-1.9])

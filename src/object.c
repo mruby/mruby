@@ -732,11 +732,22 @@ mrb_ensure_integer_type(mrb_state *mrb, mrb_value val)
  * If `val` is already a standard Integer (Fixnum) after the call to
  * `mrb_ensure_integer_type`, it is returned directly as it fits `mrb_int`.
  *
+ * Infinity and NaN raise RangeError here, as any other Float that `mrb_int`
+ * cannot hold does. `mrb_ensure_integer_type` raises FloatDomainError for them.
+ *
  * Returns an `mrb_value` that represents a C `mrb_int`.
  */
 MRB_API mrb_value
 mrb_ensure_int_type(mrb_state *mrb, mrb_value val)
 {
+#ifndef MRB_NO_FLOAT
+  if (mrb_float_p(val)) {
+    mrb_float f = mrb_float(val);
+    if (isinf(f) || isnan(f)) {
+      mrb_raisef(mrb, E_RANGE_ERROR, "float %f out of range", f);
+    }
+  }
+#endif
   val = mrb_ensure_integer_type(mrb, val);
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(val)) {

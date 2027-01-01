@@ -597,7 +597,7 @@ static int
 pack_BER(mrb_state *mrb, mrb_value o, mrb_value str, mrb_int sidx, unsigned int flags)
 {
   /* A big integer has no spelling here and is refused, as before. */
-  mrb_int n = mrb_integer(mrb_ensure_int_type(mrb, o));
+  mrb_int n = mrb_as_int(mrb, mrb_ensure_integer_type(mrb, o));
 
   if (n < 0) {
     mrb_raise(mrb, E_ARGUMENT_ERROR, "can't compress negative numbers");
@@ -767,7 +767,7 @@ static int
 pack_utf8(mrb_state *mrb, mrb_value o, mrb_value str, mrb_int sidx, int count, unsigned int flags)
 {
   /* A big integer has no spelling here and is refused, as before. */
-  mrb_int c = mrb_integer(mrb_ensure_int_type(mrb, o));
+  mrb_int c = mrb_as_int(mrb, mrb_ensure_integer_type(mrb, o));
 
   /* Every value up to 0x7FFFFFFF has a spelling here, over up to six bytes,
      as CRuby writes it: a value past U+10FFFF as well as a surrogate. A
