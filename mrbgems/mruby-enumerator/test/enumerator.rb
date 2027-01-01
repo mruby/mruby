@@ -790,6 +790,12 @@ assert("Enumerator#to_a of a method that looks at the value of its block") do
   assert_equal({a: 1, b: 2}, h)
 end
 
+assert 'Kernel#loop gives an infinite size' do
+  skip unless Object.const_defined?(:Float)
+  assert_equal Float::INFINITY, loop.size
+  assert_equal Float::INFINITY, loop.with_index.size
+end
+
 assert("Enumerator#size of the enumerators of Integer and String") do
   assert_equal 5, 5.times.size
   assert_equal 0, -5.times.size

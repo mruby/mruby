@@ -267,7 +267,7 @@ class Enumerator
   #
   #   [1, 2, 3].each.size    #=> 3
   #   (1..100).each.size     #=> 100
-  #   loop.size              #=> nil
+  #   loop.size              #=> Float::INFINITY
   #
   def size
     if NONE.equal?(@size)
