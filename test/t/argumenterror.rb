@@ -52,3 +52,13 @@ assert("'wrong number of arguments' names the range a Ruby method takes") do
   assert_argnum_error(1, "2+"){o.post(1)}
   assert_argnum_error(0, 1..2){lambda{|a, b = 1|}.call}
 end
+
+assert('ArgumentError shows a missing or unknown keyword as it is written') do
+  o = Object.new
+  def o.req(k:) end
+  def o.opt(k: 1) end
+  assert_raise_with_message(ArgumentError, 'missing keyword: :k') { o.req }
+  assert_raise_with_message(ArgumentError, 'unknown keyword: :z') { o.opt(z: 1) }
+  assert_raise_with_message(ArgumentError, 'unknown keyword: "k"') { o.opt("k" => 1) }
+  assert_raise_with_message(ArgumentError, 'unknown keyword: nil') { o.opt(nil => 1) }
+end

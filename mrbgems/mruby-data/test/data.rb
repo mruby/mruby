@@ -145,7 +145,7 @@ assert 'Data#with' do
   assert_true a.with.equal?(a)
 
   # unknown keyword is rejected
-  assert_raise(ArgumentError) { a.with(z: 9) }
+  assert_raise_with_message(ArgumentError, "unknown keyword: :z") { a.with(z: 9) }
   # positional arguments are rejected
   assert_raise(ArgumentError) { a.with(1) }
 end
@@ -322,4 +322,9 @@ assert('Data.define refuses the name of a writer') do
   [:a?, :a!, :[]=, :"1a=", :"a==", :"a b=", :"a-="].each do |name|
     assert_equal [name], Data.define(name).members
   end
+end
+
+assert('Data.new without a member given by keyword') do
+  c = Data.define(:x, :y)
+  assert_raise_with_message(ArgumentError, "missing keyword: :y") { c.new(x: 1) }
 end
