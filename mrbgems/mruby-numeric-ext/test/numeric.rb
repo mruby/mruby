@@ -201,6 +201,16 @@ assert('Integer#digits with Bigint') do
   assert_raise(ArgumentError) { big.digits(-2) }
   assert_raise(TypeError) { big.digits("10") }
 
+  # a base that is a big integer itself
+  assert_equal [10], 10.digits(big)
+  assert_equal [0], 0.digits(big)
+  assert_equal [0, 1], big.digits(big)
+  assert_equal [big - 1], (big - 1).digits(big)
+  assert_equal [7, big - 1, 0, 3], (3 * big**3 + (big - 1) * big + 7).digits(big)
+  assert_raise(ArgumentError) { 10.digits(-big) }
+  assert_raise(ArgumentError) { -10.digits(big) }
+  assert_raise(ArgumentError) { (-big).digits(big) }
+
   # Power-of-2 bases (2, 4, 8, 16, 256, 65536, and 2**32 when in mrb_int range)
   reconstruct = lambda do |ds, base|
     acc = 0
@@ -319,6 +329,21 @@ assert('Integer#[] with a length or a range') do
     assert_raise(ArgumentError) { (-1 << 100)[..100] }
     assert_raise(ArgumentError) { m[..(1 << 100)] }
   end
+end
+
+assert('Integer.sqrt of what is not an Integer') do
+  assert_raise(TypeError) { Integer.sqrt(nil) }
+  assert_raise(TypeError) { Integer.sqrt("4") }
+  skip unless Object.const_defined?(:Float)
+  assert_equal 2, Integer.sqrt(4.9)
+  assert_equal 0, Integer.sqrt(-0.5)
+  assert_raise(ArgumentError) { Integer.sqrt(-1.0) }
+  assert_raise(FloatDomainError) { Integer.sqrt(Float::NAN) }
+end
+
+assert('Integer#pow(e, m) with a negative e') do
+  assert_raise(RangeError) { 10.pow(-3, 7) }
+  assert_raise(RangeError) { 10.pow(-3, -7) }
 end
 
 assert('Integer.sqrt') do

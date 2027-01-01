@@ -6171,7 +6171,7 @@ mrb_bint_powm(mrb_state *mrb, mrb_value x, mrb_value exp, mrb_value mod)
   }
   bint_operand(mrb, &exp, &b, ebuf);
   if (b.sn < 0) {
-    mrb_raise(mrb, E_ARGUMENT_ERROR, "int.pow(n,m): n must be positive");
+    mrb_raise(mrb, E_RANGE_ERROR, "int.pow(n,m): n must be positive");
   }
   if (c.sn < 0) {
     neg_mod = TRUE;

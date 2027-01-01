@@ -442,7 +442,7 @@ int_powm(mrb_state *mrb, mrb_value x)
   }
 #endif
   exp = mrb_integer(e);
-  if (exp < 0) mrb_raise(mrb, E_ARGUMENT_ERROR, "int.pow(n,m): n must be positive");
+  if (exp < 0) mrb_raise(mrb, E_RANGE_ERROR, "int.pow(n,m): n must be positive");
   if (!mrb_integer_p(m)) mrb_raise(mrb, E_TYPE_ERROR, "int.pow(n,m): m must be integer");
   mod = mrb_integer(m);
   if (mod == 0) mrb_int_zerodiv(mrb);
@@ -508,6 +508,36 @@ int_powm(mrb_state *mrb, mrb_value x)
   return mrb_int_value(mrb, result);
 }
 
+#ifdef MRB_USE_BIGINT
+/* digits with a base that mrb_int may not hold */
+static mrb_value
+int_digits_big_base(mrb_state *mrb, mrb_value self, mrb_value base)
+{
+  if (mrb_bint_sign(mrb, base) < 0) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "negative radix");
+  }
+  if (mrb_bint_cmp(mrb, base, mrb_fixnum_value(2)) < 0) {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR, "invalid radix %v", base);
+  }
+  if (int_negative_p(mrb, self)) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "number should be positive");
+  }
+
+  mrb_value digits = mrb_ary_new(mrb);
+  int ai = mrb_gc_arena_save(mrb);
+
+  while (mrb_bint_cmp(mrb, base, self) <= 0) {
+    mrb_value qr = mrb_bint_divmod(mrb, self, base);
+    mrb_ary_push(mrb, digits, RARRAY_PTR(qr)[1]);
+    self = RARRAY_PTR(qr)[0];
+    mrb_gc_arena_restore(mrb, ai);
+    mrb_gc_protect(mrb, self);
+  }
+  mrb_ary_push(mrb, digits, self);
+  return digits;
+}
+#endif
+
 /*
  *  call-seq:
  *    digits(base = 10) -> array_of_integers
@@ -527,9 +557,14 @@ int_powm(mrb_state *mrb, mrb_value x)
 static mrb_value
 int_digits(mrb_state *mrb, mrb_value self)
 {
-  mrb_int base = 10;
+  mrb_value b = mrb_fixnum_value(10);
 
-  mrb_get_args(mrb, "|i", &base);
+  mrb_get_args(mrb, "|o", &b);
+  b = mrb_ensure_integer_type(mrb, b);
+#ifdef MRB_USE_BIGINT
+  if (mrb_bigint_p(b)) return int_digits_big_base(mrb, self, b);
+#endif
+  mrb_int base = mrb_integer(b);
   if (base < 0) {
     mrb_raise(mrb, E_ARGUMENT_ERROR, "negative radix");
   }
@@ -684,28 +719,24 @@ isqrt(mrb_int n)
  *    Integer.sqrt(1)    # => 1
  *    Integer.sqrt(24)   # => 4
  *    Integer.sqrt(25)   # => 5
+ *    Integer.sqrt(4.9)  # => 2
  *    Integer.sqrt(10**40) # => 10**20
  */
 static mrb_value
 int_sqrt(mrb_state *mrb, mrb_value self)
 {
-  mrb_value arg = mrb_get_arg1(mrb);
+  mrb_value arg = mrb_ensure_integer_type(mrb, mrb_get_arg1(mrb));
 
-  if (mrb_integer_p(arg)) {
-    mrb_int n = mrb_integer(arg);
-    if (n < 0) {
-      mrb_raise(mrb, E_ARGUMENT_ERROR, "non-negative integer required");
-    }
-    return mrb_int_value(mrb, isqrt(n));
-  }
 #ifdef MRB_USE_BIGINT
-  else if (mrb_bigint_p(arg)) {
+  if (mrb_bigint_p(arg)) {
     return mrb_bint_sqrt(mrb, arg);
   }
 #endif
-  else {
-    mrb_raise(mrb, E_TYPE_ERROR, "expected Integer");
+  mrb_int n = mrb_integer(arg);
+  if (n < 0) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "non-negative integer required");
   }
+  return mrb_int_value(mrb, isqrt(n));
 }
 
 static const mrb_mt_entry integer_ext_rom_entries[] = {

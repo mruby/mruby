@@ -1211,8 +1211,8 @@ assert('Bigint#pow with zero exponent and unit modulus') do
   end
   assert_equal 1, big.pow(0, 5)
   assert_equal(-4, big.pow(0, -5))
-  assert_raise(ArgumentError) { big.pow(-1, 1) }
-  assert_raise(ArgumentError) { big.pow(-1, -1) }
+  assert_raise(RangeError) { big.pow(-1, 1) }
+  assert_raise(RangeError) { big.pow(-1, -1) }
 end
 
 assert('Bigint shift with MRB_INT_MIN') do
@@ -1971,6 +1971,8 @@ assert('Bigint#digits edge cases') do
   assert_equal [1, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 1, 1], BigintTest.unnormalized(12345).digits(2)
   assert_equal [0, 0, 0, 0, 0, 0, 0, 0, 0, 1], BigintTest.unnormalized(10**9).digits(10)
   assert_raise(ArgumentError) { BigintTest.unnormalized(-1).digits }
+  assert_equal [5, 4, 3, 2, 1], 12345.digits(BigintTest.unnormalized(10))
+  assert_raise(ArgumentError) { 12345.digits(BigintTest.unnormalized(1)) }
   # Large multi-limb number exceeding pool size (300+ limbs)
   huge = (1 << 9000) + 123456789
   [2, 10, 16].each do |b|
@@ -2019,9 +2021,9 @@ assert('Bigint Toom-3 mul/sqr, Barrett powm, remainder, and bitwise dedup') do
   assert_equal 1, base_big.pow(0, m_even_2048)
   assert_equal 0, (m_even_2048 * 3).pow(7, m_even_2048)
   assert_equal 1, (m_even_2048 * 3).pow(0, m_even_2048)
-  assert_raise(ArgumentError) { base_big.pow(-1, m_even_2048) }
-  assert_raise(ArgumentError) { base_big.pow(-(1 << 80), m_even_2048) }
-  assert_raise(ArgumentError) { (m_even_2048 * 3).pow(-1, m_even_2048) }
+  assert_raise(RangeError) { base_big.pow(-1, m_even_2048) }
+  assert_raise(RangeError) { base_big.pow(-(1 << 80), m_even_2048) }
+  assert_raise(RangeError) { (m_even_2048 * 3).pow(-1, m_even_2048) }
   assert_raise(ZeroDivisionError) { base_big.pow(-1, 0) }
 
   # Single-limb power-of-2 and non-power-of-2 remainder & mod (positive and negative)
@@ -2370,7 +2372,7 @@ assert('Bigint bint_operand Fixnum LHS, single-limb gcd, lcm swap, and coprime R
   assert_equal(((-3) ** 5) % (-p127), (-3).pow(5, -p127))
   assert_equal 0, 0.pow(10, p127)
   assert_equal 1, 0.pow(0, p127)
-  assert_raise(ArgumentError) { 2.pow(-1, p127) }
+  assert_raise(RangeError) { 2.pow(-1, p127) }
   assert_raise(ZeroDivisionError) { 2.pow(1 << 80, 0) }
 
   # Single-limb GCD fast path (both orders, negative, unnormalized zero)
