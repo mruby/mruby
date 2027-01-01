@@ -1477,6 +1477,34 @@ assert('Hash#rehash and #shift with a key that changes the hash') do
   assert_equal 0, h.size
 end
 
+assert('Hash#rehash of a small hash with a key that changes the hash') do
+  # 8 entries stay in the array-table form; its rehash asks #eql? too, so a
+  # key changing the hash there must raise just as on the hash-table path,
+  # instead of leaving a deleted slot to be indexed later (#8389).
+  key = Class.new do
+    attr_reader :n
+    def initialize(n, change) @n, @change = n, change end
+    def hash; @n % 3 end
+    def eql?(other)
+      if @change[0] == @n
+        @change[0] = nil
+        @change[1].call
+      end
+      other.is_a?(self.class) && @n == other.n
+    end
+  end
+  change = []
+  h = {}
+  8.times { |i| h[key.new(i, change)] = i }
+  change.replace([2, ->{ h.delete(key.new(1, change)); h[key.new(99, change)] = 99 }])
+  assert_raise(RuntimeError) { h.rehash }
+  assert_equal 8, h.size
+  assert_equal((0...8).to_a, h.values)
+  (100...110).each { |i| h[key.new(i, change)] = i }
+  assert_equal 18, h.size
+  assert_equal((0...8).to_a + (100...110).to_a, h.values)
+end
+
 assert('Hash scans that carry a pair into a set the hash no longer holds') do
   # A scan that stores the pair it is standing on somewhere else hands it to a
   # set, and the set asks the key for its hash code before it stores anything.
