@@ -667,13 +667,15 @@ set_to_a(mrb_state *mrb, mrb_value self)
   return ary;
 }
 
-/* internal method: whether #each is the one of Set, as this method is */
+/* internal method: whether #each, and #to_a that it goes over, are the ones of
+   Set, as this method is */
 static mrb_value
 set_core_each_p(mrb_state *mrb, mrb_value self)
 {
-  struct RClass *c = mrb_class(mrb, self);
-  mrb_method_search_vm(mrb, &c, MRB_SYM(each));
-  return mrb_bool_value(c == mrb->c->ci->u.target_class);
+  struct RClass *each = mrb_class(mrb, self), *to_a = each;
+  mrb_method_search_vm(mrb, &each, MRB_SYM(each));
+  mrb_method_search_vm(mrb, &to_a, MRB_SYM(to_a));
+  return mrb_bool_value(each == to_a && each == mrb->c->ci->u.target_class);
 }
 
 /* internal method: the first element, without a copy of all */

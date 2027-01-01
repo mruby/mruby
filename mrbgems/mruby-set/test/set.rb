@@ -1625,6 +1625,8 @@ assert("Set#first") do
   # it goes by #each where that is another one
   c = Class.new(Set) { def each; yield :own; end }
   assert_equal :own, c.new([1]).first
+  c = Class.new(Set) { def to_a = super.sort }
+  assert_equal 1, c.new([3, 1, 2]).first
   s = Set.new([1])
   def s.each; yield :single; end
   assert_equal :single, s.first
