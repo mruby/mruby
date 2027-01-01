@@ -272,6 +272,64 @@ assert("Random#rand draws evenly from a range of big Integers") do
   assert_true (900..1100).include?(count), count.to_s
 end
 
+# Errno::EDOM needs mruby-errno; without it the error has the number only
+def assert_rand_domain_error(msg, &block)
+  e = begin
+    block.call
+    nil
+  rescue StandardError => e
+    e
+  end
+  name = Object.const_defined?(:Errno) ? "Errno::EDOM" : "RuntimeError"
+  assert_equal name, e.class.to_s, msg
+end
+
+assert("rand with a range that has no beginning or no end") do
+  r = Random.new(1)
+  [(1..), (1...), (nil..1), (nil..nil), (nil.."a"), ("a"..)].each do |range|
+    assert_rand_domain_error(range.inspect) { rand(range) }
+    assert_rand_domain_error(range.inspect) { Random.rand(range) }
+    assert_rand_domain_error(range.inspect) { r.rand(range) }
+  end
+end
+
+assert("Random#rand with a Float limit that is not finite") do
+  skip unless Object.const_defined?(:Float)
+  r = Random.new(1)
+  [Float::INFINITY, -Float::INFINITY, Float::NAN].each do |max|
+    assert_rand_domain_error(max.inspect) { Random.rand(max) }
+    assert_rand_domain_error(max.inspect) { r.rand(max) }
+  end
+end
+
+assert("Random#rand with a range wider than a Float holds") do
+  skip unless Object.const_defined?(:Float)
+  max = 1.0
+  max *= 2 while (max * 2).finite?
+  r = Random.new(1)
+  ary = Array.new(50) { r.rand(-max..max) }
+  assert_true ary.all? { |f| -max <= f && f <= max }
+  assert_true ary.any? { |f| f < 0 }
+  assert_true ary.any? { |f| f > 0 }
+end
+
+assert("Random#rand with a range from a big Integer to a Float") do
+  skip unless Object.const_defined?(:Float)
+  shift = 70
+  big = begin
+    1 << shift
+  rescue RangeError
+    skip
+  end
+  r = Random.new(1)
+  f = r.rand(big..big * 2.0)
+  assert_kind_of Float, f
+  assert_true big.to_f <= f && f <= big * 2.0
+  f = r.rand(0.5..big)
+  assert_kind_of Float, f
+  assert_true 0.5 <= f && f <= big.to_f
+end
+
 assert("Random#rand with an infinite range") do
   skip unless Object.const_defined?(:Float)
   r = Random.new(1)
@@ -367,8 +425,6 @@ assert("Random#rand with a Float limit") do
     end
     # zero is no limit
     [0.0, -0.0].each { |max| assert_true (0.0...1.0).include?(r.rand(max)) }
-    assert_raise(RangeError) { r.rand(Float::INFINITY) }
-    assert_raise(RangeError) { r.rand(Float::NAN) }
   end
 end
 

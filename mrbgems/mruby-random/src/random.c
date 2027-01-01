@@ -267,20 +267,29 @@ rand_range_bigint(mrb_state *mrb, rand_state *t, mrb_value begin,
 }
 #endif
 
+static mrb_noreturn void
+domain_error(mrb_state *mrb)
+{
+  errno = EDOM;
+  mrb_sys_fail(mrb, NULL);
+}
+
 #ifndef MRB_NO_FLOAT
 static mrb_value
 rand_range_float(mrb_state *mrb, rand_state *t,
                  mrb_float begin, mrb_float end,
                  mrb_bool excl) {
   mrb_float span = end - begin;
-  if (!isfinite(begin) || !isfinite(end)) {
-    errno = EDOM;
-    mrb_sys_fail(mrb, NULL);
-  }
+  if (!isfinite(begin) || !isfinite(end)) domain_error(mrb);
   /* an inclusive range of one value has that value in it */
   if (span < 0.0 || (span == 0.0 && excl))
     return mrb_nil_value();
 
+  if (!isfinite(span)) {
+    /* the width of the range is beyond a Float, though both ends are not */
+    mrb_float f = (mrb_float)rand_real(t);
+    return mrb_float_value(mrb, begin * (1 - f) + end * f);
+  }
   return mrb_float_value(mrb, rand_real(t) * span + begin);
 }
 #endif
@@ -291,10 +300,24 @@ range_error(mrb_state *mrb, mrb_value v)
   mrb_raisef(mrb, E_TYPE_ERROR, "no implicit conversion of %Y into Integer", v);
 }
 
+#ifndef MRB_NO_FLOAT
+static mrb_float
+range_end_float(mrb_state *mrb, mrb_value v)
+{
+  if (mrb_float_p(v)) return mrb_float(v);
+  if (mrb_integer_p(v)) return (mrb_float)mrb_integer(v);
+#ifdef MRB_USE_BIGINT
+  if (mrb_bigint_p(v)) return mrb_bint_as_float(mrb, v);
+#endif
+  range_error(mrb, v);
+}
+#endif
+
 static mrb_value
 random_range(mrb_state *mrb, rand_state *t, mrb_value rv)
 {
   struct RRange *r = mrb_range_ptr(mrb, rv);
+  if (mrb_nil_p(RANGE_BEG(r)) || mrb_nil_p(RANGE_END(r))) domain_error(mrb);
   if (mrb_integer_p(RANGE_BEG(r)) && mrb_integer_p(RANGE_END(r))) {
     return rand_range_int(mrb, t, mrb_integer(RANGE_BEG(r)),
                           mrb_integer(RANGE_END(r)), RANGE_EXCL(r));
@@ -312,14 +335,8 @@ random_range(mrb_state *mrb, rand_state *t, mrb_value rv)
   range_error(mrb, RANGE_BEG(r));
   return mrb_nil_value();
 #else
-#define cast_to_float(v)                                                       \
-  (mrb_float_p(v)     ? mrb_float(v)                                           \
-   : mrb_integer_p(v) ? (mrb_float)mrb_integer(v)                              \
-                      : (range_error(mrb, v), 0.0))
-
-  return rand_range_float(mrb, t, cast_to_float(RANGE_BEG(r)),
-                          cast_to_float(RANGE_END(r)), RANGE_EXCL(r));
-#undef cast_to_float
+  return rand_range_float(mrb, t, range_end_float(mrb, RANGE_BEG(r)),
+                          range_end_float(mrb, RANGE_END(r)), RANGE_EXCL(r));
 #endif
 }
 
@@ -355,9 +372,9 @@ random_rand_impl(mrb_state *mrb, rand_state *t, mrb_bool kernel)
   if (mrb_float_p(arg)) {
     if (!kernel) {
       mrb_float max = mrb_float(arg);
+      if (!isfinite(max)) domain_error(mrb);
       if (max < 0) invalid_argument(mrb, orig);
-      if (isfinite(max)) return rand_float(mrb, t, max);
-      /* Infinity and NaN are refused by the conversion below */
+      return rand_float(mrb, t, max);
     }
     /* The limit is truncated through the checked conversion: a Float that
        stands for no Integer, Infinity and NaN among them, is out of range
