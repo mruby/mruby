@@ -31,6 +31,32 @@ class Numeric
       self
     end
   end
+
+  # How many values there are from `self` to `num` by `step`, neither self nor
+  # step being a Float. The distance between numbers of different signs may
+  # overflow where the count does not, so that is not calculated.
+  def __step_size(num, step, excl)
+    return 0 if num && (step > 0 ? self > num : self < num)
+    if num.nil? || num.infinite?
+      return Object.const_defined?(:Float) ? Float::INFINITY : nil
+    end
+    if Integer === self && Integer === step
+      # exact, where the distance to a Float may be rounded
+      last = step > 0 ? num.floor : num.ceil
+      excl = false if last != num
+      num = last
+    end
+    if (self < 0) == (num < 0)
+      count, rest = (num - self).divmod(step)
+    else
+      count, rest = num.divmod(step)
+      q, r = divmod(step)
+      count -= q
+      count -= 1 if step > 0 ? rest < r : rest > r
+      rest -= r
+    end
+    excl && rest == 0 ? count : count + 1
+  end
 end
 
 ##
@@ -126,7 +152,13 @@ class Integer
     end
     step = 1 if step.nil?
     raise ArgumentError, "step can't be 0" if step == 0
-    return to_enum(:step, num, step) unless block
+    unless block
+      return to_enum(:step, num, step) {
+        i = __coerce_step_counter(step)
+        next i.step(num, step).size unless i.equal?(self)
+        __step_size(num, step, false)
+      }
+    end
 
     i = __coerce_step_counter(step)
     unless i.equal?(self)
@@ -173,7 +205,18 @@ class Float
     end
     step = 1 if step.nil?
     raise ArgumentError, "step can't be 0" if step == 0
-    return to_enum(:step, num, step) unless block
+    unless block
+      return to_enum(:step, num, step) {
+        num = step > 0 ? Float::INFINITY : -Float::INFINITY if num.nil?
+        next (step > 0 ? self <= num : self >= num) ? 1 : 0 if step.infinite?
+        next 0 if step > 0 ? self > num : step < 0 && self < num
+        # the distance may overflow where the count does not, but that of the
+        # quarters can't
+        n = __step_count(num, step) || (self / 4).__step_count(num.to_f / 4, step.to_f / 4) ||
+            (num - self) / step
+        n.infinite? ? n : n.floor + 1
+      }
+    end
 
     i = self
     if num == self || step.infinite?
