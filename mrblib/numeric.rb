@@ -212,7 +212,7 @@ class Float
         next 0 if step > 0 ? self > num : step < 0 && self < num
         # the distance may overflow where the count does not, but that of the
         # quarters can't
-        n = __step_count(num, step) || (self / 4).__step_count(num / 4, step / 4.0) ||
+        n = __step_count(num, step) || (self / 4).__step_count(num.to_f / 4, step.to_f / 4) ||
             (num - self) / step
         n.infinite? ? n : n.floor + 1
       }
