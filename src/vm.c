@@ -1896,6 +1896,7 @@ mrb_exec_irep(mrb_state *mrb, mrb_value self, const struct RProc *p)
   }
   else {
     mrb_value ret;
+    MRB_PROC_RESOLVE_ALIAS(ci, p);
     if (MRB_PROC_CFUNC_P(p)) {
       cfunc_proc_check_args(mrb, ci, p);
       ci = cipush(mrb, 0, CINFO_DIRECT, CI_TARGET_CLASS(ci), p, NULL, ci->mid, ci->n|(ci->kw?15<<4:0));
