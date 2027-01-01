@@ -248,12 +248,13 @@ class Enumerator
   #   [1, 2, 3].map.inspect   #=> "#<Enumerator: [1, 2, 3]:map>"
   #
   def inspect
-    if @args && @args.size > 0
-      args = @args.join(", ")
-      "#<#{self.class}: #{@obj.inspect}:#{@meth}(#{args})>"
-    else
-      "#<#{self.class}: #{@obj.inspect}:#{@meth}>"
-    end
+    __inspect(@obj, @meth, @args)
+  end
+
+  # internal method: #inspect of an enumerator for `obj.meth(*args)`
+  def __inspect(obj, meth, args)
+    args = args && args.size > 0 ? "(#{args.map {|a| a.inspect }.join(", ")})" : ""
+    "#<#{self.class}: #{obj.inspect}:#{meth}#{args}>"
   end
 
   ##

@@ -277,6 +277,16 @@ assert("Enumerator::Lazy methods without a block") do
   assert_raise(ArgumentError) { [].lazy.tap_each }
 end
 
+assert("Enumerator::Lazy#inspect") do
+  lz = (1..3).lazy
+  assert_equal "#<Enumerator::Lazy: 1..3>", lz.inspect
+  assert_equal "#<Enumerator::Lazy: #<Enumerator::Lazy: 1..3>:map>", lz.map {|i| i }.inspect
+  assert_equal "#<Enumerator::Lazy: #<Enumerator::Lazy: #<Enumerator::Lazy: 1..3>:compact>:take(2)>", lz.compact.take(2).inspect
+  assert_equal '#<Enumerator::Lazy: #<Enumerator::Lazy: 1..3>:zip(["a"], [nil])>', lz.zip(["a"], [nil]).inspect
+  assert_equal "#<Enumerator::Lazy: #<Enumerator::Lazy: 1..3>:each_slice(2)>", lz.each_slice(2).inspect
+  assert_equal "#<Enumerator::Lazy: [1]:each>", Enumerator::Lazy.new([1]) {|y, v| y << v }.inspect
+end
+
 assert("Enumerator::Lazy does not rescue StopIteration") do
   a = [1, 2, 3]
   stop = ->(i) { raise StopIteration if i == 2; i }
