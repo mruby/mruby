@@ -363,6 +363,14 @@ class Addrinfo
   end
 end
 
+class IO
+  # What connect_nonblock raises while it is connecting; see mruby-io for the
+  # other errors of this kind
+  class EINPROGRESSWaitWritable < (Object.const_defined?(:Errno) ? Errno::EINPROGRESS : IOError)
+    include WaitWritable
+  end
+end
+
 class BasicSocket < IO
   @@do_not_reverse_lookup = true
 
@@ -428,22 +436,33 @@ class BasicSocket < IO
     Addrinfo.new self.getsockname
   end
 
+  # internal method: what the block does must not wait. Where it would have
+  # to, raises the error or answers what to wait for.
+  def __nonblock(exception)
+    _setnonblock(true)
+    yield
+  rescue IO::WaitReadable => e
+    raise e if exception
+    :wait_readable
+  rescue IO::WaitWritable => e
+    raise e if exception
+    :wait_writable
+  ensure
+    _setnonblock(false)
+  end
+
   #
   # call-seq:
-  #   basicsocket.recv_nonblock(maxlen, flags=0) -> string
+  #   basicsocket.recv_nonblock(maxlen, flags=0, exception: true) -> string or :wait_readable
   #
-  # Receives data from the socket without blocking. May raise an exception
-  # if no data is available.
+  # Receives data from the socket without blocking. Where there is none yet,
+  # raises IO::EAGAINWaitReadable, which is an IO::WaitReadable, or answers
+  # :wait_readable if `exception` is false.
   #
   #   data = sock.recv_nonblock(1024)
   #
-  def recv_nonblock(maxlen, flags=0)
-    begin
-      _setnonblock(true)
-      recv(maxlen, flags)
-    ensure
-      _setnonblock(false)
-    end
+  def recv_nonblock(maxlen, flags=0, exception: true)
+    __nonblock(exception) { recv(maxlen, flags) }
   end
 
   #
@@ -604,20 +623,20 @@ class TCPServer < TCPSocket
 
   #
   # call-seq:
-  #   tcpserver.accept_nonblock -> unixsocket
+  #   tcpserver.accept_nonblock(exception: true) -> tcpsocket or :wait_readable
   #
-  # Accepts an incoming connection without blocking. May raise an exception
-  # if no connection is available.
+  # Accepts an incoming connection without blocking. Where there is none yet,
+  # raises IO::EAGAINWaitReadable, which is an IO::WaitReadable, or answers
+  # :wait_readable if `exception` is false.
   #
   #   client = server.accept_nonblock
   #
-  def accept_nonblock
-    begin
-      self._setnonblock(true)
-      self.accept
-    ensure
-      self._setnonblock(false)
-    end
+  def accept_nonblock(exception: true)
+    __nonblock(exception) {
+      sock = self.accept
+      sock._setnonblock(false)  # it takes that from the server on some systems
+      sock
+    }
   end
 
   #
@@ -693,20 +712,16 @@ class UDPSocket < IPSocket
 
   #
   # call-seq:
-  #   udpsocket.recvfrom_nonblock(maxlen, flags=0) -> [data, addrinfo]
+  #   udpsocket.recvfrom_nonblock(maxlen, flags=0, exception: true) -> [data, addrinfo] or :wait_readable
   #
-  # Receives data and sender information without blocking.
-  # May raise an exception if no data is available.
+  # Receives data and sender information without blocking. Where there is
+  # none yet, raises IO::EAGAINWaitReadable, which is an IO::WaitReadable, or
+  # answers :wait_readable if `exception` is false.
   #
   #   data, addr = sock.recvfrom_nonblock(1024)
   #
-  def recvfrom_nonblock(*args)
-    begin
-      self._setnonblock(true)
-      self.recvfrom(*args)
-    ensure
-      self._setnonblock(false)
-    end
+  def recvfrom_nonblock(*args, exception: true)
+    __nonblock(exception) { self.recvfrom(*args) }
   end
 
   #
@@ -851,13 +866,12 @@ class Socket < BasicSocket
     [ Socket.for_fd(fd), addr ]
   end
 
-  def accept_nonblock
-    begin
-      self._setnonblock(true)
-      self.accept
-    ensure
-      self._setnonblock(false)
-    end
+  def accept_nonblock(exception: true)
+    __nonblock(exception) {
+      sock, addr = self.accept
+      sock._setnonblock(false)  # it takes that from the server on some systems
+      [ sock, addr ]
+    }
   end
 
   #
@@ -892,20 +906,17 @@ class Socket < BasicSocket
 
   #
   # call-seq:
-  #   socket.connect_nonblock(sockaddr) -> 0
+  #   socket.connect_nonblock(sockaddr, exception: true) -> 0 or :wait_writable
   #
-  # Connects the socket to the given address without blocking.
-  # May raise an exception if the connection cannot be completed immediately.
+  # Connects the socket to the given address without blocking. Where the
+  # connection cannot be completed immediately, raises
+  # IO::EINPROGRESSWaitWritable, which is an IO::WaitWritable, or answers
+  # :wait_writable if `exception` is false.
   #
   #   sock.connect_nonblock(sockaddr)
   #
-  def connect_nonblock(sockaddr)
-    begin
-      self._setnonblock(true)
-      self.connect(sockaddr)
-    ensure
-      self._setnonblock(false)
-    end
+  def connect_nonblock(sockaddr, exception: true)
+    __nonblock(exception) { self.connect(sockaddr) }
   end
 
   #def ipv6only!
@@ -921,13 +932,8 @@ class Socket < BasicSocket
     [ msg, Addrinfo.new(sa, Socket::PF_UNSPEC, socktype) ]
   end
 
-  def recvfrom_nonblock(*args)
-    begin
-      self._setnonblock(true)
-      self._recvfrom(*args)
-    ensure
-      self._setnonblock(false)
-    end
+  def recvfrom_nonblock(*args, exception: true)
+    __nonblock(exception) { self._recvfrom(*args) }
   end
 
   def sysaccept
@@ -1082,20 +1088,20 @@ class UNIXServer < UNIXSocket
 
   #
   # call-seq:
-  #   unixserver.accept_nonblock -> unixsocket
+  #   unixserver.accept_nonblock(exception: true) -> unixsocket or :wait_readable
   #
-  # Accepts an incoming connection without blocking. May raise an exception
-  # if no connection is available.
+  # Accepts an incoming connection without blocking. Where there is none yet,
+  # raises IO::EAGAINWaitReadable, which is an IO::WaitReadable, or answers
+  # :wait_readable if `exception` is false.
   #
   #   client = server.accept_nonblock
   #
-  def accept_nonblock
-    begin
-      self._setnonblock(true)
-      self.accept
-    ensure
-      self._setnonblock(false)
-    end
+  def accept_nonblock(exception: true)
+    __nonblock(exception) {
+      sock = self.accept
+      sock._setnonblock(false)  # it takes that from the server on some systems
+      sock
+    }
   end
 
   #

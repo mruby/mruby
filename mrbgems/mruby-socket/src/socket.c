@@ -146,6 +146,25 @@ sock_sys_fail(mrb_state *mrb, const char *mesg)
   mrb_sys_fail(mrb, mesg);
 }
 
+static mrb_noreturn void
+sock_raise_wait(mrb_state *mrb, mrb_sym name, const char *error, const char *mesg)
+{
+  struct RClass *io = mrb_class_get_id(mrb, MRB_SYM(IO));
+  mrb_raisef(mrb, mrb_class_get_under_id(mrb, io, name), "%s - %s would block", error, mesg);
+}
+
+/* As sock_sys_fail, for a call that would have to wait on a socket that does
+ * not block: IO::WaitReadable or IO::WaitWritable rescues what it raises. */
+static mrb_noreturn void
+sock_wait_fail(mrb_state *mrb, const char *mesg, mrb_sym name)
+{
+  mrb_hal_socket_set_errno_from_last_error();
+  if (errno == EAGAIN || errno == EWOULDBLOCK) {
+    sock_raise_wait(mrb, name, "Resource temporarily unavailable", mesg);
+  }
+  mrb_sys_fail(mrb, mesg);
+}
+
 /* A socket made here is closed in a program run by exec, as the files and
    pipes mruby-io opens are and as in CRuby. */
 static void
@@ -763,7 +782,7 @@ mrb_basicsocket_recv(mrb_state *mrb, mrb_value self)
   mrb_value buf = mrb_str_new_capa(mrb, maxlen);
   ssize_t n = recv(socket_fd(mrb, self), RSTRING_PTR(buf), (fsize_t)maxlen, socket_int(mrb, flags, "flags"));
   if (n == -1)
-    sock_sys_fail(mrb, "recv");
+    sock_wait_fail(mrb, "recv", MRB_SYM(EAGAINWaitReadable));
   mrb_str_resize(mrb, buf, (mrb_int)n);
   return buf;
 }
@@ -790,7 +809,7 @@ mrb_basicsocket_recvfrom(mrb_state *mrb, mrb_value self)
   mrb_value sa = mrb_str_new_capa(mrb, socklen);
   ssize_t n = recvfrom(socket_fd(mrb, self), RSTRING_PTR(buf), (fsize_t)maxlen, socket_int(mrb, flags, "flags"), (struct sockaddr*)RSTRING_PTR(sa), &socklen);
   if (n == -1)
-    sock_sys_fail(mrb, "recvfrom");
+    sock_wait_fail(mrb, "recvfrom", MRB_SYM(EAGAINWaitReadable));
   mrb_str_resize(mrb, buf, (mrb_int)n);
   mrb_str_resize(mrb, sa, (mrb_int)socklen);
 
@@ -826,7 +845,7 @@ mrb_basicsocket_send(mrb_state *mrb, mrb_value self)
     n = sendto(socket_fd(mrb, self), RSTRING_PTR(mesg), (fsize_t)RSTRING_LEN(mesg), cflags, (const struct sockaddr*)RSTRING_PTR(dest), (fsize_t)RSTRING_LEN(dest));
   }
   if (n == -1)
-    sock_sys_fail(mrb, "send");
+    sock_wait_fail(mrb, "send", MRB_SYM(EAGAINWaitWritable));
   return mrb_fixnum_value((mrb_int)n);
 }
 
@@ -1042,7 +1061,7 @@ mrb_ipsocket_recvfrom(mrb_state *mrb, mrb_value self)
   ssize_t n = recvfrom(fd, RSTRING_PTR(buf), (fsize_t)maxlen, socket_int(mrb, flags, "flags"),
                        (struct sockaddr*)&ss, &socklen);
   if (n == -1) {
-    sock_sys_fail(mrb, "recvfrom");
+    sock_wait_fail(mrb, "recvfrom", MRB_SYM(EAGAINWaitReadable));
   }
   mrb_str_resize(mrb, buf, (mrb_int)n);
 
@@ -1126,7 +1145,7 @@ mrb_socket_accept(mrb_state *mrb, mrb_value klass)
   mrb_get_args(mrb, "i", &s0);
   int s1 = (int)accept(socket_int(mrb, s0, "fd"), NULL, NULL);
   if (s1 == -1) {
-    sock_sys_fail(mrb, "accept");
+    sock_wait_fail(mrb, "accept", MRB_SYM(EAGAINWaitReadable));
   }
   sock_cloexec(s1);
   return mrb_fixnum_value(s1);
@@ -1145,7 +1164,7 @@ mrb_socket_accept2(mrb_state *mrb, mrb_value klass)
 
   int s1 = (int)accept(socket_int(mrb, s0, "fd"), (struct sockaddr*)RSTRING_PTR(sastr), &socklen);
   if (s1 == -1) {
-    sock_sys_fail(mrb, "accept");
+    sock_wait_fail(mrb, "accept", MRB_SYM(EAGAINWaitReadable));
   }
   sock_cloexec(s1);
 
@@ -1188,7 +1207,14 @@ mrb_socket_connect(mrb_state *mrb, mrb_value klass)
 
   mrb_get_args(mrb, "iS", &s, &sastr);
   if (connect(socket_int(mrb, s, "fd"), (struct sockaddr*)RSTRING_PTR(sastr), (socklen_t)RSTRING_LEN(sastr)) == -1) {
-    sock_sys_fail(mrb, "connect");
+    mrb_hal_socket_set_errno_from_last_error();
+#ifdef _WIN32
+    if (errno == EWOULDBLOCK) errno = EINPROGRESS;
+#endif
+    if (errno == EINPROGRESS) {
+      sock_raise_wait(mrb, MRB_SYM(EINPROGRESSWaitWritable), "Operation now in progress", "connect");
+    }
+    mrb_sys_fail(mrb, "connect");
   }
   return mrb_nil_value();
 }
@@ -1400,7 +1426,7 @@ mrb_basicsocket_send_syswrite(mrb_state *mrb, mrb_value self)
 
   int n = send(sd, RSTRING_PTR(str), (int)RSTRING_LEN(str), 0);
   if (n == -1)
-    sock_sys_fail(mrb, "send");
+    sock_wait_fail(mrb, "send", MRB_SYM(EAGAINWaitWritable));
   return mrb_int_value(mrb, n);
 }
 

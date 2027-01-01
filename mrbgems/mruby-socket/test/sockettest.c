@@ -33,6 +33,7 @@ mkstemp(char *p)
 
 #else
 
+#include <fcntl.h>
 #include <unistd.h>
 
 #endif
@@ -74,6 +75,23 @@ mrb_sockettest_cygwin_p(mrb_state *mrb, mrb_value klass)
 #endif
 }
 
+/* whether the descriptor is set not to block; nil where that cannot be told */
+mrb_value
+mrb_sockettest_nonblock_p(mrb_state *mrb, mrb_value klass)
+{
+#ifdef _WIN32
+  return mrb_nil_value();
+#else
+  mrb_int fd;
+  mrb_get_args(mrb, "i", &fd);
+  int flags = fcntl((int)fd, F_GETFL);
+  if (flags == -1) {
+    mrb_sys_fail(mrb, 0);
+  }
+  return mrb_bool_value((flags & O_NONBLOCK) != 0);
+#endif
+}
+
 void
 mrb_mruby_socket_gem_test(mrb_state* mrb)
 {
@@ -81,4 +99,5 @@ mrb_mruby_socket_gem_test(mrb_state* mrb)
   mrb_define_class_method(mrb, c, "tmppath", mrb_sockettest_tmppath, MRB_ARGS_NONE());
   mrb_define_class_method(mrb, c, "win?", mrb_sockettest_win_p, MRB_ARGS_NONE());
   mrb_define_class_method(mrb, c, "cygwin?", mrb_sockettest_cygwin_p, MRB_ARGS_NONE());
+  mrb_define_class_method(mrb, c, "nonblock?", mrb_sockettest_nonblock_p, MRB_ARGS_REQ(1));
 }
