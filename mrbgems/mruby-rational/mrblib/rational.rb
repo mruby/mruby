@@ -188,6 +188,39 @@ class Rational < Numeric
     r == r ? r - other : self
   end
 
+  #
+  # call-seq:
+  #   rat.rationalize      -> rat
+  #   rat.rationalize(eps) -> rational
+  #
+  # Returns the simplest rational between rat - eps.abs and rat + eps.abs,
+  # or rat itself without eps.
+  #
+  #   Rational(311, 100).rationalize                    #=> (311/100)
+  #   Rational(311, 100).rationalize(Rational(1, 100))  #=> (28/9)
+  #
+  def rationalize(eps = Enumerable::NONE)
+    return self if Enumerable::NONE.equal?(eps)
+    eps = eps.abs
+    return -(-self).rationalize(eps) if negative?
+    Rational.__simplest(self - eps, self + eps) || self
+  end
+
+  # internal method: the rational of the smallest denominator between a and
+  # b, by their continued fractions, or nil if they are equal
+  def self.__simplest(a, b)
+    return nil if a == b
+    p0 = q1 = 0
+    p1 = q0 = 1
+    until (c = a.ceil) < b
+      k = c - 1
+      p0, p1 = p1, k * p1 + p0
+      q0, q1 = q1, k * q1 + q0
+      a, b = 1.quo(b - k), 1.quo(a - k)
+    end
+    Rational(c * p1 + p0, c * q1 + q0)
+  end
+
   private
 
   # Scales rat by 10**ndigits and rounds it to an Integer by mode, in
@@ -245,3 +278,103 @@ class Numeric
     Rational(self, 1)
   end
 end
+
+class Integer
+  #
+  # call-seq:
+  #   int.numerator -> int
+  #
+  # Returns int.
+  #
+  def numerator
+    self
+  end
+
+  #
+  # call-seq:
+  #   int.denominator -> 1
+  #
+  # Returns 1.
+  #
+  def denominator
+    1
+  end
+
+  #
+  # call-seq:
+  #   int.rationalize(eps = nil) -> rational
+  #
+  # Returns int as a rational. eps is ignored.
+  #
+  #   3.rationalize  #=> (3/1)
+  #
+  def rationalize(_eps = nil)
+    to_r
+  end
+end
+
+class NilClass
+  #
+  # call-seq:
+  #   nil.rationalize(eps = nil) -> (0/1)
+  #
+  # Returns zero as a rational. eps is ignored.
+  #
+  def rationalize(_eps = nil)
+    to_r
+  end
+end
+
+class Float
+  #
+  # call-seq:
+  #   float.numerator -> integer
+  #
+  # Returns the numerator of float.to_r, or float itself if it is not finite.
+  #
+  #   0.75.numerator  #=> 3
+  #
+  def numerator
+    finite? ? to_r.numerator : self
+  end
+
+  #
+  # call-seq:
+  #   float.denominator -> integer
+  #
+  # Returns the denominator of float.to_r, or 1 if float is not finite.
+  #
+  #   0.75.denominator  #=> 4
+  #
+  def denominator
+    finite? ? to_r.denominator : 1
+  end
+
+  #
+  # call-seq:
+  #   float.rationalize      -> rational
+  #   float.rationalize(eps) -> rational
+  #
+  # Returns the simplest rational between float - eps.abs and
+  # float + eps.abs. Without eps, it is the simplest one that float
+  # stands for.
+  #
+  #   0.3.rationalize                    #=> (3/10)
+  #   0.3.to_r                           #=> (5404319552844595/18014398509481984)
+  #   3.14.rationalize(Rational(1, 100)) #=> (22/7)
+  #
+  def rationalize(eps = Enumerable::NONE)
+    unless Enumerable::NONE.equal?(eps)
+      eps = eps.abs
+      return -(-self).rationalize(eps) if self < 0
+      return Rational.__simplest(self - eps, self + eps) || to_r
+    end
+    return -(-self).rationalize if self < 0
+    r = to_r
+    # nothing is simpler than a whole number
+    return r if r.denominator == 1
+    d = 1 << __half_ulp
+    n = r.numerator * (d / r.denominator)
+    Rational.__simplest(Rational(n - 1, d), Rational(n + 1, d))
+  end
+end if Object.const_defined?(:Float)

@@ -45,6 +45,7 @@ The `Rational` class provides the following important methods:
 
 - `numerator`: Returns the numerator of the rational number.
 - `denominator`: Returns the denominator of the rational number.
+- `rationalize`: Returns the simplest rational number within the given distance.
 - `to_f`: Converts the rational number to a `Float`.
 - `to_i`: Converts the rational number to an `Integer` (truncates towards zero).
 - `to_s`: Returns a string representation of the rational number (e.g., "1/2").
@@ -55,6 +56,16 @@ The `Rational` class provides the following important methods:
 - `<=>`: Compares the rational number with another number.
 - `positive?`: Returns `true` if the rational number is greater than zero.
 - `negative?`: Returns `true` if the rational number is less than zero.
+
+`Integer` and `Float` have `numerator`, `denominator` and `rationalize` as well.
+Without an argument, `Float#rationalize` returns the simplest rational number that
+the `Float` stands for:
+
+```ruby
+0.3.rationalize                     # (3/10)
+0.3.to_r                            # (5404319552844595/18014398509481984)
+3.14.rationalize(Rational(1, 100))  # (22/7)
+```
 
 ## Error Handling
 
