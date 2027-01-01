@@ -185,7 +185,7 @@ mrb_int_noconv(mrb_state *mrb, mrb_value y)
 }
 
 /* the arguments of #round: [ndigits], half: :up */
-static enum mrb_round_half
+static mrb_noinline enum mrb_round_half
 round_args(mrb_state *mrb, mrb_int *ndigits)
 {
   *ndigits = 0;
@@ -203,9 +203,12 @@ round_args(mrb_state *mrb, mrb_int *ndigits)
 
   mrb_value str = mrb_symbol_p(half) ? mrb_sym_str(mrb, mrb_symbol(half)) : half;
   if (mrb_string_p(str)) {
-    if (MRB_STR_CASECMP_P(str, "up")) return MRB_ROUND_HALF_UP;
-    if (MRB_STR_CASECMP_P(str, "down")) return MRB_ROUND_HALF_DOWN;
-    if (MRB_STR_CASECMP_P(str, "even")) return MRB_ROUND_HALF_EVEN;
+    static const char names[][5] = {"up", "down", "even"}; /* as the enum */
+    for (int i = 0; i < 3; i++) {
+      if (mrb_strcasecmp_p(RSTRING_PTR(str), RSTRING_LEN(str), names[i], i == 0 ? 2 : 4)) {
+        return (enum mrb_round_half)i;
+      }
+    }
   }
   mrb_raisef(mrb, E_ARGUMENT_ERROR, "invalid rounding mode: %v", half);
 }
@@ -1523,64 +1526,37 @@ flo_ceil(mrb_state *mrb, mrb_value num)
  *
  */
 
-/* The product and the quotient as a double. The x87 FPU keeps more digits in a
-   register, which would tell a half that rounding makes from a real one. */
-static double
-flo_scale_up(double x, double s)
-{
-  volatile double d = x * s;
-  return d;
-}
-
-static double
-flo_scale_down(double x, double s)
-{
-  volatile double d = x / s;
-  return d;
-}
-
 /* x * s rounded to an integer, as round_half_up(), round_half_down() and
    round_half_even() of CRuby: the product is rounded itself, so compare the
    half with x again. Not if the product is an integer, unlike CRuby: a half
-   added to a large one can be lost, and the comparison would hold for nothing. */
-static double
+   added to a large one can be lost, and the comparison would hold for nothing.
+   The volatile ones are for the x87 FPU, which keeps more digits in a register,
+   and would tell a half that rounding makes from a real one. */
+static mrb_noinline double
 flo_round_half(double x, double s, enum mrb_round_half half)
 {
   double a = fabs(x);
-  double xs = flo_scale_up(a, s);
-  double f;
+  double u = half == MRB_ROUND_HALF_EVEN ? floor(a) : 0;
+  volatile double xs = a * s;
+  volatile double vs = (a - u) * s;   /* without the integer part, for :even */
+  double f = floor(vs);
+  double d = vs - f;
+  mrb_bool up;
 
-  if (half == MRB_ROUND_HALF_DOWN) {
-    f = round(xs);
-    if (f > xs && flo_scale_down(f - 0.5, s) >= a) f -= 1;
+  f += u * s;
+  volatile double mid = (f + 0.5) / s;
+  if (half == MRB_ROUND_HALF_UP) {
+    up = d >= 0.5 || (d > 0 && mid <= a);
   }
-  else if (half == MRB_ROUND_HALF_EVEN) {
-    double u, uf, vs = flo_scale_up(modf(a, &u), s);
-    double d;
-
-    u = flo_scale_up(u, s);
-    f = floor(vs);
-    uf = u + f;
-    d = vs - f;
-    if (d > 0.5) {
-      f += 1;
-    }
-    else if (d > 0) {
-      double mid = flo_scale_down(uf + 0.5, s);
-
-      if (d == 0.5 || (xs != floor(xs) && mid <= a)) {
-        /* take the even one only if x is on the half before scaling too */
-        if (mid < a) f += 1;
-        else if (mid == a) f += fmod(uf, 2.0);
-      }
-    }
-    f += u;
+  else if (half == MRB_ROUND_HALF_DOWN) {
+    up = d >= 0.5 && mid < a;
   }
   else {
-    f = round(xs);
-    if (f < xs && flo_scale_down(f + 0.5, s) <= a) f += 1;
+    /* take the even one only if x is on the half before scaling too */
+    up = d > 0.5 || ((d == 0.5 || (d > 0 && xs != floor(xs))) &&
+                     (mid < a || (mid == a && ((int64_t)f & 1))));
   }
-  return copysign(f, x);
+  return copysign(up ? f + 1 : f, x);
 }
 
 static mrb_value
@@ -2494,9 +2470,7 @@ int_round_by(mrb_state *mrb, mrb_value x, mrb_int nd, enum mrb_round_half mode)
       if (mrb_int_mul_overflow(half, 10, &half)) return mrb_fixnum_value(0);
     }
     /* 0 is the even one */
-    if (mode != MRB_ROUND_HALF_UP && (mrb_integer(x) == half || mrb_integer(x) == -half)) {
-      return mrb_fixnum_value(0);
-    }
+    if (mode != MRB_ROUND_HALF_UP) half++;
     if (mrb_integer(x) >= half) return int_power_of_ten(mrb, nd);
     if (mrb_integer(x) > -half) return mrb_fixnum_value(0);
     return mrb_num_sub(mrb, mrb_fixnum_value(0), int_power_of_ten(mrb, nd));
@@ -2506,8 +2480,8 @@ int_round_by(mrb_state *mrb, mrb_value x, mrb_int nd, enum mrb_round_half mode)
   if (mrb_bigint_p(x)) {
     mrb_value r = mrb_bint_mod(mrb, x, f);
     mrb_value n = mrb_bint_sub(mrb, x, r);
-    mrb_value h = mrb_bigint_p(f) ? mrb_bint_rshift(mrb, f, 1) : mrb_int_value(mrb, mrb_integer(f)>>1);
-    mrb_int cmp = mrb_bigint_p(r) ? mrb_bint_cmp(mrb, r, h) : (mrb_bigint_p(h) ? -mrb_bint_cmp(mrb, h, r) : (mrb_integer(r)-mrb_integer(h)));
+    mrb_value h = mrb_bint_rshift(mrb, mrb_as_bint(mrb, f), 1);
+    mrb_int cmp = mrb_bint_cmp(mrb, mrb_as_bint(mrb, r), h);
     if (cmp == 0) {
       /* n is below x, also for a negative x */
       if (mode == MRB_ROUND_HALF_EVEN) {
@@ -2529,30 +2503,15 @@ int_round_by(mrb_state *mrb, mrb_value x, mrb_int nd, enum mrb_round_half mode)
   mrb_int c = a % b;
   mrb_int half = b / 2;
   a -= c;
-  if ((c == half || c == -half) &&
-      (mode == MRB_ROUND_HALF_DOWN ||
-       (mode == MRB_ROUND_HALF_EVEN && a / b % 2 == 0))) {
-    return mrb_int_value(mrb, a);
-  }
-  if (c < 0) {
-    if (-c < half) return mrb_int_value(mrb, a);
-    if (mrb_int_sub_overflow(a, b, &c)) {
+  if (mode == MRB_ROUND_HALF_DOWN || (mode == MRB_ROUND_HALF_EVEN && a / b % 2 == 0)) half++;
+  if (-half < c && c < half) return mrb_int_value(mrb, a);
+  if (c < 0) b = -b;
+  if (mrb_int_add_overflow(a, b, &c)) {
 #ifdef MRB_USE_BIGINT
-      return mrb_bint_sub_ii(mrb, a, b);
+    return mrb_bint_add_ii(mrb, a, b);
 #else
-      mrb_int_overflow(mrb, "round");
+    mrb_int_overflow(mrb, "round");
 #endif
-    }
-  }
-  else {
-    if (c < half) return mrb_int_value(mrb, a);
-    if (mrb_int_add_overflow(a, b, &c)) {
-#ifdef MRB_USE_BIGINT
-      return mrb_bint_add_ii(mrb, a, b);
-#else
-      mrb_int_overflow(mrb, "round");
-#endif
-    }
   }
   return mrb_int_value(mrb, c);
 }
