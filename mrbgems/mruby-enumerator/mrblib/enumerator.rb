@@ -251,10 +251,11 @@ class Enumerator
     __inspect(@obj, @meth, @args)
   end
 
-  # internal method: #inspect of an enumerator for `obj.meth(*args)`
+  # internal method: #inspect of an enumerator for `obj.meth(*args)`. `meth`
+  # is nil for a Lazy of the elements of `obj`.
   def __inspect(obj, meth, args)
     args = args && args.size > 0 ? "(#{args.map {|a| a.inspect }.join(", ")})" : ""
-    "#<#{self.class}: #{obj.inspect}:#{meth}#{args}>"
+    "#<#{self.class}: #{obj.inspect}#{":#{meth}" if meth}#{args}>"
   end
 
   ##

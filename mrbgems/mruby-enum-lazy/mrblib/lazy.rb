@@ -60,7 +60,7 @@ class Enumerator
     #
     def initialize(obj, size=nil, &block)
       @from = obj
-      @call = [:each, []] if block
+      @from_meth = :each if block
       super(size){|yielder|
         if @chain
           @chain.call(->(val, packed) { yielder << val })
@@ -92,7 +92,8 @@ class Enumerator
       lz = Lazy.new(self, size)
       lz.instance_eval {
         @chain = chain
-        @call = [meth, args]
+        @from_meth = meth
+        @from_args = args
       }
       lz
     end
@@ -109,8 +110,8 @@ class Enumerator
     #
     def inspect
       return super unless Generator === @obj # made by #to_enum
-      return "#<#{self.class}: #{@from.inspect}>" unless @call
-      __inspect(@from, *@call)
+      # #each may have been given arguments
+      __inspect(@from, @from_meth, @from_args || @args)
     end
 
     #

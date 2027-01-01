@@ -285,6 +285,8 @@ assert("Enumerator::Lazy#inspect") do
   assert_equal '#<Enumerator::Lazy: #<Enumerator::Lazy: 1..3>:zip(["a"], [nil])>', lz.zip(["a"], [nil]).inspect
   assert_equal "#<Enumerator::Lazy: #<Enumerator::Lazy: 1..3>:each_slice(2)>", lz.each_slice(2).inspect
   assert_equal "#<Enumerator::Lazy: [1]:each>", Enumerator::Lazy.new([1]) {|y, v| y << v }.inspect
+  assert_equal "#<Enumerator::Lazy: [1](:a)>", [1].lazy.each(:a).inspect
+  assert_equal "#<Enumerator::Lazy: [1]:each(:a)>", Enumerator::Lazy.new([1]) {|y, v| y << v }.each(:a).inspect
 end
 
 assert("Enumerator::Lazy does not rescue StopIteration") do
