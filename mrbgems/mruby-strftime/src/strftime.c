@@ -47,7 +47,7 @@ struct directive {
 
 /* Find the first directive in the `e - p` bytes at `p`. An `E` or `O` that no
    directive of this file takes is given as the conversion. */
-static mrb_bool
+static mrb_noinline mrb_bool
 next_directive(const char *p, const char *e, struct directive *d)
 {
   if (p >= e || (p = (const char*)memchr(p, '%', e - p)) == NULL) return FALSE;
@@ -90,6 +90,24 @@ fraction_p(const struct directive *d)
   return d->conv == 'L' || d->conv == 'N';
 }
 
+/* Append `len` bytes of `buf`, padded to the width. Zeros go after the sign,
+   which is the first `sign` bytes. */
+static mrb_noinline void
+cat_padded(mrb_state *mrb, mrb_value str, char pad, mrb_int width, const char *buf, mrb_int len, int sign)
+{
+  if (pad == '0') {
+    mrb_str_cat(mrb, str, buf, sign);
+    buf += sign;
+  }
+  else {
+    sign = 0;
+  }
+  for (; width > len; width--) {
+    mrb_str_cat(mrb, str, &pad, 1);
+  }
+  mrb_str_cat(mrb, str, buf, len - sign);
+}
+
 /* Append the first digits of the fraction of the second, cut off and not
    rounded. The digits past the nanoseconds are zeros. */
 static void
@@ -100,17 +118,7 @@ cat_fraction(mrb_state *mrb, mrb_value str, long nsec, const struct directive *d
 
   snprintf(buf, sizeof(buf), "%09ld", nsec);
   mrb_str_cat(mrb, str, buf, width < 9 ? width : 9);
-  for (; width > 9; width--) {
-    mrb_str_cat_lit(mrb, str, "0");
-  }
-}
-
-static void
-cat_pad(mrb_state *mrb, mrb_value str, char pad, mrb_int n)
-{
-  while (n-- > 0) {
-    mrb_str_cat(mrb, str, &pad, 1);
-  }
+  cat_padded(mrb, str, '0', width - 9, "", 0, 0);
 }
 
 /* What the conversion alone gives. strftime(3) takes the struct tm for a
@@ -119,7 +127,7 @@ cat_pad(mrb_state *mrb, mrb_value str, char pad, mrb_int n)
 static mrb_int
 convert(char *buf, size_t size, char conv, const struct tm *tm, mrb_bool utc)
 {
-  char fmt[3] = "%";
+  char fmt[3] = {'%', conv, '\0'};
 
   if (utc && conv == 's') return snprintf(buf, size, "%lld", utc_epoch(tm));
   if (utc && conv == 'Z') return snprintf(buf, size, "UTC");
@@ -128,28 +136,22 @@ convert(char *buf, size_t size, char conv, const struct tm *tm, mrb_bool utc)
   case 'k': fmt[1] = 'H'; break;
   case 'l': fmt[1] = 'I'; break;
   case 'P': fmt[1] = 'p'; break;
-  default: fmt[1] = conv; break;
   }
   return (mrb_int)strftime(buf, size, fmt, tm);
 }
 
 /* Append a number, `len` bytes of `buf` with any padding, as `d` asks. */
 static void
-cat_number(mrb_state *mrb, mrb_value str, const char *buf, mrb_int len, const struct directive *d)
+cat_number(mrb_state *mrb, mrb_value str, char *buf, mrb_int len, const struct directive *d)
 {
-  mrb_bool neg = len > 0 && *buf == '-';
+  int neg = len > 0 && *buf == '-';
   char pad = d->pad ? d->pad : strchr("ekl", d->conv) ? ' ' : '0';
-  mrb_int width = strchr("YG", d->conv) ? 4 + neg : d->conv == 'j' ? 3 : strchr("suw", d->conv) ? 1 : 2;
+  mrb_int width = d->left ? 1 : d->width > 0 ? d->width :
+    strchr("YG", d->conv) ? 4 + neg : d->conv == 'j' ? 3 : strchr("suw", d->conv) ? 1 : 2;
 
-  if (d->left) width = 1;
-  else if (d->width > 0) width = d->width;
-  if (neg) { buf++; len--; }
-  while (len > 1 && (*buf == '0' || *buf == ' ')) { buf++; len--; }
-  width -= len + neg;
-  if (pad == ' ') cat_pad(mrb, str, pad, width);
-  if (neg) mrb_str_cat_lit(mrb, str, "-");
-  if (pad == '0') cat_pad(mrb, str, pad, width);
-  mrb_str_cat(mrb, str, buf, len);
+  while (len > neg + 1 && (buf[neg] == '0' || buf[neg] == ' ')) { buf++; len--; }
+  if (neg) *buf = '-';
+  cat_padded(mrb, str, pad, width, buf, len, neg);
 }
 
 /* Append the offset from UTC as %z, %:z, %::z or %:::z. The width is that of
@@ -158,30 +160,20 @@ static void
 cat_offset(mrb_state *mrb, mrb_value str, mrb_int off, mrb_bool utc, const struct directive *d)
 {
   mrb_bool neg = off < 0 || (utc && d->left); /* %-z is -0000 for UTC */
-  int parts = d->colons == 2 ? 3 : 2;         /* hours, minutes, seconds */
-  char buf[32];
-  int len, width;
+  const char *colon = d->colons > 0 ? ":" : "";
+  int cut = d->colons == 2 ? 0 : 1;           /* of minutes and seconds */
+  char buf[48];
 
   if (off < 0) off = -off;
   if (d->colons == 3) {         /* only those needed */
-    parts = off % 60 ? 3 : off % 3600 ? 2 : 1;
+    cut = off % 60 ? 0 : off % 3600 ? 1 : 2;
   }
-  int hour = (int)(off / 3600), min = (int)(off / 60 % 60), sec = (int)(off % 60);
-  const char *colon = d->colons > 0 ? ":" : "";
-
-  /* what follows the hours */
-  len = parts == 1 ? 0 :
-        parts == 2 ? snprintf(buf, sizeof(buf), "%s%02d", colon, min) :
-                     snprintf(buf, sizeof(buf), "%s%02d%s%02d", colon, min, colon, sec);
-  width = d->width - 1 - len;
-  if (width < 2) width = 2;
-  width -= hour < 10 ? 1 : 2;
-  if (d->pad == ' ') cat_pad(mrb, str, ' ', width);
-  mrb_str_cat(mrb, str, neg ? "-" : "+", 1);
-  if (d->pad != ' ') cat_pad(mrb, str, '0', width);
-  char hbuf[16];
-  mrb_str_cat(mrb, str, hbuf, snprintf(hbuf, sizeof(hbuf), "%d", hour));
-  mrb_str_cat(mrb, str, buf, len);
+  int len = snprintf(buf, sizeof(buf), "%c%d%s%02d%s%02d", neg ? '-' : '+', (int)(off / 3600),
+                     colon, (int)(off / 60 % 60), colon, (int)(off % 60));
+  int part = d->colons > 0 ? 3 : 2;
+  int width = 3 + (2 - cut) * part;
+  if (width < d->width) width = d->width;
+  cat_padded(mrb, str, d->pad ? d->pad : '0', width, buf, len - cut * part, 1);
 }
 
 /* Append a directive with its flags and width. FALSE if it is none that is
@@ -189,56 +181,42 @@ cat_offset(mrb_state *mrb, mrb_value str, mrb_int off, mrb_bool utc, const struc
 static mrb_bool
 cat_directive(mrb_state *mrb, mrb_value str, mrb_int off, const struct tm *tm, mrb_bool utc, const struct directive *d)
 {
-  int ai = mrb_gc_arena_save(mrb);
-  char *buf;
-  mrb_bool upper = d->upper, lower = FALSE, left = d->left;
-  mrb_int len;
+  char conv = d->conv;
 
-  if (!d->valid || d->conv == '\0') return FALSE;
-  if (d->conv == 'z') {
+  if (!d->valid || conv == '\0') return FALSE;
+  if (conv == 'z') {
     cat_offset(mrb, str, off, utc, d);
-    return TRUE;
   }
-  if (strchr("deHIjklmMsSuUVwWyYCgG", d->conv)) {
+  else if (strchr("deHIjklmMsSuUVwWyYCgG", conv)) {
     char num[32];
-    len = convert(num, sizeof(num), d->conv, tm, utc);
-    cat_number(mrb, str, num, len, d);
-    return TRUE;
+    cat_number(mrb, str, num, convert(num, sizeof(num), conv, tm, utc), d);
   }
-  switch (d->conv) {
-  case 'a': case 'A': case 'b': case 'B': case 'h':
-    if (d->chcase) upper = TRUE;
-    break;
-  case 'p': case 'Z':
-    if (d->chcase) lower = TRUE;
-    break;
-  case 'P':
-    if (!d->chcase && !upper) lower = TRUE;
-    break;
-  case 'c': case 'D': case 'F': case 'r': case 'R': case 'T': case 'x': case 'X':
-    left = FALSE;               /* a width after `-` is one here */
-    break;
-  case 'n': case 't': case '%':
-    break;
-  default:
+  else if (strchr("aAbBhpPZcDFrRTxXnt%", conv)) {
+    int ai = mrb_gc_arena_save(mrb);
+    mrb_bool lower = conv == 'P' ? !d->chcase && !d->upper : d->chcase && strchr("pZ", conv);
+    mrb_bool upper = d->upper || (d->chcase && strchr("aAbBh", conv));
+    /* a width after `-` is one for these */
+    mrb_int width = d->left && !strchr("cDFrRTxX", conv) ? 0 : d->width;
+    /* a name of a time zone can be long */
+    char *buf = (char*)mrb_temp_alloc(mrb, MAX_BUFFER_SIZE);
+    mrb_int len = convert(buf, MAX_BUFFER_SIZE, conv, tm, utc);
+
+    buf[len] = '\0';             /* it may have been too long to be written */
+    for (char *c = buf; *c; c++) {
+      if (lower) *c = TOLOWER(*c);
+      else if (upper) *c = TOUPPER(*c);
+    }
+    cat_padded(mrb, str, d->pad ? d->pad : ' ', width, buf, len, 0);
+    mrb_gc_arena_restore(mrb, ai);
+  }
+  else {
     return FALSE;
   }
-  /* a name of a time zone can be long */
-  buf = (char*)mrb_temp_alloc(mrb, MAX_BUFFER_SIZE);
-  len = convert(buf, MAX_BUFFER_SIZE, d->conv, tm, utc);
-  if (upper || lower) {
-    for (mrb_int i = 0; i < len; i++) {
-      buf[i] = lower ? TOLOWER(buf[i]) : TOUPPER(buf[i]);
-    }
-  }
-  if (!left) cat_pad(mrb, str, d->pad ? d->pad : ' ', d->width - len);
-  mrb_str_cat(mrb, str, buf, len);
-  mrb_gc_arena_restore(mrb, ai);
   return TRUE;
 }
 
 /* Append what strftime(3) makes of the `remaining` bytes at `fmt_ptr`. */
-static void
+static mrb_noinline void
 cat_strftime(mrb_state *mrb, mrb_value result, const char *fmt_ptr, mrb_int remaining, const struct tm *tm)
 {
   /* Process format string in segments, handling NUL bytes */
@@ -294,6 +272,14 @@ cat_strftime(mrb_state *mrb, mrb_value result, const char *fmt_ptr, mrb_int rema
   }
 }
 
+/* What a method of the time answers, or 0 if that is no mrb_int */
+static mrb_int
+time_int(mrb_state *mrb, mrb_value self, mrb_sym name)
+{
+  mrb_value v = mrb_funcall_argv(mrb, self, name, 0, NULL);
+  return mrb_integer_p(v) ? mrb_integer(v) : 0;
+}
+
 /*
  * call-seq:
  *   time.strftime(format) -> string
@@ -345,14 +331,10 @@ mrb_time_strftime(mrb_state *mrb, mrb_value self)
     p = d.end;
   }
   /* these methods may change the format, so its pointers are taken again */
-  if (need_nsec) {
-    mrb_value v = mrb_funcall_argv(mrb, self, MRB_SYM(nsec), 0, NULL);
-    if (mrb_integer_p(v)) nsec = (long)mrb_integer(v);
-  }
+  if (need_nsec) nsec = (long)time_int(mrb, self, MRB_SYM(nsec));
   if (need_off) {
     mrb_time_get_tm(mrb, self); /* the time zone may have changed */
-    mrb_value v = mrb_funcall_argv(mrb, self, MRB_SYM(utc_offset), 0, NULL);
-    if (mrb_integer_p(v)) off = mrb_integer(v);
+    off = time_int(mrb, self, MRB_SYM(utc_offset));
   }
 
   struct tm *tm = mrb_time_get_tm(mrb, self);
@@ -370,15 +352,15 @@ mrb_time_strftime(mrb_state *mrb, mrb_value self)
     if (d.width >= MAX_BUFFER_SIZE) {
       mrb_raise(mrb, E_ARGUMENT_ERROR, "strftime width too big");
     }
-    if (fraction_p(&d) && d.valid) {
+    mrb_bool fraction = fraction_p(&d) && d.valid;
+    if (fraction ||
+        (d.plain ? d.conv != '\0' && (strchr("Pklz", d.conv) || (utc && strchr("sZ", d.conv)))
+                 : !d.plus && d.conv != 'E' && d.conv != 'O')) {
       cat_strftime(mrb, result, start, d.beg - start, tm);
-      cat_fraction(mrb, result, nsec, &d);
-      start = d.end;
-    }
-    else if (d.plain ? d.conv != '\0' && (strchr("Pklz", d.conv) || (utc && strchr("sZ", d.conv)))
-                     : !d.plus && d.conv != 'E' && d.conv != 'O') {
-      cat_strftime(mrb, result, start, d.beg - start, tm);
-      if (!cat_directive(mrb, result, off, tm, utc, &d)) {
+      if (fraction) {
+        cat_fraction(mrb, result, nsec, &d);
+      }
+      else if (!cat_directive(mrb, result, off, tm, utc, &d)) {
         mrb_str_cat(mrb, result, d.beg, d.end - d.beg); /* as it is */
       }
       start = d.end;
