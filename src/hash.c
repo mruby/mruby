@@ -1370,9 +1370,11 @@ h_repair(mrb_state *mrb, struct RHash *h)
   ib_set_bit(h, bit);
 
   uint32_t *codes = (uint32_t*)mrb_malloc(mrb, sizeof(uint32_t) * n);
+  int ai = mrb_gc_arena_save(mrb);
   h_rehashing_on(h);
   for (uint32_t i = 0; i < n; i++) {
     codes[i] = repair_hash_code(mrb, h, ea[i].key);
+    mrb_gc_arena_restore(mrb, ai);      /* drop what a `hash` raised */
   }
   h_rehashing_off(h);
   for (uint32_t i = 0; i < n; i++) {
