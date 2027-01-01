@@ -219,9 +219,11 @@ data_argnum_error(mrb_state *mrb, mrb_value members, mrb_int argc)
   }
 
   mrb_value names = mrb_str_new(mrb, NULL, 0);
+  int ai = mrb_gc_arena_save(mrb);
   for (mrb_int i = argc; i < n; i++) {
     if (i > argc) mrb_str_cat_lit(mrb, names, ", ");
     mrb_str_cat_str(mrb, names, mrb_inspect(mrb, RARRAY_PTR(members)[i]));
+    mrb_gc_arena_restore(mrb, ai);
   }
   mrb_raisef(mrb, E_ARGUMENT_ERROR, "missing keyword%s: %v", n - argc > 1 ? "s" : "", names);
 }
