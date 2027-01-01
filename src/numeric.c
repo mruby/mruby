@@ -2239,7 +2239,7 @@ static mrb_value
 int_lshift(mrb_state *mrb, mrb_value x)
 {
   mrb_int width, val;
-  mrb_value w = mrb_get_arg1(mrb);
+  mrb_value w = mrb_ensure_integer_type(mrb, mrb_get_arg1(mrb));
   int over = int_count_overflow(mrb, w);
 
   if (over != 0 && int_zero_p(mrb, x)) return mrb_fixnum_value(0);
@@ -2283,7 +2283,7 @@ static mrb_value
 int_rshift(mrb_state *mrb, mrb_value x)
 {
   mrb_int width, val;
-  mrb_value w = mrb_get_arg1(mrb);
+  mrb_value w = mrb_ensure_integer_type(mrb, mrb_get_arg1(mrb));
   int over = int_count_overflow(mrb, w);
 
   if (over != 0 && int_zero_p(mrb, x)) return mrb_fixnum_value(0);
@@ -2628,17 +2628,13 @@ int_to_f(mrb_state *mrb, mrb_value num)
  * @param x The float mrb_value to convert.
  * @return An mrb_value integer if the conversion is successful.
  * @raise E_TYPE_ERROR if the input is not a float.
- * @raise E_RANGE_ERROR if the float is Infinity or NaN.
+ * @raise E_FLOATDOMAIN_ERROR if the float is Infinity or NaN.
  */
 MRB_API mrb_value
 mrb_float_to_integer(mrb_state *mrb, mrb_value x)
 {
   if (!mrb_float_p(x)) {
     mrb_raise(mrb, E_TYPE_ERROR, "non float value");
-  }
-  mrb_float f = mrb_float(x);
-  if (isinf(f) || isnan(f)) {
-    mrb_raisef(mrb, E_RANGE_ERROR, "float %f out of range", f);
   }
   return flo_to_i(mrb, x);
 }

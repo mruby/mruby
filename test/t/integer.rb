@@ -419,6 +419,18 @@ assert('Integer#>>', '15.2.8.3.13') do
   assert_equal 0, 23 >> 128
 end
 
+assert('Integer#<< and Integer#>> with a count that is not finite') do
+  skip unless Object.const_defined?(:Float)
+  [0, 1, -1].each do |n|
+    assert_raise_with_message(FloatDomainError, "NaN") { n << Float::NAN }
+    assert_raise_with_message(FloatDomainError, "NaN") { n >> Float::NAN }
+    assert_raise_with_message(FloatDomainError, "Infinity") { n << Float::INFINITY }
+    assert_raise_with_message(FloatDomainError, "-Infinity") { n >> -Float::INFINITY }
+  end
+  assert_equal 4, 1 << 2.9
+  assert_equal 4, 8 >> 1.5
+end
+
 assert('Integer#ceil', '15.2.8.3.14') do
   assert_equal 10, 10.ceil
   assert_equal 10, 10.ceil(2)

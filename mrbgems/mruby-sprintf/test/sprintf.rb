@@ -189,6 +189,14 @@ assert("String#% %d") do
   assert_equal("10000",  "%4d" % 10000)
 end
 
+assert("String#% %d of a Float that is not finite") do
+  skip unless Object.const_defined?(:Float)
+  %w[%d %i %u %x %o %b].each do |f|
+    assert_raise_with_message(FloatDomainError, "NaN") { f % Float::NAN }
+    assert_raise_with_message(FloatDomainError, "-Infinity") { f % -Float::INFINITY }
+  end
+end
+
 assert("String#% %f, %e and %g of a string") do
   skip unless Object.const_defined?(:Float)
   assert_equal "1.50", "%.2f" % "1.5"

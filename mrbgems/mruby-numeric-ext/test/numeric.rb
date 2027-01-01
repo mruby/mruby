@@ -371,6 +371,14 @@ assert('Integer#bit_length') do
   end
 end
 
+assert('Integer#[] with a Float that is not finite') do
+  skip unless Object.const_defined?(:Float)
+  assert_raise(FloatDomainError) { 1[Float::NAN] }
+  assert_raise(FloatDomainError) { 1[Float::INFINITY] }
+  assert_raise(FloatDomainError) { 1[Float::INFINITY, 1] }
+  assert_raise(FloatDomainError) { 1[1, -Float::INFINITY] }
+end
+
 assert('Integer#[]') do
   n = 0b1010
   assert_equal [0, 1, 0, 1, 0], [n[0], n[1], n[2], n[3], n[4]]

@@ -2476,3 +2476,11 @@ assert('Bigint#dup and #clone') do
   assert_same n, n.clone(freeze: true)
   assert_raise(ArgumentError) { n.clone(freeze: false) }
 end
+
+assert('Integer#<< and Integer#>> with a Float count above mrb_int') do
+  skip unless Object.const_defined?(:Float)
+  assert_equal 0, 1 >> 1e30
+  assert_equal(-1, -1 >> 1e30)
+  assert_equal 0, 1 << -1e30
+  assert_equal 0, 0 << 1e30
+end

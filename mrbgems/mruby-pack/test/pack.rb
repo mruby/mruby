@@ -306,6 +306,14 @@ assert('issue #1') do
   assert_equal "\000\001\000\002", [1, 2].pack("nn")
 end
 
+assert 'pack an integer directive with a Float that is not finite' do
+  skip unless Object.const_defined?(:Float)
+  %w[C s L q n V U w].each do |d|
+    assert_raise_with_message(FloatDomainError, "NaN", d) { [Float::NAN].pack(d) }
+    assert_raise_with_message(FloatDomainError, "Infinity", d) { [Float::INFINITY].pack(d) }
+  end
+end
+
 assert 'pack float' do
   skip unless Object.const_defined?(:Float)
   assert_pack 'e', "\x00\x00@@", [3.0]

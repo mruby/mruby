@@ -548,6 +548,14 @@ assert('Kernel.<conversion> module functions') do
   assert_raise(NoMethodError) { obj.fail "boom" }
 end
 
+assert('Kernel#Integer with a Float that is not finite') do
+  skip unless Object.const_defined?(:Float)
+  assert_raise_with_message(FloatDomainError, "NaN") { Integer(Float::NAN) }
+  assert_raise_with_message(FloatDomainError, "Infinity") { Integer(Float::INFINITY) }
+  assert_raise_with_message(FloatDomainError, "-Infinity") { Integer(-Float::INFINITY) }
+  assert_nil Integer(Float::NAN, exception: false)
+end
+
 assert('Kernel#Integer with exception: false') do
   assert_equal 12, Integer("12", exception: false)
   assert_nil Integer("x", exception: false)
