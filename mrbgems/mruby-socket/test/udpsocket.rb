@@ -29,6 +29,21 @@ assert('UDPSocket.new(AF_INET6)') do
   true
 end
 
+assert('UDPSocket#puts sends a line and its newline together') do
+  skip "IO#puts takes no Winsock handle" if SocketTest.win?
+  s = UDPSocket.new
+  c = UDPSocket.new
+  begin
+    s.bind("127.0.0.1", 0)
+    c.connect("127.0.0.1", s.addr[1])
+    c.puts "a", "b\n", nil, ["c" * 300]
+    assert_equal ["a\n", "b\n", "\n", "c" * 300 + "\n"], Array.new(4) { s.recvfrom(400)[0] }
+  ensure
+    c.close
+    s.close
+  end
+end
+
 #assert('UDPSocket#connect') do
 #assert('UDPSocket#send') do
 #assert('UDPSocket#recv') do

@@ -1790,22 +1790,47 @@ io_write(mrb_state *mrb, mrb_value io)
   return mrb_int_value(mrb, len);
 }
 
-/* Helper function to write a string followed by newline if needed */
+/* A longer string than this is not copied to write the newline with it */
+#define IO_PUTS_COPY_MAX 65535
+
+/* Helper function to write a string followed by newline if needed. The two go
+   out in one write: what another process writes to the same file could get in
+   between otherwise, and a datagram socket would send them one by one. */
 static void
 io_puts_str(mrb_state *mrb, mrb_value io, mrb_value str)
 {
+  int ai = mrb_gc_arena_save(mrb);
   str = mrb_obj_as_string(mrb, str);
   const char *ptr = RSTRING_PTR(str);
   mrb_int len = RSTRING_LEN(str);
+  mrb_bool newline = len == 0 || ptr[len-1] != '\n';
+  mrb_value line = mrb_nil_value();
+  char buf[256];
+
+  if (newline && len <= IO_PUTS_COPY_MAX) {
+    if (len < (mrb_int)sizeof(buf)) {
+      memcpy(buf, ptr, (size_t)len);
+      buf[len] = '\n';
+      ptr = buf;
+    }
+    else {
+      line = mrb_str_new_capa(mrb, len + 1);
+      mrb_str_cat(mrb, line, ptr, len);
+      mrb_str_cat_lit(mrb, line, "\n");
+      ptr = RSTRING_PTR(line);
+    }
+    len++;
+    newline = FALSE;
+  }
+
   int fd = io_write_fd(mrb, io);
-
-  /* Write the original string */
   fd_write_buf(mrb, fd, ptr, len);
-
-  /* Add newline if string doesn't end with one */
-  if (len == 0 || ptr[len-1] != '\n') {
+  if (newline) {
     FD_WRITE_LIT(mrb, fd, "\n");
   }
+  /* long lines would use a lot of memory until the GC runs */
+  if (mrb_string_p(line)) mrb_str_resize(mrb, line, 0);
+  mrb_gc_arena_restore(mrb, ai);
 }
 
 /* Maximum nesting depth for puts with arrays; guards against cyclic and
