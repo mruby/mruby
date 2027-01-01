@@ -1168,3 +1168,50 @@ assert 'String#to_r' do
   assert_raise(ZeroDivisionError) { "1/0".to_r }
   assert_raise(ArgumentError) { "1e99999999999".to_r }
 end
+
+assert 'Rational#rationalize' do
+  r = Rational(311, 100)
+  assert_equal r, r.rationalize
+  assert_equal r, r.rationalize(0)
+  assert_equal Rational(28, 9), r.rationalize(Rational(1, 100))
+  assert_equal Rational(28, 9), r.rationalize(Rational(-1, 100))
+  assert_equal Rational(-28, 9), (-r).rationalize(Rational(1, 100))
+  assert_equal Rational(3), r.rationalize(1)
+  assert_raise(NoMethodError) { r.rationalize(nil) }
+end
+
+assert 'Integer#numerator, #denominator and #rationalize' do
+  assert_equal [-3, 1], [-3.numerator, -3.denominator]
+  assert_equal Rational(-3), -3.rationalize
+  assert_kind_of Rational, 3.rationalize(Rational(1, 100))
+end
+
+assert 'NilClass#rationalize' do
+  assert_equal Rational(0), nil.rationalize
+  assert_equal Rational(0), nil.rationalize(Rational(1, 100))
+end
+
+assert 'Float#numerator and #denominator' do
+  skip unless Object.const_defined?(:Float)
+  assert_equal [-3, 4], [-0.75.numerator, -0.75.denominator]
+  assert_equal [0, 1], [0.0.numerator, 0.0.denominator]
+  assert_equal [Float::INFINITY, 1], [Float::INFINITY.numerator, Float::INFINITY.denominator]
+  assert_true Float::NAN.numerator.nan?
+  assert_equal 1, Float::NAN.denominator
+end
+
+assert 'Float#rationalize' do
+  skip unless Object.const_defined?(:Float)
+  assert_equal Rational(0), 0.0.rationalize
+  assert_equal Rational(3), 3.0.rationalize
+  assert_equal Rational(1, 2), 0.5.rationalize
+  assert_equal Rational(3, 10), 0.3.rationalize
+  assert_equal Rational(-157, 50), -3.14.rationalize
+  assert_equal Rational(1, 3), (1.0 / 3).rationalize
+  assert_equal Rational(22, 7), 3.14.rationalize(Rational(1, 100))
+  assert_equal Rational(-22, 7), -3.14.rationalize(-0.01)
+  assert_equal 0.75.to_r, 0.75.rationalize(0)
+  assert_raise(FloatDomainError) { Float::NAN.rationalize }
+  assert_raise(FloatDomainError) { Float::INFINITY.rationalize }
+  assert_raise(NoMethodError) { 0.3.rationalize(nil) }
+end

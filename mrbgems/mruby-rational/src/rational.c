@@ -518,6 +518,16 @@ float_to_r(mrb_state *mrb, mrb_value self)
 {
   return rational_new_f(mrb, mrb_float(self));
 }
+
+/* internal method: the number of binary places of half a unit in the last
+   place of a float, as float_to_r() reads it */
+static mrb_value
+float_half_ulp(mrb_state *mrb, mrb_value self)
+{
+  int exp;
+  frexp(mrb_float(self), &exp);
+  return mrb_int_value(mrb, RAT_MANT_DIG + 1 - exp);
+}
 #endif
 
 /*
@@ -1657,6 +1667,7 @@ void mrb_mruby_rational_gem_init(mrb_state *mrb)
   mrb_define_module_function_id(mrb, mrb->kernel_module, MRB_SYM(Rational), rational_m, MRB_ARGS_REQ(1)|MRB_ARGS_OPT(1));
 #ifndef MRB_NO_FLOAT
   mrb_define_method_id(mrb, mrb->float_class, MRB_SYM(to_r), float_to_r, MRB_ARGS_NONE());
+  mrb_define_method_id(mrb, mrb->float_class, MRB_SYM(__half_ulp), float_half_ulp, MRB_ARGS_NONE());
 #endif
 }
 
