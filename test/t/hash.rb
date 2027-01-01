@@ -1059,16 +1059,19 @@ end
 
 assert('Hash#rehash that raises leaves every key findable') do
   # A hash table is reindexed in place, so the entries a raising rehash had not
-  # reached were left out of the index, and a key Ruby added from #eql? landed
-  # on an entry already moved (#7862, #7864).
+  # reached were left out of the index (#7862, #7864). A key Ruby adds from
+  # #eql? meanwhile is refused.
   key = Class.new do
     attr_accessor :mode
     def initialize(h) @h, @mode = h, nil end
     def eql?(o)
       if @mode == :raise
         @mode = nil
-        @h[:added] = 0
-        raise "eql"
+        begin
+          @h[:added] = 0
+        rescue RuntimeError
+          raise "eql"
+        end
       end
       equal?(o)
     end
@@ -1086,13 +1089,13 @@ assert('Hash#rehash that raises leaves every key findable') do
   k1, k2 = key.new(h), key.new(h)
   h[k1] = 1; h[k2] = 2
   k1.mode = :raise
-  assert_raise(RuntimeError) { h.rehash }
-  assert_equal 303, h.size
+  assert_raise_with_message(RuntimeError, "eql") { h.rehash }
+  assert_equal 302, h.size
   assert_equal h.size, h.keys.size
   h.keys.each { |x| assert_true(h.key?(x)) }
   assert_equal [0, 1, 2], [h[0], h[k1], h[k2]]
   300.times { |i| h[i] = i }
-  assert_equal 303, h.size
+  assert_equal 302, h.size
 
   # a key whose hash raises again while the index is rebuilt is no longer
   # found, but the table holding it stays sound
@@ -1101,7 +1104,7 @@ assert('Hash#rehash that raises leaves every key findable') do
   assert_equal h.size, h.keys.size
   h.keys.each { |x| assert_true(h.key?(x)) unless x.equal?(k1) }
   300.times { |i| h[i] = i }
-  assert_equal 303, h.size
+  assert_equal 302, h.size
 
   # nor when its hash adds keys every time it is asked: the rebuild stops
   # asking then, and only the keys hashed without Ruby are found
@@ -1398,9 +1401,8 @@ assert('Hash scans that read the entry back after a callback') do
   assert_raise(RuntimeError) { h.rehash }
   h.keys.each { |x| assert_true(h.key?(x)) }
 
-  # The indexed (HT) shape. Only an entry already moved is in the new index,
-  # so that is the one a callback can take away, and it is the entry the
-  # duplicate is about to be written into.
+  # The indexed (HT) shape, which refuses any change until the new index is
+  # complete.
   h = {}
   20.times { |i| h[i] = i }
   first = swapper.new(h, nil)
@@ -1409,9 +1411,53 @@ assert('Hash scans that read the entry back after a callback') do
   h[k] = "dup"
   k.armed = true
   assert_raise(RuntimeError) { h.rehash }
-  # What a rehash stopped part way through leaves is what it left before: the
-  # entries it had not reached yet are out of the index it is rebuilding.
-  assert_true(h.key?(:added))
+  assert_false(h.key?(:added))
+  assert_equal(22, h.size)
+  h.keys.each { |x| assert_true(h.key?(x)) }
+end
+
+assert('Hash#rehash and #shift with a key that changes the hash') do
+  key = Class.new do
+    attr_reader :n
+    def initialize(n, change) @n, @change = n, change end
+    def call(on)
+      return if @change[0] != on
+      @change[0] = nil
+      @change[1].call
+    end
+    def hash; call(:hash); @n % 3 end
+    def eql?(other) call(:eql); n == other.n end
+  end
+  change = []
+  make = ->do
+    h = {}
+    18.times { |i| h[key.new(i, change)] = i }
+    h
+  end
+
+  changes = [
+    ->(h) { h.rehash },
+    ->(h) { h.shift; h[:added] = 1 },
+    ->(h) { h.delete(h.keys[9]); h[:added] = 1 },
+    ->(h) { h.clear },
+    ->(h) { h.dup },            # without the rest of the index
+  ]
+  changes.each do |f|
+    %i[hash eql].each do |on|
+      h = make.call
+      change.replace([on, ->{ f.call(h) }])
+      assert_raise(RuntimeError) { h.rehash }
+      assert_equal((0...18).to_a, h.values)
+      assert_equal((0...18).to_a, h.keys.map { |k| h[k] })
+    end
+  end
+
+  h = make.call
+  change.replace([:hash, ->{ h.shift; h[:added] = 1 }])
+  assert_raise(RuntimeError) { h.shift }
+  assert_equal((1...18).to_a + [1], h.values)
+  h.shift until h.empty?
+  assert_equal 0, h.size
 end
 
 assert('Hash scans that carry a pair into a set the hash no longer holds') do
