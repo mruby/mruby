@@ -703,6 +703,7 @@ assert("Enumerable#chunk_while") do
 
   a = [7, 5, 9, 2, 0, 7, 9, 4, 2, 0]
   assert_equal [[7, 5, 9], [2, 0], [7, 9], [4, 2, 0]], a.chunk_while {|i, j| i % 2 == j % 2 }.to_a
+  assert_raise(ArgumentError) { a.chunk_while }
 end
 
 assert("Enumerable#slice_when") do
