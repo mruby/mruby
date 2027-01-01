@@ -86,7 +86,7 @@ class Enumerator
     # chained enumerables define size. Otherwise it returns nil.
     #
     #   Enumerator::Chain.new(1..3, [4, 5]).size  #=> 5
-    #   Enumerator::Chain.new(1..3, loop).size    #=> nil
+    #   Enumerator::Chain.new(1..3, loop).size    #=> Float::INFINITY
     #
     def size
       @enums.reduce(0) do |a, e|
