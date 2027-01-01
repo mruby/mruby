@@ -116,6 +116,7 @@ typedef struct scope {
   uint32_t pc;
   uint32_t lastpc;
   uint32_t lastlabel;
+  uint32_t knownpc;             /* where an instruction starts; see mrc_prev_pc() */
   uint16_t ainfo:15;
   mrc_bool mscope:1;
   uint32_t aspec;               /* the operand of this scope's `OP_ENTER` */
@@ -749,15 +750,26 @@ static uint8_t mrc_insn_size3[] = {
 #undef BSS
 #undef OPCODE
 
+#define pc_addr(s) &((s)->iseq[(s)->pc])
+#define addr_pc(s, addr) (uint32_t)((addr) - s->iseq)
+#define rewind_pc(s) s->pc = s->lastpc
+
+/* The instruction before the one at pc. It has to be found from the front, so
+   the search goes on from a place an earlier one came by, or a long program
+   would take quadratic time. That place is some instructions back: what is
+   behind it may be taken back and written anew, what is before it is not. */
 static const mrc_code*
 mrc_prev_pc(mrc_codegen_scope *s, const mrc_code *pc)
 {
   const mrc_code *prev_pc = NULL;
-  const mrc_code *i = s->iseq;
+  const mrc_code *i;
 
+  if (s->iseq + s->knownpc >= pc) s->knownpc = 0;
+  i = s->iseq + s->knownpc;
   while (i<pc) {
     uint8_t insn = i[0];
     prev_pc = i;
+    if (pc - i > 32) s->knownpc = addr_pc(s, i);
     switch (insn) {
     case OP_EXT1:
       i += mrc_insn_size1[i[1]] + 1;
@@ -775,10 +787,6 @@ mrc_prev_pc(mrc_codegen_scope *s, const mrc_code *pc)
   }
   return prev_pc;
 }
-
-#define pc_addr(s) &((s)->iseq[(s)->pc])
-#define addr_pc(s, addr) (uint32_t)((addr) - s->iseq)
-#define rewind_pc(s) s->pc = s->lastpc
 
 static struct mrc_insn_data
 mrc_last_insn(mrc_codegen_scope *s)

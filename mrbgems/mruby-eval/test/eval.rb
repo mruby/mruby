@@ -1074,3 +1074,25 @@ assert('eval in the body of a for loop') do
   end
   assert_equal [1, 2], eval_in_for_without_a_local
 end
+
+assert('Kernel#eval with a long program whose instructions are merged') do
+  # the code generator looks for the instruction before the last one in each
+  # of these, and takes some back
+  src = "a = 1; b = 2; c = [3]; d = 0\n"
+  300.times do |i|
+    src << "a += 1\n" << "b = a + 2\n" << "a &&= b\n" << "a = b = a - 2\n"
+    src << "d += c[0]\n" << "d = a if a == #{i}\n" << "a = a; b = a\n"
+  end
+  src << "[a, b, c, d]"
+  a = 1; b = 2; d = 0
+  300.times do |i|
+    a += 1
+    b = a + 2
+    a = b
+    a = b = a - 2
+    d += 3
+    d = a if a == i
+    b = a
+  end
+  assert_equal [a, b, [3], d], eval(src)
+end
