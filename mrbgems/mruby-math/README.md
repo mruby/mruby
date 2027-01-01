@@ -47,6 +47,8 @@ This gem is a standard component of mruby and provides functionalities similar t
 - `Math.hypot(x, y)`: Returns sqrt(x**2 + y**2), the hypotenuse of a right-angled triangle with sides x and y.
 - `Math.erf(x)`: Calculates the error function of x.
 - `Math.erfc(x)`: Calculates the complementary error function of x.
+- `Math.gamma(x)`: Calculates the gamma function of x.
+- `Math.lgamma(x)`: Returns a two-element array containing the logarithm of the absolute value of the gamma function of x, and its sign (-1 or 1).
 
 ## Usage Examples
 
