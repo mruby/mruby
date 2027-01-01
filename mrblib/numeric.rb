@@ -40,6 +40,12 @@ class Numeric
     if num.nil? || num.infinite?
       return Object.const_defined?(:Float) ? Float::INFINITY : nil
     end
+    if Integer === self && Integer === step
+      # exact, where the distance to a Float may be rounded
+      last = step > 0 ? num.floor : num.ceil
+      excl = false if last != num
+      num = last
+    end
     if (self < 0) == (num < 0)
       count, rest = (num - self).divmod(step)
     else

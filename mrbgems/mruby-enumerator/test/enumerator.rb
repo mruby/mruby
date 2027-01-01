@@ -843,6 +843,14 @@ assert("Enumerator#size of the enumerators of #step with a Float") do
   assert_equal 11, 1.0.step(2.0, 0.1).size
   assert_equal 3, 1.step(2, 0.5).size
   assert_equal 2, 1.step(2.5).size
+  assert_equal 3, 10.step(2.5, -3).size
+  assert_equal 2, -1.step(0.75).size
+  # as a Float the distance is as big as the end
+  [25, 60].each do |n|
+    last = 2.0 ** n
+    size = last.to_i rescue next # with MRB_INT32
+    assert_equal size, 1.step(last).size
+  end
   assert_equal inf, 1.step.size
   assert_equal inf, 1.0.step(by: -2).size
   assert_equal inf, 1.step(inf, 2).size
