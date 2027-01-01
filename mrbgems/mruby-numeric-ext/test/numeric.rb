@@ -334,6 +334,9 @@ end
 assert('Integer.sqrt of what is not an Integer') do
   assert_raise(TypeError) { Integer.sqrt(nil) }
   assert_raise(TypeError) { Integer.sqrt("4") }
+end
+
+assert('Integer.sqrt of a Float') do
   skip unless Object.const_defined?(:Float)
   assert_equal 2, Integer.sqrt(4.9)
   assert_equal 0, Integer.sqrt(-0.5)

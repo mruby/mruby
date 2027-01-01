@@ -2024,7 +2024,8 @@ assert('Bigint Toom-3 mul/sqr, Barrett powm, remainder, and bitwise dedup') do
   assert_raise(RangeError) { base_big.pow(-1, m_even_2048) }
   assert_raise(RangeError) { base_big.pow(-(1 << 80), m_even_2048) }
   assert_raise(RangeError) { (m_even_2048 * 3).pow(-1, m_even_2048) }
-  assert_raise(ZeroDivisionError) { base_big.pow(-1, 0) }
+  assert_raise(RangeError) { base_big.pow(-1, 0) }
+  assert_raise(ZeroDivisionError) { base_big.pow(1, 0) }
 
   # Single-limb power-of-2 and non-power-of-2 remainder & mod (positive and negative)
   big = (1 << 400) + 0x123456789abcdef
