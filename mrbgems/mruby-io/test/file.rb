@@ -415,18 +415,11 @@ end
 
 assert("File.readlink fails with non-symlink") do
   begin
-    e2 = nil
-    assert_raise(Errno::EINVAL) {
-      begin
-        File.readlink($mrbtest_io_rfname)
-      rescue NotImplementedError => e
-        e2 = e
-      end
-    }
-    raise e2 if e2
+    File.readlink($mrbtest_io_symlinkname)
   rescue NotImplementedError => e
     skip e.message
   end
+  assert_raise(Errno::EINVAL) { File.readlink($mrbtest_io_rfname) }
 end
 
 if MRubyIOTestUtil.win?

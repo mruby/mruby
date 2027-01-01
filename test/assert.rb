@@ -126,10 +126,17 @@ def assert(str = 'assert', iso = '')
     $mrbtest_child_noassert[-2] += 1
     t_print('s')
   rescue MRubyTestSkip => e
-    $asserts.push(assertion_string('Skip: ', str, iso, e))
-    $skip_test += 1
-    $mrbtest_child_noassert[-2] += 1
-    t_print('?')
+    if $mrbtest_assert.size > $mrbtest_child_noassert[-1]
+      # an assertion before the skip has failed
+      $asserts.push(assertion_string('Fail: ', str, iso, e))
+      $ko_test += 1
+      t_print('F')
+    else
+      $asserts.push(assertion_string('Skip: ', str, iso, e))
+      $skip_test += 1
+      $mrbtest_child_noassert[-2] += 1
+      t_print('?')
+    end
   rescue Exception => e
     $asserts.push(assertion_string("#{e.class}: ", str, iso, e, e.backtrace))
     $kill_test += 1
