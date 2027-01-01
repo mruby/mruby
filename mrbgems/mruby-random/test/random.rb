@@ -313,6 +313,19 @@ assert("Random#rand with a range wider than a Float holds") do
   assert_true ary.any? { |f| f > 0 }
 end
 
+assert("Random#rand with a Float range does not answer its excluded end") do
+  skip unless Object.const_defined?(:Float)
+  # no Float lies between 1.0 and e, so half of the draws round up to e
+  d = 1.0
+  d /= 2 while 1.0 + d / 2 != 1.0
+  e = 1.0 + d
+  r = Random.new(1)
+  assert_true Array.new(50) { r.rand(1.0...e) }.all? { |f| f == 1.0 }
+  ary = Array.new(50) { r.rand(1.0..e) }
+  assert_true ary.include?(1.0)
+  assert_true ary.include?(e)
+end
+
 assert("Random#rand with a range from a big Integer to a Float") do
   skip unless Object.const_defined?(:Float)
   shift = 70

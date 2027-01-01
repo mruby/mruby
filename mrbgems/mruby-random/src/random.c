@@ -285,12 +285,19 @@ rand_range_float(mrb_state *mrb, rand_state *t,
   if (span < 0.0 || (span == 0.0 && excl))
     return mrb_nil_value();
 
-  if (!isfinite(span)) {
-    /* the width of the range is beyond a Float, though both ends are not */
-    mrb_float f = (mrb_float)rand_real(t);
-    return mrb_float_value(mrb, begin * (1 - f) + end * f);
-  }
-  return mrb_float_value(mrb, rand_real(t) * span + begin);
+  volatile mrb_float f;  /* compared as stored, without the excess precision of x87 */
+  do {
+    double x = rand_real(t);
+    if (isfinite(span)) {
+      f = (mrb_float)(x * span + begin);
+    }
+    else {
+      /* the width of the range is beyond a Float, though both ends are not */
+      f = (mrb_float)(begin * (1 - x) + end * x);
+    }
+    /* the sum can round up to end, which an exclusive range does not have */
+  } while (excl && f >= end);
+  return mrb_float_value(mrb, f);
 }
 #endif
 
