@@ -248,7 +248,7 @@ class Set
   #
   def delete_if
     return to_enum(:delete_if) unless block_given?
-    select { yield _1 }.each { delete(_1) }
+    each {|o| delete(o) if yield(o) }
     self
   end
 
@@ -266,7 +266,7 @@ class Set
   #
   def keep_if
     return to_enum(:keep_if) unless block_given?
-    reject { yield _1 }.each { delete(_1) }
+    each {|o| delete(o) unless yield(o) }
     self
   end
 

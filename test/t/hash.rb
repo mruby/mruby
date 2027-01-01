@@ -939,6 +939,15 @@ end
     assert_predicate(h, :empty?)
     assert_raise(FrozenError){{}.freeze.__send__(meth){}}
   end
+
+  assert("Hash##{meth} left before the end") do
+    reject = meth == :reject!
+    h = {a: 1, b: 2, c: 3, d: 4}
+    assert_equal(:left, h.__send__(meth) {|k, v| break :left if v == 3; (v == 1) == reject })
+    assert_equal({b: 2, c: 3, d: 4}, h)
+    assert_raise(RuntimeError) { h.__send__(meth) {|k, v| raise "x" if v == 4; reject } }
+    assert_equal({d: 4}, h)
+  end
 end
 
 %i[inspect to_s].each do |meth|
