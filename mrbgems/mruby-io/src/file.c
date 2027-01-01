@@ -931,9 +931,9 @@ mrb_file_s_chmod(mrb_state *mrb, mrb_value klass)
   mrb_int mode;
   mrb_int argc;
   const mrb_value *filenames;
-  int ai = mrb_gc_arena_save(mrb);
 
   mrb_get_args(mrb, "i*", &mode, &filenames, &argc);
+  int ai = mrb_gc_arena_save(mrb);  /* after the copy of the names */
   for (int i = 0; i < argc; i++) {
     file_chmod_path(mrb, filenames[i], mode);
     mrb_gc_arena_restore(mrb, ai);
@@ -1003,11 +1003,11 @@ mrb_file_s_chown(mrb_state *mrb, mrb_value klass)
   mrb_value owner, group;
   mrb_int argc;
   const mrb_value *filenames;
-  int ai = mrb_gc_arena_save(mrb);
 
   mrb_get_args(mrb, "oo*", &owner, &group, &filenames, &argc);
   uint32_t uid = owner_id(mrb, owner);
   uint32_t gid = owner_id(mrb, group);
+  int ai = mrb_gc_arena_save(mrb);  /* after the copy of the names */
   for (mrb_int i = 0; i < argc; i++) {
     const char *utf8_path = RSTRING_CSTR(mrb, mrb_io_path(mrb, filenames[i]));
     char *path = mrb_locale_from_utf8(utf8_path, -1);
