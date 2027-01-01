@@ -260,6 +260,106 @@ class Range
 
   alias % step
 
+  ##
+  # call-seq:
+  #    rng.bsearch {|x| block }  -> obj or nil
+  #    rng.bsearch               -> an_enumerator
+  #
+  # Finds a value in a range of numbers by binary search. The block returns
+  # true or false to find the least value it is true for, and it must be true
+  # for every value above that one too. Or it returns a number to find any
+  # value it returns 0 for: a positive number for the values below, and a
+  # negative one for those above. Returns nil if there is no such value.
+  #
+  # An Integer range gives Integers. If either end is a Float, the values are
+  # all the Floats there are in between.
+  #
+  #   (0..100).bsearch {|x| x * x >= 50 }        #=> 8
+  #   (0..).bsearch {|x| x * x >= 5000 }         #=> 71
+  #   (0..100).bsearch {|x| 42 <=> x }           #=> 42
+  #   (0.0..10.0).bsearch {|x| x * x >= 2 }      #=> 1.4142135623730951
+  #
+  def bsearch
+    lo = self.begin
+    hi = self.end
+    if Integer === lo ? hi.nil? || Integer === hi : lo.nil? && Integer === hi
+      float = false
+    elsif Object.const_defined?(:Float) && (Float === lo || Float === hi)
+      float = true
+    else
+      raise TypeError, "can't do binary search for #{lo.class}"
+    end
+    return to_enum(:bsearch) { nil } unless block_given?
+
+    if float
+      lo = lo.nil? ? -Float::INFINITY : lo.to_f
+      hi = hi.nil? ? Float::INFINITY : hi.to_f
+    end
+    if exclude_end? && !hi.nil?
+      return nil if lo == hi
+      hi = float ? __float_next(hi, false) : hi - 1
+    end
+
+    # look for the open end, in steps that double
+    found = nil
+    step = 1
+    while lo.nil? || hi.nil?
+      up = hi.nil?
+      mid = up ? lo + step : hi - step
+      res = yield mid
+      side = __bsearch_side(res)
+      return mid if side == 0
+      found = mid if res == true
+      if side < 0
+        hi = mid - 1
+        break if up
+      else
+        lo = mid + 1
+        break unless up
+      end
+      step *= 2
+    end
+
+    while lo <= hi
+      if float
+        mid = __float_mid(lo, hi)
+      elsif (lo < 0) == (hi < 0)
+        mid = lo + (hi - lo) / 2
+      else
+        mid = (lo + hi) / 2
+      end
+      res = yield mid
+      side = __bsearch_side(res)
+      return mid if side == 0
+      if side < 0
+        found = mid if res == true
+        break if mid == lo
+        hi = float ? __float_next(mid, false) : mid - 1
+      else
+        break if mid == hi
+        lo = float ? __float_next(mid, true) : mid + 1
+      end
+    end
+    found
+  end
+
+  # Where to go on from a value that the block gave `res` for: negative for
+  # below it, positive for above, and 0 if this is the one
+  private def __bsearch_side(res)
+    case res
+    when true
+      -1
+    when false, nil
+      1
+    when Numeric
+      cmp = res <=> 0
+      raise ArgumentError, "comparison of #{res.class} with 0 failed" if cmp.nil?
+      cmp
+    else
+      raise TypeError, "wrong argument type #{res.class} (must be numeric, true, false or nil)"
+    end
+  end
+
   private def __add_step(v, e, n, up)
     excl = exclude_end?
     while true
