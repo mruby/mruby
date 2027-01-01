@@ -99,6 +99,13 @@ assert('Math.cbrt') do
   cub.each_with_index do |v,i|
     assert_float(num[i], Math.cbrt(v))
   end
+
+  assert_equal(3.0, Math.cbrt(27))
+  assert_equal(-3.0, Math.cbrt(-27))
+  assert_equal(Float::INFINITY, Math.cbrt(Float::INFINITY))
+  assert_equal(-Float::INFINITY, Math.cbrt(-Float::INFINITY))
+  assert_predicate(Math.cbrt(Float::NAN), :nan?)
+  assert_equal(-Float::INFINITY, 1.0 / Math.cbrt(-0.0))
 end
 
 assert('Math.hypot') do
