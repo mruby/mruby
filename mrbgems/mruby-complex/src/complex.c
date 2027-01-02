@@ -768,6 +768,11 @@ comp_div_zero_p(mrb_state *mrb, mrb_value rhs)
   if (mrb_type(rhs) == MRB_TT_COMPLEX) {
     return comp_float_real(mrb, rhs) == 0.0 && comp_float_imaginary(mrb, rhs) == 0.0;
   }
+#ifdef MRB_USE_RATIONAL
+  if (mrb_type(rhs) == MRB_TT_RATIONAL) {
+    return mrb_rational_eq(mrb, rhs, mrb_fixnum_value(0));
+  }
+#endif
   return mrb_integer_p(rhs) && mrb_integer(rhs) == 0;
 #endif
 }
@@ -1037,12 +1042,15 @@ complex_pow(mrb_state *mrb, mrb_value self)
     /* -MRB_INT_MIN has no mrb_int negation; that one exponent answers its
        magnitude-zero-or-infinity question in the polar arm below */
     if (n != MRB_INT_MIN) {
-      if (comp_float_real(mrb, self) == 0.0 && comp_float_imaginary(mrb, self) == 0.0 &&
+#ifndef MRB_COMPLEX_FLOAT_ONLY
+      mrb_value real = part_real(mrb, self);
+      if (part_zero_p(mrb, real) && part_zero_p(mrb, part_imaginary(mrb, self)) &&
           !comp_div_zero_p(mrb, self)) {
         /* a zero with a Float in it; the division would make this NaN */
-        if (!mrb_float_p(part_real(mrb, self))) mrb_int_zerodiv(mrb);
+        if (!mrb_float_p(real)) mrb_int_zerodiv(mrb);
         return complex_new(mrb, INFINITY, 0.0);
       }
+#endif
       return mrb_complex_div(mrb, complex_one(mrb), complex_pow_int(mrb, self, -n));
     }
   }
