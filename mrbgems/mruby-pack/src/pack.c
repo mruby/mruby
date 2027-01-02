@@ -49,6 +49,7 @@ pack_int_bits(mrb_state *mrb, mrb_value o)
 struct tmpl {
   mrb_value str;
   int idx;
+  mrb_value blk;
 };
 
 enum pack_dir {
@@ -1624,7 +1625,8 @@ check_x(mrb_state *mrb, mrb_int a, mrb_int count, char c)
   }
 }
 
-/* Take the template and the one keyword argument, undef if it is not given. */
+/* Take the template, the block and the one keyword argument, undef if it is
+   not given. */
 static mrb_noinline mrb_value
 prepare_tmpl(mrb_state *mrb, struct tmpl *tmpl, mrb_sym name)
 {
@@ -1632,11 +1634,11 @@ prepare_tmpl(mrb_state *mrb, struct tmpl *tmpl, mrb_sym name)
 
   tmpl->idx = 0;
   if (!mrb->c->ci->kw) {   /* most calls, which are spared the lookup */
-    mrb_get_args(mrb, "S", &tmpl->str);
+    mrb_get_args(mrb, "S&", &tmpl->str, &tmpl->blk);
   }
   else {
     const mrb_kwargs kw = { 1, 0, &name, &opt, NULL };
-    mrb_get_args(mrb, "S:", &tmpl->str, &kw);
+    mrb_get_args(mrb, "S:&", &tmpl->str, &kw, &tmpl->blk);
   }
   return opt;
 }
@@ -2055,6 +2057,17 @@ mrb_pack_pack(mrb_state *mrb, mrb_value ary)
   return result;
 }
 
+/* Pass the values read so far to the block, and forget them. */
+static void
+yield_unpacked(mrb_state *mrb, mrb_value blk, mrb_value ary, int ai)
+{
+  for (mrb_int i = 0; i < RARRAY_LEN(ary); i++) {
+    mrb_yield(mrb, blk, RARRAY_PTR(ary)[i]);
+    mrb_gc_arena_restore(mrb, ai);
+  }
+  mrb_ary_clear(mrb, ary);
+}
+
 static mrb_value
 pack_unpack(mrb_state *mrb, mrb_value str, mrb_bool single)
 {
@@ -2072,10 +2085,18 @@ pack_unpack(mrb_state *mrb, mrb_value str, mrb_bool single)
   if (srcidx < 0 || srcidx > srclen) {
     mrb_raise(mrb, E_ARGUMENT_ERROR, "offset outside of string");
   }
+  mrb_bool block = !single && !mrb_nil_p(tmpl.blk);
+  if (block) {
+    /* the block may change either string, so read from copies */
+    str = mrb_str_dup(mrb, str);
+    tmpl.str = mrb_str_dup(mrb, tmpl.str);
+  }
   const unsigned char *base = (const unsigned char*)RSTRING_PTR(str);
 
   mrb_value result = mrb_ary_new(mrb);
+  int ai = mrb_gc_arena_save(mrb);
   while (has_tmpl(&tmpl)) {
+    if (block) yield_unpacked(mrb, tmpl.blk, result, ai);
     enum pack_dir dir = read_tmpl(mrb, &tmpl, &type, &size, &count, &flags);
 
     if (dir == PACK_DIR_NONE) break;
@@ -2139,6 +2160,13 @@ pack_unpack(mrb_state *mrb, mrb_value str, mrb_bool single)
 
     /* UTF8 format - reads its whole count in one call */
     case PACK_DIR_UTF8:
+      if (block) {   /* or a character at a time */
+        for (; n != 0 && srcidx < srclen; n--) {
+          srcidx += unpack_utf8(mrb, base + srcidx, srclen - srcidx, result, 1);
+          yield_unpacked(mrb, tmpl.blk, result, ai);
+        }
+        continue;
+      }
       srcidx += unpack_utf8(mrb, sptr, srclen - srcidx, result, n);
       if (single) goto elements_end;
       continue;
@@ -2192,6 +2220,7 @@ pack_unpack(mrb_state *mrb, mrb_value str, mrb_bool single)
       default:
         mrb_raise(mrb, E_RUNTIME_ERROR, "mruby-pack's bug");
       }
+      if (block) yield_unpacked(mrb, tmpl.blk, result, ai);
     }
   elements_end:
     if (single) {
@@ -2201,8 +2230,8 @@ pack_unpack(mrb_state *mrb, mrb_value str, mrb_bool single)
     }
     /* A fixed size directive short of bytes answers nil for each element
        its count still asks for, as CRuby does, whether a piece of one is
-       left or nothing is. */
-    if (size > 0) {
+       left or nothing is. A block is not given them. */
+    if (size > 0 && !block) {
       while (count-- > n) {
         mrb_ary_push(mrb, result, mrb_nil_value());
       }
@@ -2215,17 +2244,23 @@ pack_unpack(mrb_state *mrb, mrb_value str, mrb_bool single)
     }
     return mrb_nil_value();
   }
+  if (block) {
+    yield_unpacked(mrb, tmpl.blk, result, ai);
+    return mrb_nil_value();
+  }
   return result;
 }
 
 /*
  * call-seq:
  *   string.unpack(template, offset: 0) -> array
+ *   string.unpack(template, offset: 0) {|value| ... } -> nil
  *
  * Unpacks the contents of string according to the template string,
  * returning an array of values. Template uses the same format as
  * Array#pack. See Array#pack for template string format. The first
  * directive reads at the byte `offset`, counted from the end if negative.
+ * With a block, each value is passed to it as it is read.
  *
  *   "\x01\x02\x03".unpack("CCC")     #=> [1, 2, 3]
  *   "\x01\x00\x02\x00".unpack("S*")  #=> [1, 2] (little endian)
@@ -2260,7 +2295,7 @@ void
 mrb_mruby_pack_gem_init(mrb_state *mrb)
 {
   mrb_define_method_id(mrb, mrb->array_class, MRB_SYM(pack), mrb_pack_pack, MRB_ARGS_REQ(1)|MRB_ARGS_KEY(1, 0));
-  mrb_define_method_id(mrb, mrb->string_class, MRB_SYM(unpack), mrb_pack_unpack, MRB_ARGS_REQ(1)|MRB_ARGS_KEY(1, 0));
+  mrb_define_method_id(mrb, mrb->string_class, MRB_SYM(unpack), mrb_pack_unpack, MRB_ARGS_REQ(1)|MRB_ARGS_KEY(1, 0)|MRB_ARGS_BLOCK());
   mrb_define_method_id(mrb, mrb->string_class, MRB_SYM(unpack1), mrb_pack_unpack1, MRB_ARGS_REQ(1)|MRB_ARGS_KEY(1, 0));
 }
 
