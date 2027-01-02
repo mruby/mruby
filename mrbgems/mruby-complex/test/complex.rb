@@ -410,6 +410,17 @@ assert 'Complex#** of zero with a Complex' do
   assert_equal Complex(0, 0), Complex(0, 0) ** Complex(1, 2)
   assert_equal Complex(0, 0), 0 ** Complex(1, 2)
   assert_equal Complex(0, 0), 0.0 ** Complex(0.5, 1)
+  assert_true (Complex(0, 0) ** Complex(1, Float::NAN)).real.nan?
+  assert_true (Complex(0, 0) ** Complex(1, Float::INFINITY)).real.nan?
+end
+
+assert 'Complex#** on the real axis past the range of Float' do
+  inf = Float::INFINITY
+  big = 2.0
+  big *= big while big * big < inf
+  assert_equal [inf, 0.0], (Complex(big, 0.0) ** 2).rectangular
+  assert_equal [-inf, 0.0], (Complex(-big, 0.0) ** 3).rectangular
+  assert_equal [inf, 0.0], (big ** Complex(2, 0)).rectangular if complex_exact
 end
 
 assert 'Integer#+, #- and #* of a Bigint and a Complex' do

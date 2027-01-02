@@ -53,7 +53,10 @@ if Object.const_defined?(:Complex) && Complex(1, 0).real.class == Integer
   end
 
   assert 'Rational#** with a Complex' do
-    assert_equal Complex(Rational(9, 4), 0), Rational(3, 2) ** Complex(2, 0)
+    c = Rational(3, 2) ** Complex(2, 0)
+    assert_kind_of Complex, c
+    assert_equal Rational(9, 4), c.real
+    assert_equal Rational, c.real.class
     c = Rational(1, 2) ** Complex(1, 1)
     d = Complex(0.5, 0) ** Complex(1, 1)
     assert_float d.real, c.real
