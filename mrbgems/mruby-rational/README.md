@@ -25,6 +25,14 @@ r3 = Rational("1.5")  # Represents 3/2
 r4 = Rational("2/3")  # Represents 2/3
 ```
 
+What cannot be converted raises an error, or gives `nil` with
+`exception: false`:
+
+```ruby
+Rational("x")                    # ArgumentError
+Rational("x", exception: false)  # nil
+```
+
 `String#to_r` reads the number at the start of a String, and answers 0 where
 there is none.
 
