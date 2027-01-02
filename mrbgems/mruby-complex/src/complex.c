@@ -1236,6 +1236,9 @@ comp_exact_zero_p(mrb_state *mrb, mrb_value v)
 #endif
 }
 
+/* Whether comp_arg() has something to do */
+#define comp_arg_p(v) (mrb_string_p(v) || mrb_type(v) == MRB_TT_COMPLEX)
+
 /* An argument of Complex(): a String is read, and a Complex whose imaginary
    part is an exact 0 is its real part */
 static mrb_value
@@ -1258,9 +1261,12 @@ static mrb_value
 comp_convert_body(mrb_state *mrb, void *ab)
 {
   const mrb_value zero = mrb_fixnum_value(0);
-  mrb_value a = comp_arg(mrb, ((mrb_value*)ab)[0]), ai = zero;
-  mrb_value b = comp_arg(mrb, ((mrb_value*)ab)[1]), bi = zero;
+  mrb_value a = ((mrb_value*)ab)[0], ai = zero;
+  mrb_value b = ((mrb_value*)ab)[1], bi = zero;
 
+  if (!comp_arg_p(a) && !comp_arg_p(b)) return comp_new_parts(mrb, a, b);
+  a = comp_arg(mrb, a);
+  b = comp_arg(mrb, b);
   if (mrb_type(a) == MRB_TT_COMPLEX) {
     if (comp_exact_zero_p(mrb, b)) return a;
     ai = part_imaginary(mrb, a);
