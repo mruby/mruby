@@ -1,6 +1,8 @@
 #include <mruby.h>
 #include <mruby/class.h>
+#include <mruby/error.h>
 #include <mruby/numeric.h>
+#include <mruby/string.h>
 #include <mruby/internal.h>
 #include <float.h>
 
@@ -287,14 +289,13 @@ complex_imaginary(mrb_state *mrb, mrb_value self)
  * call-seq:
  *   Complex.rectangular(real, imag = 0) -> complex
  *   Complex.rect(real, imag = 0)        -> complex
- *   Complex(real, imag = 0)             -> complex
  *
  * Returns a complex number with the given real and imaginary parts.
  * The imaginary part defaults to 0 if not specified.
  *
  *   Complex.rectangular(1, 2)  #=> (1+2i)
  *   Complex.rect(3)            #=> (3+0i)
- *   Complex(1, -1)             #=> (1-1i)
+ *   Complex.rect(1, -1)        #=> (1-1i)
  */
 static mrb_value
 complex_s_rect(mrb_state *mrb, mrb_value self)
@@ -1053,6 +1054,287 @@ complex_pow(mrb_state *mrb, mrb_value self)
   }
 }
 
+/* A Complex of any two parts */
+static mrb_value
+comp_new_parts(mrb_state *mrb, mrb_value real, mrb_value imaginary)
+{
+#ifdef MRB_COMPLEX_FLOAT_ONLY
+  return complex_new(mrb, mrb_as_float(mrb, real), mrb_as_float(mrb, imaginary));
+#else
+  return mrb_complex_new_value(mrb, part_coerce(mrb, real), part_coerce(mrb, imaginary));
+#endif
+}
+
+#define comp_sign_p(p, e) ((p) < (e) && (*(p) == '+' || *(p) == '-'))
+#define comp_unit_p(p, e) ((p) < (e) && ((*(p) | 0x20) == 'i' || (*(p) | 0x20) == 'j'))
+
+/* Reads digits, with single underscores between them, from p; answers the end
+   of them, which is p where there is none */
+static const char*
+comp_scan_digits(const char *p, const char *e)
+{
+  while (p < e && ISDIGIT(*p)) {
+    p++;
+    if (p + 1 < e && *p == '_' && ISDIGIT(p[1])) p++;
+  }
+  return p;
+}
+
+/* Reads `[+-]digits[.digits][e[+-]digits][/digits]` from *pp into *num, as an
+   Integer, a Float or a Rational (a Float without mruby-rational), and moves
+   *pp to the end of it.  FALSE where
+   something is missing; *num is then the number before that, or 0. */
+static mrb_bool
+comp_scan_num(mrb_state *mrb, const char **pp, const char *e, mrb_value *num)
+{
+  const char *s = *pp, *p = s, *q, *slash = NULL;
+  mrb_bool ok = TRUE, flt = FALSE;
+
+  if (comp_sign_p(p, e)) p++;
+  q = comp_scan_digits(p, e);
+  if (p == q && !(p < e && *p == '.')) {
+    *num = mrb_fixnum_value(0);
+    return FALSE;
+  }
+  p = q;
+  if (p < e && *p == '.') {
+    q = comp_scan_digits(p + 1, e);
+    if (q == p + 1) ok = FALSE;
+    else {
+      flt = TRUE;
+      p = q;
+    }
+  }
+  if (ok && p < e && (*p | 0x20) == 'e') {
+    const char *x = comp_sign_p(p + 1, e) ? p + 2 : p + 1;
+    q = comp_scan_digits(x, e);
+    if (q == x) ok = FALSE;
+    else {
+      flt = TRUE;
+      p = q;
+    }
+  }
+  if (ok && p < e && *p == '/') {
+    q = comp_scan_digits(p + 1, e);
+    if (q == p + 1) ok = FALSE;
+    else {
+      slash = p;
+      p = q;
+    }
+  }
+  *pp = p;
+
+  mrb_value str = mrb_str_new(mrb, s, p - s);
+  if (slash && mrb_respond_to(mrb, str, MRB_SYM(to_r))) {
+    *num = mrb_funcall_argv(mrb, str, MRB_SYM(to_r), 0, NULL);
+  }
+  else if (slash) {
+    /* no mruby-rational; the conversion of `str` stops at the slash */
+    mrb_value den = mrb_str_new(mrb, slash + 1, p - slash - 1);
+    *num = mrb_float_value(mrb, mrb_div_float((mrb_float)mrb_str_to_dbl(mrb, str, FALSE),
+                                              (mrb_float)mrb_str_to_dbl(mrb, den, FALSE)));
+  }
+  else if (flt) {
+    *num = mrb_float_value(mrb, (mrb_float)mrb_str_to_dbl(mrb, str, FALSE));
+  }
+  else {
+    *num = mrb_str_to_integer(mrb, str, 10, FALSE);
+  }
+  return ok;
+}
+
+/* `real`, `imaginary i`, `real[+-]imaginary i` or `abs@arg`, with white space
+   around it.  Where strict, anything else is an ArgumentError; otherwise what
+   follows the number is ignored, and a string without one is 0. */
+static mrb_value
+comp_from_str(mrb_state *mrb, mrb_value str, mrb_bool strict)
+{
+  /* String#to_r can be redefined, and must not change what is read here */
+  mrb_value src = mrb_str_dup(mrb, str);
+  const char *p = RSTRING_PTR(src), *e = p + RSTRING_LEN(src);
+  const mrb_value zero = mrb_fixnum_value(0);
+  mrb_value real = zero, imaginary = zero, arg = mrb_nil_value();
+  mrb_bool ok = TRUE;
+
+  while (p < e && ISSPACE(*p)) p++;
+  const char *q = comp_sign_p(p, e) ? p + 1 : p;
+  if (comp_unit_p(q, e)) {
+    imaginary = mrb_fixnum_value(*p == '-' ? -1 : 1);
+    p = q + 1;
+  }
+  else if (!comp_scan_num(mrb, &p, e, &real)) {
+    ok = FALSE;
+  }
+  else if (comp_unit_p(p, e)) {
+    imaginary = real;
+    real = zero;
+    p++;
+  }
+  else if (p < e && *p == '@') {
+    q = p + 1;
+    ok = comp_scan_num(mrb, &q, e, &arg);
+    /* no digit at all */
+    if (!ISDIGIT(q[-1])) arg = mrb_nil_value();
+    p = q;
+  }
+  else if (comp_sign_p(p, e)) {
+    mrb_value n;
+    q = p + 1;
+    if (comp_unit_p(q, e)) {
+      n = mrb_fixnum_value(*p == '-' ? -1 : 1);
+    }
+    else {
+      q = p;
+      ok = comp_scan_num(mrb, &q, e, &n) && comp_unit_p(q, e);
+    }
+    if (ok) {
+      imaginary = n;
+      p = q + 1;
+    }
+  }
+
+  if (strict) {
+    while (p < e && ISSPACE(*p)) p++;
+    if (!ok || p < e) {
+      mrb_raisef(mrb, E_ARGUMENT_ERROR, "invalid value for convert(): %!v", str);
+    }
+  }
+  if (!mrb_nil_p(arg)) {
+    mrb_value argv[2] = { real, arg };
+    return mrb_funcall_argv(mrb, mrb_obj_value(mrb_class_get_id(mrb, MRB_SYM(Complex))),
+                            MRB_SYM(polar), 2, argv);
+  }
+  return comp_new_parts(mrb, real, imaginary);
+}
+
+/*
+ * call-seq:
+ *   str.to_c -> complex
+ *
+ * Returns the number at the start of the string as a complex; what follows it
+ * is ignored, and without a number the result is 0.
+ *
+ *   "1+2i".to_c      #=> (1+2i)
+ *   "-2.5i".to_c     #=> (0-2.5i)
+ *   " 3 m".to_c      #=> (3+0i)
+ *   "2@0".to_c       #=> (2+0.0i)
+ *   "abc".to_c       #=> (0+0i)
+ */
+static mrb_value
+str_to_c(mrb_state *mrb, mrb_value self)
+{
+  return comp_from_str(mrb, self, FALSE);
+}
+
+static mrb_bool
+comp_exact_zero_p(mrb_state *mrb, mrb_value v)
+{
+#ifdef MRB_COMPLEX_FLOAT_ONLY
+  return mrb_integer_p(v) && mrb_integer(v) == 0;
+#else
+  return part_exact_type_p(v) && part_zero_p(mrb, v);
+#endif
+}
+
+/* Whether comp_arg() has something to do */
+#define comp_arg_p(v) (mrb_string_p(v) || mrb_type(v) == MRB_TT_COMPLEX)
+
+/* An argument of Complex(): a String is read, and a Complex whose imaginary
+   part is an exact 0 is its real part */
+static mrb_value
+comp_arg(mrb_state *mrb, mrb_value v)
+{
+  if (mrb_string_p(v)) v = comp_from_str(mrb, v, TRUE);
+  if (mrb_type(v) == MRB_TT_COMPLEX && comp_exact_zero_p(mrb, part_imaginary(mrb, v))) {
+    return part_real(mrb, v);
+  }
+  return v;
+}
+
+static mrb_bool
+comp_zero_p(mrb_state *mrb, mrb_value v)
+{
+  return mrb_float_p(v) ? mrb_float(v) == 0.0 : comp_exact_zero_p(mrb, v);
+}
+
+static mrb_value
+comp_convert_body(mrb_state *mrb, void *ab)
+{
+  const mrb_value zero = mrb_fixnum_value(0);
+  mrb_value a = ((mrb_value*)ab)[0], ai = zero;
+  mrb_value b = ((mrb_value*)ab)[1], bi = zero;
+
+  if (!comp_arg_p(a) && !comp_arg_p(b)) return comp_new_parts(mrb, a, b);
+  a = comp_arg(mrb, a);
+  b = comp_arg(mrb, b);
+  if (mrb_type(a) == MRB_TT_COMPLEX) {
+    if (comp_exact_zero_p(mrb, b)) return a;
+    ai = part_imaginary(mrb, a);
+    a = part_real(mrb, a);
+  }
+  if (mrb_type(b) == MRB_TT_COMPLEX) {
+    bi = part_imaginary(mrb, b);
+    b = part_real(mrb, b);
+  }
+  if (comp_zero_p(mrb, ai) && comp_zero_p(mrb, bi)) {
+    return comp_new_parts(mrb, a, b);
+  }
+  /* (a + ai*i) + (b + bi*i)*i, where no part is multiplied, as an infinite one
+     would become NaN */
+  mrb_value c = comp_new_parts(mrb, a, b);
+  return comp_new_parts(mrb, mrb_num_sub(mrb, part_real(mrb, c), bi),
+                        mrb_num_add(mrb, part_imaginary(mrb, c), ai));
+}
+
+/*
+ * call-seq:
+ *   Complex(real, imaginary = 0, exception: true) -> complex or nil
+ *
+ * Returns real + imaginary * i.  Each is a number, which may be a Complex
+ * itself, or a String of one.
+ *
+ *   Complex(1, 2)        #=> (1+2i)
+ *   Complex("1+2i")      #=> (1+2i)
+ *   Complex("1/2", 3)    #=> ((1/2)+3i)
+ *   Complex("1+2i", 1)   #=> (1+3i)
+ *   Complex("x")         #=> ArgumentError
+ *
+ * With `exception: false`, the result is nil where an argument cannot be
+ * converted.
+ *
+ *   Complex("x", exception: false)   #=> nil
+ */
+static mrb_value
+complex_m(mrb_state *mrb, mrb_value self)
+{
+  mrb_value ab[2];
+  ab[1] = mrb_fixnum_value(0);
+
+  if (!mrb->c->ci->kw) {
+    mrb_get_args(mrb, "o|o", &ab[0], &ab[1]);
+    return comp_convert_body(mrb, ab);
+  }
+
+  const mrb_sym kw_names[1] = { MRB_SYM(exception) };
+  mrb_value kw_values[1];
+  const mrb_kwargs kwargs = { 1, 0, kw_names, kw_values, NULL };
+  mrb_bool error;
+
+  mrb_get_args(mrb, "o|o:", &ab[0], &ab[1], &kwargs);
+  if (mrb_undef_p(kw_values[0]) || mrb_test(kw_values[0])) {
+    return comp_convert_body(mrb, ab);
+  }
+
+  mrb_value ret = mrb_protect_error(mrb, comp_convert_body, ab, &error);
+  if (!error) return ret;
+  /* a zero denominator raises even so, as in CRuby, and a `return` or a
+     `throw` from a to_f written in Ruby goes on */
+  if (mrb_break_p(ret) || mrb_obj_is_kind_of(mrb, ret, E_ZERODIV_ERROR)) {
+    mrb_exc_raise(mrb, ret);
+  }
+  return mrb_nil_value();
+}
+
 /* ---------------------------*/
 static const mrb_mt_entry complex_rom_entries[] = {
   MRB_MT_ENTRY(complex_real,      MRB_SYM(real),   MRB_ARGS_NONE()),
@@ -1087,7 +1369,8 @@ void mrb_mruby_complex_gem_init(mrb_state *mrb)
 
   MRB_MT_INIT_ROM(mrb, comp, complex_rom_entries);
   mrb_define_method_id(mrb, mrb->nil_class, MRB_SYM(to_c), nil_to_c, MRB_ARGS_NONE());
-  mrb_define_module_function_id(mrb, mrb->kernel_module, MRB_SYM(Complex), complex_s_rect, MRB_ARGS_REQ(1)|MRB_ARGS_OPT(1));
+  mrb_define_module_function_id(mrb, mrb->kernel_module, MRB_SYM(Complex), complex_m, MRB_ARGS_REQ(1)|MRB_ARGS_OPT(1)|MRB_ARGS_KEY(1, 0));
+  mrb_define_method_id(mrb, mrb->string_class, MRB_SYM(to_c), str_to_c, MRB_ARGS_NONE());
 }
 
 void
