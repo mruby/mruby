@@ -188,14 +188,37 @@ assert 'Data with overridden initialize (keyword style)' do
 
   # too many positional arguments
   assert_raise_with_message(ArgumentError, "wrong number of arguments (given 3, expected 0..2)") { c.new(1, 2, 3) }
+end
 
-  # #with copies stored values and does NOT re-run the custom initialize
+assert 'Data#with calls an overridden initialize' do
+  args = nil
+  c = Data.define(:min, :max) do
+    define_method(:initialize) do |**kw|
+      args = kw
+      raise ArgumentError, "min > max" if kw[:min] > kw[:max]
+      super(**kw)
+    end
+  end
+  a = c.new(1, 5)
+
+  b = a.with(max: 9)
+  assert_equal({min: 1, max: 9}, args)
+  assert_equal [1, 9], b.deconstruct
+  assert_true b.frozen?
+  assert_equal c, b.class
+  assert_raise_with_message(ArgumentError, "min > max") { a.with(min: 6) }
+  assert_equal [1, 5], a.deconstruct
+
+  # nothing to update, so no new object is made
+  args = nil
+  assert_true a.with.equal?(a)
+  assert_nil args
+
+  # what initialize makes of the values is applied again
   d = Data.define(:v) do
     def initialize(v:); super(v: v * 2); end
   end
-  e = d.new(v: 3)             # initialize doubles -> 6
-  assert_equal 6, e.v
-  assert_equal 5, e.with(v: 5).v   # with bypasses initialize -> 5, not 10
+  assert_equal 10, d.new(v: 3).with(v: 5).v
 end
 
 assert 'Data with no members' do

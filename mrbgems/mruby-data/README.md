@@ -121,8 +121,7 @@ Instances of classes created by `Data.define` have several useful methods:
 You can override `initialize` to validate or normalize attributes. As in CRuby,
 it receives the members as keyword arguments and should pass them to `super`.
 `new` accepts the same positional or keyword arguments and routes them to your
-`initialize`, while `with` copies the already-built values and does not re-run
-it.
+`initialize`. `with` calls it too, with the current values and the ones given.
 
 ```ruby
 Measure = Data.define(:amount, :unit) do
@@ -133,6 +132,7 @@ end
 
 Measure.new(amount: 5)            #=> #<data Measure amount=5, unit="USD">
 Measure.new(5, :EUR)              #=> #<data Measure amount=5, unit="EUR">
+Measure.new(5).with(unit: :EUR)   #=> #<data Measure amount=5, unit="EUR">
 ```
 
 ## Freezing

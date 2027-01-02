@@ -186,8 +186,7 @@ make_data_define_accessors(mrb_state *mrb, mrb_value members, struct RClass *c)
 static mrb_value mrb_data_initialize(mrb_state *mrb, mrb_value self);
 
 /* Store the n values into a Data instance and freeze it, bypassing
-   #initialize.  Used by .new's default path and by #with (which, like CRuby,
-   copies already-built member values and does not re-run a custom initialize). */
+   #initialize.  Used where #initialize is the default one. */
 static void
 data_store(mrb_state *mrb, mrb_value data, mrb_int n, mrb_value *vals)
 {
@@ -196,16 +195,6 @@ data_store(mrb_state *mrb, mrb_value data, mrb_int n, mrb_value *vals)
     mrb_ary_set(mrb, data, i, vals[i]);
   }
   mrb_obj_freeze(mrb, data);
-}
-
-/* Allocate a frozen Data instance of class c holding the n values directly. */
-static mrb_value
-data_alloc(mrb_state *mrb, struct RClass *c, mrb_int n, mrb_value *vals)
-{
-  struct RArray *p = MRB_OBJ_ALLOC(mrb, MRB_TT_STRUCT, c);
-  mrb_value data = mrb_obj_value(p);
-  data_store(mrb, data, n, vals);
-  return data;
 }
 
 /* Raise for the keywords in the array `keys`, which are missing or unknown */
@@ -343,8 +332,7 @@ mrb_data_new(mrb_state *mrb, mrb_value self)
   mrb_int n = RARRAY_LEN(members);
   mrb_value *mems = RARRAY_PTR(members);
 
-  struct RArray *p = MRB_OBJ_ALLOC(mrb, MRB_TT_STRUCT, c);
-  mrb_value data = mrb_obj_value(p);
+  mrb_value data = mrb_obj_value(MRB_OBJ_ALLOC(mrb, MRB_TT_STRUCT, c));
 
   if (!mrb_func_basic_p(mrb, data, MRB_SYM(initialize), mrb_data_initialize)) {
     /* overridden initialize: forward the arguments as keyword arguments and
@@ -742,7 +730,9 @@ mrb_data_to_s(mrb_state *mrb, mrb_value self)
  *
  * Returns a shallow copy of self with the members named by the keyword
  * arguments replaced by the given values. A keyword can be a symbol or a
- * string. The remaining members keep their current values. With no arguments, returns self.
+ * string. The remaining members keep their current values. A custom
+ * `initialize` is called with every member, as from `new`. With no arguments,
+ * returns self.
  *
  *    Point = Data.define(:x, :y)
  *    a = Point.new(x: 1, y: 2)
@@ -770,10 +760,20 @@ mrb_data_with(mrb_state *mrb, mrb_value self)
     return self;
   }
 
+  mrb_value data = mrb_obj_value(MRB_OBJ_ALLOC(mrb, MRB_TT_STRUCT, c));
+  if (!mrb_func_basic_p(mrb, data, MRB_SYM(initialize), mrb_data_initialize)) {
+    /* overridden initialize: it gets every member, as from .new */
+    mrb_value hash = mrb_data_to_h(mrb, self);
+    mrb_hash_merge(mrb, hash, kwrest);
+    mrb_funcall_argv(mrb, data, MRB_SYM(__init_with_kw), 1, &hash);
+    return data;
+  }
+
   /* members not given as keywords keep the receiver's current values */
   mrb_value vals = mrb_ary_new_from_values(mrb, n, RDATA_PTR(self));
   data_take_keywords(mrb, members, vals, kwrest);
-  return data_alloc(mrb, c, n, RARRAY_PTR(vals));
+  data_store(mrb, data, n, RARRAY_PTR(vals));
+  return data;
 }
 
 /*
