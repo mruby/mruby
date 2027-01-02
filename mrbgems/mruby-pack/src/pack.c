@@ -93,6 +93,7 @@ enum pack_type {
 #define PACK_FLAG_COUNT2        0x00000100      /* "count" is special... */
 #define PACK_FLAG_LITTLEENDIAN  0x00000200      /* little endian actually */
 #define PACK_FLAG_STAR          0x00000400      /* count was "*" */
+#define PACK_FLAG_COUNT         0x00000800      /* count was a number */
 
 #define PACK_BASE64_IGNORE      0xff
 #define PACK_BASE64_PADDING     0xfe
@@ -1748,6 +1749,7 @@ read_tmpl(mrb_state *mrb, struct tmpl *tmpl, enum pack_type *typep, mrb_int *siz
         mrb_raise(mrb, E_RUNTIME_ERROR, "too big template length");
       }
       count = n;
+      flags |= PACK_FLAG_COUNT;
       tmpl->idx = (int)(e - tptr);
       continue;
     }
@@ -2103,6 +2105,9 @@ pack_unpack(mrb_state *mrb, mrb_value str, mrb_bool single)
     if ((flags & PACK_FLAG_STAR) &&
         (dir == PACK_DIR_NUL || dir == PACK_DIR_BACK || dir == PACK_DIR_ABS)) {
       count = srclen - srcidx;
+    }
+    else if (dir == PACK_DIR_ABS && !(flags & PACK_FLAG_COUNT)) {
+      count = 0;   /* though 1 for pack */
     }
     if (dir == PACK_DIR_NUL) {
       check_x(mrb, srclen-srcidx, count, 'x');
