@@ -3899,6 +3899,13 @@ assert("Regexp - \\G anchors where the search started") do
   assert_equal 1, "ab" =~ /(?<=\Ga)b/
 end
 
+assert("String#scan steps over a whole character after an empty match") do
+  assert_equal ["", "a", "", ""], "あaい".scan(/\G[a-z]?/)
+  found = []
+  "あaい".scan(/\G[a-z]?/) { |m| found << [m, $~.begin(0)] }
+  assert_equal [["", 0], ["a", 1], ["", 2], ["", 3]], found
+end if __ENCODING__ == "UTF-8"
+
 assert("Regexp - a pattern every path of which begins with \\G tries one position") do
   s = "ab cd  ef"
   assert_equal " ", s.match(/\G\s/, 2)[0]

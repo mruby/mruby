@@ -2947,11 +2947,11 @@ re_scan_ary(mrb_state *mrb, mrb_value re, mrb_value str, mrb_bool literal)
     }
 
     /* Advance past the match. A zero-width match (start == end) must step
-       one byte forward, even when it landed ahead of `pos` (e.g. `^` found
-       at the next line start), otherwise the next search re-reports the same
-       position. */
+       one character forward, even when it landed ahead of `pos` (e.g. `^`
+       found at the next line start), otherwise the next search re-reports the
+       same position. Inside a character `\G` matches nowhere. */
     if (captures[1] == captures[0]) {
-      pos = captures[1] + 1;
+      pos = (captures[1] < slen) ? captures[1] + mrb_re_charlen(s + captures[1], s + slen, binary) : slen + 1;
     }
     else {
       pos = captures[1];
@@ -3619,8 +3619,15 @@ str_scan_m(mrb_state *mrb, mrb_value self)
     mrb_value yv = (m->num_captures == 1)
       ? re_byte_substr(mrb, m->source, beg, end - beg)
       : matchdata_to_ary(mrb, md, 1);
+    if (beg == end) {
+      /* A character, as in re_scan_ary() */
+      const char *s = RSTRING_PTR(m->source);
+      pos = (end < len) ? end + mrb_re_charlen(s + end, s + len, re_subject_binary(mrb, m->source, TRUE)) : len + 1;
+    }
+    else {
+      pos = end;
+    }
     mrb_yield(mrb, block, yv);
-    pos = (beg == end) ? end + 1 : end;
     mrb_gc_arena_restore(mrb, ai);
     /* As in re_gsub_walk(): the block is free to publish a match of its own,
        so `$~` alone cannot be what keeps the last match alive. */
