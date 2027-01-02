@@ -1048,7 +1048,7 @@ complex_pow(mrb_state *mrb, mrb_value self)
           !comp_div_zero_p(mrb, self)) {
         /* a zero with a Float in it; the division would make this NaN */
         if (!mrb_float_p(real)) mrb_int_zerodiv(mrb);
-        return complex_new(mrb, INFINITY, 0.0);
+        return complex_new(mrb, (n & 1) && signbit(mrb_float(real)) ? -INFINITY : INFINITY, 0.0);
       }
 #endif
       return mrb_complex_div(mrb, complex_one(mrb), complex_pow_int(mrb, self, -n));

@@ -99,6 +99,8 @@ assert 'Complex#/ by a Float zero' do
 
   # a negative power divides, too
   assert_equal [inf, 0.0], parts.call(Complex(0.0, 0.0) ** -1)
+  assert_equal [-inf, 0.0], parts.call(Complex(-0.0, 0.0) ** -1)
+  assert_equal [inf, 0.0], parts.call(Complex(-0.0, 0.0) ** -2)
   assert_raise(ZeroDivisionError) { Complex(0, 0) ** -1 }
 end
 
