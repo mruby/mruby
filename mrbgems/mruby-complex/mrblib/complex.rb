@@ -280,7 +280,7 @@ class Complex < Numeric
       Complex(0, self)
     end
   end
-  undef i
+  undef i, step
 end
 
 class Numeric

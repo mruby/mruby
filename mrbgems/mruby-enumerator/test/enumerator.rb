@@ -870,3 +870,9 @@ assert("Enumerator#size of the enumerators of #step with a Float") do
   assert_raise(FloatDomainError) { 1.step(Float::NAN).size }
   assert_raise(FloatDomainError) { 1.step(5, Float::NAN).size }
 end
+
+assert('size of Numeric#step without a limit needs no #to_f') do
+  skip unless Object.const_defined?(:Float)
+  assert_equal Float::INFINITY, Class.new(Numeric).new.step.size
+  assert_equal Float::INFINITY, Class.new(Numeric).new.step(by: -1).size
+end

@@ -636,3 +636,9 @@ assert('Range#bsearch of Floats') do
   assert_equal inf, 1 / (-1.0..1.0).bsearch {|x| x >= 0 }
   assert_equal inf, 1 / (-0.0..1.0).bsearch { true }
 end
+
+assert('size of an endless Range#step needs no #to_f') do
+  skip unless Object.const_defined?(:Float)
+  n = Class.new(Numeric) { def <=>(_) 0 end }.new
+  assert_equal Float::INFINITY, (n..).step(1).size
+end
