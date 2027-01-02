@@ -630,6 +630,16 @@ complex_mul(mrb_state *mrb, mrb_value x)
   return mrb_complex_mul(mrb, x, y);
 }
 
+#ifndef MRB_COMPLEX_FLOAT_ONLY
+static mrb_bool
+comp_no_float_parts_p(mrb_state *mrb, mrb_value cpx)
+{
+  if (!COMP_VALUE_P(cpx)) return FALSE;
+  struct mrb_complex *p = complex_ptr(mrb, cpx);
+  return !mrb_float_p(p->v.real) && !mrb_float_p(p->v.imaginary);
+}
+#endif
+
 #if !defined(MRB_COMPLEX_FLOAT_ONLY) && defined(MRB_USE_RATIONAL)
 /* Exact division of two parts: what Integer#quo answers, folded back to an
    Integer when the quotient has denominator 1, the way every part of an
@@ -650,14 +660,6 @@ part_quo_scalar(mrb_state *mrb, mrb_value part, mrb_value rhs)
     return mrb_float_value(mrb, mrb_div_float(mrb_float(part), mrb_as_float(mrb, rhs)));
   }
   return part_quo(mrb, part, rhs);
-}
-
-static mrb_bool
-comp_no_float_parts_p(mrb_state *mrb, mrb_value cpx)
-{
-  if (!COMP_VALUE_P(cpx)) return FALSE;
-  struct mrb_complex *p = complex_ptr(mrb, cpx);
-  return !mrb_float_p(p->v.real) && !mrb_float_p(p->v.imaginary);
 }
 
 /* A complex divisor stays exact only while no float is anywhere in it, the
