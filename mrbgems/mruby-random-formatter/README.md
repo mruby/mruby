@@ -36,3 +36,4 @@ Every draw reads the receiver's `bytes`: `Random#bytes` for a `Random`,
 `Random.bytes` for `Random` itself. An integer limit that fits in 32 bits
 reads 4 bytes a try, and a float 8. An infinite or NaN limit and an endless
 or beginless range raise `Errno::EDOM`, as they do in `Random#rand`.
+Without mruby-errno the error is a `RuntimeError`.
