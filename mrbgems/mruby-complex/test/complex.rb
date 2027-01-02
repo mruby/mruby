@@ -381,3 +381,62 @@ end
 assert 'Complex has no #step' do
   assert_raise(NoMethodError) { Complex(1, 0).step(3) { break } }
 end
+
+assert 'String#to_c' do
+  {
+    "1+2i" => Complex(1, 2), "-1-2i" => Complex(-1, -2), "3" => Complex(3, 0),
+    "3i" => Complex(0, 3), "-i" => Complex(0, -1), "1+i" => Complex(1, 1),
+    "1-J" => Complex(1, -1), "2.5+1e2i" => Complex(2.5, 100.0),
+    "1_0+2_0i" => Complex(10, 20), ".5" => Complex(0.5, 0),
+    " 1+2i x" => Complex(1, 2), "1 +2i" => Complex(1, 0), "1+2" => Complex(1, 0),
+    "1__0" => Complex(1, 0), "1.i" => Complex(1, 0), "1e" => Complex(1, 0),
+    "" => Complex(0, 0), "x" => Complex(0, 0), "+" => Complex(0, 0), "@1" => Complex(0, 0),
+    "2@0" => Complex(2, 0.0), "1@" => Complex(1, 0),
+  }.each do |s, c|
+    assert_equal c, s.to_c, s
+  end
+  assert_equal Complex.polar(2, 1.5), "2@1.5".to_c
+  assert_equal Complex.polar(2, -1), "2@-1".to_c
+  # exact with mruby-rational
+  assert_equal Complex(0.5, 0.75), "1/2+3/4i".to_c
+end
+
+assert 'Kernel#Complex with a String' do
+  assert_equal Complex(1, 2), Complex("1+2i")
+  assert_equal Complex(1, 2), Complex(" 1+2i\n")
+  assert_equal Complex(1, 2), Complex("1", "2")
+  assert_equal Complex(1, 3), Complex("1+2i", 1)
+  assert_equal Complex(-1, 1), Complex(1, "1+2i")
+  ["", "x", "1+2", "1+2ix", "1 +2i", "1__0", "1_", "1.", "1e", "1@", "1+2i\0"].each do |s|
+    assert_raise(ArgumentError, s) { Complex(s) }
+  end
+  assert_raise_with_message(ArgumentError, 'invalid value for convert(): "x"') { Complex("x") }
+end
+
+assert 'Kernel#Complex with a Complex' do
+  z = Complex(1, 2)
+  assert_equal z, Complex(z)
+  assert_equal Complex(1, 5), Complex(z, 3)
+  assert_equal Complex(-1, 3), Complex(z, z)
+  assert_equal Complex(1, 1), Complex(3, z)
+end
+
+assert 'Kernel#Complex with exception: false' do
+  assert_equal Complex(1, 2), Complex("1+2i", exception: false)
+  assert_equal Complex(1, 2), Complex(1, 2, exception: false)
+  ["x", "", "1+2", nil, :a, [], {a: 1}, Object.new].each do |v|
+    assert_nil Complex(v, exception: false)
+    assert_nil Complex(v, 1, exception: false)
+    assert_nil Complex(1, v, exception: false)
+  end
+  assert_raise(ArgumentError) { Complex("x", exception: true) }
+  assert_raise_with_message(ArgumentError, "unknown keyword: :foo") { Complex(1, foo: 1) }
+
+  # a jump out of the conversion is not an error
+  c = Class.new(Numeric) do
+    def initialize(&b); @b = b; end
+    def to_f; @b.call; end
+  end
+  jump = -> { Complex(c.new { return :left }, exception: false); :stayed }
+  assert_equal :left, jump.call
+end

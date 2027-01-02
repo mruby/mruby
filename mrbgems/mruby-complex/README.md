@@ -25,6 +25,12 @@ c1 = Complex(1, 2)      # => (1+2i)
 c2 = 3 + 4i             # => (3+4i)
 c3 = Complex.polar(5, Math::PI/2) # => (0.0+5.0i) (approximately)
 
+# From strings
+Complex("1+2i")                   # => (1+2i)
+"2.5-i and more".to_c             # => (2.5-1i)
+Complex("x")                      # ArgumentError
+Complex("x", exception: false)    # => nil
+
 # Arithmetic operations
 puts c1 + c2  # => (4+6i)
 puts c1 - c2  # => (-2-2i)

@@ -41,6 +41,17 @@ if Object.const_defined?(:Complex) && Complex(1, 0).real.class == Integer
     assert_float 0.5, c.real
   end
 
+  assert 'String#to_c and Kernel#Complex with a fraction are exact' do
+    c = "1/3-2.5/4i".to_c
+    assert_equal Rational(1, 3), c.real
+    assert_equal Rational(-5, 8), c.imaginary
+    assert_equal Rational(1, 3), Complex("1/3").real
+    # an exact 0, of any class
+    assert_equal Integer, Complex("0/3i").imaginary.class
+    assert_raise(ZeroDivisionError) { Complex("1/0") }
+    assert_raise(ZeroDivisionError) { Complex("1/0", exception: false) }
+  end
+
   assert 'Complex#** with a negative exponent is exact' do
     c = Complex(1, 2) ** -2
     assert_equal Rational(-3, 25), c.real
