@@ -12,12 +12,8 @@
 #include <mruby/string.h>
 #include <mruby/internal.h>
 
-#ifdef MRB_NO_STDIO
-#include <string.h>
-#endif
-
-
 #include <stdlib.h>
+#include <string.h>
 #ifndef _WIN32
 #include <unistd.h>
 #endif
@@ -1603,6 +1599,17 @@ time_to_s(mrb_state *mrb, mrb_value self)
     /* Use combined format string on platforms with %z support */
     len = strftime(buf, sizeof(buf), TO_S_FMT "%z", &tm->datetime);
 #endif
+  }
+  /* not all strftime(3) give four digits for a year below 1000 */
+  if (len > 0 && tm->datetime.tm_year < 1000 - TM_YEAR_BASE) {
+    char *year = buf[0] == '-' ? buf + 1 : buf;
+    int digits = 0;
+    while (ISDIGIT(year[digits])) digits++;
+    if (digits < 4) {
+      memmove(year + 4 - digits, year, len - (year - buf));
+      memset(year, '0', 4 - digits);
+      len += 4 - digits;
+    }
   }
   mrb_value str = mrb_str_new(mrb, buf, len);
   RSTR_CODERANGE_SET(mrb_str_ptr(str), MRB_STR_CODERANGE_7BIT);
