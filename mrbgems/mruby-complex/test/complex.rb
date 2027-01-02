@@ -382,6 +382,36 @@ assert 'Integer#quo with a Complex' do
   assert_equal complex_test_bigint / Complex(1.0, 1.0), complex_test_bigint.quo(Complex(1.0, 1.0))
 end
 
+assert 'Integer#** and Float#** with a Complex' do
+  z = Complex(2, 0) ** Complex(1, 2)
+  assert_complex 2 ** Complex(1, 2), z
+  assert_complex 2.0 ** Complex(1, 2), z
+  assert_complex 2 ** Complex(1, 2), Complex(2 * Math.cos(2 * Math.log(2)), 2 * Math.sin(2 * Math.log(2)))
+  assert_complex 2 ** Complex(3, 0), Complex(8, 0)
+  assert_complex 2.5 ** Complex(2, 0), Complex(6.25, 0)
+  assert_kind_of Complex, 2 ** Complex(3, 0)
+  assert_kind_of Complex, 2.5 ** Complex(2, 0)
+  skip "no bigint in this build" unless complex_test_bigint
+  big = complex_test_bigint
+  assert_kind_of Complex, big ** Complex(0, 1)
+  assert_equal big * big, (big ** Complex(2, 0)).real if complex_exact
+end
+
+assert 'Complex#** with a Complex whose imaginary part is zero' do
+  assert_equal Complex(1, 0), Complex(0, 0) ** Complex(0, 0)
+  assert_equal Complex(1, 0), Complex(0.0, 0.0) ** Complex(0.0, 0.0)
+  skip "float-only build" unless complex_exact
+  c = Complex(1, 2) ** Complex(2, 0)
+  assert_equal [-3, 4], c.rectangular
+  assert_equal Integer, c.real.class
+end
+
+assert 'Complex#** of zero with a Complex' do
+  assert_equal Complex(0, 0), Complex(0, 0) ** Complex(1, 2)
+  assert_equal Complex(0, 0), 0 ** Complex(1, 2)
+  assert_equal Complex(0, 0), 0.0 ** Complex(0.5, 1)
+end
+
 assert 'Integer#+, #- and #* of a Bigint and a Complex' do
   skip "no bigint in this build" unless complex_test_bigint
   big = complex_test_bigint

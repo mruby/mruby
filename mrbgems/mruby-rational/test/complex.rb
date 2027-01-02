@@ -52,6 +52,14 @@ if Object.const_defined?(:Complex) && Complex(1, 0).real.class == Integer
     assert_raise(ZeroDivisionError) { Complex("1/0", exception: false) }
   end
 
+  assert 'Rational#** with a Complex' do
+    assert_equal Complex(Rational(9, 4), 0), Rational(3, 2) ** Complex(2, 0)
+    c = Rational(1, 2) ** Complex(1, 1)
+    d = Complex(0.5, 0) ** Complex(1, 1)
+    assert_float d.real, c.real
+    assert_float d.imaginary, c.imaginary
+  end
+
   assert 'Complex#** with a negative exponent is exact' do
     c = Complex(1, 2) ** -2
     assert_equal Rational(-3, 25), c.real

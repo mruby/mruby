@@ -925,7 +925,27 @@ complex_pow_int(mrb_state *mrb, mrb_value x, mrb_int n)
 static mrb_value
 complex_pow(mrb_state *mrb, mrb_value self)
 {
-  mrb_value other = mrb_get_arg1(mrb);
+  return mrb_complex_pow(mrb, self, mrb_get_arg1(mrb));
+}
+
+/* `self` may be a real number, which is where Integer#**, Float#** and
+   Rational#** come with a Complex exponent. */
+mrb_value
+mrb_complex_pow(mrb_state *mrb, mrb_value self, mrb_value other)
+{
+  if (mrb_type(self) != MRB_TT_COMPLEX) {
+    self = comp_new_parts(mrb, self, mrb_fixnum_value(0));
+  }
+
+  if (mrb_type(other) == MRB_TT_COMPLEX) {
+    mrb_value im = part_imaginary(mrb, other);
+    if (part_zero_p(mrb, im)) {
+      mrb_value re = part_real(mrb, other);
+      if (part_zero_p(mrb, re)) return complex_one(mrb);
+      /* an exponent with an exact zero there is the real number it holds */
+      if (!mrb_float_p(im)) other = re;
+    }
+  }
 
   if (mrb_integer_p(other)) {
     mrb_int n = mrb_integer(other);
@@ -956,6 +976,9 @@ complex_pow(mrb_state *mrb, mrb_value self)
   if (mrb_type(other) == MRB_TT_COMPLEX) {
     mrb_float x = comp_float_real(mrb, other);
     mrb_float y = comp_float_imaginary(mrb, other);
+
+    /* the logarithm of zero would make this NaN */
+    if (x > 0 && self_real == 0 && self_imaginary == 0) return complex_new(mrb, 0, 0);
 
     mrb_float log_abs_self = F(log)(F(hypot)(self_real, self_imaginary));
     mrb_float arg_self = F(atan2)(self_imaginary, self_real);
