@@ -341,6 +341,15 @@ assert 'Complex holds a Bigint part' do
   assert_equal big, c.to_i
 end
 
+assert 'Integer#quo with a Complex' do
+  assert_equal Complex(0.5, -0.5), 1.quo(Complex(1.0, 1.0))
+  assert_equal Complex(0.5, 0), 1.quo(Complex(2, 0))
+  assert_kind_of Complex, 1.quo(Complex(2, 0))
+  assert_raise(ZeroDivisionError) { 1.quo(Complex(0, 0)) }
+  skip "no bigint in this build" unless complex_test_bigint
+  assert_equal complex_test_bigint / Complex(1.0, 1.0), complex_test_bigint.quo(Complex(1.0, 1.0))
+end
+
 assert 'Integer#+, #- and #* of a Bigint and a Complex' do
   skip "no bigint in this build" unless complex_test_bigint
   big = complex_test_bigint
