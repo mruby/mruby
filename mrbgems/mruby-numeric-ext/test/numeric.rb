@@ -518,3 +518,56 @@ assert('Integer#[]') do
     assert_equal 0, (-big)[-big]
   end
 end
+
+assert 'Integer#allbits?, Integer#anybits? and Integer#nobits?' do
+  [
+    # mask, all, any, no bits of 0b0110
+    [0b0110, true, true, false],
+    [0b0010, true, true, false],
+    [0b0011, false, true, false],
+    [0b1001, false, false, true],
+    [0, true, false, true],
+    [-1, false, true, false],
+  ].each do |mask, all, any, no|
+    assert_equal all, 6.allbits?(mask), mask.to_s
+    assert_equal any, 6.anybits?(mask), mask.to_s
+    assert_equal no, 6.nobits?(mask), mask.to_s
+  end
+  assert_true((-1).allbits?(5))
+
+  %i[allbits? anybits? nobits?].each do |m|
+    assert_raise(TypeError) { 6.__send__(m, nil) }
+    assert_raise(TypeError) { 6.__send__(m, "2") }
+  end
+end
+
+assert 'Integer#allbits?, Integer#anybits? and Integer#nobits? with a big Integer' do
+  shift = 100
+  big = begin
+    1 << shift
+  rescue RangeError
+    nil
+  end
+  skip unless big
+  assert_true (big + 6).allbits?(big + 2)
+  assert_false big.allbits?(big + 2)
+  assert_true (big + 6).allbits?(6)
+  assert_false 6.allbits?(big + 6)
+  assert_true (-1).allbits?(big)
+  assert_true 6.anybits?(big + 2)
+  assert_false big.anybits?(6)
+  assert_true big.nobits?(6)
+  assert_false 6.nobits?(big + 2)
+end
+
+assert 'Integer#allbits?, Integer#anybits? and Integer#nobits? with a Float' do
+  skip unless Object.const_defined?(:Float)
+  assert_true 6.allbits?(2.0)
+  assert_true 6.allbits?(2.9)
+  assert_true 6.anybits?(3.0)
+  assert_true 6.nobits?(1.5)
+  %i[allbits? anybits? nobits?].each do |m|
+    assert_raise(FloatDomainError) { 6.__send__(m, Float::INFINITY) }
+    assert_raise(FloatDomainError) { 6.__send__(m, Float::NAN) }
+  end
+end

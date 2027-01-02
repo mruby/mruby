@@ -77,35 +77,6 @@ class Integer
 
   ##
   #  call-seq:
-  #    int.allbits?(mask)  ->  true or false
-  #
-  #  Returns `true` if all bits of ``int` & `mask`` are 1.
-  #
-  def allbits?(mask)
-    (self & mask) == mask
-  end
-
-  ##
-  #  call-seq:
-  #    int.anybits?(mask)  ->  true or false
-  #
-  #  Returns `true` if any bits of ``int` & `mask`` are 1.
-  #
-  def anybits?(mask)
-    (self & mask) != 0
-  end
-
-  ##
-  #  call-seq:
-  #    int.nobits?(mask)  ->  true or false
-  #
-  #  Returns `true` if no bits of ``int` & `mask`` are 1.
-  #
-  def nobits?(mask)
-    (self & mask) == 0
-  end
-
-  #  call-seq:
   #    ceildiv(other) -> integer
   #
   #  Returns the result of division `self` by `other`. The

@@ -777,6 +777,63 @@ int_sqrt(mrb_state *mrb, mrb_value self)
   return mrb_int_value(mrb, isqrt(n));
 }
 
+/* `self & mask`, for the mask that is the argument */
+static mrb_value
+int_masked(mrb_state *mrb, mrb_value self, mrb_value *mask)
+{
+  mrb_value m = mrb_ensure_integer_type(mrb, mrb_get_arg1(mrb));
+
+  *mask = m;
+#ifdef MRB_USE_BIGINT
+  if (mrb_bigint_p(self)) return mrb_bint_and(mrb, self, m);
+  if (mrb_bigint_p(m)) return mrb_bint_and(mrb, m, self);
+#endif
+  return mrb_int_value(mrb, mrb_integer(self) & mrb_integer(m));
+}
+
+/*
+ *  call-seq:
+ *    int.allbits?(mask)  ->  true or false
+ *
+ *  Returns `true` if all bits of ``int` & `mask`` are 1.
+ */
+static mrb_value
+int_allbits(mrb_state *mrb, mrb_value self)
+{
+  mrb_value mask;
+  mrb_value v = int_masked(mrb, self, &mask);
+
+  return mrb_bool_value(mrb_equal(mrb, v, mask));
+}
+
+/*
+ *  call-seq:
+ *    int.anybits?(mask)  ->  true or false
+ *
+ *  Returns `true` if any bits of ``int` & `mask`` are 1.
+ */
+static mrb_value
+int_anybits(mrb_state *mrb, mrb_value self)
+{
+  mrb_value mask;
+
+  return mrb_bool_value(!int_zero_p(mrb, int_masked(mrb, self, &mask)));
+}
+
+/*
+ *  call-seq:
+ *    int.nobits?(mask)  ->  true or false
+ *
+ *  Returns `true` if no bits of ``int` & `mask`` are 1.
+ */
+static mrb_value
+int_nobits(mrb_state *mrb, mrb_value self)
+{
+  mrb_value mask;
+
+  return mrb_bool_value(int_zero_p(mrb, int_masked(mrb, self, &mask)));
+}
+
 static const mrb_mt_entry integer_ext_rom_entries[] = {
   MRB_MT_ENTRY(int_remainder,  MRB_SYM(remainder), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(int_powm,       MRB_SYM(pow), MRB_ARGS_ARG(1,1)),
@@ -786,6 +843,9 @@ static const mrb_mt_entry integer_ext_rom_entries[] = {
   MRB_MT_ENTRY(int_aref,       MRB_OPSYM(aref),  MRB_ARGS_ARG(1,1)),
   MRB_MT_ENTRY(int_odd,        MRB_SYM_Q(odd),   MRB_ARGS_NONE()),
   MRB_MT_ENTRY(int_even,       MRB_SYM_Q(even),  MRB_ARGS_NONE()),
+  MRB_MT_ENTRY(int_allbits,    MRB_SYM_Q(allbits), MRB_ARGS_REQ(1)),
+  MRB_MT_ENTRY(int_anybits,    MRB_SYM_Q(anybits), MRB_ARGS_REQ(1)),
+  MRB_MT_ENTRY(int_nobits,     MRB_SYM_Q(nobits), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(int_gcd,        MRB_SYM(gcd), MRB_ARGS_REQ(1)),
   MRB_MT_ENTRY(int_lcm,        MRB_SYM(lcm), MRB_ARGS_REQ(1)),
 };
