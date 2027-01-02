@@ -295,6 +295,9 @@ bint_pow_negative(mrb_state *mrb, mrb_value x, mrb_value y)
 mrb_value
 mrb_int_pow(mrb_state *mrb, mrb_value x, mrb_value y)
 {
+#ifdef MRB_USE_COMPLEX
+  if (mrb_type(y) == MRB_TT_COMPLEX) return mrb_complex_pow(mrb, x, y);
+#endif
 #ifdef MRB_USE_RATIONAL
   if (mrb_type(y) == MRB_TT_RATIONAL) {
     return mrb_rational_pow(mrb, mrb_as_rational(mrb, x), y);
@@ -824,6 +827,9 @@ static mrb_value
 flo_pow(mrb_state *mrb, mrb_value x)
 {
   mrb_value y = mrb_get_arg1(mrb);
+#ifdef MRB_USE_COMPLEX
+  if (mrb_type(y) == MRB_TT_COMPLEX) return mrb_complex_pow(mrb, x, y);
+#endif
   NUM_COERCE(mrb, x, y, MRB_OPSYM(pow));
   mrb_float d = pow(mrb_as_float(mrb, x), mrb_as_float(mrb, y));
   return mrb_float_value(mrb, d);

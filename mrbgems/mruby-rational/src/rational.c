@@ -14,6 +14,7 @@ mrb_value mrb_complex_add(mrb_state *mrb, mrb_value, mrb_value);
 mrb_value mrb_complex_sub(mrb_state *mrb, mrb_value, mrb_value);
 mrb_value mrb_complex_mul(mrb_state *mrb, mrb_value, mrb_value);
 mrb_value mrb_complex_div(mrb_state *mrb, mrb_value, mrb_value);
+mrb_value mrb_complex_pow(mrb_state *mrb, mrb_value, mrb_value);
 mrb_value mrb_bint_mul_n(mrb_state *mrb, mrb_value x, mrb_value y);
 mrb_bool mrb_bint_reduce(mrb_state *mrb, mrb_value *x, mrb_value *y);
 
@@ -1480,6 +1481,9 @@ rat_pow_int(mrb_state *mrb, mrb_value x, mrb_value e)
 mrb_value
 mrb_rational_pow(mrb_state *mrb, mrb_value x, mrb_value y)
 {
+#ifdef MRB_USE_COMPLEX
+  if (mrb_type(y) == MRB_TT_COMPLEX) return mrb_complex_pow(mrb, x, y);
+#endif
   mrb_value e = y;
 
   /* a Rational exponent whose denominator is 1 is a whole number */

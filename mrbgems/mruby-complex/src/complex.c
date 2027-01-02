@@ -925,27 +925,58 @@ complex_pow_int(mrb_state *mrb, mrb_value x, mrb_int n)
 static mrb_value
 complex_pow(mrb_state *mrb, mrb_value self)
 {
-  mrb_value other = mrb_get_arg1(mrb);
+  return mrb_complex_pow(mrb, self, mrb_get_arg1(mrb));
+}
+
+/* `self` may be a real number, which is where Integer#**, Float#** and
+   Rational#** come with a Complex exponent. */
+mrb_value
+mrb_complex_pow(mrb_state *mrb, mrb_value self, mrb_value other)
+{
+  if (mrb_type(self) != MRB_TT_COMPLEX) {
+    self = comp_new_parts(mrb, self, mrb_fixnum_value(0));
+  }
+
+  if (mrb_type(other) == MRB_TT_COMPLEX) {
+    mrb_value im = part_imaginary(mrb, other);
+    if (part_zero_p(mrb, im)) {
+      mrb_value re = part_real(mrb, other);
+      if (part_zero_p(mrb, re)) return complex_one(mrb);
+      /* an exponent with an exact zero there is the real number it holds */
+      if (!mrb_float_p(im)) other = re;
+    }
+  }
 
   if (mrb_integer_p(other)) {
     mrb_int n = mrb_integer(other);
+    if (n == 1) return self;
+    if (n != 0 && part_zero_p(mrb, part_imaginary(mrb, self))) {
+      /* on the real axis it is the power of a real number; multiplying would
+         give NaN where that overflows, and dividing where it underflows */
+      mrb_value real = part_real(mrb, self);
+      if (mrb_float_p(real)) {
+        mrb_float f = mrb_float(real);
+#ifdef MRB_COMPLEX_FLOAT_ONLY
+        if (n < 0 && f == 0) mrb_int_zerodiv(mrb);
+#endif
+        /* the sign from n itself, as a Float of it can lose the last bit */
+        mrb_float r = F(pow)(F(fabs)(f), (mrb_float)n);
+        return complex_new(mrb, (n & 1) && signbit(f) ? -r : r, 0.0);
+      }
+#ifndef MRB_COMPLEX_FLOAT_ONLY
+      if (n < 0 && part_zero_p(mrb, real)) mrb_int_zerodiv(mrb);
+#ifdef MRB_USE_RATIONAL
+      if (mrb_type(real) == MRB_TT_RATIONAL) {
+        real = mrb_rational_pow(mrb, real, other);
+        return mrb_complex_new_value(mrb, real, mrb_rational_new(mrb, 0, 1));
+      }
+#endif
+#endif
+    }
     if (n >= 0) return complex_pow_int(mrb, self, n);
     /* -MRB_INT_MIN has no mrb_int negation; that one exponent answers its
        magnitude-zero-or-infinity question in the polar arm below */
     if (n != MRB_INT_MIN) {
-#ifndef MRB_COMPLEX_FLOAT_ONLY
-      mrb_value real = part_real(mrb, self);
-      if (part_zero_p(mrb, part_imaginary(mrb, self))) {
-        /* a zero, or what underflows to one, would divide to NaN below */
-        if (mrb_float_p(real)) {
-          /* the sign from n itself, as a Float of it can lose the last bit */
-          mrb_float f = mrb_float(real);
-          mrb_float r = F(pow)(F(fabs)(f), (mrb_float)n);
-          return complex_new(mrb, (n & 1) && signbit(f) ? -r : r, 0.0);
-        }
-        if (part_zero_p(mrb, real)) mrb_int_zerodiv(mrb);
-      }
-#endif
       return mrb_complex_div(mrb, complex_one(mrb), complex_pow_int(mrb, self, -n));
     }
   }
@@ -956,6 +987,9 @@ complex_pow(mrb_state *mrb, mrb_value self)
   if (mrb_type(other) == MRB_TT_COMPLEX) {
     mrb_float x = comp_float_real(mrb, other);
     mrb_float y = comp_float_imaginary(mrb, other);
+
+    /* the logarithm of zero would make this NaN */
+    if (x > 0 && isfinite(y) && self_real == 0 && self_imaginary == 0) return complex_new(mrb, 0, 0);
 
     mrb_float log_abs_self = F(log)(F(hypot)(self_real, self_imaginary));
     mrb_float arg_self = F(atan2)(self_imaginary, self_real);

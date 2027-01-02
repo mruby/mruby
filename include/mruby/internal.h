@@ -248,6 +248,7 @@ mrb_value mrb_complex_add(mrb_state *mrb, mrb_value x, mrb_value y);
 mrb_value mrb_complex_sub(mrb_state *mrb, mrb_value x, mrb_value y);
 mrb_value mrb_complex_mul(mrb_state *mrb, mrb_value x, mrb_value y);
 mrb_value mrb_complex_div(mrb_state *mrb, mrb_value x, mrb_value y);
+mrb_value mrb_complex_pow(mrb_state *mrb, mrb_value x, mrb_value y);
 #ifndef MRB_COMPLEX_FLOAT_ONLY
 mrb_value mrb_complex_new_value(mrb_state *mrb, mrb_value real, mrb_value imaginary);
 int mrb_complex_mark(mrb_state *mrb, struct RBasic *comp);
