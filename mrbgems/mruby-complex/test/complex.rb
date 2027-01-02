@@ -419,6 +419,16 @@ assert 'Kernel#Complex with a Complex' do
   assert_equal Complex(1, 5), Complex(z, 3)
   assert_equal Complex(-1, 3), Complex(z, z)
   assert_equal Complex(1, 1), Complex(3, z)
+  # an imaginary part of 0.0 is left out beside another argument
+  assert_equal Complex(1, 2), Complex(Complex(1, 0.0), 2)
+  assert_equal Complex(1, 3), Complex(1, Complex(3, 0.0))
+
+  # an infinite part leaves the other one alone
+  inf = Float::INFINITY
+  c = Complex(z, inf)
+  assert_equal [1, inf], [c.real, c.imaginary]
+  c = Complex(1, Complex(2, inf))
+  assert_equal [-inf, 2], [c.real, c.imaginary]
 end
 
 assert 'Kernel#Complex with exception: false' do

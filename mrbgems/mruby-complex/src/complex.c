@@ -1248,21 +1248,36 @@ comp_arg(mrb_state *mrb, mrb_value v)
   return v;
 }
 
+static mrb_bool
+comp_zero_p(mrb_state *mrb, mrb_value v)
+{
+  return mrb_float_p(v) ? mrb_float(v) == 0.0 : comp_exact_zero_p(mrb, v);
+}
+
 static mrb_value
 comp_convert_body(mrb_state *mrb, void *ab)
 {
-  mrb_value a = comp_arg(mrb, ((mrb_value*)ab)[0]);
-  mrb_value b = comp_arg(mrb, ((mrb_value*)ab)[1]);
+  const mrb_value zero = mrb_fixnum_value(0);
+  mrb_value a = comp_arg(mrb, ((mrb_value*)ab)[0]), ai = zero;
+  mrb_value b = comp_arg(mrb, ((mrb_value*)ab)[1]), bi = zero;
 
-  if (mrb_type(a) == MRB_TT_COMPLEX && comp_exact_zero_p(mrb, b)) {
-    return a;
+  if (mrb_type(a) == MRB_TT_COMPLEX) {
+    if (comp_exact_zero_p(mrb, b)) return a;
+    ai = part_imaginary(mrb, a);
+    a = part_real(mrb, a);
   }
-  if (mrb_type(a) == MRB_TT_COMPLEX || mrb_type(b) == MRB_TT_COMPLEX) {
-    /* a + b*i */
-    b = mrb_complex_mul(mrb, comp_new_parts(mrb, mrb_fixnum_value(0), mrb_fixnum_value(1)), b);
-    return mrb_complex_add(mrb, b, a);
+  if (mrb_type(b) == MRB_TT_COMPLEX) {
+    bi = part_imaginary(mrb, b);
+    b = part_real(mrb, b);
   }
-  return comp_new_parts(mrb, a, b);
+  if (comp_zero_p(mrb, ai) && comp_zero_p(mrb, bi)) {
+    return comp_new_parts(mrb, a, b);
+  }
+  /* (a + ai*i) + (b + bi*i)*i, where no part is multiplied, as an infinite one
+     would become NaN */
+  mrb_value c = comp_new_parts(mrb, a, b);
+  return comp_new_parts(mrb, mrb_num_sub(mrb, part_real(mrb, c), bi),
+                        mrb_num_add(mrb, part_imaginary(mrb, c), ai));
 }
 
 /*
