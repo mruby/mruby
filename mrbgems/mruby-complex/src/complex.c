@@ -895,12 +895,15 @@ complex_pow_check(mrb_state *mrb, mrb_value z)
 static mrb_value
 complex_pow_int(mrb_state *mrb, mrb_value x, mrb_int n)
 {
-  mrb_value r = complex_one(mrb);
+  if (n == 0) return complex_one(mrb);
+
+  mrb_value r = mrb_undef_value();
   mrb_value z = x;
   int ai = mrb_gc_arena_save(mrb);
 
   while (n > 0) {
-    if (n & 1) r = mrb_complex_mul(mrb, r, z);
+    /* not from 1+0i: its zero times an infinite part is NaN */
+    if (n & 1) r = mrb_undef_p(r) ? z : mrb_complex_mul(mrb, r, z);
     n >>= 1;
     if (n) {
       z = mrb_complex_mul(mrb, z, z);
@@ -926,6 +929,37 @@ static mrb_value
 complex_pow(mrb_state *mrb, mrb_value self)
 {
   return mrb_complex_pow(mrb, self, mrb_get_arg1(mrb));
+}
+
+/* x+yi to the n-th where x+yi is on the imaginary axis or a diagonal: the
+   power of a real number, turned by a multiple of 45 degrees.  Multiplying
+   would give NaN where the parts overflow. */
+static mrb_bool
+float_pow_turn(mrb_float x, mrb_float y, mrb_int n, mrb_float *r, mrb_float *i)
+{
+  static const signed char cosine[] = {1, 1, 0, -1, -1, -1, 0, 1};
+  mrb_float f, p;
+  int dir;
+
+  if (x == 0)       { f = y; dir = 2; }
+  else if (x == y)  { f = x; dir = 1; }
+  else if (x == -y) { f = y; dir = 3; }
+  else return FALSE;
+  if (f < 0) { f = -f; dir += 4; }
+
+  if (dir & 1) {
+    /* (1+i)**2 is 2i */
+    p = F(pow)(2 * f * f, (mrb_float)((n - (n & 1)) / 2));
+    if (n & 1) p *= f;
+  }
+  else {
+    p = F(pow)(f, (mrb_float)n);
+  }
+  dir = (dir * (int)(n & 7)) & 7;
+  *r = cosine[dir] ? cosine[dir] * p : 0;
+  dir = (dir + 6) & 7;          /* the sine */
+  *i = cosine[dir] ? cosine[dir] * p : 0;
+  return TRUE;
 }
 
 /* `self` may be a real number, which is where Integer#**, Float#** and
@@ -972,6 +1006,21 @@ mrb_complex_pow(mrb_state *mrb, mrb_value self, mrb_value other)
       }
 #endif
 #endif
+    }
+#ifndef MRB_COMPLEX_FLOAT_ONLY
+    if (!comp_no_float_parts_p(mrb, self))
+#endif
+    {
+      mrb_float r, i;
+      if (n != 0 && n != -1 &&
+          float_pow_turn(comp_float_real(mrb, self), comp_float_imaginary(mrb, self), n, &r, &i)) {
+        return complex_new(mrb, r, i);
+      }
+      if (n < 0 && n != MRB_INT_MIN) {
+        /* first, as the power can overflow where its reciprocal does not */
+        self = mrb_complex_div(mrb, complex_one(mrb), self);
+        n = -n;
+      }
     }
     if (n >= 0) return complex_pow_int(mrb, self, n);
     /* -MRB_INT_MIN has no mrb_int negation; that one exponent answers its
