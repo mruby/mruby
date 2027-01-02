@@ -126,14 +126,14 @@ static mrb_int
 convert_date(char *buf, size_t size, const struct tm *tm)
 {
   mrb_int len = (mrb_int)strftime(buf, size, "%Y-%m-%d", tm);
-  int neg = len > 0 && *buf == '-';
+  int sign = len > 0 && (*buf == '-' || *buf == '+');  /* musl has a + past 9999 */
   int digits = 0;
 
   if (len == 0) return 0;
-  while (ISDIGIT(buf[neg + digits])) digits++;
+  while (ISDIGIT(buf[sign + digits])) digits++;
   if (digits < 4) {
-    memmove(buf + neg + 4 - digits, buf + neg, len - neg + 1);
-    memset(buf + neg, '0', 4 - digits);
+    memmove(buf + sign + 4 - digits, buf + sign, len - sign + 1);
+    memset(buf + sign, '0', 4 - digits);
     len += 4 - digits;
   }
   return len;
