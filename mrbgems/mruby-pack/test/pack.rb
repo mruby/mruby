@@ -305,6 +305,16 @@ assert('unpack position directives with * use the remaining byte count') do
   assert_raise(ArgumentError) { "abcdef".unpack("X*C") }
 end
 
+assert('unpack("@") without a count goes to the beginning') do
+  assert_equal [97, 97, 98], "abc".unpack("C @ C2")
+  assert_equal 97, "abc".unpack1("x2 @ C")
+  assert_equal [], "".unpack("@")
+  assert_equal [97, 98], "abc".unpack("C @1 C")
+
+  # pack takes it for @1
+  assert_equal "\x00\x01", [1].pack("@C")
+end
+
 assert('pack/unpack native long modifiers on LP64') do
   skip unless [0].pack("j").bytesize == 8
   skip if MRUBY_PLATFORM.include?("mingw") || MRUBY_PLATFORM.include?("mswin") ||
