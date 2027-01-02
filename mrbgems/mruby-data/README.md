@@ -38,6 +38,8 @@ Alternatively, you can pass keyword arguments (available if mruby is compiled wi
 customer2 = Customer.new(name: "Jane Doe", address: "456 Oak Ave", zip: 67890)
 ```
 
+A string names an attribute too, so a hash with string keys can be passed with `**`.
+
 ### Accessing Attributes
 
 Instances of data classes have accessor methods for each defined attribute.
