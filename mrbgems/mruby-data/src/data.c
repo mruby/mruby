@@ -208,6 +208,21 @@ data_alloc(mrb_state *mrb, struct RClass *c, mrb_int n, mrb_value *vals)
   return data;
 }
 
+/* Raise for the keywords in the array `keys`, which are missing or unknown */
+static void
+data_keyword_error(mrb_state *mrb, const char *what, mrb_value keys)
+{
+  mrb_value names = mrb_str_new(mrb, NULL, 0);
+  int ai = mrb_gc_arena_save(mrb);
+  for (mrb_int i = 0; i < RARRAY_LEN(keys); i++) {
+    if (i > 0) mrb_str_cat_lit(mrb, names, ", ");
+    mrb_str_cat_str(mrb, names, mrb_inspect(mrb, RARRAY_PTR(keys)[i]));
+    mrb_gc_arena_restore(mrb, ai);
+  }
+  mrb_raisef(mrb, E_ARGUMENT_ERROR, "%s keyword%s: %v",
+             what, RARRAY_LEN(keys) > 1 ? "s" : "", names);
+}
+
 /* Raise for `argc` positional arguments where there are not as many members */
 static void
 data_argnum_error(mrb_state *mrb, mrb_value members, mrb_int argc)
@@ -217,15 +232,94 @@ data_argnum_error(mrb_state *mrb, mrb_value members, mrb_int argc)
   if (argc > n) {
     mrb_argnum_error(mrb, argc, 0, (int)n);
   }
+  data_keyword_error(mrb, "missing",
+                     mrb_ary_new_from_values(mrb, n - argc, RARRAY_PTR(members) + argc));
+}
 
-  mrb_value names = mrb_str_new(mrb, NULL, 0);
-  int ai = mrb_gc_arena_save(mrb);
-  for (mrb_int i = argc; i < n; i++) {
-    if (i > argc) mrb_str_cat_lit(mrb, names, ", ");
-    mrb_str_cat_str(mrb, names, mrb_inspect(mrb, RARRAY_PTR(members)[i]));
-    mrb_gc_arena_restore(mrb, ai);
+/* Returns the position `key` names among `members`, or -1 when it names none.
+   A member is named by a symbol or a string; unlike Struct, which has `#[]` to
+   index by position, Data takes no index here, as CRuby has it.  The search
+   starts at `from`, where keys given in member order are found at once. */
+static mrb_int
+data_pos(mrb_state *mrb, mrb_value members, mrb_value key, mrb_int from)
+{
+  mrb_sym id;
+
+  if (mrb_symbol_p(key)) {
+    id = mrb_symbol(key);
   }
-  mrb_raisef(mrb, E_ARGUMENT_ERROR, "missing keyword%s: %v", n - argc > 1 ? "s" : "", names);
+  else if (mrb_string_p(key)) {
+    id = mrb_intern_check_str(mrb, key);
+    if (id == 0) return -1;     /* no symbol of that name, so no such member */
+  }
+  else {
+    mrb_raisef(mrb, E_TYPE_ERROR, "%!v is not a symbol nor a string", key);
+    return -1;                  /* not reached */
+  }
+
+  const mrb_value *mems = RARRAY_PTR(members);
+  mrb_int len = RARRAY_LEN(members);
+  for (mrb_int n=0, i=from; n<len; n++, i++) {
+    if (i >= len) i = 0;
+    if (mrb_symbol(mems[i]) == id) return i;
+  }
+  return -1;
+}
+
+struct data_kw_arg {
+  mrb_value members;
+  mrb_value vals;               /* array with an element for each member */
+  mrb_value unknown;            /* array of the keys naming no member, or nil */
+  mrb_int next;                 /* where the next key is likely to be */
+};
+
+static int
+data_kw_i(mrb_state *mrb, mrb_value key, mrb_value val, void *p)
+{
+  struct data_kw_arg *arg = (struct data_kw_arg*)p;
+  mrb_int pos = data_pos(mrb, arg->members, key, arg->next);
+
+  if (pos >= 0) {
+    mrb_ary_set(mrb, arg->vals, pos, val);
+    arg->next = pos + 1;
+  }
+  else {
+    if (mrb_nil_p(arg->unknown)) arg->unknown = mrb_ary_new(mrb);
+    mrb_ary_push(mrb, arg->unknown, key);
+  }
+  return 0;
+}
+
+/* Put the values of the hash `kw` into the array `vals`, which holds undef for
+   every member that has to be given.  A key is a symbol or a string. */
+static void
+data_take_keywords(mrb_state *mrb, mrb_value members, mrb_value vals, mrb_value kw)
+{
+  struct data_kw_arg arg = {members, vals, mrb_nil_value(), 0};
+  mrb_value missing = mrb_nil_value();
+
+  mrb_hash_foreach(mrb, mrb_hash_ptr(kw), data_kw_i, &arg);
+  for (mrb_int i = 0; i < RARRAY_LEN(members); i++) {
+    if (mrb_undef_p(RARRAY_PTR(vals)[i])) {
+      if (mrb_nil_p(missing)) missing = mrb_ary_new(mrb);
+      mrb_ary_push(mrb, missing, RARRAY_PTR(members)[i]);
+    }
+  }
+  if (!mrb_nil_p(missing)) data_keyword_error(mrb, "missing", missing);
+  if (!mrb_nil_p(arg.unknown)) data_keyword_error(mrb, "unknown", arg.unknown);
+}
+
+/* An array for data_take_keywords(), with no member given yet */
+static mrb_value
+data_vals_new(mrb_state *mrb, mrb_int n)
+{
+  mrb_value vals = mrb_ary_new_capa(mrb, n);
+
+  mrb_ary_ptr(vals)->c = NULL;  /* hide from ObjectSpace.each_object */
+  for (mrb_int i = 0; i < n; i++) {
+    mrb_ary_push(mrb, vals, mrb_undef_value());
+  }
+  return vals;
 }
 
 /*
@@ -235,7 +329,7 @@ data_argnum_error(mrb_state *mrb, mrb_value members, mrb_int argc)
  *
  * Creates a new instance of the data structure. Arguments can be provided
  * either positionally (in the order the members were defined) or as
- * keyword arguments using member names.
+ * keyword arguments using member names, which can be symbols or strings.
  *
  *   Customer = Data.define(:name, :address, :zip)
  *   Customer.new("Joe", "123 Main St", 12345)
@@ -278,15 +372,12 @@ mrb_data_new(mrb_state *mrb, mrb_value self)
   /* default initialize: store the members directly (fast path) */
   mrb_value *vals;
   if (mrb->c->ci->kw) {
-    mrb_value tmp = mrb_str_new(mrb, NULL, sizeof(mrb_sym)*n);
-    mrb_sym *knames = (mrb_sym*)RSTRING_PTR(tmp);
-    mrb_value m = mrb_ary_new_capa(mrb, n);
-    vals = RARRAY_PTR(m);
-    for (mrb_int i=0; i<n; i++) {
-      knames[i] = mrb_symbol(mems[i]);
-    }
-    const mrb_kwargs kw = {n, n, knames, vals, NULL};
+    mrb_value kwrest;
+    const mrb_kwargs kw = {0, 0, NULL, NULL, &kwrest};
     mrb_get_args(mrb, ":", &kw);
+    mrb_value ary = data_vals_new(mrb, n);
+    data_take_keywords(mrb, members, ary, kwrest);
+    vals = RARRAY_PTR(ary);
   }
   else {
     mrb_int argc;
@@ -391,24 +482,15 @@ mrb_data_initialize(mrb_state *mrb, mrb_value self)
   /* self is not sized yet, so read members from the class (no length check) */
   mrb_value members = data_s_members(mrb, mrb_obj_class(mrb, self));
   mrb_int n = RARRAY_LEN(members);
-  mrb_value *mems = RARRAY_PTR(members);
 
   /* accept the members as keyword arguments (all required), matching CRuby */
-  mrb_value tmp = mrb_str_new(mrb, NULL, sizeof(mrb_sym)*n);
-  mrb_sym *knames = (mrb_sym*)RSTRING_PTR(tmp);
-  mrb_value m = mrb_ary_new_capa(mrb, n);
-  mrb_value *vals = RARRAY_PTR(m);
-  for (mrb_int i = 0; i < n; i++) {
-    knames[i] = mrb_symbol(mems[i]);
-  }
-  const mrb_kwargs kw = {n, n, knames, vals, NULL};
+  mrb_value kwrest;
+  const mrb_kwargs kw = {0, 0, NULL, NULL, &kwrest};
   mrb_get_args(mrb, ":", &kw);
+  mrb_value vals = data_vals_new(mrb, n);
+  data_take_keywords(mrb, members, vals, kwrest);
 
-  mrb_ary_resize(mrb, self, n);
-  for (mrb_int i = 0; i < n; i++) {
-    mrb_ary_set(mrb, self, i, vals[i]);
-  }
-  mrb_obj_freeze(mrb, self);
+  data_store(mrb, self, n, RARRAY_PTR(vals));
   return self;
 }
 
@@ -565,35 +647,6 @@ mrb_data_to_h(mrb_state *mrb, mrb_value self)
   return ret;
 }
 
-/* Returns the position `key` names among the members of `obj`, or -1 when it
-   names none.  A member is named by a symbol or a string; unlike Struct, which
-   has `#[]` to index by position, Data takes no index here, as CRuby has it. */
-static mrb_int
-data_pos(mrb_state *mrb, mrb_value obj, mrb_value key)
-{
-  mrb_sym id;
-
-  if (mrb_symbol_p(key)) {
-    id = mrb_symbol(key);
-  }
-  else if (mrb_string_p(key)) {
-    id = mrb_intern_check_str(mrb, key);
-    if (id == 0) return -1;     /* no symbol of that name, so no such member */
-  }
-  else {
-    mrb_raisef(mrb, E_TYPE_ERROR, "%!v is not a symbol nor a string", key);
-    return -1;                  /* not reached */
-  }
-
-  mrb_value members = data_members(mrb, obj);
-  const mrb_value *mems = RARRAY_PTR(members);
-  mrb_int len = RARRAY_LEN(members);
-  for (mrb_int i=0; i<len; i++) {
-    if (mrb_symbol_p(mems[i]) && mrb_symbol(mems[i]) == id) return i;
-  }
-  return -1;
-}
-
 /*
  * call-seq:
  *    data.deconstruct              -> array
@@ -632,12 +685,13 @@ mrb_data_deconstruct_keys(mrb_state *mrb, mrb_value self)
   }
 
   mrb_int klen = RARRAY_LEN(keys);
-  if (RARRAY_LEN(data_members(mrb, self)) < klen) return mrb_hash_new(mrb);
+  mrb_value members = data_members(mrb, self);
+  if (RARRAY_LEN(members) < klen) return mrb_hash_new(mrb);
 
   mrb_value ret = mrb_hash_new_capa(mrb, klen);
   for (mrb_int i=0; i<klen; i++) {
     mrb_value key = RARRAY_PTR(keys)[i];
-    mrb_int pos = data_pos(mrb, self, key);
+    mrb_int pos = data_pos(mrb, members, key, 0);
     if (pos < 0) break;
     mrb_hash_set(mrb, ret, key, RDATA_PTR(self)[pos]);
   }
@@ -687,8 +741,8 @@ mrb_data_to_s(mrb_state *mrb, mrb_value self)
  *    data.with(**kwargs) -> new_data
  *
  * Returns a shallow copy of self with the members named by the keyword
- * arguments replaced by the given values. The remaining members keep their
- * current values. With no arguments, returns self.
+ * arguments replaced by the given values. A keyword can be a symbol or a
+ * string. The remaining members keep their current values. With no arguments, returns self.
  *
  *    Point = Data.define(:x, :y)
  *    a = Point.new(x: 1, y: 2)
@@ -701,37 +755,25 @@ mrb_data_with(mrb_state *mrb, mrb_value self)
   struct RClass *c = mrb_obj_class(mrb, self);
   mrb_value members = data_members(mrb, self);
   mrb_int n = RARRAY_LEN(members);
-  mrb_value *mems = RARRAY_PTR(members);
 
   /* positional arguments are not allowed */
   mrb_int argc = mrb_get_argc(mrb);
   if (argc > 0) {
     mrb_argnum_error(mrb, argc, 0, 0);
   }
+
+  mrb_value kwrest;
+  const mrb_kwargs kw = {0, 0, NULL, NULL, &kwrest};
+  mrb_get_args(mrb, ":", &kw);
   /* no keyword arguments: nothing to update, return self (matches CRuby) */
-  if (!mrb->c->ci->kw) {
+  if (mrb_hash_empty_p(mrb, kwrest)) {
     return self;
   }
 
-  mrb_value tmp = mrb_str_new(mrb, NULL, sizeof(mrb_sym)*n);
-  mrb_sym *knames = (mrb_sym*)RSTRING_PTR(tmp);
-  mrb_value m = mrb_ary_new_capa(mrb, n);
-  mrb_value *vals = RARRAY_PTR(m);
-  for (mrb_int i=0; i<n; i++) {
-    knames[i] = mrb_symbol(mems[i]);
-    vals[i] = mrb_undef_value();
-  }
-  /* required=0: every member is optional; rest=NULL rejects unknown keywords */
-  const mrb_kwargs kw = {n, 0, knames, vals, NULL};
-  mrb_get_args(mrb, ":", &kw);
-
   /* members not given as keywords keep the receiver's current values */
-  for (mrb_int i=0; i<n; i++) {
-    if (mrb_undef_p(vals[i])) {
-      vals[i] = RARRAY_PTR(self)[i];
-    }
-  }
-  return data_alloc(mrb, c, n, vals);
+  mrb_value vals = mrb_ary_new_from_values(mrb, n, RDATA_PTR(self));
+  data_take_keywords(mrb, members, vals, kwrest);
+  return data_alloc(mrb, c, n, RARRAY_PTR(vals));
 }
 
 /*

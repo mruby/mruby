@@ -336,3 +336,54 @@ assert('Data.new without a member given by keyword') do
   c = Data.define(:x, :y)
   assert_raise_with_message(ArgumentError, "missing keyword: :y") { c.new(x: 1) }
 end
+
+assert('Data.new with string keys') do
+  c = Data.define(:x, :y)
+  assert_equal c.new(1, 2), c.new("x" => 1, "y" => 2)
+  assert_equal c.new(1, 2), c["y" => 2, x: 1]
+  h = {"x" => 1, "y" => 2}
+  assert_equal c.new(1, 2), c.new(**h)
+  assert_equal({"x" => 1, "y" => 2}, h)
+  assert_true c.new("x" => 1, "y" => 2).frozen?
+
+  # the last one wins where a member is named twice
+  assert_equal c.new(3, 2), c.new("x" => 1, x: 3, y: 2)
+  assert_equal c.new(1, 2), c.new(x: 3, "x" => 1, y: 2)
+
+  assert_raise_with_message(ArgumentError, "missing keyword: :y") { c.new("x" => 1) }
+  assert_raise_with_message(ArgumentError, 'unknown keyword: "z"') { c.new("x" => 1, "y" => 2, "z" => 3) }
+  assert_raise_with_message(TypeError, "0 is not a symbol nor a string") { c.new(x: 1, y: 2, 0 => 3) }
+end
+
+assert('Data#with with string keys') do
+  c = Data.define(:x, :y)
+  a = c.new(1, 2)
+  assert_equal c.new(3, 2), a.with("x" => 3)
+  assert_equal c.new(3, 4), a.with("x" => 3, y: 4)
+  assert_raise_with_message(ArgumentError, 'unknown keyword: "z"') { a.with("z" => 3) }
+  assert_raise_with_message(TypeError, "0 is not a symbol nor a string") { a.with(0 => 3) }
+  assert_true a.with(**{}).equal?(a)
+end
+
+assert('Data#initialize with string keys') do
+  c = Data.define(:x, :y) do
+    def initialize(**kw); super(**kw); end
+  end
+  assert_equal c.new(1, 2), c.new("x" => 1, "y" => 2)
+end
+
+assert('Data names every missing or unknown keyword') do
+  c = Data.define(:x, :y, :z)
+  assert_raise_with_message(ArgumentError, "missing keywords: :x, :z") { c.new(y: 1) }
+  assert_raise_with_message(ArgumentError, 'unknown keywords: :a, "b"') { c.new(x: 1, y: 2, z: 3, a: 4, "b" => 5) }
+  assert_raise_with_message(ArgumentError, 'unknown keywords: :a, "b"') { c.new(1, 2, 3).with(a: 4, "b" => 5) }
+end
+
+assert('Data with many members given by keyword') do
+  names = (0...50).map { |i| :"m#{i}" }
+  h = {}
+  names.each_with_index { |m, i| h[m] = i }
+  d = Data.define(*names).new(**h)
+  assert_equal h, d.to_h
+  assert_equal(-1, d.with(m49: -1).m49)
+end
