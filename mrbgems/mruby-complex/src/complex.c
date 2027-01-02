@@ -421,9 +421,12 @@ mrb_complex_eq(mrb_state *mrb, mrb_value x, mrb_value y)
     return part_eq(mrb, part_real(mrb, x), part_real(mrb, y)) &&
            part_eq(mrb, part_imaginary(mrb, x), part_imaginary(mrb, y));
   }
+  /* not `y == x` for a number, which comes back here */
   if (part_exact_type_p(y) || mrb_float_p(y)) {
-    return part_zero_p(mrb, part_imaginary(mrb, x)) &&
-           part_eq(mrb, part_real(mrb, x), y);
+    if (!part_zero_p(mrb, part_imaginary(mrb, x))) return FALSE;
+    if (COMP_VALUE_P(x)) return part_eq(mrb, part_real(mrb, x), y);
+    /* two Float parts compare as Floats, as in CRuby */
+    return comp_float_real(mrb, x) == mrb_as_float(mrb, y);
   }
   return mrb_equal(mrb, y, x);
 }

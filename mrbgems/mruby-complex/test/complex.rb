@@ -451,15 +451,13 @@ assert 'Kernel#Complex with exception: false' do
   assert_equal :left, jump.call
 end
 
-assert 'Complex of Floats == a big Integer' do
-  begin
-    big = 1 << 100
-  rescue RangeError
-    skip "no bigint"
-  end
-  # it was a recursion without an end
+assert 'Complex#== of Float parts and a Bigint' do
+  skip "no bigint in this build" unless complex_test_bigint
+  big = complex_test_bigint
   assert_false Complex(1.0, 2.0) == big
   assert_false big == Complex(1.0, 2.0)
-  assert_true Complex(big.to_f, 0.0) == big
-  assert_true big == Complex(big.to_f, 0.0)
+  assert_false big == Complex(big.to_f, 1.0)
+  assert_true Complex(big.to_f, 0.0) == big + 1
+  assert_true Complex(big.to_f, 0.0) == big.to_f.to_i
+  assert_true big.to_f.to_i == Complex(big.to_f, 0.0)
 end
