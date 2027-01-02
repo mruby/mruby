@@ -80,6 +80,34 @@ assert 'Complex#/' do
   assert_raise(ZeroDivisionError) { Complex(1,1) / Complex(0,0) }
 end
 
+assert 'Complex#/ by a Float zero' do
+  inf = Float::INFINITY
+  parts = ->(c) { [c.real, c.imaginary] }
+  nan = ->(c) { c.real.nan? && c.imaginary.nan? }
+  assert_equal [inf, -inf], parts.call(Complex(1, -2) / 0.0)
+  assert_equal [-inf, inf], parts.call(Complex(1.0, -2.0) / -0.0)
+  assert_true nan.call(Complex(0, 0) / 0.0)
+
+  # with exact parts a divisor is only a Float zero where it has a Float
+  skip unless Complex(1, 0).real.class == Integer
+  assert_equal [inf, inf], parts.call(Complex(1.0, 2.0) / 0)
+  assert_equal [inf, inf], parts.call(Complex(1, 2).fdiv(0))
+  assert_true nan.call(Complex(1, 2) / Complex(0.0, 0))
+  assert_true nan.call(1 / Complex(0.0, 0.0))
+  assert_raise(ZeroDivisionError) { Complex(1.0, 2) / 0 }
+  assert_raise(ZeroDivisionError) { Complex(1.0, 2.0) / Complex(0, 0) }
+
+  # a negative power divides, too
+  assert_equal [inf, 0.0], parts.call(Complex(0.0, 0.0) ** -1)
+  assert_equal [-inf, 0.0], parts.call(Complex(-0.0, 0.0) ** -1)
+  assert_equal [inf, 0.0], parts.call(Complex(-0.0, 0.0) ** -2)
+  tiny = 1.0
+  tiny /= 2 while tiny * tiny > 0
+  assert_equal [inf, 0.0], parts.call(Complex(tiny, 0.0) ** -2)
+  assert_equal [-inf, 0.0], parts.call(Complex(-tiny, 0.0) ** -3)
+  assert_raise(ZeroDivisionError) { Complex(0, 0) ** -1 }
+end
+
 assert 'Complex#==' do
   assert_true  Complex(2, 3)  == Complex(2, 3)
   assert_true  Complex(5)     == 5

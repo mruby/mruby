@@ -56,6 +56,12 @@ if Object.const_defined?(:Complex) && Complex(1, 0).real.class == Integer
     c = Complex(1, 2) ** -2
     assert_equal Rational(-3, 25), c.real
     assert_equal Rational(-4, 25), c.imaginary
+
+    # a part too small for a Float is no zero
+    shift = 2000
+    big = begin; 1 << shift; rescue RangeError; nil; end
+    skip unless big
+    assert_equal big, (Complex(Rational(1, big), 0) ** -1).real
   end
 
   assert 'Complex holds a Rational part' do
@@ -95,5 +101,11 @@ if Object.const_defined?(:Complex) && Complex(1, 0).real.class == Integer
     assert_true Complex(Rational(4, 2), 0) == 2
     assert_true Complex(Rational(1, 2), 0) == 0.5
     assert_false Complex(Rational(1, 2), 1) == Rational(1, 2)
+  end
+end
+
+if Object.const_defined?(:Complex)
+  assert 'Complex#/ by a Rational zero' do
+    assert_raise(ZeroDivisionError) { Complex(1, 2) / Rational(0, 1) }
   end
 end

@@ -686,6 +686,31 @@ complex_div_exact(mrb_state *mrb, mrb_value x, mrb_value rhs)
 }
 #endif /* !MRB_COMPLEX_FLOAT_ONLY && MRB_USE_RATIONAL */
 
+/* Whether a divisor is a zero with no Float in it, which raises; a Float zero
+   divides to an infinity or NaN.  MRB_COMPLEX_FLOAT_ONLY has lost the class of
+   a part, and raises for any Complex zero. */
+static mrb_bool
+comp_div_zero_p(mrb_state *mrb, mrb_value rhs)
+{
+#ifndef MRB_COMPLEX_FLOAT_ONLY
+  if (mrb_type(rhs) == MRB_TT_COMPLEX) {
+    return comp_div_zero_p(mrb, part_real(mrb, rhs)) &&
+           comp_div_zero_p(mrb, part_imaginary(mrb, rhs));
+  }
+  return part_exact_type_p(rhs) && part_zero_p(mrb, rhs);
+#else
+  if (mrb_type(rhs) == MRB_TT_COMPLEX) {
+    return comp_float_real(mrb, rhs) == 0.0 && comp_float_imaginary(mrb, rhs) == 0.0;
+  }
+#ifdef MRB_USE_RATIONAL
+  if (mrb_type(rhs) == MRB_TT_RATIONAL) {
+    return mrb_rational_eq(mrb, rhs, mrb_fixnum_value(0));
+  }
+#endif
+  return mrb_integer_p(rhs) && mrb_integer(rhs) == 0;
+#endif
+}
+
 mrb_value
 mrb_complex_div(mrb_state *mrb, mrb_value self, mrb_value rhs)
 {
@@ -713,21 +738,18 @@ mrb_complex_div(mrb_state *mrb, mrb_value self, mrb_value rhs)
   mrb_float r, den;
 
   if (mrb_type(rhs) != MRB_TT_COMPLEX) {
-    if (mrb_integer_p(rhs) && mrb_integer(rhs) == 0) {
-      mrb_int_zerodiv(mrb);
-    }
+#ifndef MRB_COMPLEX_FLOAT_ONLY
+    /* two Float parts take any zero, as Float#/ does */
+    if (COMP_VALUE_P(self))
+#endif
+    if (comp_div_zero_p(mrb, rhs)) mrb_int_zerodiv(mrb);
     mrb_float f = mrb_as_float(mrb, rhs);
-    if (f == 0.0) {
-      mrb_int_zerodiv(mrb);
-    }
     return complex_new(mrb, mrb_div_float(ar, f), mrb_div_float(ai, f));
   }
 
+  if (comp_div_zero_p(mrb, rhs)) mrb_int_zerodiv(mrb);
   mrb_float br = comp_float_real(mrb, rhs);
   mrb_float bi = comp_float_imaginary(mrb, rhs);
-  if (br == 0 && bi == 0) {
-    mrb_int_zerodiv(mrb);
-  }
 
   /* mrb_div_float(): a zero divisor (both parts zero) is NaN, as
      elsewhere, without a C division by zero */
@@ -911,6 +933,14 @@ complex_pow(mrb_state *mrb, mrb_value self)
     /* -MRB_INT_MIN has no mrb_int negation; that one exponent answers its
        magnitude-zero-or-infinity question in the polar arm below */
     if (n != MRB_INT_MIN) {
+#ifndef MRB_COMPLEX_FLOAT_ONLY
+      mrb_value real = part_real(mrb, self);
+      if (part_zero_p(mrb, part_imaginary(mrb, self))) {
+        /* a zero, or what underflows to one, would divide to NaN below */
+        if (mrb_float_p(real)) return complex_new(mrb, F(pow)(mrb_float(real), (mrb_float)n), 0.0);
+        if (part_zero_p(mrb, real)) mrb_int_zerodiv(mrb);
+      }
+#endif
       return mrb_complex_div(mrb, complex_one(mrb), complex_pow_int(mrb, self, -n));
     }
   }
