@@ -63,6 +63,13 @@ if Object.const_defined?(:Complex) && Complex(1, 0).real.class == Integer
     assert_float d.imaginary, c.imaginary
   end
 
+  assert 'Rational#** with a Complex stops where Rational#** does' do
+    # past the limit of Integer#**, and past Integer itself without bigint
+    assert_raise(RangeError) { Rational(2, 1) ** Complex(2_000_000, 0) }
+    assert_raise(RangeError) { Rational(2, 1) ** Complex(-2_000_000, 0) }
+    assert_equal Complex(Rational(4, 9), 0), Rational(3, 2) ** Complex(-2, 0)
+  end
+
   assert 'Complex#** with a negative exponent is exact' do
     c = Complex(1, 2) ** -2
     assert_equal Rational(-3, 25), c.real

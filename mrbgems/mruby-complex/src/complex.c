@@ -966,7 +966,7 @@ mrb_complex_pow(mrb_state *mrb, mrb_value self, mrb_value other)
 #ifndef MRB_COMPLEX_FLOAT_ONLY
       if (n < 0 && part_zero_p(mrb, real)) mrb_int_zerodiv(mrb);
 #ifdef MRB_USE_RATIONAL
-      if (n > 0 && mrb_type(real) == MRB_TT_RATIONAL) {
+      if (mrb_type(real) == MRB_TT_RATIONAL) {
         real = mrb_rational_pow(mrb, real, other);
         return mrb_complex_new_value(mrb, real, mrb_rational_new(mrb, 0, 1));
       }
