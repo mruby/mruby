@@ -1,5 +1,6 @@
 #include <mruby.h>
 #include <mruby/class.h>
+#include <mruby/error.h>
 #include <mruby/numeric.h>
 #include <mruby/string.h>
 #include <mruby/internal.h>
@@ -798,9 +799,52 @@ str_to_r(mrb_state *mrb, mrb_value self)
   return rat_from_str(mrb, self, FALSE);
 }
 
+static mrb_value
+rat_str_body(mrb_state *mrb, void *str)
+{
+  return rat_from_str(mrb, *(mrb_value*)str, TRUE);
+}
+
+static mrb_value
+rat_new_body(mrb_state *mrb, void *ab)
+{
+  return rational_new(mrb, ((mrb_value*)ab)[0], ((mrb_value*)ab)[1]);
+}
+
+/* Rational(ab[0], ab[1], exception: false): nil where an argument has no
+   rational to convert to.  A zero denominator or a Float that is not finite
+   raises even so, as in CRuby. */
+static mrb_value
+rat_no_exception(mrb_state *mrb, mrb_value ab[2])
+{
+  mrb_bool error;
+
+  for (int i = 0; i < 2; i++) {
+    if (!mrb_string_p(ab[i])) continue;
+    ab[i] = mrb_protect_error(mrb, rat_str_body, &ab[i], &error);
+    if (error) {
+      /* from an inspect written in Ruby, for the message */
+      if (mrb_break_p(ab[i])) mrb_exc_raise(mrb, ab[i]);
+      return mrb_nil_value();
+    }
+  }
+
+  mrb_value ret = mrb_protect_error(mrb, rat_new_body, ab, &error);
+  if (!error) return ret;
+  /* a `return` or a `throw` from a to_f written in Ruby goes on, too */
+  if (mrb_break_p(ret) || mrb_obj_is_kind_of(mrb, ret, E_ZERODIV_ERROR)
+#ifndef MRB_NO_FLOAT
+      || mrb_obj_is_kind_of(mrb, ret, E_FLOATDOMAIN_ERROR)
+#endif
+     ) {
+    mrb_exc_raise(mrb, ret);
+  }
+  return mrb_nil_value();
+}
+
 /*
  * call-seq:
- *   Rational(numerator, denominator = 1) -> rational
+ *   Rational(numerator, denominator = 1, exception: true) -> rational or nil
  *
  * Creates a rational number from numerator and denominator.
  * The rational is automatically reduced to lowest terms.
@@ -815,12 +859,32 @@ str_to_r(mrb_state *mrb, mrb_value self)
  *   Rational("1.5")   #=> Rational(3, 2)
  *   Rational("2/3")   #=> Rational(2, 3)
  *   Rational("x")     #=> ArgumentError
+ *
+ * With `exception: false`, the result is nil where an argument cannot be
+ * converted.
+ *
+ *   Rational("x", exception: false)   #=> nil
  */
 static mrb_value
 rational_m(mrb_state *mrb, mrb_value self)
 {
   mrb_value a, b = ONE;
-  mrb_int argc = mrb_get_args(mrb, "o|o", &a, &b);
+  mrb_int argc;
+
+  if (mrb->c->ci->kw) {
+    const mrb_sym kw_names[1] = { MRB_SYM(exception) };
+    mrb_value kw_values[1];
+    const mrb_kwargs kwargs = { 1, 0, kw_names, kw_values, NULL };
+
+    argc = mrb_get_args(mrb, "o|o:", &a, &b, &kwargs);
+    if (!mrb_undef_p(kw_values[0]) && !mrb_test(kw_values[0])) {
+      mrb_value ab[2] = { a, b };
+      return rat_no_exception(mrb, ab);
+    }
+  }
+  else {
+    argc = mrb_get_args(mrb, "o|o", &a, &b);
+  }
   if (mrb_string_p(a)) {
     a = rat_from_str(mrb, a, TRUE);
     if (argc == 1) return a;
@@ -1640,7 +1704,7 @@ void mrb_mruby_rational_gem_init(mrb_state *mrb)
   mrb_define_method_id(mrb, mrb->integer_class, MRB_SYM(to_r), int_to_r, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, mrb->nil_class, MRB_SYM(to_r), nil_to_r, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, mrb->string_class, MRB_SYM(to_r), str_to_r, MRB_ARGS_NONE());
-  mrb_define_module_function_id(mrb, mrb->kernel_module, MRB_SYM(Rational), rational_m, MRB_ARGS_REQ(1)|MRB_ARGS_OPT(1));
+  mrb_define_module_function_id(mrb, mrb->kernel_module, MRB_SYM(Rational), rational_m, MRB_ARGS_REQ(1)|MRB_ARGS_OPT(1)|MRB_ARGS_KEY(1, 0));
 #ifndef MRB_NO_FLOAT
   mrb_define_method_id(mrb, mrb->float_class, MRB_SYM(to_r), float_to_r, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, mrb->float_class, MRB_SYM(__half_ulp), float_half_ulp, MRB_ARGS_NONE());

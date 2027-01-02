@@ -1197,6 +1197,44 @@ assert 'Kernel#Rational with a String of a big number' do
   assert_equal "1/1" + "0" * 40, Rational("1e-40").to_s
 end
 
+assert 'Kernel#Rational with exception: false' do
+  assert_equal Rational(1, 2), Rational("1/2", exception: false)
+  assert_equal Rational(1, 2), Rational(2, 4, exception: false)
+  assert_equal Rational(1, 6), Rational("1/2", "3", exception: false)
+  assert_equal Rational(1, 2), Rational(1, 2, exception: true)
+
+  ["x", "", "1/2x", "1/0", nil, :a, [], {a: 1}, Object.new].each do |v|
+    assert_nil Rational(v, exception: false)
+    assert_nil Rational(v, 2, exception: false)
+    assert_nil Rational(2, v, exception: false)
+  end
+  assert_nil $!
+
+  # both arguments have a value, but not their quotient
+  assert_raise(ZeroDivisionError) { Rational(1, 0, exception: false) }
+  assert_raise(ZeroDivisionError) { Rational("1", "0", exception: false) }
+
+  assert_raise(ArgumentError) { Rational("x", exception: true) }
+  assert_raise_with_message(ArgumentError, "unknown keyword: :foo") { Rational(1, foo: 1) }
+  assert_raise(ArgumentError) { Rational(exception: false) }
+end
+
+assert 'Kernel#Rational with exception: false and a Float' do
+  skip unless Object.const_defined?(:Float)
+  assert_equal Rational(3, 2), Rational(1.5, exception: false)
+  assert_raise(FloatDomainError) { Rational(0.0 / 0.0, exception: false) }
+
+  # a jump out of the conversion is not an error
+  c = Class.new(Numeric) do
+    def initialize(&b); @b = b; end
+    def to_f; @b.call; end
+  end
+  jump = ->(a, b) { Rational(a || c.new { return :left }, b || c.new { return :left }, exception: false); :stayed }
+  assert_equal :left, jump.call(nil, 1)
+  assert_equal :left, jump.call(1, nil)
+  assert_nil Rational(c.new { raise "x" }, exception: false)
+end
+
 assert 'String#to_r' do
   assert_equal Rational(3, 2), "1.5".to_r
   assert_equal Rational(-1, 3), " -1/3".to_r
