@@ -423,6 +423,44 @@ assert 'Complex#** on the real axis past the range of Float' do
   assert_equal [inf, 0.0], (big ** Complex(2, 0)).rectangular if complex_exact
 end
 
+assert 'Complex#** off the real axis past the range of Float' do
+  inf = Float::INFINITY
+  big = 2.0
+  big *= big while big * big < inf
+  # the imaginary axis
+  assert_equal [-inf, 0.0], (Complex(0.0, big) ** 2).rectangular
+  assert_equal [0.0, -inf], (Complex(0.0, big) ** 3).rectangular
+  assert_equal [0.0, 0.0], (Complex(0.0, big) ** -4).rectangular
+  assert_equal [-inf, 0.0], (Complex(0.0, 1 / big / big) ** -2).rectangular
+  # the diagonals
+  assert_equal [0.0, inf], (Complex(big, big) ** 2).rectangular
+  assert_equal [-inf, -inf], (Complex(big, -big) ** 3).rectangular
+  assert_equal [-inf, 0.0], (Complex(-big, big) ** 4).rectangular
+  assert_equal [0.0, 0.0], (Complex(-big, -big) ** -3).rectangular
+  # a diagonal where only f**-4 is out of range, and not f**-3
+  f = big ** 0.58
+  [f, 1 / f].each do |x|
+    c = Complex(x, x) ** -3
+    assert_float(-1.0, c.real * 4 * x * x * x)
+    assert_float(-1.0, c.imaginary * 4 * x * x * x)
+  end
+  # anywhere else
+  assert_equal [0.0, 0.0], (Complex(big, 3.0) ** -4).rectangular
+  assert_equal [-inf, -2.0], (Complex(-1 / big, big) ** 2).rectangular
+end
+
+assert 'Complex#** of Float parts on the axes and the diagonals' do
+  [Complex(0.0, 2.0), Complex(0.0, -2.0), Complex(2.0, 2.0),
+   Complex(-2.0, 2.0), Complex(-2.0, -2.0), Complex(2.0, -2.0)].each do |c|
+    z = Complex(1.0, 0.0)
+    1.upto(9) do |n|
+      z *= c
+      assert_equal z, c ** n
+      assert_equal Complex(1.0, 0.0), z * c ** -n
+    end
+  end
+end
+
 assert 'Integer#+, #- and #* of a Bigint and a Complex' do
   skip "no bigint in this build" unless complex_test_bigint
   big = complex_test_bigint
