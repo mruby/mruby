@@ -1223,6 +1223,16 @@ assert 'Kernel#Rational with exception: false and a Float' do
   skip unless Object.const_defined?(:Float)
   assert_equal Rational(3, 2), Rational(1.5, exception: false)
   assert_raise(FloatDomainError) { Rational(0.0 / 0.0, exception: false) }
+
+  # a jump out of the conversion is not an error
+  c = Class.new(Numeric) do
+    def initialize(&b); @b = b; end
+    def to_f; @b.call; end
+  end
+  jump = ->(a, b) { Rational(a || c.new { return :left }, b || c.new { return :left }, exception: false); :stayed }
+  assert_equal :left, jump.call(nil, 1)
+  assert_equal :left, jump.call(1, nil)
+  assert_nil Rational(c.new { raise "x" }, exception: false)
 end
 
 assert 'String#to_r' do

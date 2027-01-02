@@ -827,7 +827,8 @@ rat_no_exception(mrb_state *mrb, mrb_value ab[2])
 
   mrb_value ret = mrb_protect_error(mrb, rat_new_body, ab, &error);
   if (!error) return ret;
-  if (mrb_obj_is_kind_of(mrb, ret, E_ZERODIV_ERROR)
+  /* a `return` or a `throw` from a to_f written in Ruby goes on, too */
+  if (mrb_break_p(ret) || mrb_obj_is_kind_of(mrb, ret, E_ZERODIV_ERROR)
 #ifndef MRB_NO_FLOAT
       || mrb_obj_is_kind_of(mrb, ret, E_FLOATDOMAIN_ERROR)
 #endif
