@@ -1447,6 +1447,14 @@ rational_div(mrb_state *mrb, mrb_value x)
 
 mrb_value mrb_int_pow(mrb_state *mrb, mrb_value x, mrb_value y);
 
+/* the parts as normalized Integers */
+void
+mrb_rational_parts(mrb_state *mrb, mrb_value x, mrb_value *num, mrb_value *den)
+{
+  *num = rational_numerator(mrb, x);
+  *den = rational_denominator(mrb, x);
+}
+
 /* (n/d) raised to a whole number, which is exact: the numerator and the
    denominator are raised on their own, and a negative exponent turns the
    fraction over first. mrb_int_pow() is what Integer#** answers with, so a

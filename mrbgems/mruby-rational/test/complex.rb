@@ -127,3 +127,37 @@ if Object.const_defined?(:Complex)
     assert_raise(ZeroDivisionError) { Complex(1, 2) / Rational(0, 1) }
   end
 end
+
+if Object.const_defined?(:Complex)
+  assert 'Complex#** by a whole Rational' do
+    c = Complex(1, 2) ** Rational(2, 1)
+    assert_equal "(-3+4i)", c.inspect
+    assert_equal "(1+0i)", (Complex(1, 2) ** Rational(0, 1)).inspect
+    assert_equal "(1+2i)", (Complex(1, 2) ** Rational(1, 1)).inspect
+    assert_raise(ZeroDivisionError) { Complex(0, 0) ** Rational(-2, 1) }
+  end if Complex(1, 2).real.is_a?(Integer)
+
+  assert 'Complex#** of Rational parts' do
+    c = Complex(Rational(1, 2), Rational(1, 3))
+    assert_equal Complex(Rational(5, 36), Rational(1, 3)), c ** 2
+    assert_equal Complex(Rational(-1, 24), Rational(23, 108)), c ** 3
+    assert_equal Complex(Rational(18, 13), Rational(-12, 13)), c ** -1
+    assert_equal Complex(Rational(-3, 4), 1), Complex(Rational(1, 2), 1) ** 2
+  end if Complex(1, 2).real.is_a?(Integer)
+
+  assert 'Complex#** of Rational parts too large for an Integer' do
+    begin
+      a = Rational(10 ** 25, 3)
+    rescue RangeError
+      skip "no Bigint"
+    end
+    skip "no Bigint" unless a.numerator.is_a?(Integer)
+    c = Complex(a, Rational(-2, 3))
+    assert_equal c * c * c, c ** 3
+    assert_equal Complex(1, 0), c ** -2 * c * c
+    c = Complex(Rational(1, 2), 1)
+    assert_equal c ** 50 * c ** 50, c ** 100
+    assert_raise(RangeError) { c ** 2_000_000 }
+    assert_raise(RangeError) { c ** -2_000_000 }
+  end if Complex(1, 2).real.is_a?(Integer)
+end

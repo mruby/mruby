@@ -263,6 +263,7 @@ mrb_value mrb_rational_div(mrb_state *mrb, mrb_value x, mrb_value y);
 mrb_value mrb_rational_pow(mrb_state *mrb, mrb_value x, mrb_value y);
 mrb_value mrb_as_rational(mrb_state *mrb, mrb_value x);
 mrb_value mrb_rational_canonicalize(mrb_state *mrb, mrb_value x);
+void mrb_rational_parts(mrb_state *mrb, mrb_value x, mrb_value *num, mrb_value *den);
 mrb_bool mrb_rational_eq(mrb_state *mrb, mrb_value x, mrb_value y);
 mrb_value mrb_rational_hash(mrb_state *mrb, mrb_value rat);
 int mrb_rational_mark(mrb_state *mrb, struct RBasic *rat);

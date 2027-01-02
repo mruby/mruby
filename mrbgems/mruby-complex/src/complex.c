@@ -918,6 +918,35 @@ complex_pow_int(mrb_state *mrb, mrb_value x, mrb_int n)
   return r;
 }
 
+#if defined(MRB_USE_RATIONAL) && defined(MRB_USE_BIGINT) && !defined(MRB_COMPLEX_FLOAT_ONLY)
+mrb_value mrb_int_pow(mrb_state *mrb, mrb_value x, mrb_value y);
+
+/* Exact parts with a Rational among them, n > 0.  Multiplying would reduce
+   ever longer fractions at every step; this raises Integers over a common
+   denominator and reduces once.  Both powers are held to a size. */
+static mrb_value
+complex_pow_rational(mrb_state *mrb, mrb_value x, mrb_int n)
+{
+  mrb_value re = mrb_as_rational(mrb, part_real(mrb, x));
+  mrb_value im = mrb_as_rational(mrb, part_imaginary(mrb, x));
+  mrb_value num, den, d;
+
+  /* the least common denominator */
+  mrb_rational_parts(mrb, re, &num, &d);
+  mrb_rational_parts(mrb, im, &num, &den);
+  mrb_rational_parts(mrb, mrb_rational_div(mrb, mrb_as_rational(mrb, den), d), &num, &den);
+  mrb_rational_parts(mrb, mrb_rational_mul(mrb, mrb_as_rational(mrb, d), num), &d, &den);
+
+  mrb_rational_parts(mrb, mrb_rational_mul(mrb, re, d), &re, &den);
+  mrb_rational_parts(mrb, mrb_rational_mul(mrb, im, d), &im, &den);
+  d = mrb_int_pow(mrb, d, mrb_int_value(mrb, n));
+  x = complex_pow_int(mrb, comp_new_parts(mrb, re, im), n);
+  re = mrb_rational_div(mrb, mrb_as_rational(mrb, part_real(mrb, x)), d);
+  im = mrb_rational_div(mrb, mrb_as_rational(mrb, part_imaginary(mrb, x)), d);
+  return mrb_complex_new_value(mrb, re, im);
+}
+#endif
+
 /*
  * call-seq:
  *   cmp ** numeric -> complex
@@ -974,6 +1003,15 @@ mrb_complex_pow(mrb_state *mrb, mrb_value self, mrb_value other)
     self = comp_new_parts(mrb, self, mrb_fixnum_value(0));
   }
 
+#ifdef MRB_USE_RATIONAL
+  /* an exponent whose denominator is 1 is a whole number */
+  if (mrb_type(other) == MRB_TT_RATIONAL) {
+    mrb_value num, den;
+    mrb_rational_parts(mrb, other, &num, &den);
+    if (mrb_integer_p(den) && mrb_integer(den) == 1) other = num;
+  }
+#endif
+
   if (mrb_type(other) == MRB_TT_COMPLEX) {
     mrb_value im = part_imaginary(mrb, other);
     if (part_zero_p(mrb, im)) {
@@ -1029,6 +1067,17 @@ mrb_complex_pow(mrb_state *mrb, mrb_value self, mrb_value other)
         n = -n;
       }
     }
+#if defined(MRB_USE_RATIONAL) && defined(MRB_USE_BIGINT) && !defined(MRB_COMPLEX_FLOAT_ONLY)
+    else if (n != 0 && n != MRB_INT_MIN &&
+             (mrb_type(part_real(mrb, self)) == MRB_TT_RATIONAL ||
+              mrb_type(part_imaginary(mrb, self)) == MRB_TT_RATIONAL)) {
+      if (n < 0) {
+        self = mrb_complex_div(mrb, complex_one(mrb), self);
+        n = -n;
+      }
+      return complex_pow_rational(mrb, self, n);
+    }
+#endif
     if (n >= 0) return complex_pow_int(mrb, self, n);
     /* -MRB_INT_MIN has no mrb_int negation; that one exponent answers its
        magnitude-zero-or-infinity question in the polar arm below */
