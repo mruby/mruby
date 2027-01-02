@@ -822,7 +822,11 @@ rat_no_exception(mrb_state *mrb, mrb_value ab[2])
   for (int i = 0; i < 2; i++) {
     if (!mrb_string_p(ab[i])) continue;
     ab[i] = mrb_protect_error(mrb, rat_str_body, &ab[i], &error);
-    if (error) return mrb_nil_value();
+    if (error) {
+      /* from an inspect written in Ruby, for the message */
+      if (mrb_break_p(ab[i])) mrb_exc_raise(mrb, ab[i]);
+      return mrb_nil_value();
+    }
   }
 
   mrb_value ret = mrb_protect_error(mrb, rat_new_body, ab, &error);
