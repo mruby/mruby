@@ -444,11 +444,16 @@ mrb_complex_eq(mrb_state *mrb, mrb_value x, mrb_value y)
       return FALSE;
     }
   case MRB_TT_INTEGER:
-    if (p1->f.imaginary != 0) return FALSE;
-    return p1->f.real == mrb_integer(y);
   case MRB_TT_FLOAT:
+#ifdef MRB_USE_BIGINT
+  case MRB_TT_BIGINT:
+#endif
+#ifdef MRB_USE_RATIONAL
+  case MRB_TT_RATIONAL:
+#endif
+    /* not `y == x`, which comes back here */
     if (p1->f.imaginary != 0) return FALSE;
-    return p1->f.real == mrb_float(y);
+    return p1->f.real == mrb_as_float(mrb, y);
 
   default:
     return mrb_equal(mrb, y, x);

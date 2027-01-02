@@ -341,6 +341,16 @@ assert 'Complex holds a Bigint part' do
   assert_equal big, c.to_i
 end
 
+assert 'Complex#== of Float parts and a Bigint' do
+  skip "no bigint in this build" unless complex_test_bigint
+  big = complex_test_bigint
+  assert_false Complex(1.0, 2.0) == big
+  assert_false big == Complex(1.0, 2.0)
+  assert_false big == Complex(big.to_f, 1.0)
+  assert_true Complex(big.to_f, 0.0) == big.to_f.to_i
+  assert_true big.to_f.to_i == Complex(big.to_f, 0.0)
+end
+
 assert 'Integer#+, #- and #* of a Bigint and a Complex' do
   skip "no bigint in this build" unless complex_test_bigint
   big = complex_test_bigint
