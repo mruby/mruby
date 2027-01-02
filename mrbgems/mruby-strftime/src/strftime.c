@@ -121,6 +121,24 @@ cat_fraction(mrb_state *mrb, mrb_value str, long nsec, const struct directive *d
   cat_padded(mrb, str, '0', width - 9, "", 0, 0);
 }
 
+/* %F, with four digits of the year at least. Not all strftime(3) pad it. */
+static mrb_int
+convert_date(char *buf, size_t size, const struct tm *tm)
+{
+  mrb_int len = (mrb_int)strftime(buf, size, "%Y-%m-%d", tm);
+  int neg = len > 0 && *buf == '-';
+  int digits = 0;
+
+  if (len == 0) return 0;
+  while (ISDIGIT(buf[neg + digits])) digits++;
+  if (digits < 4) {
+    memmove(buf + neg + 4 - digits, buf + neg, len - neg + 1);
+    memset(buf + neg, '0', 4 - digits);
+    len += 4 - digits;
+  }
+  return len;
+}
+
 /* What the conversion alone gives. strftime(3) takes the struct tm for a
    local time in %s, and some systems name UTC "GMT" in %Z. Not all have %e,
    %k and %l, but these are other conversions with another padding. */
@@ -131,6 +149,7 @@ convert(char *buf, size_t size, char conv, const struct tm *tm, mrb_bool utc)
 
   if (utc && conv == 's') return snprintf(buf, size, "%lld", utc_epoch(tm));
   if (utc && conv == 'Z') return snprintf(buf, size, "UTC");
+  if (conv == 'F') return convert_date(buf, size, tm);
   switch (conv) {
   case 'e': fmt[1] = 'd'; break;
   case 'k': fmt[1] = 'H'; break;
@@ -344,7 +363,9 @@ mrb_time_strftime(mrb_state *mrb, mrb_value self)
      for a local time in %s, and in %z on some systems, and names UTC "GMT" in
      %Z on some. Windows can give -0000 in %z for a local time at UTC. Flags and
      widths are extensions of some systems, which read them in their own ways,
-     and so are %P, %k and %l. All these are written here. */
+     and so are %P, %k and %l. Not all pad a year below 1000, and the one of %G
+     can be that early in 1000. All these are written here. */
+  mrb_bool short_year = tm->tm_year <= 1000 - 1900;
   p = RSTRING_PTR(format);
   e = p + RSTRING_LEN(format);
   const char *start = p;        /* what is not formatted yet */
@@ -354,7 +375,7 @@ mrb_time_strftime(mrb_state *mrb, mrb_value self)
     }
     mrb_bool fraction = fraction_p(&d) && d.valid;
     if (fraction ||
-        (d.plain ? d.conv != '\0' && (strchr("Pklz", d.conv) || (utc && strchr("sZ", d.conv)))
+        (d.plain ? d.conv != '\0' && (strchr("Pklz", d.conv) || (utc && strchr("sZ", d.conv)) || (short_year && strchr("CFGY", d.conv)))
                  : !d.plus && d.conv != 'E' && d.conv != 'O')) {
       cat_strftime(mrb, result, start, d.beg - start, tm);
       if (fraction) {

@@ -207,6 +207,20 @@ assert('Time#strftime with flags and a width') do
   assert_raise(ArgumentError) { t.strftime('%5000d') }
 end
 
+assert('Time#strftime with a year below 1000') do
+  begin
+    t = Time.gm(999, 1, 2)
+    u = Time.gm(-5, 2, 3)
+    v = Time.gm(1000, 1, 1)
+  rescue ArgumentError, RangeError
+    skip "time_t or the C library does not reach these years"
+  end
+  assert_equal '0999 0999 09 0999-01-02', t.strftime('%Y %G %C %F')
+  assert_equal '999  999 000999   0999-01-02', t.strftime('%-Y %_Y %6Y %12F')
+  assert_equal '-0005 -0005-02-03', u.strftime('%Y %F')
+  assert_equal '1000 1000-01-01', v.strftime('%Y %F')
+end
+
 assert('Time#strftime with %:z') do
   t = Time.gm(2024, 2, 3)
   assert_equal '+00:00 +00:00:00 +00', t.strftime('%:z %::z %:::z')

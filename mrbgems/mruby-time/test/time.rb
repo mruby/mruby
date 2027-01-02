@@ -493,6 +493,21 @@ assert('Time#inspect') do
   assert_match("2013-10-28 16:27:48.12 [+-]*", Time.local(2013,10,28,16,27,48,120000).inspect)
 end
 
+assert('Time#to_s and #inspect with a year below 1000') do
+  begin
+    t = Time.gm(999, 1, 2, 3, 4, 5, 500000)
+    u = Time.gm(7, 12, 30)
+    v = Time.gm(-5, 2, 3)
+  rescue ArgumentError, RangeError
+    skip "time_t or the C library does not reach these years"
+  end
+  assert_equal "0999-01-02 03:04:05 UTC", t.to_s
+  assert_equal "0999-01-02 03:04:05.5 UTC", t.inspect
+  assert_equal "0007-12-30 00:00:00 UTC", u.to_s
+  assert_equal "-0005-02-03 00:00:00 UTC", v.to_s
+  assert_equal "1000-01-01 00:00:00 UTC", Time.gm(1000).to_s
+end
+
 assert('day of week methods') do
   t = Time.gm(2012, 12, 24)
   assert_false t.sunday?
