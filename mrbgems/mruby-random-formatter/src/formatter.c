@@ -10,6 +10,8 @@
 #include <mruby/string.h>
 #include <mruby/presym.h>
 #include <mruby/internal.h>
+#include <mruby/error.h>
+#include <errno.h>
 #include <string.h>
 #ifndef MRB_NO_FLOAT
 #include <math.h>
@@ -25,6 +27,14 @@ static mrb_noreturn void
 invalid_argument(mrb_state *mrb, mrb_value v)
 {
   mrb_raisef(mrb, E_ARGUMENT_ERROR, "invalid argument - %v", v);
+}
+
+/* for a limit that has no end, as Random#rand raises for it */
+static mrb_noreturn void
+domain_error(mrb_state *mrb)
+{
+  errno = EDOM;
+  mrb_sys_fail(mrb, NULL);
 }
 
 /* the String of `len` random bytes #bytes answers. It runs Ruby, so a buffer
@@ -108,11 +118,50 @@ fmt_real(mrb_state *mrb, mrb_value self)
 static mrb_float
 fmt_float_arg(mrb_state *mrb, mrb_value v)
 {
-  mrb_float f = mrb_float_p(v) ? mrb_float(v) : (mrb_float)mrb_integer(v);
-  if (isinf(f) || isnan(f)) {
-    mrb_raisef(mrb, E_FLOATDOMAIN_ERROR, "%v", v);
-  }
+  mrb_float f = mrb_as_float(mrb, v);
+  if (!isfinite(f)) domain_error(mrb);
   return f;
+}
+#endif
+
+#define fmt_int_p(v) (mrb_integer_p(v) || mrb_bigint_p(v))
+
+#ifdef MRB_USE_BIGINT
+/* Uniform value in [0, max) without modulo bias, for a positive max. */
+static mrb_value
+fmt_bigint_below(mrb_state *mrb, mrb_value self, mrb_value max)
+{
+  if (mrb_integer_p(max)) {
+    return mrb_int_value(mrb, (mrb_int)fmt_limited(mrb, self, (mrb_uint)mrb_integer(max)));
+  }
+
+  mrb_int size = mrb_bint_bytes_size(mrb, max);
+  /* the draws span [0, 2**(8*size)), and those from `limit` up are the
+     biased tail; `limit` is at least `max`, so a Bignum too */
+  mrb_value span = mrb_bint_lshift(mrb, mrb_bint_new_int(mrb, 1), size * 8);
+  mrb_value limit = mrb_bint_sub(mrb, span, mrb_bint_mod(mrb, span, max));
+  int ai = mrb_gc_arena_save(mrb);
+  mrb_value v;
+  for (;;) {
+    mrb_value b = fmt_bytes(mrb, self, size);
+    v = mrb_bint_new_bytes(mrb, (const uint8_t*)RSTRING_PTR(b), size);
+    if (mrb_bint_cmp(mrb, limit, v) > 0) break;
+    mrb_gc_arena_restore(mrb, ai);
+  }
+  return mrb_bint_mod(mrb, v, max);
+}
+
+static mrb_value
+fmt_range_bigint(mrb_state *mrb, mrb_value self, mrb_value beg, mrb_value end, mrb_bool excl)
+{
+  beg = mrb_as_bint(mrb, beg);
+  end = mrb_as_bint(mrb, end);
+  mrb_int cmp = mrb_bint_cmp(mrb, beg, end);
+  if (cmp > 0 || (excl && cmp == 0)) return mrb_nil_value();
+
+  mrb_value span = mrb_bint_sub(mrb, end, beg);
+  if (!excl) span = mrb_bint_add(mrb, mrb_as_bint(mrb, span), mrb_fixnum_value(1));
+  return mrb_bint_add(mrb, beg, fmt_bigint_below(mrb, self, span));
 }
 #endif
 
@@ -141,6 +190,7 @@ fmt_rand(mrb_state *mrb, mrb_value self, mrb_value arg)
     mrb_value beg = RANGE_BEG(r), end = RANGE_END(r);
     mrb_bool excl = RANGE_EXCL(r);
 
+    if (mrb_nil_p(beg) || mrb_nil_p(end)) domain_error(mrb);
     if (mrb_integer_p(beg) && mrb_integer_p(end)) {
       mrb_int b = mrb_integer(beg), e = mrb_integer(end);
       /* compare before subtracting, as rand_range_int does */
@@ -148,9 +198,14 @@ fmt_rand(mrb_state *mrb, mrb_value self, mrb_value arg)
       mrb_uint span = (mrb_uint)e - (mrb_uint)b + (excl ? 0 : 1);
       return mrb_int_value(mrb, (mrb_int)((mrb_uint)b + fmt_limited(mrb, self, span)));
     }
+#ifdef MRB_USE_BIGINT
+    if (fmt_int_p(beg) && fmt_int_p(end)) {
+      return fmt_range_bigint(mrb, self, beg, end, excl);
+    }
+#endif
 #ifndef MRB_NO_FLOAT
-    if ((mrb_float_p(beg) || mrb_integer_p(beg)) &&
-        (mrb_float_p(end) || mrb_integer_p(end))) {
+    if ((mrb_float_p(beg) || fmt_int_p(beg)) &&
+        (mrb_float_p(end) || fmt_int_p(end))) {
       mrb_float b = fmt_float_arg(mrb, beg), e = fmt_float_arg(mrb, end);
       if (b > e || (excl && b == e)) return mrb_nil_value();
       mrb_float f = fmt_real(mrb, self);
@@ -170,20 +225,7 @@ fmt_rand(mrb_state *mrb, mrb_value self, mrb_value arg)
 #ifdef MRB_USE_BIGINT
   if (mrb_bigint_p(arg)) {
     if (mrb_bint_sign(mrb, arg) <= 0) return mrb_nil_value();
-    mrb_int size = mrb_bint_bytes_size(mrb, arg);
-    /* the draws span [0, 2**(8*size)), and those from `limit` up are the
-       biased tail; `limit` is at least `arg`, so a Bignum too */
-    mrb_value span = mrb_bint_lshift(mrb, mrb_bint_new_int(mrb, 1), size * 8);
-    mrb_value limit = mrb_bint_sub(mrb, span, mrb_bint_mod(mrb, span, arg));
-    int ai = mrb_gc_arena_save(mrb);
-    mrb_value v;
-    for (;;) {
-      mrb_value b = fmt_bytes(mrb, self, size);
-      v = mrb_bint_new_bytes(mrb, (const uint8_t*)RSTRING_PTR(b), size);
-      if (mrb_bint_cmp(mrb, limit, v) > 0) break;
-      mrb_gc_arena_restore(mrb, ai);
-    }
-    return mrb_bint_mod(mrb, v, arg);
+    return fmt_bigint_below(mrb, self, arg);
   }
 #endif
 

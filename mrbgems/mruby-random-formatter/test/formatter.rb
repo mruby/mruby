@@ -81,7 +81,6 @@ assert("Random::Formatter#random_number gives a Float for no limit") do
     assert_include(0.0...2.5, r.random_number(2.5))
     assert_include(1.0..2.0, r.random_number(1.0..2.0))
   end
-  assert_raise(FloatDomainError) { r.random_number(Float::INFINITY) }
 
   # a span past the largest Float, and an end that rounding would reach
   max = 1e308 < 1.0 / 0 ? 1e308 : 3e38  # 3e38 under MRB_USE_FLOAT32
@@ -103,6 +102,67 @@ assert("Random::Formatter#random_number with a big limit") do
   100.times { assert_include(0...big, r.random_number(big)) }
   assert_equal 0, RandomFormatterTest.new("\x00").random_number(big)
   assert_include(0...big, Random.random_number(big))
+end
+
+assert("Random::Formatter#random_number with a big range") do
+  shift = 70
+  big = begin
+    1 << shift
+  rescue RangeError
+    nil
+  end
+  skip unless big
+  zero = RandomFormatterTest.new("\x00")
+  ones = RandomFormatterTest.new("\xff")
+  [1..big, 1...big, -big..big, -big..-1, big..big, big..big + 3].each do |range|
+    assert_equal range.begin, zero.random_number(range), range.inspect
+    100.times { assert_include range, Random.random_number(range) }
+  end
+  # the last of a range of 2**72 values
+  assert_equal big * 4 + 4, ones.random_number(5..big * 4 + 4)
+
+  # an empty range gives no limit
+  [big...big, big..1, 1..-big].each do |range|
+    v = Random.random_number(range)
+    if Object.const_defined?(:Float)
+      assert_include 0.0...1.0, v
+    else
+      assert_include 0...100, v
+    end
+  end
+end
+
+assert("Random::Formatter#random_number with a range of a Float and a big Integer") do
+  skip unless Object.const_defined?(:Float)
+  shift = 70
+  big = begin
+    1 << shift
+  rescue RangeError
+    nil
+  end
+  skip unless big
+  assert_equal 1.5, RandomFormatterTest.new("\x00").random_number(1.5..big)
+  assert_include 1.5..big.to_f, Random.random_number(1.5..big)
+end
+
+assert("Random::Formatter#random_number with a limit that has no end") do
+  limits = [(1..), (1...), (nil..1), (nil..nil), ("a"..)]
+  if Object.const_defined?(:Float)
+    inf = Float::INFINITY
+    limits += [inf, -inf, Float::NAN, 1..inf, -inf..1, 1.0.., nil..1.0]
+  end
+  # Errno::EDOM needs mruby-errno
+  name = Object.const_defined?(:Errno) ? "Errno::EDOM" : "RuntimeError"
+  r = Random.new(1)
+  limits.each do |limit|
+    e = begin
+      r.random_number(limit)
+      nil
+    rescue StandardError => e
+      e
+    end
+    assert_equal name, e.class.to_s, limit.inspect
+  end
 end
 
 # The draw for a Bignum limit asks #bytes for the bytes it needs, and #bytes
