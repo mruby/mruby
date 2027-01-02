@@ -4,7 +4,6 @@
 #include <mruby/numeric.h>
 #include <mruby/string.h>
 #include <mruby/internal.h>
-#include <float.h>
 
 #ifdef MRB_NO_FLOAT
 # error Complex conflicts with 'MRB_NO_FLOAT' configuration
@@ -154,8 +153,6 @@ mrb_complex_new(mrb_state *mrb, mrb_float real, mrb_float imaginary)
 
 #define complex_new(mrb, real, imag) mrb_complex_new(mrb, real, imag)
 
-#ifndef MRB_COMPLEX_FLOAT_ONLY
-
 /* The set a part can be: the numeric tower as this build has it, minus
    Complex itself and Float, which has its own storage. */
 static mrb_bool
@@ -174,6 +171,31 @@ part_exact_type_p(mrb_value v)
     return FALSE;
   }
 }
+
+/* Equality on the closed set a part can be.  Every pair lands on an exact
+   C comparison; nothing here calls back into Ruby. */
+static mrb_noinline mrb_bool
+part_eq(mrb_state *mrb, mrb_value a, mrb_value b)
+{
+#ifdef MRB_USE_RATIONAL
+  if (mrb_type(a) == MRB_TT_RATIONAL) return mrb_rational_eq(mrb, a, b);
+  if (mrb_type(b) == MRB_TT_RATIONAL) return mrb_rational_eq(mrb, b, a);
+#endif
+#ifdef MRB_USE_BIGINT
+  if (mrb_bigint_p(a)) return mrb_bint_cmp(mrb, a, b) == 0;
+  if (mrb_bigint_p(b)) return mrb_bint_cmp(mrb, b, a) == 0;
+#endif
+  if (mrb_float_p(a)) {
+    if (mrb_float_p(b)) return mrb_float(a) == mrb_float(b);
+    return mrb_int_float_cmp(mrb_integer(b), mrb_float(a)) == 0;
+  }
+  if (mrb_float_p(b)) return mrb_int_float_cmp(mrb_integer(a), mrb_float(b)) == 0;
+  return mrb_integer(a) == mrb_integer(b);
+}
+
+#define part_zero_p(mrb, v) part_eq(mrb, v, mrb_fixnum_value(0))
+
+#ifndef MRB_COMPLEX_FLOAT_ONLY
 
 /* A member of the tower passes through as itself; everything else keeps its
    old answer, a coercion through Float.  For a Complex argument that is its
@@ -227,30 +249,20 @@ mrb_complex_mark(mrb_state *mrb, struct RBasic *comp)
   return children;
 }
 
-/* Equality on the closed set a part can be.  Every pair lands on an exact
-   C comparison; nothing here calls back into Ruby. */
-static mrb_bool
-part_eq(mrb_state *mrb, mrb_value a, mrb_value b)
-{
-#ifdef MRB_USE_RATIONAL
-  if (mrb_type(a) == MRB_TT_RATIONAL) return mrb_rational_eq(mrb, a, b);
-  if (mrb_type(b) == MRB_TT_RATIONAL) return mrb_rational_eq(mrb, b, a);
-#endif
-#ifdef MRB_USE_BIGINT
-  if (mrb_bigint_p(a)) return mrb_bint_cmp(mrb, a, b) == 0;
-  if (mrb_bigint_p(b)) return mrb_bint_cmp(mrb, b, a) == 0;
-#endif
-  if (mrb_float_p(a)) {
-    if (mrb_float_p(b)) return mrb_float(a) == mrb_float(b);
-    return mrb_int_float_cmp(mrb_integer(b), mrb_float(a)) == 0;
-  }
-  if (mrb_float_p(b)) return mrb_int_float_cmp(mrb_integer(a), mrb_float(b)) == 0;
-  return mrb_integer(a) == mrb_integer(b);
-}
-
-#define part_zero_p(mrb, v) part_eq(mrb, v, mrb_fixnum_value(0))
-
 #endif /* MRB_COMPLEX_FLOAT_ONLY */
+
+/* A Complex of any two parts */
+static mrb_value
+comp_new_parts(mrb_state *mrb, mrb_value real, mrb_value imaginary)
+{
+#ifdef MRB_COMPLEX_FLOAT_ONLY
+  mrb_float r = mrb_as_float(mrb, real);
+  return complex_new(mrb, r, mrb_as_float(mrb, imaginary));
+#else
+  real = part_coerce(mrb, real);
+  return mrb_complex_new_value(mrb, real, part_coerce(mrb, imaginary));
+#endif
+}
 
 /*
  * call-seq:
@@ -300,19 +312,10 @@ complex_imaginary(mrb_state *mrb, mrb_value self)
 static mrb_value
 complex_s_rect(mrb_state *mrb, mrb_value self)
 {
-#ifdef MRB_COMPLEX_FLOAT_ONLY
-  mrb_float real, imaginary = 0.0;
-
-  mrb_get_args(mrb, "f|f", &real, &imaginary);
-  return complex_new(mrb, real, imaginary);
-#else
   mrb_value real, imaginary = mrb_fixnum_value(0);
 
   mrb_get_args(mrb, "o|o", &real, &imaginary);
-  real = part_coerce(mrb, real);
-  imaginary = part_coerce(mrb, imaginary);
-  return mrb_complex_new_value(mrb, real, imaginary);
-#endif
+  return comp_new_parts(mrb, real, imaginary);
 }
 
 /* The Integer this float is, by the rules #to_i has always used. */
@@ -410,49 +413,19 @@ mrb_complex_to_i(mrb_state *mrb, mrb_value self)
 mrb_bool
 mrb_complex_eq(mrb_state *mrb, mrb_value x, mrb_value y)
 {
-#ifndef MRB_COMPLEX_FLOAT_ONLY
-  if (COMP_VALUE_P(x) || (mrb_type(y) == MRB_TT_COMPLEX && COMP_VALUE_P(y))) {
-    switch (mrb_type(y)) {
-    case MRB_TT_COMPLEX:
-      return part_eq(mrb, part_real(mrb, x), part_real(mrb, y)) &&
-             part_eq(mrb, part_imaginary(mrb, x), part_imaginary(mrb, y));
-    case MRB_TT_INTEGER:
-    case MRB_TT_FLOAT:
-#ifdef MRB_USE_BIGINT
-    case MRB_TT_BIGINT:
-#endif
-#ifdef MRB_USE_RATIONAL
-    case MRB_TT_RATIONAL:
-#endif
-      return part_zero_p(mrb, part_imaginary(mrb, x)) &&
-             part_eq(mrb, part_real(mrb, x), y);
-    default:
-      return mrb_equal(mrb, y, x);
+  if (mrb_type(y) == MRB_TT_COMPLEX) {
+    if (!COMP_VALUE_P(x) && !COMP_VALUE_P(y)) {
+      struct mrb_complex *p1 = complex_ptr(mrb, x), *p2 = complex_ptr(mrb, y);
+      return p1->f.real == p2->f.real && p1->f.imaginary == p2->f.imaginary;
     }
+    return part_eq(mrb, part_real(mrb, x), part_real(mrb, y)) &&
+           part_eq(mrb, part_imaginary(mrb, x), part_imaginary(mrb, y));
   }
-#endif
-  struct mrb_complex *p1 = complex_ptr(mrb, x);
-
-  switch (mrb_type(y)) {
-  case MRB_TT_COMPLEX:
-    {
-      struct mrb_complex *p2 = complex_ptr(mrb, y);
-
-      if (p1->f.real == p2->f.real && p1->f.imaginary == p2->f.imaginary) {
-        return TRUE;
-      }
-      return FALSE;
-    }
-  case MRB_TT_INTEGER:
-    if (p1->f.imaginary != 0) return FALSE;
-    return p1->f.real == mrb_integer(y);
-  case MRB_TT_FLOAT:
-    if (p1->f.imaginary != 0) return FALSE;
-    return p1->f.real == mrb_float(y);
-
-  default:
-    return mrb_equal(mrb, y, x);
+  if (part_exact_type_p(y) || mrb_float_p(y)) {
+    return part_zero_p(mrb, part_imaginary(mrb, x)) &&
+           part_eq(mrb, part_real(mrb, x), y);
   }
+  return mrb_equal(mrb, y, x);
 }
 
 /*
@@ -654,49 +627,6 @@ complex_mul(mrb_state *mrb, mrb_value x)
   return mrb_complex_mul(mrb, x, y);
 }
 
-/* Arithmetic on (significand, exponent) pairs avoids premature overflow in
-   complex division */
-struct float_pair {
-  mrb_float s;
-  int x;
-};
-
-static void
-add_pair(struct float_pair *s, struct float_pair const *a,
-         struct float_pair const *b)
-{
-  if (b->s == 0.0F) {
-    *s = *a;
-  }
-  else if (a->s == 0.0F) {
-    *s = *b;
-  }
-  else if (a->x >= b->x) {
-    s->s = a->s + F(ldexp)(b->s, b->x - a->x);
-    s->x = a->x;
-  }
-  else {
-    s->s = F(ldexp)(a->s, a->x - b->x) + b->s;
-    s->x = b->x;
-  }
-}
-
-static void
-mul_pair(struct float_pair *p, struct float_pair const *a,
-         struct float_pair const *b)
-{
-  p->s = a->s * b->s;
-  p->x = a->x + b->x;
-}
-
-static void
-div_pair(struct float_pair *q, struct float_pair const *a,
-         struct float_pair const *b)
-{
-  q->s = mrb_div_float(a->s, b->s);
-  q->x = a->x - b->x;
-}
-
 #if !defined(MRB_COMPLEX_FLOAT_ONLY) && defined(MRB_USE_RATIONAL)
 /* Exact division of two parts: what Integer#quo answers, folded back to an
    Integer when the quotient has denominator 1, the way every part of an
@@ -796,51 +726,16 @@ mrb_complex_div(mrb_state *mrb, mrb_value self, mrb_value rhs)
     mrb_int_zerodiv(mrb);
   }
 
-  if (F(fabs)(br) < DBL_MIN * F(fabs)(bi) && F(fabs)(bi) < DBL_MIN * F(fabs)(br)) {
-    /* Fallback to frexp/ldexp for extreme values */
-    struct float_pair ar_p, ai_p, br_p, bi_p;
-    struct float_pair br2_p, bi2_p;
-    struct float_pair div_p;
-    struct float_pair ar_br_p, ai_bi_p;
-    struct float_pair ai_br_p, ar_bi_p;
-    struct float_pair zr_p, zi_p;
-
-    ar_p.s = F(frexp)(ar, &ar_p.x);
-    ai_p.s = F(frexp)(ai, &ai_p.x);
-    br_p.s = F(frexp)(br, &br_p.x);
-    bi_p.s = F(frexp)(bi, &bi_p.x);
-
-    mul_pair(&br2_p, &br_p, &br_p);
-    mul_pair(&bi2_p, &bi_p, &bi_p);
-    add_pair(&div_p, &br2_p, &bi2_p);
-
-    mul_pair(&ar_br_p, &ar_p, &br_p);
-    mul_pair(&ai_bi_p, &ai_p, &bi_p);
-    add_pair(&zr_p, &ar_br_p, &ai_bi_p);
-    div_pair(&zr_p, &zr_p, &div_p);
-
-    mul_pair(&ai_br_p, &ai_p, &br_p);
-    mul_pair(&ar_bi_p, &ar_p, &bi_p);
-    ar_bi_p.s = -ar_bi_p.s;
-    add_pair(&zi_p, &ai_br_p, &ar_bi_p);
-    div_pair(&zi_p, &zi_p, &div_p);
-
-    return complex_new(mrb, F(ldexp)(zr_p.s, zr_p.x), F(ldexp)(zi_p.s, zi_p.x));
+  /* mrb_div_float(): a zero divisor (both parts zero) is NaN, as
+     elsewhere, without a C division by zero */
+  if (F(fabs)(br) > F(fabs)(bi)) {
+    r = bi / br;
+    den = br + r * bi;
+    return complex_new(mrb, mrb_div_float(ar + ai * r, den), mrb_div_float(ai - ar * r, den));
   }
-  else {
-    /* mrb_div_float(): a zero divisor (both parts zero) is NaN, as
-       elsewhere, without a C division by zero */
-    if (F(fabs)(br) > F(fabs)(bi)) {
-      r = bi / br;
-      den = br + r * bi;
-      return complex_new(mrb, mrb_div_float(ar + ai * r, den), mrb_div_float(ai - ar * r, den));
-    }
-    else {
-      r = mrb_div_float(br, bi);
-      den = bi + r * br;
-      return complex_new(mrb, mrb_div_float(ar * r + ai, den), mrb_div_float(ai * r - ar, den));
-    }
-  }
+  r = mrb_div_float(br, bi);
+  den = bi + r * br;
+  return complex_new(mrb, mrb_div_float(ar * r + ai, den), mrb_div_float(ai * r - ar, den));
 }
 
 /*
@@ -938,21 +833,13 @@ complex_hash(mrb_state *mrb, mrb_value cpx)
 static mrb_value
 nil_to_c(mrb_state *mrb, mrb_value self)
 {
-#ifdef MRB_COMPLEX_FLOAT_ONLY
-  return complex_new(mrb, 0, 0);
-#else
-  return mrb_complex_new_value(mrb, mrb_fixnum_value(0), mrb_fixnum_value(0));
-#endif
+  return comp_new_parts(mrb, mrb_fixnum_value(0), mrb_fixnum_value(0));
 }
 
 static mrb_value
 complex_one(mrb_state *mrb)
 {
-#ifdef MRB_COMPLEX_FLOAT_ONLY
-  return complex_new(mrb, 1, 0);
-#else
-  return mrb_complex_new_value(mrb, mrb_fixnum_value(1), mrb_fixnum_value(0));
-#endif
+  return comp_new_parts(mrb, mrb_fixnum_value(1), mrb_fixnum_value(0));
 }
 
 #if defined(MRB_USE_BIGINT) && !defined(MRB_COMPLEX_FLOAT_ONLY)
@@ -1054,17 +941,6 @@ complex_pow(mrb_state *mrb, mrb_value self)
   }
 }
 
-/* A Complex of any two parts */
-static mrb_value
-comp_new_parts(mrb_state *mrb, mrb_value real, mrb_value imaginary)
-{
-#ifdef MRB_COMPLEX_FLOAT_ONLY
-  return complex_new(mrb, mrb_as_float(mrb, real), mrb_as_float(mrb, imaginary));
-#else
-  return mrb_complex_new_value(mrb, part_coerce(mrb, real), part_coerce(mrb, imaginary));
-#endif
-}
-
 #define comp_sign_p(p, e) ((p) < (e) && (*(p) == '+' || *(p) == '-'))
 #define comp_unit_p(p, e) ((p) < (e) && ((*(p) | 0x20) == 'i' || (*(p) | 0x20) == 'j'))
 
@@ -1082,8 +958,8 @@ comp_scan_digits(const char *p, const char *e)
 
 /* Reads `[+-]digits[.digits][e[+-]digits][/digits]` from *pp into *num, as an
    Integer, a Float or a Rational (a Float without mruby-rational), and moves
-   *pp to the end of it.  FALSE where
-   something is missing; *num is then the number before that, or 0. */
+   *pp to the end of it.  A sign or nothing before an imaginary unit is 1 or -1.
+   FALSE where something is missing; *num is then the number before that, or 0. */
 static mrb_bool
 comp_scan_num(mrb_state *mrb, const char **pp, const char *e, mrb_value *num)
 {
@@ -1091,36 +967,29 @@ comp_scan_num(mrb_state *mrb, const char **pp, const char *e, mrb_value *num)
   mrb_bool ok = TRUE, flt = FALSE;
 
   if (comp_sign_p(p, e)) p++;
+  if (comp_unit_p(p, e)) {
+    *num = mrb_fixnum_value(*s == '-' ? -1 : 1);
+    *pp = p;
+    return TRUE;
+  }
   q = comp_scan_digits(p, e);
   if (p == q && !(p < e && *p == '.')) {
     *num = mrb_fixnum_value(0);
     return FALSE;
   }
   p = q;
-  if (p < e && *p == '.') {
-    q = comp_scan_digits(p + 1, e);
-    if (q == p + 1) ok = FALSE;
-    else {
-      flt = TRUE;
-      p = q;
-    }
-  }
-  if (ok && p < e && (*p | 0x20) == 'e') {
-    const char *x = comp_sign_p(p + 1, e) ? p + 2 : p + 1;
+  for (const char *m = ".e/"; *m && p < e; m++) {
+    if (*p != *m && !(*m == 'e' && *p == 'E')) continue;
+    const char *x = p + 1;
+    if (*m == 'e' && comp_sign_p(x, e)) x++;
     q = comp_scan_digits(x, e);
-    if (q == x) ok = FALSE;
-    else {
-      flt = TRUE;
-      p = q;
+    if (q == x) {
+      ok = FALSE;
+      break;
     }
-  }
-  if (ok && p < e && *p == '/') {
-    q = comp_scan_digits(p + 1, e);
-    if (q == p + 1) ok = FALSE;
-    else {
-      slash = p;
-      p = q;
-    }
+    if (*m == '/') slash = p;
+    else flt = TRUE;
+    p = q;
   }
   *pp = p;
 
@@ -1157,12 +1026,7 @@ comp_from_str(mrb_state *mrb, mrb_value str, mrb_bool strict)
   mrb_bool ok = TRUE;
 
   while (p < e && ISSPACE(*p)) p++;
-  const char *q = comp_sign_p(p, e) ? p + 1 : p;
-  if (comp_unit_p(q, e)) {
-    imaginary = mrb_fixnum_value(*p == '-' ? -1 : 1);
-    p = q + 1;
-  }
-  else if (!comp_scan_num(mrb, &p, e, &real)) {
+  if (!comp_scan_num(mrb, &p, e, &real)) {
     ok = FALSE;
   }
   else if (comp_unit_p(p, e)) {
@@ -1171,22 +1035,15 @@ comp_from_str(mrb_state *mrb, mrb_value str, mrb_bool strict)
     p++;
   }
   else if (p < e && *p == '@') {
-    q = p + 1;
-    ok = comp_scan_num(mrb, &q, e, &arg);
+    p++;
+    ok = comp_scan_num(mrb, &p, e, &arg);
     /* no digit at all */
-    if (!ISDIGIT(q[-1])) arg = mrb_nil_value();
-    p = q;
+    if (!ISDIGIT(p[-1])) arg = mrb_nil_value();
   }
   else if (comp_sign_p(p, e)) {
+    const char *q = p;
     mrb_value n;
-    q = p + 1;
-    if (comp_unit_p(q, e)) {
-      n = mrb_fixnum_value(*p == '-' ? -1 : 1);
-    }
-    else {
-      q = p;
-      ok = comp_scan_num(mrb, &q, e, &n) && comp_unit_p(q, e);
-    }
+    ok = comp_scan_num(mrb, &q, e, &n) && comp_unit_p(q, e);
     if (ok) {
       imaginary = n;
       p = q + 1;
@@ -1229,61 +1086,47 @@ str_to_c(mrb_state *mrb, mrb_value self)
 static mrb_bool
 comp_exact_zero_p(mrb_state *mrb, mrb_value v)
 {
-#ifdef MRB_COMPLEX_FLOAT_ONLY
-  return mrb_integer_p(v) && mrb_integer(v) == 0;
-#else
   return part_exact_type_p(v) && part_zero_p(mrb, v);
-#endif
 }
 
 /* Whether comp_arg() has something to do */
 #define comp_arg_p(v) (mrb_string_p(v) || mrb_type(v) == MRB_TT_COMPLEX)
 
-/* An argument of Complex(): a String is read, and a Complex whose imaginary
-   part is an exact 0 is its real part */
+/* Splits an argument of Complex() into its parts; the imaginary part is an
+   exact 0 for anything but a Complex.  Answers the argument itself, or what was
+   read from a String. */
 static mrb_value
-comp_arg(mrb_state *mrb, mrb_value v)
+comp_arg(mrb_state *mrb, mrb_value v, mrb_value part[2])
 {
   if (mrb_string_p(v)) v = comp_from_str(mrb, v, TRUE);
-  if (mrb_type(v) == MRB_TT_COMPLEX && comp_exact_zero_p(mrb, part_imaginary(mrb, v))) {
-    return part_real(mrb, v);
+  part[0] = v;
+  part[1] = mrb_fixnum_value(0);
+  if (mrb_type(v) == MRB_TT_COMPLEX) {
+    part[0] = part_real(mrb, v);
+    part[1] = part_imaginary(mrb, v);
   }
   return v;
-}
-
-static mrb_bool
-comp_zero_p(mrb_state *mrb, mrb_value v)
-{
-  return mrb_float_p(v) ? mrb_float(v) == 0.0 : comp_exact_zero_p(mrb, v);
 }
 
 static mrb_value
 comp_convert_body(mrb_state *mrb, void *ab)
 {
-  const mrb_value zero = mrb_fixnum_value(0);
-  mrb_value a = ((mrb_value*)ab)[0], ai = zero;
-  mrb_value b = ((mrb_value*)ab)[1], bi = zero;
+  mrb_value x = ((mrb_value*)ab)[0], y = ((mrb_value*)ab)[1];
+  mrb_value a[2], b[2];
 
-  if (!comp_arg_p(a) && !comp_arg_p(b)) return comp_new_parts(mrb, a, b);
-  a = comp_arg(mrb, a);
-  b = comp_arg(mrb, b);
-  if (mrb_type(a) == MRB_TT_COMPLEX) {
-    if (comp_exact_zero_p(mrb, b)) return a;
-    ai = part_imaginary(mrb, a);
-    a = part_real(mrb, a);
+  if (!comp_arg_p(x) && !comp_arg_p(y)) return comp_new_parts(mrb, x, y);
+  x = comp_arg(mrb, x, a);
+  comp_arg(mrb, y, b);
+  if (!comp_exact_zero_p(mrb, a[1]) && comp_exact_zero_p(mrb, b[0]) && comp_exact_zero_p(mrb, b[1])) {
+    return x;
   }
-  if (mrb_type(b) == MRB_TT_COMPLEX) {
-    bi = part_imaginary(mrb, b);
-    b = part_real(mrb, b);
-  }
-  if (comp_zero_p(mrb, ai) && comp_zero_p(mrb, bi)) {
-    return comp_new_parts(mrb, a, b);
-  }
-  /* (a + ai*i) + (b + bi*i)*i, where no part is multiplied, as an infinite one
-     would become NaN */
-  mrb_value c = comp_new_parts(mrb, a, b);
-  return comp_new_parts(mrb, mrb_num_sub(mrb, part_real(mrb, c), bi),
-                        mrb_num_add(mrb, part_imaginary(mrb, c), ai));
+
+  mrb_value c = comp_new_parts(mrb, a[0], b[0]);
+  if (part_zero_p(mrb, a[1]) && part_zero_p(mrb, b[1])) return c;
+  /* (a0 + a1*i) + (b0 + b1*i)*i, where no part is multiplied, as an infinite
+     one would become NaN */
+  return comp_new_parts(mrb, mrb_num_sub(mrb, part_real(mrb, c), b[1]),
+                        mrb_num_add(mrb, part_imaginary(mrb, c), a[1]));
 }
 
 /*

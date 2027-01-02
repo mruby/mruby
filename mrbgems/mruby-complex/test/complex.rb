@@ -450,3 +450,16 @@ assert 'Kernel#Complex with exception: false' do
   jump = -> { Complex(c.new { return :left }, exception: false); :stayed }
   assert_equal :left, jump.call
 end
+
+assert 'Complex of Floats == a big Integer' do
+  begin
+    big = 1 << 100
+  rescue RangeError
+    skip "no bigint"
+  end
+  # it was a recursion without an end
+  assert_false Complex(1.0, 2.0) == big
+  assert_false big == Complex(1.0, 2.0)
+  assert_true Complex(big.to_f, 0.0) == big
+  assert_true big == Complex(big.to_f, 0.0)
+end
