@@ -816,3 +816,55 @@ assert('String#unpack and String#unpack1 with offset:') do
   assert_raise(TypeError) { 'abc'.unpack('C', offset: nil) }
   assert_raise(ArgumentError) { 'abc'.unpack('C', foo: 1) }
 end
+
+assert('String#unpack with a block') do
+  unpack = ->(str, template, **opts) do
+    a = []
+    assert_nil str.unpack(template, **opts) { |x| a << x }
+    a
+  end
+
+  assert_equal [97, 98, 99], unpack.("abc", "C*")
+  assert_equal [98, 99], unpack.("abc", "C*", offset: 1)
+  assert_equal [], unpack.("", "C*")
+  assert_equal [], unpack.("abc", "")
+  assert_equal ["ab", "d"], unpack.("abcd", "a2 x a")
+  assert_equal ["abc"], unpack.("YWJj\n", "m")
+  assert_equal ["01100001", "01000110"], unpack.("ab", "B8b8")
+  assert_equal [127, 128], unpack.("\x7f\x81\x00", "w*")
+  assert_equal [0x3042, 97], unpack.("\xE3\x81\x82a", "U*")
+  assert_equal [0x3042], unpack.("\xE3\x81\x82a", "U")
+
+  # no nil for what the string is too short for
+  assert_equal [97, 98, 99], unpack.("abc", "C5")
+  assert_equal [0x6162], unpack.("abc", "n2")
+
+  assert_equal 98, "abc".unpack("C*") { |x| break x if x == 98 }
+  assert_equal [97, 98, 99], "abc".unpack("C*", &nil)
+end
+
+assert('String#unpack with a block gives the values before an error') do
+  a = []
+  assert_raise(ArgumentError) { "abc".unpack("C2 x5") { |x| a << x } }
+  assert_equal [97, 98], a
+
+  a = []
+  assert_raise(ArgumentError) { "ab\xFF".unpack("U*") { |x| a << x } }
+  assert_equal [97, 98], a
+end
+
+assert('String#unpack with a block that changes the strings') do
+  str = "abc" * 20
+  template = "a3" * 20
+  a = []
+  str.unpack(template) do |x|
+    a << x
+    str.replace("z")
+    template.replace("")
+  end
+  assert_equal ["abc"] * 20, a
+end
+
+assert('String#unpack1 takes no notice of a block') do
+  assert_equal 97, "abc".unpack1("C*") { flunk }
+end

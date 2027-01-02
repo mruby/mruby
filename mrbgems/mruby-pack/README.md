@@ -76,6 +76,12 @@ With `offset:`, reading starts at that byte, which is counted from the end if ne
 "abcd".unpack("C*", offset: 2) # => [99, 100]
 ```
 
+With a block, `String#unpack` passes each value to it as it is read, and returns `nil`. A number that the string is too short for is left out, where the array would have a `nil`.
+
+```ruby
+"abc".unpack("C4") { |x| p x } # prints 97, 98 and 99
+```
+
 ## Supported Template Directives
 
 The template string is a sequence of characters that specify the type and format of the data to be packed or unpacked. Each directive can be followed by a count (e.g., "C4" for four 8-bit unsigned integers) or `*` to consume all remaining items/bytes.
