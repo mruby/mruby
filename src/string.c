@@ -4746,6 +4746,10 @@ str_bytesplice(mrb_state *mrb, mrb_value str, mrb_int idx1, mrb_int len1, mrb_va
   if (mrb_int_add_overflow(idx2, len2, &n) || RSTRING_LEN(replace) < n) {
     len2 = RSTRING_LEN(replace) - idx2;
   }
+  mrb_str_check_byte_pos(mrb, str, idx1);
+  mrb_str_check_byte_pos(mrb, str, idx1 + len1);
+  mrb_str_check_byte_pos(mrb, replace, idx2);
+  mrb_str_check_byte_pos(mrb, replace, idx2 + len2);
   /* Splicing the empty range at the end is an append: it writes nothing any
      sharer of the buffer can see, so mrb_str_cat() may grow the string inside
      that buffer where mrb_str_modify() below would copy the whole of it first.

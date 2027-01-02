@@ -2108,6 +2108,21 @@ assert('String#bytesplice') do
   assert_equal "012789", "0123456789".bytesplice(3, 4, "")
 end
 
+assert('String#bytesplice with an offset inside a character') do
+  a = "あいう"
+  assert_raise(IndexError) { a.bytesplice(1, 2, "x") }
+  assert_raise(IndexError) { a.bytesplice(0, 4, "x") }
+  assert_raise(IndexError) { a.bytesplice(3..3, "x") }
+  assert_raise(IndexError) { a.bytesplice(-1, 0, "x") }
+  assert_raise(IndexError) { a.bytesplice(0, 3, "かき", 1, 2) }
+  assert_raise(IndexError) { a.bytesplice(0..2, "かき", 0..3) }
+  assert_equal "あいう", a
+
+  assert_equal "あかう", a.bytesplice(3, 3, "かき", 0, 3)
+  assert_equal "かう", a.bytesplice(0, 6, "か")
+  assert_equal "かうx", a.bytesplice(6, 9, "x")
+end if UTF8STRING
+
 assert('String#bytesplice on a shared buffer') do
   # A longer replacement grows the string and then writes from `idx1`, which
   # a string sharing the same buffer still reads, so growing has to take the
