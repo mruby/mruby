@@ -3757,7 +3757,9 @@ str_split(mrb_state *mrb, mrb_value self)
     count++;
 
     field_start = me;
-    if (ms != me) search_pos = me;
+    /* A `\K` can make a match empty that took text before it, and the next
+       one can start right here. */
+    if (ms != me || pat->keep_slot) search_pos = me;
 
     for (int i = 1; i < ncap; i++) {
       int cs = captures[i * 2];
