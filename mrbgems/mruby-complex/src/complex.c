@@ -948,9 +948,10 @@ float_pow_turn(mrb_float x, mrb_float y, mrb_int n, mrb_float *r, mrb_float *i)
   if (f < 0) { f = -f; dir += 4; }
 
   if (dir & 1) {
-    /* (1+i)**2 is 2i */
-    p = F(pow)(2 * f * f, (mrb_float)((n - (n & 1)) / 2));
-    if (n & 1) p *= f;
+    /* (1+i)**2 is 2i; the odd one goes last, toward the result and not past
+       it */
+    p = F(pow)(2 * f * f, (mrb_float)(n / 2));
+    if (n & 1) p = n > 0 ? p * f : p / (2 * f);
   }
   else {
     p = F(pow)(f, (mrb_float)n);
@@ -1013,6 +1014,10 @@ mrb_complex_pow(mrb_state *mrb, mrb_value self, mrb_value other)
     {
       mrb_float r, i;
       if (n != 0 && n != -1 &&
+#ifndef MRB_COMPLEX_FLOAT_ONLY
+          /* an Integer part can round to the Float of the other one */
+          (!COMP_VALUE_P(self) || part_zero_p(mrb, part_real(mrb, self))) &&
+#endif
           float_pow_turn(comp_float_real(mrb, self), comp_float_imaginary(mrb, self), n, &r, &i)) {
         return complex_new(mrb, r, i);
       }

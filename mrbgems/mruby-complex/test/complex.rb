@@ -437,6 +437,13 @@ assert 'Complex#** off the real axis past the range of Float' do
   assert_equal [-inf, -inf], (Complex(big, -big) ** 3).rectangular
   assert_equal [-inf, 0.0], (Complex(-big, big) ** 4).rectangular
   assert_equal [0.0, 0.0], (Complex(-big, -big) ** -3).rectangular
+  # a diagonal where only f**-4 is out of range, and not f**-3
+  f = big ** 0.58
+  [f, 1 / f].each do |x|
+    c = Complex(x, x) ** -3
+    assert_float(-1.0, c.real * 4 * x * x * x)
+    assert_float(-1.0, c.imaginary * 4 * x * x * x)
+  end
   # anywhere else
   assert_equal [0.0, 0.0], (Complex(big, 3.0) ** -4).rectangular
   assert_equal [-inf, -2.0], (Complex(-1 / big, big) ** 2).rectangular
