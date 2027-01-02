@@ -62,7 +62,7 @@ p 0.zero?      # => true
 p 5.nonzero?   # => 5
 p 0.nonzero?   # => nil
 
-p 7.allbits?(3)  # => false (binary 111 & 011 is 011, not 011)
+p 7.allbits?(3)  # => true (binary 111 & 011 is 011)
 p 7.anybits?(3)  # => true
 p 7.nobits?(8)   # => true (binary 111 & 1000 is 000)
 
