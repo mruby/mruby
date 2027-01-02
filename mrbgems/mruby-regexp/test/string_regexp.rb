@@ -1399,6 +1399,16 @@ assert("String#sub / #gsub / #scan / #split raise where a search hits a limit") 
   assert_equal [], t.split(re)
 end
 
+assert("String#split at \\K with matches side by side") do
+  assert_equal ["a\n", "\n", "\n", "b\n"], "a\n\n\nb\n".split(/\n\K/)
+  assert_equal ["1", "2", "3", "x4", "5"], "123x45".split(/\d\K/)
+  assert_equal ["1", "2", "3", ""], "123".split(/\d\K/, -1)
+  assert_equal ["1", "2", "345"], "12345".split(/\d\K/, 3)
+  assert_equal ["1", "1", "2", "2"], "12".split(/(\d)\K/)
+  assert_equal ["ab", "b", "b"], "abbb".split(/b\K|/)
+  assert_equal ["a", "b", "c"], "abc".split(/\K/)
+end
+
 assert("String#split updates $~ across limit, capture, zero-width, and \\K edge cases") do
   # limit == 0 and limit < 0 end on a miss and clear $~
   "seed" =~ /seed/
