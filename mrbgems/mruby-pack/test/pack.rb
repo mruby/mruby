@@ -861,9 +861,8 @@ assert('String#unpack with a block that changes the strings') do
     a << x
     str.replace("z")
     template.replace("")
-  end rescue nil   # CRuby raises
-  assert_equal "abc", a[0]
-  assert_true a.all? { |x| x == "abc" }
+  end
+  assert_equal ["abc"] * 20, a
 end
 
 assert('String#unpack1 takes no notice of a block') do
