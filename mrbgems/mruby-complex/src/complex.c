@@ -937,7 +937,12 @@ complex_pow(mrb_state *mrb, mrb_value self)
       mrb_value real = part_real(mrb, self);
       if (part_zero_p(mrb, part_imaginary(mrb, self))) {
         /* a zero, or what underflows to one, would divide to NaN below */
-        if (mrb_float_p(real)) return complex_new(mrb, F(pow)(mrb_float(real), (mrb_float)n), 0.0);
+        if (mrb_float_p(real)) {
+          /* the sign from n itself, as a Float of it can lose the last bit */
+          mrb_float f = mrb_float(real);
+          mrb_float r = F(pow)(F(fabs)(f), (mrb_float)n);
+          return complex_new(mrb, (n & 1) && signbit(f) ? -r : r, 0.0);
+        }
         if (part_zero_p(mrb, real)) mrb_int_zerodiv(mrb);
       }
 #endif

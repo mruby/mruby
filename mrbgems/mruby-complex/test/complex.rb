@@ -105,6 +105,10 @@ assert 'Complex#/ by a Float zero' do
   tiny /= 2 while tiny * tiny > 0
   assert_equal [inf, 0.0], parts.call(Complex(tiny, 0.0) ** -2)
   assert_equal [-inf, 0.0], parts.call(Complex(-tiny, 0.0) ** -3)
+  # an odd exponent that a Float rounds to an even one
+  n = -((1 << 24) + 1)
+  assert_equal [-1.0, 0.0], parts.call(Complex(-1.0, 0.0) ** n)
+  assert_equal [1.0, 0.0], parts.call(Complex(-1.0, 0.0) ** (n - 1))
   assert_raise(ZeroDivisionError) { Complex(0, 0) ** -1 }
 end
 
