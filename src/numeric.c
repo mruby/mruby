@@ -754,6 +754,9 @@ int_fdiv(mrb_state *mrb, mrb_value x)
 static mrb_value
 int_quo(mrb_state *mrb, mrb_value x)
 {
+#ifdef MRB_USE_COMPLEX
+  if (mrb_type(mrb_get_arg1(mrb)) == MRB_TT_COMPLEX) return int_div(mrb, x);
+#endif
   NUM_COERCE(mrb, x, mrb_get_arg1(mrb), MRB_SYM(quo));
 #ifndef MRB_USE_RATIONAL
 
