@@ -1044,11 +1044,10 @@ complex_pow(mrb_state *mrb, mrb_value self)
     if (n != MRB_INT_MIN) {
 #ifndef MRB_COMPLEX_FLOAT_ONLY
       mrb_value real = part_real(mrb, self);
-      if (part_zero_p(mrb, real) && part_zero_p(mrb, part_imaginary(mrb, self)) &&
-          !comp_div_zero_p(mrb, self)) {
-        /* a zero with a Float in it; the division would make this NaN */
-        if (!mrb_float_p(real)) mrb_int_zerodiv(mrb);
-        return complex_new(mrb, (n & 1) && signbit(mrb_float(real)) ? -INFINITY : INFINITY, 0.0);
+      if (part_zero_p(mrb, part_imaginary(mrb, self))) {
+        /* a zero, or what underflows to one, would divide to NaN below */
+        if (mrb_float_p(real)) return complex_new(mrb, F(pow)(mrb_float(real), (mrb_float)n), 0.0);
+        if (part_zero_p(mrb, real)) mrb_int_zerodiv(mrb);
       }
 #endif
       return mrb_complex_div(mrb, complex_one(mrb), complex_pow_int(mrb, self, -n));

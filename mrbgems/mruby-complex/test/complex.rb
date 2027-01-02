@@ -101,6 +101,10 @@ assert 'Complex#/ by a Float zero' do
   assert_equal [inf, 0.0], parts.call(Complex(0.0, 0.0) ** -1)
   assert_equal [-inf, 0.0], parts.call(Complex(-0.0, 0.0) ** -1)
   assert_equal [inf, 0.0], parts.call(Complex(-0.0, 0.0) ** -2)
+  tiny = 1.0
+  tiny /= 2 while tiny * tiny > 0
+  assert_equal [inf, 0.0], parts.call(Complex(tiny, 0.0) ** -2)
+  assert_equal [-inf, 0.0], parts.call(Complex(-tiny, 0.0) ** -3)
   assert_raise(ZeroDivisionError) { Complex(0, 0) ** -1 }
 end
 
