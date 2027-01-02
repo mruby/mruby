@@ -580,6 +580,28 @@ assert 'Integer#<=>(Rational)' do
   assert_cmp(1, 3, Rational(8,3))
 end
 
+assert 'Rational#== is exact' do
+  # the products of numerators and denominators do not fit an Integer
+  n = 2 ** 29 - 1
+  a = Rational(n, n + 1)
+  b = Rational(n - 1, n)
+  assert_false a == b
+  assert_true a != b
+  assert_false a.eql?(b)
+  assert_nil [a].index(b)
+  assert_true a == Rational(-n * 2, -n * 2 - 2)
+  n = begin
+    10 ** 17
+  rescue RangeError
+    skip
+  end
+  # as Floats they are equal
+  a, b = Rational(n - 3, n), Rational(n + 3, n)
+  assert_false a == b
+  assert_nil [a].index(b)
+  assert_true a == Rational(3 - n, -n)
+end
+
 assert 'Integer compared with a Rational is exact' do
   n = begin
     10 ** 17

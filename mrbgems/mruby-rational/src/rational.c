@@ -947,33 +947,9 @@ mrb_rational_eq(mrb_state *mrb, mrb_value x, mrb_value y)
 #endif
   case MRB_TT_RATIONAL:
     {
+      /* both are in lowest terms with a positive denominator */
       struct mrb_rational *p2 = rat_ptr(mrb, y);
-      mrb_int a, b;
-
-      if (p1->numerator == p2->numerator && p1->denominator == p2->denominator) {
-        return TRUE;
-      }
-      if (mrb_int_mul_overflow(p1->numerator, p2->denominator, &a) ||
-          mrb_int_mul_overflow(p2->numerator, p1->denominator, &b)) {
-        /* Cross-multiply exactly instead of falling to Float: the products
-           are what mrb_bint_mul_n() already holds for the bigint-backed
-           arm above, and a double can round two unequal Rationals equal
-           near its precision limit. */
-#ifdef RAT_BIGINT
-        mrb_value na = mrb_bint_mul_n(mrb, mrb_int_value(mrb, p1->numerator),
-                                       mrb_int_value(mrb, p2->denominator));
-        mrb_value nb = mrb_bint_mul_n(mrb, mrb_int_value(mrb, p2->numerator),
-                                       mrb_int_value(mrb, p1->denominator));
-        result = mrb_bint_cmp(mrb, na, nb) == 0;
-        break;
-#elif defined(MRB_NO_FLOAT)
-        rat_overflow(mrb);
-#else
-        result = (double)p1->numerator*p2->denominator == (double)p2->numerator*p1->denominator;
-        break;
-#endif
-      }
-      result = a == b;
+      result = p1->numerator == p2->numerator && p1->denominator == p2->denominator;
       break;
     }
 
